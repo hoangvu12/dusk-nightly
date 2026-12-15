@@ -10,6 +10,7 @@ import { verifyBrowserBundle } from "./prepare-browser.mjs";
 import { parsePartsManifest } from "../server/app-parts.ts";
 import { pinnedDuckdbVersion, pinnedOnePasswordVersion, pinnedResvgVersion, verifyDuckdbTree } from "./prepare-duckdb.mjs";
 import { LIPO_ARCH, isMachO, writeThinMachO } from "./mac-thin.mjs";
+import { trimWindowsPackage } from "./windows-package-trim.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -128,7 +129,8 @@ export default async function afterPack(context) {
       ? path.join(context.appOutDir, "Dusk Bot.app", "Contents", "Resources")
       : path.join(context.appOutDir, "resources")
   );
-  await validateCloudflared(resources, context.electronPlatformName, Boolean(context.packager));
+  if (context.electronPlatformName === "win32") await trimWindowsPackage(resources, Boolean(context.packager));
+  else await validateCloudflared(resources, context.electronPlatformName, Boolean(context.packager));
   const browserRoot = path.join(resources, "browser-engine");
   const hasBrowser = await lstat(browserRoot).then(() => true, (error) => {
     if (error?.code === "ENOENT") return false;
