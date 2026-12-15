@@ -1,4 +1,4 @@
-From 53a45edd08e0bcbedc55ca262bdf3b8ae5f98b6e Mon Sep 17 00:00:00 2001
+From 1792a824d56c57c05af802a8357d09a75d4fce4e Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 06:05:58 +0700
 Subject: [PATCH] Bot list: every Device's bots in one list, opened, read and

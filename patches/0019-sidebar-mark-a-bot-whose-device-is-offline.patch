@@ -1,4 +1,4 @@
-From a29eda4b4996c5614261c98a498e61fcce286987 Mon Sep 17 00:00:00 2001
+From b6aedb3c175aac811a640bc73a4fc2ede70d2311 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 06:05:58 +0700
 Subject: [PATCH] Sidebar: mark a bot whose Device is offline

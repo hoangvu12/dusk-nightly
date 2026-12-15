@@ -1,4 +1,4 @@
-From ed083228df4d81d3b1ee9886940927d9c6b5bf17 Mon Sep 17 00:00:00 2001
+From 6e95d8bb469b1c5ad01f92ca513192825f0b69d0 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 06:06:12 +0700
 Subject: [PATCH] Computers: This PC on Windows works through winuse, the
@@ -117,7 +117,7 @@ index e2025a54a1428fd1f85b50c794e643ca0c2ce0ed..8b04e231377f66d1d83af94905e77cf4
          { id: "mcp", label: "MCP servers", text: mcpPrompt(bot, integrations.custom ?? {}) }, { id: "to-connect", label: "Connections to make", text: cloudConnections.prompt(liveBot ?? bot) + teamConnections.prompt(threadId, dispatchClaimId, integrations) },
 diff --git a/server/winuse.e2e.test.ts b/server/winuse.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..fc06b44b58f8e1ecad539f6efa7898490a77cf37
+index 0000000000000000000000000000000000000000..a6d95873505f2cf67e74f7074066a1a7b5996579
 --- /dev/null
 +++ b/server/winuse.e2e.test.ts
 @@ -0,0 +1,148 @@
@@ -190,7 +190,7 @@ index 0000000000000000000000000000000000000000..fc06b44b58f8e1ecad539f6efa789849
 +}
 +
 +beforeAll(async () => {
-+  home = mkdtempSync(join(tmpdir(), "dusk-winuse-"));
++  home = mkdtempSync(join(tmpdir(), "dusk-this-pc-"));
 +  const data = join(home, ".duskbot");
 +  const staticDir = join(home, "static");
 +  appData = join(home, "AppData", "Local");
