@@ -1,0 +1,295 @@
+name: nightly
+
+# dusk bot's main + patches.toml, assembled from scratch (scripts/assemble.py),
+# tested with upstream's own suite, built as a Windows installer and the
+# Linux server package, and published as a prerelease. A failed patch or a
+# red test stops the run before `publish`, so the last good release stays.
+
+on:
+  schedule:
+    - cron: "0 20 * * *" # 03:00 in Vietnam
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build even if upstream and the patch list are unchanged
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+env:
+  TAG_MATCH: '-nightly[.]'
+
+jobs:
+  assemble:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.assemble.outputs.version }}
+      upstream: ${{ steps.assemble.outputs.upstream }}
+      head: ${{ steps.assemble.outputs.head }}
+      build: ${{ steps.changed.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+      - name: clone upstream
+        run: git clone --quiet --filter=blob:none https://github.com/DuskBotAI/duskbot.git src
+      - name: assemble
+        id: assemble
+        run: python3 tools/scripts/assemble.py --src src --config tools/patches.toml --report report.md
+      - name: skip when nothing changed
+        id: changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FINGERPRINT: ${{ steps.assemble.outputs.fingerprint }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,createdAt \
+            --jq "[.[] | select(.tagName | test(\"$TAG_MATCH\"))] | sort_by(.createdAt) | last | .tagName // empty")
+          last=""
+          if [ -n "$tag" ]; then
+            last=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body --jq .body \
+              | sed -n 's/.*<!-- fingerprint: \([0-9a-f]*\) -->.*/\1/p')
+          fi
+          if [ "$FORCE" = "true" ] || [ "$last" != "$FINGERPRINT" ]; then
+            echo build=true >> "$GITHUB_OUTPUT"
+          else
+            echo "Upstream and patches unchanged since $tag; skipping."
+            echo build=false >> "$GITHUB_OUTPUT"
+          fi
+      - name: bundle the nightly commits
+        if: steps.changed.outputs.build == 'true'
+        run: git -C src bundle create ../nightly.bundle nightly "^${{ steps.assemble.outputs.upstream }}"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: steps.changed.outputs.build == 'true'
+        with:
+          name: source
+          path: |
+            nightly.bundle
+            report.md
+          if-no-files-found: error
+
+  static:
+    needs: assemble
+    if: needs.assemble.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+      - uses: ./tools/.github/actions/assembled-tree
+        with:
+          upstream: ${{ needs.assemble.outputs.upstream }}
+          head: ${{ needs.assemble.outputs.head }}
+      - working-directory: src
+        run: |
+          pnpm i18n:check
+          pnpm lint
+          pnpm typecheck
+          pnpm check:electron
+
+  # Upstream's Linux lane (scripts/ci-scope.mjs VITEST_SHARDS and
+  # VITEST_WORKERS): every file, 8 shards, 4 files at a time.
+  vitest:
+    needs: assemble
+    if: needs.assemble.outputs.build == 'true'
+    name: vitest (shard ${{ matrix.shard }}/8)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+      - uses: ./tools/.github/actions/assembled-tree
+        with:
+          upstream: ${{ needs.assemble.outputs.upstream }}
+          head: ${{ needs.assemble.outputs.head }}
+      - working-directory: src
+        run: node --input-type=commonjs -e "require('electron')"
+      - working-directory: src
+        env:
+          CI: "true"
+          DUSK_VITEST_RETRY_LOG: ${{ runner.temp }}/vitest-retries.jsonl
+          DUSK_VITEST_E2E: all
+          DUSK_VITEST_WORKERS: "4"
+        run: pnpm exec vitest run --shard=${{ matrix.shard }}/8 --reporter=default --reporter=github-actions
+      - if: ${{ !cancelled() }}
+        working-directory: src
+        env:
+          DUSK_VITEST_RETRY_LOG: ${{ runner.temp }}/vitest-retries.jsonl
+        run: node scripts/testing/ci-retry-summary.mjs
+      - if: matrix.shard == 1
+        working-directory: src
+        timeout-minutes: 5
+        run: pnpm broker:test && pnpm test:electron
+
+  packaged-server:
+    needs: assemble
+    if: needs.assemble.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+      - uses: ./tools/.github/actions/assembled-tree
+        with:
+          upstream: ${{ needs.assemble.outputs.upstream }}
+          head: ${{ needs.assemble.outputs.head }}
+      - working-directory: src
+        run: pnpm test:packaged-server
+
+  windows:
+    needs: assemble
+    if: needs.assemble.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+      - uses: ./tools/.github/actions/assembled-tree
+        with:
+          upstream: ${{ needs.assemble.outputs.upstream }}
+          head: ${{ needs.assemble.outputs.head }}
+      - name: package (unsigned)
+        working-directory: src
+        run: pnpm package:win
+      - name: start the packaged server
+        working-directory: src
+        run: |
+          res=release/win-unpacked/resources
+          HOME="$RUNNER_TEMP/dusk-smoke" USERPROFILE="$RUNNER_TEMP/dusk-smoke" \
+            DUSK_PORT=21987 node "$res/server/index.js" > "$RUNNER_TEMP/server.log" 2>&1 &
+          pid=$!
+          for _ in $(seq 1 90); do
+            if curl -fsS --max-time 2 http://127.0.0.1:21987/api/health >/dev/null 2>&1; then
+              echo "packaged server answered /api/health"
+              kill $pid 2>/dev/null || true
+              exit 0
+            fi
+            kill -0 $pid 2>/dev/null || break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/server.log" || true
+          kill $pid 2>/dev/null || true
+          exit 1
+      - name: the license is in the installer, the zip and the unpacked app
+        run: |
+          v="${{ needs.assemble.outputs.version }}"
+          mkdir -p "$RUNNER_TEMP/setup"
+          7z x -y -o"$RUNNER_TEMP/setup" "src/release/DuskBot-$v-setup.exe" > /dev/null
+          app=$(find "$RUNNER_TEMP/setup" -name 'app-64.7z' | head -1)
+          7z x -y -o"$RUNNER_TEMP/setup/app" "$app" > /dev/null
+          python tools/scripts/check-license.py --license src/LICENSE \
+            "$RUNNER_TEMP/setup/app" "src/release/DuskBot-$v-win-x64.zip" src/release/win-unpacked
+          du -sh src/release/win-unpacked src/release/*.exe src/release/*.zip
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows
+          path: |
+            src/release/DuskBot-*-setup.exe
+            src/release/DuskBot-*-win-x64.zip
+          if-no-files-found: error
+
+  # The server and CLI as upstream's npm package (release.yml's "Server and
+  # CLI package"): `npm i -g duskbot-<version>.tgz`, then `duskbot serve`.
+  linux-server:
+    needs: assemble
+    if: needs.assemble.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+      - uses: ./tools/.github/actions/assembled-tree
+        with:
+          upstream: ${{ needs.assemble.outputs.upstream }}
+          head: ${{ needs.assemble.outputs.head }}
+      - name: build and pack
+        working-directory: src
+        run: |
+          pnpm exec vite build
+          pnpm build:server
+          node --input-type=module -e "import { packCli } from './scripts/release-assets.ts'; console.log(packCli('release', process.argv[1]))" "${{ needs.assemble.outputs.version }}"
+      - name: install the package and start its server
+        run: |
+          v="${{ needs.assemble.outputs.version }}"
+          python3 tools/scripts/check-license.py --license src/LICENSE "src/release/duskbot-$v.tgz"
+          prefix="$RUNNER_TEMP/prefix"
+          npm install --global --prefix "$prefix" "src/release/duskbot-$v.tgz"
+          HOME="$RUNNER_TEMP/home" DUSK_PORT=21988 "$prefix/bin/duskbot" serve > "$RUNNER_TEMP/server.log" 2>&1 &
+          pid=$!
+          for _ in $(seq 1 90); do
+            if curl -fsS --max-time 2 http://127.0.0.1:21988/api/health >/dev/null 2>&1; then
+              echo "installed server answered /api/health"
+              kill $pid; exit 0
+            fi
+            kill -0 $pid 2>/dev/null || break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/server.log"; kill $pid 2>/dev/null || true; exit 1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: linux-server
+          path: src/release/duskbot-${{ needs.assemble.outputs.version }}.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: [assemble, static, vitest, packaged-server, windows, linux-server]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.assemble.outputs.version }}
+      PUSH_TOKEN: ${{ secrets.NIGHTLY_PUSH_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+      - uses: ./tools/.github/actions/assembled-tree
+        with:
+          upstream: ${{ needs.assemble.outputs.upstream }}
+          head: ${{ needs.assemble.outputs.head }}
+          install: "false"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: dist
+          merge-multiple: true
+      - name: release
+        run: |
+          cp src/LICENSE dist/LICENSE
+          (cd dist && sha256sum DuskBot-* duskbot-* > SHA256SUMS)
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "dusk nightly $VERSION" --notes-file source/report.md --prerelease --latest=false \
+            dist/DuskBot-* dist/duskbot-* dist/LICENSE dist/SHA256SUMS source/nightly.bundle
+      # Upstream's workflows stay out of the pushed branch: some run on a push to any branch.
+      - name: push the generated nightly branch
+        if: env.PUSH_TOKEN != ''
+        run: |
+          git -C src rm -rq .github/workflows
+          git -C src -c user.name=dusk-nightly -c user.email=dusk-nightly@users.noreply.github.com \
+            commit -q -m "nightly: drop upstream workflows"
+          git -C src push --force "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" nightly:refs/heads/nightly
+      - name: keep the last 14 nightlies
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,createdAt \
+            --jq "[.[] | select(.tagName | test(\"$TAG_MATCH\"))] | sort_by(.createdAt) | reverse | .[14:] | .[].tagName" |
+          while read -r tag; do
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          done

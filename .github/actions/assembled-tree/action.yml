@@ -1,0 +1,41 @@
+name: assembled tree
+description: Check out the assembled nightly into src/ and install its dependencies with Node 24 and pnpm.
+
+inputs:
+  upstream:
+    description: The upstream commit the nightly was assembled on
+    required: true
+  head:
+    description: The assembled nightly commit
+    required: true
+  install:
+    description: Run pnpm install
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      with:
+        name: source
+        path: source
+    - name: check out the assembled nightly
+      shell: bash
+      run: |
+        git init --quiet src
+        git -C src fetch --quiet --depth 1 https://github.com/DuskBotAI/duskbot.git "${{ inputs.upstream }}"
+        git -C src fetch --quiet ../source/nightly.bundle nightly:nightly
+        git -C src checkout --quiet nightly
+        test "$(git -C src rev-parse HEAD)" = "${{ inputs.head }}"
+    - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
+      with:
+        package_json_file: src/package.json
+    - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      with:
+        node-version: 24
+        cache: pnpm
+        cache-dependency-path: src/pnpm-lock.yaml
+    - if: inputs.install == 'true'
+      shell: bash
+      working-directory: src
+      run: pnpm install --frozen-lockfile

@@ -1,0 +1,13 @@
+# What goes into dusk nightly: upstream dusk bot plus these patches, in order
+# (.github/workflows/nightly.yml). Generated from the integration branch by
+# scripts/export-patches.py; edit `note` and `enabled` here, the rest there.
+
+[upstream]
+repo = "DuskBotAI/duskbot"
+branch = "main"
+# pin = "<full commit sha>"  # build on this upstream commit instead of main
+
+[nightly]
+repo = "hoangvu12/dusk-nightly"
+# The version's prerelease: <next patch release>-nightly.YYYYMMDDHHMM.
+label = "nightly"
