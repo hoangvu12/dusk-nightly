@@ -13,6 +13,7 @@ import { hasQueuedSteeredMessages, queuedThreadPosition, queueSteeredMessage } f
 import type { BotRecord, Message, Store } from "../store.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import { remoteParent, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
+import { createPersonas, type PersonasDeps } from "./persona.ts";
 
 const REDELIVER_MS = 10_000;
 const STATES_TIMEOUT_MS = 3_000;
@@ -55,7 +56,8 @@ type Opened = { state: "running" } | { state: "queued"; position: number } | { s
 export interface RemoteThreadsDeps {
   dataDir: string;
   link: DeviceLink;
-  store: Pick<Store, "bots" | "bot" | "createTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
+  store: Pick<Store, "bots" | "bot" | "botByThread" | "createTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
+  skills: PersonasDeps["skills"];
   openThread(botId: string, threadId: string, text: string, origin: WorkOrigin): Promise<Opened>;
   checkModel(raw: unknown): { ok: true; selection: { instanceId: string; model: string } } | { ok: false; error: string };
   threadBusy(botId: string, threadId: string): boolean;
@@ -93,6 +95,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
   const saved = load(file);
   const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);
   const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
+  const personas = createPersonas(deps);
 
   function liveState({ botId, threadId }: HostedRemoteThread): "running" | "queued" | "waiting-on-you" | null {
     const task = store.taskByThread(botId, threadId);
@@ -165,6 +168,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     saved.hosted.push(record);
     unsettled.add(task.threadId);
     save();
+    if (input.persona) personas.adopt(task.threadId, caller.id, input.persona);
     const opened = await deps.openThread(helper.id, task.threadId, input.message, input.origin);
     if (opened.state === "failed") {
       record.reported = { messageId: "not-started", ok: false, result: opened.error, delivered: true };
@@ -217,7 +221,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     const sentOrigin: WorkOrigin = origin.kind === "user" ? { kind: "user", request: origin.request } : origin;
     let opened: z.output<typeof startRemoteThread.output>;
     try {
-      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, ...(body.modelSelection ? { modelSelection: body.modelSelection as { instanceId: string; model: string } } : {}) });
+      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, ...(body.plain === true ? {} : { persona: personas.snapshot(from) }), ...(body.modelSelection ? { modelSelection: body.modelSelection as { instanceId: string; model: string } } : {}) });
     } catch (error) {
       if (!(error instanceof DeviceLinkError)) throw error;
       const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;
@@ -265,5 +269,5 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
       return json(res, started.status, started.body);
     };
 
-  return { internalRoutes };
+  return { internalRoutes, personas };
 }

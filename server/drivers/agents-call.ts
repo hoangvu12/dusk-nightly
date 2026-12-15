@@ -296,7 +296,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     }
     if (typeof canonical.device === "string" && canonical.device.trim()) {
       const title = typeof canonical.title === "string" && canonical.title.trim() ? canonical.title.trim() : (canonical.message as string).trim().split("\n")[0]!.slice(0, 80);
-      const results = await Promise.all((ids as string[]).map(() => callRemoteThread({ device: canonical.device as string, title, message: peerBrief(canonical.message as string, canonical) }, context)));
+      const results = await Promise.all((ids as string[]).map(() => callRemoteThread({ device: canonical.device as string, title, message: peerBrief(canonical.message as string, canonical), plain: canonical.plain === true }, context)));
       return { text: results.map((result) => result.text).join("\n"), ...(results.some((result) => result.isError) ? { isError: true } : {}) };
     }
     const r = await api("/api/internal/coordinate-bots", { method: "POST", body: JSON.stringify({
@@ -442,7 +442,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       }
       body.modelSelection = { instanceId: fields.instanceId.trim(), model: fields.model.trim() };
     }
-    if (typeof args.device === "string" && args.device.trim()) return callRemoteThread({ device: args.device, title, message, modelSelection: body.modelSelection as never }, context);
+    if (typeof args.device === "string" && args.device.trim()) return callRemoteThread({ device: args.device, title, message, plain: args.plain === true, modelSelection: body.modelSelection as never }, context);
     const r =await api("/api/internal/threads", { method: "POST", body: JSON.stringify(body) });
     if (r.error && r.state !== "failed") return { text: `Couldn't open that thread: ${String(r.error)}`, isError: true };
     const receipt = r.self !== true && Array.isArray(r.receipts) && jsonRecord(r.receipts[0]) ? r.receipts[0] : undefined;

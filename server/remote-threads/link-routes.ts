@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { workOriginSchema } from "../peer-provenance.ts";
 import { linkRoute } from "../device-link/route.ts";
+import { carriedPersona } from "./persona.ts";
 
 const modelSelection = z.object({ instanceId: z.string().min(1), model: z.string().min(1) });
 
@@ -17,6 +18,7 @@ export const startRemoteThread = linkRoute("remote-thread-start",
     message: z.string().trim().min(1).max(100_000),
     modelSelection: modelSelection.optional(),
     origin: workOriginSchema,
+    persona: carriedPersona.optional(),
   }),
   z.object({ threadId: z.string(), title: z.string(), state: remoteThreadState, position: z.number().int().optional(), error: z.string().optional() }));
 

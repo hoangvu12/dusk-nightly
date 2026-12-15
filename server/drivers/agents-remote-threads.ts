@@ -5,7 +5,11 @@ const PATH = "/api/internal/remote-threads";
 
 const DEVICE_PROPERTY = {
   type: "string",
-  description: "Optional: another of your devices, by name, to run this as a new thread there on that device's helper bot, with only the message you give it (no persona, no memory). Its result resumes you here. A refusal lists your devices.",
+  description: "Optional: another of your devices, by name, to run this as a new thread there on that device's helper bot, acting as you: your instructions, skills and a copy of your memory go with it, and its memory notes are saved to your memory here. Its result resumes you here. A refusal lists your devices.",
+};
+const PLAIN_PROPERTY = {
+  type: "boolean",
+  description: "With device: true sends only the message, without your instructions, skills or memory. Use it for many threads at once that need no persona.",
 };
 const START_THREAD_ON_A_DEVICE = " With device, the thread runs on another of your devices instead, from any conversation, and its result resumes you.";
 
@@ -16,12 +20,12 @@ export function withDeviceOption<T extends CatalogTool>(profile: Pick<CatalogPro
   return tools.map((tool) => tool.name !== "start_thread" && tool.name !== "coordinate_bots" ? tool : {
     ...tool,
     description: tool.name === "start_thread" ? `${tool.description}${START_THREAD_ON_A_DEVICE}` : tool.description,
-    inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, device: DEVICE_PROPERTY } },
+    inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, device: DEVICE_PROPERTY, plain: PLAIN_PROPERTY } },
   });
 }
 
 export async function callRemoteThread(
-  request: { device: string; title: string; message: string; modelSelection?: { instanceId: string; model: string } },
+  request: { device: string; title: string; message: string; plain: boolean; modelSelection?: { instanceId: string; model: string } },
   context: ToolCallContext,
 ): Promise<ToolCallResult> {
   const { ok, body } = await context.client.apiResponse(PATH, { method: "POST", body: JSON.stringify(request) });
