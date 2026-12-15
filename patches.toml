@@ -11,3 +11,11 @@ branch = "main"
 repo = "hoangvu12/dusk-nightly"
 # The version's prerelease: <next patch release>-nightly.YYYYMMDDHHMM.
 label = "nightly"
+
+[[patch]]
+name = "tests-the-fixed-in-this-version-report-works-on-a-nightly-ve"
+file = "patches/0001-tests-the-fixed-in-this-version-report-works-on-a-nightly-ve.patch"
+
+[[patch]]
+name = "ci-retry-the-moderation-scan-s-wall-clock-bound-in-the-night"
+file = "patches/0002-ci-retry-the-moderation-scan-s-wall-clock-bound-in-the-night.patch"
