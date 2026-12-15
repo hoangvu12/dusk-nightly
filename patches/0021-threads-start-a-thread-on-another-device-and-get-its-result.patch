@@ -1,4 +1,4 @@
-From d50da8c304ee90ac10f1c7dad45b18939c2d2bb3 Mon Sep 17 00:00:00 2001
+From 85dc20592828002dce263059ce26e410f8fa92b9 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 06:19:18 +0700
 Subject: [PATCH] Threads: start a thread on another device and get its result
@@ -741,7 +741,7 @@ index 0d4ef3f883bcfa8a8c39a4307ff9d34f45221806..8adf51f7b751007a604c3239ecb7d7f8
    "server.rooms.finishedNoSummary": "{bot} ist ohne Zusammenfassung fertig geworden",
    "server.rooms.finishedNoSummaryAsking": "{bot} ist ohne Zusammenfassung fertig geworden, ich frage nach einem kurzen Ergebnis",
 diff --git a/src/locales/en.json b/src/locales/en.json
-index bed7f2a5b29be261f312c0ba23076eef53629fcd..83cc4132cd5148fe2fa9dac1f4253dd94ad064c1 100644
+index 85a41dfe496be17771d358c4b59dfeec7a2eac0a..e5c7188154af9e4563ba083b7f65fca0ebf3ffda 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
 @@ -440,6 +440,7 @@

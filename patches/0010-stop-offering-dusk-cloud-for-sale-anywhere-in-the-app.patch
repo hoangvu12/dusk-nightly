@@ -1,4 +1,4 @@
-From adb4998a36403ce76f3f3f1e952b67a6c6fae924 Mon Sep 17 00:00:00 2001
+From db4c7d105a2910d01b1ca633043763ac92c6e55d Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:00:02 +0000
 Subject: [PATCH] Stop offering dusk cloud for sale anywhere in the app
@@ -28,6 +28,7 @@ signing in, opening it and moving bots to it.
  src/components/CloudAddDialog.test.ts         |  14 ++
  src/components/CloudAddDialog.tsx             |   3 +-
  src/components/CloudUpsell.test.ts            |  73 +--------
+ src/components/HelperIntro.test.ts            |  13 +-
  src/components/LateRoutineCard.tsx            |   3 +-
  src/components/PlaceSetup.dom.test.ts         |  27 ++--
  src/components/PlaceSetup.tsx                 |   3 +-
@@ -38,6 +39,7 @@ signing in, opening it and moving bots to it.
  src/components/app/PageTools.tsx              |   3 +-
  .../bot-panel/CloudDesktop.dom.test.ts        |  13 +-
  src/components/bot-panel/CloudDesktop.tsx     |   3 +-
+ .../bot-panel/CloudMoveSheet.dom.test.ts      |  25 +--
  src/components/bot-panel/ComputerTab.tsx      |   5 +-
  src/components/vps-link/TransferSettings.tsx  |   3 +-
  src/lib/cloud-plan.ts                         |   3 +-
@@ -46,7 +48,7 @@ signing in, opening it and moving bots to it.
  src/lib/default-bot.test.ts                   |  10 +-
  src/lib/default-bot.ts                        |   3 +-
  src/mobile/sheets/SettingsSheet.tsx           |   3 +-
- 29 files changed, 160 insertions(+), 330 deletions(-)
+ 31 files changed, 167 insertions(+), 361 deletions(-)
  create mode 100644 src/lib/cloud-sales.ts
 
 diff --git a/electron/cloud-entry.node-test.mjs b/electron/cloud-entry.node-test.mjs
@@ -650,6 +652,51 @@ index a3f7d2b740f985f28ea73fbc91f081882142ba09..b2f1aefa7b570060ca36571e98c2fbd2
    });
  
    it("never in a store build, nor before the first reply", async () => {
+diff --git a/src/components/HelperIntro.test.ts b/src/components/HelperIntro.test.ts
+index 9b5b66817f99c2ee10e9cb6a163613143d79b860..fafb652c7b846831a4dc6da8fefc23f4dfdebcbd 100644
+--- a/src/components/HelperIntro.test.ts
++++ b/src/components/HelperIntro.test.ts
+@@ -149,7 +149,7 @@ describe("in the chat (Simple mode)", () => {
+     expect(host.querySelector("[data-helper-start]")?.textContent).toContain("What should we start with?");
+     expect(asks()).toEqual(["Help me plan my week", "Watch a price for me", "Research something for me"]);
+     expect(host.querySelector("[data-helper-start] textarea")?.getAttribute("aria-label"), "and the person's own words").toBe("Something else");
+-    expect(chips()).toEqual(["apps", "phone", "cloud"]);
++    expect(chips()).toEqual(["apps", "phone"]);
+     expect(f.followups, "no follow-up is asked for any more").toEqual([]);
+   });
+ 
+@@ -175,7 +175,7 @@ describe("in the chat (Simple mode)", () => {
+   it("offers no phone while the phone app is hidden", async () => {
+     vi.stubEnv("VITE_DUSK_PHONE_APP", "0");
+     await show();
+-    expect(chips()).toEqual(["apps", "cloud"]);
++    expect(chips()).toEqual(["apps"]);
+   });
+ 
+   it("with no AI says what is missing, with no card yet, and a User hears the team's owner connects it", async () => {
+@@ -256,13 +256,6 @@ describe("in the chat (Simple mode)", () => {
+     expect(f.detect).not.toHaveBeenCalled();
+   });
+ 
+-  it("counts Try Cloud as the first run's Cloud moment, then opens Add a Cloud", async () => {
+-    await show();
+-    await act(async () => { host.querySelector<HTMLElement>('[data-helper-step="cloud"]')!.click(); });
+-    expect(analytics.track).toHaveBeenCalledWith("onboarding_cloud", { action: "start_trial" });
+-    expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_onboarding" });
+-  });
+-
+   it("opens the app's own flow for each chip", () => {
+     expect(chipAction("apps")).toEqual({ type: "togglePlugins", open: true, surface: "apps" });
+     expect(chipAction("phone")).toMatchObject({ type: "toggleAppSettings", section: "companion", phonePairing: true });
+@@ -287,7 +280,7 @@ describe("as a first run lands in the chat", () => {
+     expect(host.querySelector("[data-helper-start]")).toBeNull();
+     await tick(INTRO_TIMING.card);
+     expect(asks()).toHaveLength(3);
+-    expect(chips()).toEqual(["apps", "phone", "cloud"]);
++    expect(chips()).toEqual(["apps", "phone"]);
+   });
+ 
+   it("shows everything at once with reduced motion", async () => {
 diff --git a/src/components/LateRoutineCard.tsx b/src/components/LateRoutineCard.tsx
 index 4fbf164958621be033cb391caacf7b73183d54b2..d3178b4115b316e47baac16cc3a5ea37160dcd47 100644
 --- a/src/components/LateRoutineCard.tsx
@@ -955,6 +1002,43 @@ index 04d968d9c44e438469762be6f482c85eed8615b3..4aa662dfe516fc17eeafab681a6512b4
  
    const run = (work: () => Promise<unknown>, after?: () => void) => {
      if (busy) return;
+diff --git a/src/components/bot-panel/CloudMoveSheet.dom.test.ts b/src/components/bot-panel/CloudMoveSheet.dom.test.ts
+index 8d793c8ce6af119ee64ee4fbda8d4bf66df04851..f26f161eb9127b4290701297e4163b0c61bb7e4f 100644
+--- a/src/components/bot-panel/CloudMoveSheet.dom.test.ts
++++ b/src/components/bot-panel/CloudMoveSheet.dom.test.ts
+@@ -69,28 +69,11 @@ afterEach(() => {
+ });
+ 
+ describe("move to cloud desktop", () => {
+-  it("without a Cloud: says what the person gets and its price, then checkout from this source, with the move to follow", async () => {
+-    const bridges = desktop({ account: { status: "connected", clouds: [] } as CloudAccountState });
++  it.each([["signed in", { status: "connected", clouds: [] }], ["signed out", { status: "signed-out" }]])("without a Cloud, %s, offers nothing to buy", async (_, account) => {
++    desktop({ account: account as CloudAccountState });
+     await render();
+-    expect(stage()).toBe("buy");
+-    const text = document.body.textContent ?? "";
+-    expect(text).toContain("All 3 bots move together, with their chats, memory, files and routines.");
+-    expect(text).toContain("Keeps working while your computer sleeps or is closed");
+-    expect(text).toContain("From $19/month + tax where applicable.");
+-    expect(text).toContain("After you pay, your bots move by themselves.");
+-    button("Get cloud desktop")!.click();
+-    await settle();
+-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_computer_move" });
+-    expect(onClose).toHaveBeenCalled();
+-    expect(Number(localStorage.getItem(MOVE_INTENT_KEY))).toBeGreaterThan(0);
+-    expect(bridges.cloudSendPage.setKeepHere).not.toHaveBeenCalled();
+-  });
+-
+-  it("signed out: the same checkout begins with the sign-in", async () => {
+-    desktop({ account: { status: "signed-out" } as CloudAccountState });
+-    await render();
+-    button("Get cloud desktop")!.click();
+-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_computer_move", signIn: true });
++    expect(stage()).toBeUndefined();
++    expect(button("Get cloud desktop")).toBeUndefined();
+   });
+ 
+   it("with a Cloud the bots were kept away from: one tap moves all of them", async () => {
 diff --git a/src/components/bot-panel/ComputerTab.tsx b/src/components/bot-panel/ComputerTab.tsx
 index d738d05e086fe594564bcf8b8d8042e7eedc4eb0..88df1f0872781520371cf87d14175b609a8a72d2 100644
 --- a/src/components/bot-panel/ComputerTab.tsx

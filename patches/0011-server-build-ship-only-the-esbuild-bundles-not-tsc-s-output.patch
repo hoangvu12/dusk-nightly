@@ -1,4 +1,4 @@
-From 03aef9b9a8d6febe4e94a5d396a5c352c8012a26 Mon Sep 17 00:00:00 2001
+From c8bf26ff1aef69283d6b3657f518059c13a00adf Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:13:23 +0000
 Subject: [PATCH] Server build: ship only the esbuild bundles, not tsc's output

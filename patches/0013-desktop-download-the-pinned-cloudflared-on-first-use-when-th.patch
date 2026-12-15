@@ -1,4 +1,4 @@
-From d7dfc38993f707d47197b28f21768472caea969c Mon Sep 17 00:00:00 2001
+From 1f520519f5c895f3fbe47d7664323457b5ce0b2f Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:13:24 +0000
 Subject: [PATCH] Desktop: download the pinned cloudflared on first use when

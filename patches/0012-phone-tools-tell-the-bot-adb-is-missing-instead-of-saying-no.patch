@@ -1,4 +1,4 @@
-From bcc5ebd6b8ad623fb22387a96394af007e2ff453 Mon Sep 17 00:00:00 2001
+From de4d3526e26c1833c22ce9440a3e5eebd1100f18 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:13:24 +0000
 Subject: [PATCH] Phone tools: tell the bot adb is missing instead of saying no

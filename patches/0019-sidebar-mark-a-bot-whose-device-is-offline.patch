@@ -1,4 +1,4 @@
-From b6aedb3c175aac811a640bc73a4fc2ede70d2311 Mon Sep 17 00:00:00 2001
+From 24510705577b79a760c9c6640a4734d17db34a06 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 06:05:58 +0700
 Subject: [PATCH] Sidebar: mark a bot whose Device is offline
@@ -102,7 +102,7 @@ index f4977d97348ae6ff1a69836982371b902f94a80e..4d49d6b5fad91490d0da71468a483e90
 +  return <span data-testid="offline-mark" title={t("sidebar.bot.offline")} className="absolute inset-0 rounded-full bg-[var(--row,var(--color-panel))] opacity-60" />;
 +}
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 9a5840569cfa7d7c9088739a8fd1dd2637b3a202..883db145bcdc7bad66255611a7901179a853337a 100644
+index aa00dcf232ba9f33ab15c765f38e8d64d74bf311..2712ba7a46bbf0636adee20d091242e8221b41be 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
 @@ -1933,6 +1933,7 @@
