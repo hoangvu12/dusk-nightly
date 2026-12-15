@@ -176,6 +176,7 @@ win:
     - target: zip
       arch: x64
   icon: build/icon.ico
+  electronLanguages: [en-US, en-GB, de, es, fr, hi, it, ja, ko, pl, pt-BR, ru, tr, uk, vi, zh-CN, zh-TW]
   extraResources:
     # built-in dictation: Windows PowerShell 5.1 + System.Speech, run by electron/speech.mjs
     - from: electron/resources/windows-speech.ps1
