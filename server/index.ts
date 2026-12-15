@@ -673,7 +673,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
 import { createWebhookRoutes } from "./routes/webhooks.ts";
 import { withBrowserFallback, withScopeHint } from "./connector-scope-hint.ts";
 import { connectorRequestItems } from "./connector-request-items.ts";
-import { startDeviceLink } from "./device-link/link.ts";
+import { startDeviceLink } from "./device-link/link.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts";
 import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
 
 let recheckRemoteViewers = () => {};
@@ -13635,7 +13635,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg, 
   place: { id: ENVIRONMENT_ID, label: (process.env.DUSK_ENVIRONMENT_LABEL?.trim() || hostname()).slice(0, 120).trim() || "dusk bot" },
   // the desktop brings the person's other places level at once
   changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });
-settingsSyncRef = settingsSync;
+settingsSyncRef = settingsSync; ROUTES.push(startHome({ dataDir: DATA_DIR, link: deviceLink, docs: sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, store, connectors: connectorSync, settings: settingsSync }) }).routes);
 const appSettings = createAppSettings({ sync: () => (CLOUD_TEAM ? null : settingsSync), changed: () => broadcast({ kind: "ui-prefs" }),
   refusal: ownerControl }); const duskManage = createDuskManage({ bot: (id) => store.bot(id) ?? undefined, bots: () => store.bots, refusal: ownerControl, frozen: () => moveFreeze.frozen(), route: ownerRoute, config: () => cfg as unknown as Record<string, unknown>,
     engines: async () => selectableInstances(await registry.describe()), decided: (row) => appendDecision(DATA_DIR, { ...row, decision: "auto-approved", source: "level" }) }); const botSkillManage = createBotSkillManage({ bots: () => store.bots, refusal: ownerControl });

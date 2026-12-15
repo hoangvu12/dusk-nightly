@@ -293,6 +293,9 @@ export class SavedSecretStore {
     return this.read().secrets.map((record) => ({ label: record.label, bots: [...record.bots], value: record.value }));
   }
 
+  exportAll(): SavedFile { return this.read(); }
+  importAll(data: unknown): void { this.write(fileSchema.parse(data)); }
+
   markUsed(id: string): void {
     const data = this.read();
     const at = this.now();

@@ -158,6 +158,9 @@ export class LoginStore {
     this.version++;
   }
 
+  exportAll(): DiskFile { const data = this.read(); return { ...data, logins: data.logins.map(toDisk) }; }
+  importAll(data: unknown): void { const disk = fileSchema.parse(data); this.write({ ...disk, logins: disk.logins.map(fromDisk) }); }
+
   list(): LoginSummary[] {
     return this.read().logins.map(summarizeLogin).sort((a, b) => a.site.localeCompare(b.site) || a.username.localeCompare(b.username));
   }
