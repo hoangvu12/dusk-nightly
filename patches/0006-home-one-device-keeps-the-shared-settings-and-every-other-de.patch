@@ -1,0 +1,703 @@
+From 0787a804ee9b32aadd0c5b5befe749c35906ec02 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 05:48:07 +0700
+Subject: [PATCH] Home: one Device keeps the shared settings and every other
+ Device keeps a sealed copy
+
+---
+ server/home.e2e.test.ts | 175 ++++++++++++++++++++++++++++
+ server/home/docs.ts     | 133 +++++++++++++++++++++
+ server/home/home.ts     | 250 ++++++++++++++++++++++++++++++++++++++++
+ server/home/seal.ts     |  33 ++++++
+ server/index.ts         |   4 +-
+ server/login-store.ts   |   3 +
+ server/saved-secrets.ts |   3 +
+ shared/home.ts          |  10 ++
+ 8 files changed, 609 insertions(+), 2 deletions(-)
+ create mode 100644 server/home.e2e.test.ts
+ create mode 100644 server/home/docs.ts
+ create mode 100644 server/home/home.ts
+ create mode 100644 server/home/seal.ts
+ create mode 100644 shared/home.ts
+
+diff --git a/server/home.e2e.test.ts b/server/home.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5c5e7c3957230ee542e3e1f743f3770993ca95ee
+--- /dev/null
++++ b/server/home.e2e.test.ts
+@@ -0,0 +1,175 @@
++import { readdirSync, readFileSync, statSync } from "node:fs";
++import { request } from "node:http";
++import { dirname, join } from "node:path";
++import { afterAll, beforeAll, describe, expect, it } from "vitest";
++
++import type { HomeView } from "../shared/home.ts";
++import { createSealer } from "./home/seal.ts";
++import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++
++const PASSWORD = "plain-password-4f1c9e";
++const NEW_PASSWORD = "while-home-slept-77ab";
++const LATER_PASSWORD = "after-the-move-3d0e";
++const SECRET = "vault-secret-value-9b2d";
++const SECRETS = [PASSWORD, NEW_PASSWORD, LATER_PASSWORD, SECRET];
++const SETTLE_MS = 20_000;
++
++let linked: LinkedServers;
++let pc: LinkedServer;
++let sg: LinkedServer;
++let laptop: LinkedServer;
++const homeOutsideBefore = process.env.DUSK_VERIFY_HOME_OUTSIDE;
++
++async function api<T = any>(server: LinkedServer, path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; body: T }> {
++  const response = await fetch(`${server.url}${path}`, {
++    method: init.method ?? "GET",
++    headers: { "content-type": "application/json" },
++    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
++  });
++  return { status: response.status, body: await response.json() as T };
++}
++
++async function within<T>(read: () => Promise<T>, done: (value: T) => boolean, ms = SETTLE_MS): Promise<T> {
++  const deadline = Date.now() + ms;
++  for (;;) {
++    const value = await read();
++    if (done(value) || Date.now() > deadline) return value;
++    await new Promise((resolve) => setTimeout(resolve, 250));
++  }
++}
++
++const home = (server: LinkedServer) => api<HomeView>(server, "/api/home").then((answer) => answer.body);
++const loginNames = (server: LinkedServer) => api<{ logins: Array<{ username: string }> }>(server, "/api/logins").then((answer) => answer.body.logins.map((login) => login.username).sort());
++const vaultLabels = (server: LinkedServer) => api<{ secrets: Array<{ label: string }> }>(server, "/api/saved-secrets").then((answer) => answer.body.secrets.map((secret) => secret.label));
++const sections = (server: LinkedServer) => api<{ sections: string[] }>(server, "/api/sidebar-sections").then((answer) => answer.body.sections);
++const mcpServers = (server: LinkedServer) => api<{ servers: Array<{ name: string }> }>(server, "/api/mcp/servers").then((answer) => answer.body.servers.map((one) => one.name));
++const sidebarOrder = (server: LinkedServer) => api<{ prefs: Record<string, { value: string | null }> }>(server, "/api/settings-sync/ui").then((answer) => answer.body.prefs["duskbot.sidebarSectionOrder.v1"]?.value);
++const threadLimit =(server: LinkedServer) => api(server, "/api/config").then((answer) => answer.body.threads?.maxConcurrentPerBot);
++const addLogin = (server: LinkedServer, username: string, password: string) =>
++  api(server, "/api/logins", { method: "POST", body: { site: "example.com", username, password, bots: "all" } });
++
++async function allFollow(id: string): Promise<void> {
++  for (const server of [pc, sg, laptop]) {
++    expect(await within(() => home(server), (view) => view.home === id && view.reachable), server.host).toMatchObject({ home: id, reachable: true });
++  }
++}
++
++function filesUnder(dir: string): string[] {
++  return readdirSync(dir).flatMap((name) => {
++    const path = join(dir, name);
++    const info = statSync(path, { throwIfNoEntry: false });
++    if (!info) return [];
++    return info.isDirectory() ? filesUnder(path) : [path];
++  });
++}
++
++function pullFrom(to: LinkedServer, from: LinkedServer, key: string): Promise<string> {
++  return new Promise((resolve, reject) => {
++    const body = JSON.stringify({ key, versions: {} });
++    const req = request({ host: to.address, port: linked.linkPort, path: "/link/home-pull", method: "POST", localAddress: from.address,
++      headers: { "content-type": "application/json", "x-dusk-device": from.id } }, (res) => {
++      const chunks: Buffer[] = [];
++      res.on("data", (chunk: Buffer) => chunks.push(chunk));
++      res.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
++    });
++    req.on("error", reject);
++    req.end(body);
++  });
++}
++
++beforeAll(async () => {
++  process.env.DUSK_VERIFY_HOME_OUTSIDE = "1";
++  linked = await launchLinkedServers(["pc", "linux-sg", "laptop"]);
++  [pc, sg, laptop] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
++}, 120_000);
++
++afterAll(async () => {
++  await linked?.close();
++  if (homeOutsideBefore === undefined) delete process.env.DUSK_VERIFY_HOME_OUTSIDE;
++  else process.env.DUSK_VERIFY_HOME_OUTSIDE = homeOutsideBefore;
++}, 60_000);
++
++describe("Home and shared settings", () => {
++  it("has no Home until the owner picks one, and every Device follows the pick", async () => {
++    expect(await home(pc)).toMatchObject({ home: null, reachable: false });
++    expect((await api(pc, "/api/home", { method: "PUT", body: { home: "no-such-device" } })).status).toBe(404);
++    const picked = await api<HomeView>(pc, "/api/home", { method: "PUT", body: { home: sg.id } });
++    expect(picked.status).toBe(200);
++    expect(picked.body.home).toBe(sg.id);
++    await allFollow(sg.id);
++    expect((await home(laptop)).devices.map((device) => device.name).sort()).toEqual(["laptop", "linux-sg", "pc"]);
++  }, 60_000);
++
++  it("reads a shared setting changed on one Device back on another", async () => {
++    expect((await addLogin(pc, "owner", PASSWORD)).status).toBe(201);
++    const [bot] = (await api<{ bots: Array<{ id: string }> }>(pc, "/api/bots")).body.bots;
++    expect((await api(pc, "/api/saved-secrets", { method: "POST", body: { label: "Shop API key", bots: [bot!.id], value: SECRET } })).status).toBe(200);
++    expect((await api(pc, "/api/sidebar-sections", { method: "POST", body: { name: "Research" } })).status).toBeLessThan(300);
++    expect((await api(pc, "/api/mcp/servers", { method: "POST", body: { name: "notes", type: "http", url: "https://notes.example.invalid/mcp", enabled: false } })).status).toBeLessThan(300);
++    const order = JSON.stringify(["section:Research", "builtin:bots"]);
++    expect((await api(pc, "/api/settings-sync/ui", { method: "PUT", body: { name: "duskbot.sidebarSectionOrder.v1", value: order, at: Date.now() } })).status).toBe(200);
++
++    expect(await within(() => loginNames(laptop), (names) => names.includes("owner"))).toEqual(["owner"]);
++    expect(await within(() => vaultLabels(laptop), (labels) => labels.length > 0)).toEqual(["Shop API key"]);
++    expect(await within(() => sections(laptop), (names) => names.includes("Research"))).toContain("Research");
++    expect(await within(() => mcpServers(laptop), (names) => names.includes("notes"))).toContain("notes");
++    expect(await within(() => sidebarOrder(laptop), (value) => value === order)).toBe(order);
++    expect(await loginNames(sg)).toEqual(["owner"]);
++  }, 60_000);
++
++  it("keeps a per-Device setting on its own Device", async () => {
++    const before = await threadLimit(laptop);
++    expect((await api(pc, "/api/config", { method: "PATCH", body: { threads: { maxConcurrentPerBot: 3 } } })).status).toBe(200);
++    expect(await threadLimit(pc)).toBe(3);
++    await new Promise((resolve) => setTimeout(resolve, 6_000));
++    expect(await threadLimit(laptop)).toBe(before);
++    expect(before).not.toBe(3);
++  }, 30_000);
++
++  it("works from each copy while Home is stopped, and saves a change made meanwhile on Home when it returns", async () => {
++    await sg.stop();
++    expect(await within(() => home(pc), (view) => !view.reachable)).toMatchObject({ home: sg.id, reachable: false });
++    expect(await loginNames(pc)).toEqual(["owner"]);
++    expect(await loginNames(laptop)).toEqual(["owner"]);
++    expect((await addLogin(pc, "while-down", NEW_PASSWORD)).status).toBe(201);
++    expect(await loginNames(pc)).toEqual(["owner", "while-down"]);
++    await new Promise((resolve) => setTimeout(resolve, 5_000));
++    expect(await loginNames(laptop), "nothing moves while Home is away").toEqual(["owner"]);
++
++    await sg.start();
++    expect(await within(() => loginNames(laptop), (names) => names.length === 2)).toEqual(["owner", "while-down"]);
++    expect(await within(() => loginNames(sg), (names) => names.length === 2)).toEqual(["owner", "while-down"]);
++    expect((await home(pc)).reachable).toBe(true);
++  }, 120_000);
++
++  it("moves the shared settings to a new Home, which every Device follows, and works without the old one", async () => {
++    const moved = await api<HomeView>(laptop, "/api/home", { method: "PUT", body: { home: laptop.id } });
++    expect(moved.status).toBe(200);
++    await allFollow(laptop.id);
++
++    await sg.stop();
++    expect((await addLogin(pc, "after-move", LATER_PASSWORD)).status).toBe(201);
++    expect(await within(() => loginNames(laptop), (names) => names.length === 3)).toEqual(["after-move", "owner", "while-down"]);
++    expect(await vaultLabels(laptop)).toEqual(["Shop API key"]);
++    expect(await home(pc)).toMatchObject({ home: laptop.id, reachable: true });
++    await sg.start();
++    expect(await within(() => loginNames(sg), (names) => names.length === 3)).toEqual(["after-move", "owner", "while-down"]);
++    expect(await home(sg)).toMatchObject({ home: laptop.id, reachable: true });
++  }, 120_000);
++
++  it("never has a secret in plain text in a data folder or on the wire", async () => {
++    const files = [...new Set([pc, sg, laptop].flatMap((server) => [...filesUnder(dirname(server.dataDir)), server.logPath]))];
++    expect(files.length).toBeGreaterThan(20);
++    for (const path of files) {
++      const text = readFileSync(path).toString("latin1");
++      for (const secret of SECRETS) expect(text.includes(secret), `${secret} in ${path}`).toBe(false);
++    }
++
++    const sealer = createSealer();
++    const wire = await pullFrom(laptop, pc, sealer.publicKey);
++    for (const secret of SECRETS) expect(wire.includes(secret)).toBe(false);
++    const answer = JSON.parse(wire) as { key: string; docs: Record<string, { sealed: string }> };
++    expect(JSON.stringify(sealer.open(answer.docs.logins!.sealed, answer.key))).toContain(LATER_PASSWORD);
++    expect(JSON.stringify(sealer.open(answer.docs.vault!.sealed, answer.key))).toContain(SECRET);
++  }, 60_000);
++});
+diff --git a/server/home/docs.ts b/server/home/docs.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ecddca0e7b2f1567a936f46b0c847a2b9b8f6d0d
+--- /dev/null
++++ b/server/home/docs.ts
+@@ -0,0 +1,133 @@
++import { createHash } from "node:crypto";
++import { existsSync, readFileSync } from "node:fs";
++import { join } from "node:path";
++import { z } from "zod";
++
++import type { ConnectorSync } from "../connector-sync.ts";
++import { LOGINS_FILE, type LoginStore } from "../login-store.ts";
++import { SAVED_SECRETS_FILE, type SavedSecretStore } from "../saved-secrets.ts";
++import { ensureSections } from "../section-context.ts";
++import type { SettingsSync } from "../settings-sync.ts";
++import type { Store } from "../store.ts";
++
++export interface SharedDoc {
++  name: string;
++  /** Security: for a vault store a digest of the sealed file, so no secret is ever hashed. */
++  stamp(): string;
++  read(): unknown;
++  write(value: unknown): void;
++  merge(home: unknown, joining: unknown): unknown;
++}
++
++export const SIDEBAR_PREFS = ["duskbot.sidebarSectionOrder.v1", "duskbot.sidebarSectionOrder.simple.v1"] as const;
++
++const digest = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
++const fileStamp = (file: string) => (existsSync(file) ? digest(readFileSync(file)) : "");
++const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
++
++function union<T>(home: T[], joining: T[], key: (record: T) => string, newer: (a: T, b: T) => boolean): T[] {
++  const kept = new Map(home.map((record) => [key(record), record]));
++  for (const record of joining) {
++    const there = kept.get(key(record));
++    if (!there || newer(record, there)) kept.set(key(record), record);
++  }
++  return [...kept.values()];
++}
++
++const dated = z.object({ updatedAt: z.number() }).passthrough();
++const vaultFile = z.object({ version: z.literal(1), secrets: z.array(dated.extend({ label: z.string() })) }).passthrough();
++const loginsFile = z.object({
++  version: z.literal(1), logins: z.array(dated.extend({ id: z.string() })),
++  onePassword: z.unknown().optional(), onePasswordGrants: z.record(z.string(), z.unknown()).optional(),
++}).passthrough();
++const later = (a: { updatedAt: number }, b: { updatedAt: number }) => a.updatedAt > b.updatedAt;
++
++export interface SharedDocsDeps {
++  dataDir: string;
++  savedSecrets: Pick<SavedSecretStore, "exportAll" | "importAll">;
++  logins: Pick<LoginStore, "exportAll" | "importAll">;
++  store: Pick<Store, "sections" | "changeEmptySection">;
++  connectors: Pick<ConnectorSync, "list" | "definition" | "put" | "remove">;
++  settings: Pick<SettingsSync, "ui" | "setUi">;
++  now?(): number;
++}
++
++export function sharedDocs(deps: SharedDocsDeps): SharedDoc[] {
++  const now = deps.now ?? Date.now;
++  const plain = (doc: Omit<SharedDoc, "stamp">): SharedDoc => ({ ...doc, stamp: () => digest(JSON.stringify(doc.read())) });
++
++  const vault: SharedDoc = {
++    name: "vault",
++    stamp: () => fileStamp(join(deps.dataDir, SAVED_SECRETS_FILE)),
++    read: () => deps.savedSecrets.exportAll(),
++    write: (value) => deps.savedSecrets.importAll(value),
++    merge(home, joining) {
++      const [ours, theirs] = [vaultFile.parse(home), vaultFile.parse(joining)];
++      return { ...ours, secrets: union(ours.secrets, theirs.secrets, (secret) => secret.label.trim().toLowerCase(), later) };
++    },
++  };
++
++  const logins: SharedDoc = {
++    name: "logins",
++    stamp: () => fileStamp(join(deps.dataDir, LOGINS_FILE)),
++    read: () => deps.logins.exportAll(),
++    write: (value) => deps.logins.importAll(value),
++    merge(home, joining) {
++      const [ours, theirs] = [loginsFile.parse(home), loginsFile.parse(joining)];
++      return { ...theirs, ...ours, logins: union(ours.logins, theirs.logins, (login) => login.id, later),
++        onePassword: ours.onePassword ?? theirs.onePassword, onePasswordGrants: { ...theirs.onePasswordGrants, ...ours.onePasswordGrants } };
++    },
++  };
++
++  const names = z.array(z.string().trim().min(1).max(60));
++  const sections = plain({
++    name: "sections",
++    read: () => deps.store.sections,
++    write(value) {
++      const wanted = names.parse(value);
++      for (const name of deps.store.sections) if (!wanted.includes(name)) deps.store.changeEmptySection(name, null);
++      ensureSections(wanted);
++    },
++    merge: (home, joining) => [...new Set([...names.parse(home), ...names.parse(joining)])],
++  });
++
++  const servers = z.record(z.string(), z.record(z.string(), z.unknown()));
++  const connectors = plain({
++    name: "connectors",
++    read() {
++      const out: Record<string, unknown> = {};
++      for (const { name } of deps.connectors.list().servers) {
++        const found = deps.connectors.definition(name);
++        if (found.ok) out[name] = found.body.server;
++      }
++      return out;
++    },
++    write(value) {
++      const wanted = servers.parse(value);
++      const here = connectors.read() as Record<string, unknown>;
++      for (const [name, server] of Object.entries(wanted)) if (!same(here[name], server)) deps.connectors.put(name, server, now());
++      for (const name of Object.keys(here)) if (!(name in wanted)) deps.connectors.remove(name, now());
++    },
++    merge: (home, joining) => ({ ...servers.parse(joining), ...servers.parse(home) }),
++  });
++
++  const prefs = z.object(Object.fromEntries(SIDEBAR_PREFS.map((name) => [name, z.string().nullable()])));
++  const sidebar = plain({
++    name: "sidebar",
++    read() {
++      const ui = deps.settings.ui();
++      return Object.fromEntries(SIDEBAR_PREFS.map((name) => [name, ui[name]?.value ?? null]));
++    },
++    write(value) {
++      const wanted = prefs.parse(value);
++      const here = sidebar.read() as Record<string, string | null>;
++      for (const name of SIDEBAR_PREFS) if (wanted[name] !== here[name]) deps.settings.setUi(name, wanted[name] ?? null, now());
++    },
++    merge(home, joining) {
++      const [ours, theirs] = [prefs.parse(home), prefs.parse(joining)];
++      return Object.fromEntries(SIDEBAR_PREFS.map((name) => [name, ours[name] ?? theirs[name] ?? null]));
++    },
++  });
++
++  return [vault, logins, sections, connectors, sidebar];
++}
+diff --git a/server/home/home.ts b/server/home/home.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a9d573afc29111801238104e72a8d3a8df0284be
+--- /dev/null
++++ b/server/home/home.ts
+@@ -0,0 +1,250 @@
++import { readFileSync } from "node:fs";
++import { join } from "node:path";
++import { z } from "zod";
++
++import type { WireDevice } from "../../shared/device-link.ts";
++import type { HomeView } from "../../shared/home.ts";
++import { writeFileAtomicIfChanged } from "../atomic.ts";
++import type { DeviceLink } from "../device-link/link.ts";
++import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
++import { PASS, type RouteHandler } from "../routes/table.ts";
++import type { SharedDoc } from "./docs.ts";
++import { createSealer } from "./seal.ts";
++
++export const SYNC_MS = 2_000;
++
++const device = z.object({ id: z.string(), name: z.string(), online: z.boolean(), alwaysOn: z.boolean(), self: z.boolean() });
++const choice = z.object({ home: z.string().nullable(), at: z.number() });
++const homeWhich = linkRoute("home-which", z.object({}), choice);
++const homeSet = linkRoute("home-set", z.object({ home: z.string().min(1), at: z.number() }), choice);
++export const homePull = linkRoute("home-pull", z.object({ key: z.string(), versions: z.record(z.string(), z.number()) }),
++  choice.extend({ key: z.string(), docs: z.record(z.string(), z.object({ version: z.number(), sealed: z.string() })), devices: z.array(device) }));
++const homePush = linkRoute("home-push",
++  z.object({ key: z.string(), docs: z.record(z.string(), z.object({ sealed: z.string(), at: z.number(), base: z.number(), join: z.boolean() })) }),
++  z.object({ docs: z.record(z.string(), z.object({ version: z.number(), taken: z.enum(["replaced", "merged", "refused", "later"]) })) }));
++
++const stateSchema = z.object({
++  home: z.string().nullable().default(null),
++  at: z.number().default(0),
++  versions: z.record(z.string(), z.number()).default({}),
++  agreed: z.record(z.string(), z.string()).default({}),
++  changedAt: z.record(z.string(), z.number()).default({}),
++  pending: z.record(z.string(), z.object({ stamp: z.string(), at: z.number() })).default({}),
++  joinedHome: z.array(z.string()).default([]),
++  devices: z.array(device).default([]),
++});
++type State = z.infer<typeof stateSchema>;
++
++function load(file: string): State {
++  try {
++    return stateSchema.parse(JSON.parse(readFileSync(file, "utf8")));
++  } catch {
++    return stateSchema.parse({});
++  }
++}
++
++const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
++
++export function startHome(deps: { dataDir: string; link: DeviceLink; docs: SharedDoc[]; now?(): number }): { routes: RouteHandler } {
++  const { link, docs } = deps;
++  const now = deps.now ?? Date.now;
++  const file = join(deps.dataDir, "home.json");
++  const state = load(file);
++  const sealer = createSealer();
++  let reachable = false;
++
++  const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(state, null, 2)}\n`);
++  const isHome = () => state.home === link.id;
++  const stampOf = (doc: SharedDoc) => { try { return doc.stamp(); } catch { return null; } };
++  const readOf = (doc: SharedDoc) => { try { return { value: doc.read() }; } catch { return null; } };
++
++  function notice(): void {
++    for (const doc of docs) {
++      const stamp = stampOf(doc);
++      if (stamp === null) continue;
++      if (stamp === state.agreed[doc.name]) { delete state.pending[doc.name]; continue; }
++      if (isHome()) {
++        state.versions[doc.name] = (state.versions[doc.name] ?? 0) + 1;
++        state.changedAt[doc.name] = now();
++        state.agreed[doc.name] = stamp;
++      } else if (state.pending[doc.name]?.stamp !== stamp) state.pending[doc.name] = { stamp, at: now() };
++    }
++  }
++
++  function adopt(home: string | null, at: number): boolean {
++    if (at <= state.at || home === state.home) return false;
++    Object.assign(state, { home, at, versions: {}, agreed: {}, changedAt: {}, pending: {}, joinedHome: [], devices: [] });
++    reachable = false;
++    save();
++    return true;
++  }
++
++  async function become(previous: string | null): Promise<void> {
++    if (previous && previous !== link.id) {
++      const answer = await link.call(previous, homePull, { key: sealer.publicKey, versions: {} }, { timeoutMs: 15_000 }).catch(() => null);
++      for (const doc of docs) {
++        const sent = answer?.docs[doc.name];
++        const own = readOf(doc);
++        if (!sent || !own) continue;
++        try {
++          const merged = doc.merge(sealer.open(sent.sealed, answer!.key), own.value);
++          if (!same(merged, own.value)) doc.write(merged);
++        } catch (error) {
++          console.warn(`home: could not take ${doc.name} from the previous Home: ${(error as Error).message}`);
++        }
++      }
++    }
++    notice();
++    save();
++  }
++
++  async function choose(home: string, at: number): Promise<void> {
++    const previous = state.home;
++    if (adopt(home, at) && home === link.id) await become(previous);
++  }
++
++  async function askPeers(): Promise<void> {
++    const peers = link.devices().filter((peer) => !peer.self && peer.online);
++    const answers = await Promise.all(peers.map((peer) => link.call(peer.id, homeWhich, {}, { timeoutMs: 2_000 }).catch(() => null)));
++    const newest = answers.reduce<{ home: string; at: number } | null>((best, answer) =>
++      (answer?.home && answer.at > (best?.at ?? state.at) ? { home: answer.home, at: answer.at } : best), null);
++    if (newest) await choose(newest.home, newest.at);
++  }
++
++  async function sync(home: string): Promise<void> {
++    const answer = await link.call(home, homePull, { key: sealer.publicKey, versions: state.versions }, { timeoutMs: 10_000 }).catch(() => null);
++    reachable = answer !== null;
++    if (!answer || state.home !== home) return;
++    if (answer.home !== home) return void (answer.home && await choose(answer.home, answer.at));
++    state.devices = answer.devices;
++    notice();
++    for (const doc of docs) {
++      const sent = answer.docs[doc.name];
++      if (!sent || state.pending[doc.name] || !state.joinedHome.includes(doc.name)) continue;
++      try {
++        doc.write(sealer.open(sent.sealed, answer.key));
++      } catch (error) {
++        console.warn(`home: could not keep Home's ${doc.name}: ${(error as Error).message}`);
++        continue;
++      }
++      state.versions[doc.name] = sent.version;
++      state.agreed[doc.name] = stampOf(doc) ?? "";
++    }
++    const outgoing: z.input<typeof homePush.input>["docs"] = {};
++    const sentStamps: Record<string, string> = {};
++    for (const doc of docs) {
++      const change = state.pending[doc.name];
++      const own = change && readOf(doc);
++      if (!change || !own) continue;
++      outgoing[doc.name] = { sealed: sealer.seal(own.value, answer.key), at: change.at, base: state.versions[doc.name] ?? 0, join: !state.joinedHome.includes(doc.name) };
++      sentStamps[doc.name] = change.stamp;
++    }
++    if (Object.keys(outgoing).length) {
++      const pushed = await link.call(home, homePush, { key: sealer.publicKey, docs: outgoing }).catch(() => null);
++      reachable = pushed !== null;
++      if (!pushed || state.home !== home) return;
++      for (const [name, result] of Object.entries(pushed.docs)) {
++        if (result.taken === "later") continue;
++        if (state.pending[name]?.stamp === sentStamps[name]) delete state.pending[name];
++        state.agreed[name] = sentStamps[name]!;
++        if (!state.joinedHome.includes(name)) state.joinedHome.push(name);
++        if (result.taken === "replaced") state.versions[name] = result.version;
++      }
++    }
++    save();
++  }
++
++  async function tick(): Promise<void> {
++    if (!state.home || isHome() || !reachable) await askPeers();
++    if (isHome()) {
++      notice();
++      save();
++    } else if (state.home) await sync(state.home);
++  }
++
++  link.handle(homeWhich, async () => ({ home: state.home, at: state.at }));
++  link.handle(homeSet, async ({ home, at }) => {
++    await choose(home, at);
++    return { home: state.home, at: state.at };
++  });
++  link.handle(homePull, async ({ key, versions }) => {
++    const out: Record<string, { version: number; sealed: string }> = {};
++    if (isHome()) {
++      notice();
++      save();
++      for (const doc of docs) {
++        const version = state.versions[doc.name] ?? 0;
++        const own = version > (versions[doc.name] ?? 0) ? readOf(doc) : null;
++        if (own) out[doc.name] = { version, sealed: sealer.seal(own.value, key) };
++      }
++    }
++    return { home: state.home, at: state.at, key: sealer.publicKey, docs: out, devices: isHome() ? link.devices() : [] };
++  });
++  link.handle(homePush, async ({ key, docs: sent }) => {
++    if (!isHome()) throw new DeviceLinkError(409, "This device is not Home.");
++    notice();
++    const out: Record<string, { version: number; taken: "replaced" | "merged" | "refused" | "later" }> = {};
++    for (const doc of docs) {
++      const change = sent[doc.name];
++      if (!change) continue;
++      const version = state.versions[doc.name] ?? 0;
++      const here = readOf(doc);
++      if (!here || !version) { out[doc.name] = { version, taken: "later" }; continue; }
++      if (!change.join && change.base !== version && change.at < (state.changedAt[doc.name] ?? 0)) { out[doc.name] = { version, taken: "refused" }; continue; }
++      const value = sealer.open(change.sealed, key);
++      try {
++        const next = change.join ? doc.merge(here.value, value) : value;
++        if (!same(next, here.value)) {
++          doc.write(next);
++          state.versions[doc.name] = version + 1;
++          state.changedAt[doc.name] = change.join ? now() : change.at;
++          state.agreed[doc.name] = stampOf(doc) ?? "";
++        }
++      } catch (error) {
++        console.warn(`home: could not take a change to ${doc.name}: ${(error as Error).message}`);
++        out[doc.name] = { version, taken: "refused" };
++        continue;
++      }
++      out[doc.name] = { version: state.versions[doc.name]!, taken: same(readOf(doc)?.value, value) ? "replaced" : "merged" };
++    }
++    save();
++    return { docs: out };
++  });
++
++  const loop = async () => {
++    await tick().catch((error: unknown) => console.warn(`home: sync failed: ${(error as Error).message}`));
++    setTimeout(() => void loop(), SYNC_MS).unref();
++  };
++  void loop();
++
++  const view = (): HomeView => ({
++    home: state.home,
++    reachable: isHome() || (state.home !== null && reachable),
++    devices: isHome() || !state.home || !state.devices.length ? link.devices() : state.devices.map((one): WireDevice => ({ ...one, self: one.id === link.id })),
++  });
++
++  return {
++    routes: async ({ req, res, path, method, json, readBody }) => {
++      if (path !== "/api/home") return PASS;
++      if (method === "GET") return json(res, 200, view());
++      if (method !== "PUT") return json(res, 405, { error: "method not allowed" });
++      const body = z.object({ home: z.string().min(1) }).safeParse(await readBody(req, 4_096));
++      if (!body.success) return json(res, 400, { error: "send {home}" });
++      const target = link.devices().find((one) => one.id === body.data.home);
++      if (!target) return json(res, 404, { error: "No such device." });
++      if (target.id === state.home) return json(res, 200, view());
++      const at = Math.max(now(), state.at + 1);
++      if (!target.self) {
++        try {
++          await link.call(target.id, homeSet, { home: target.id, at });
++        } catch {
++          return json(res, 502, { error: `${target.name} did not answer, so Home did not change.` });
++        }
++      }
++      await choose(target.id, at);
++      const others = link.devices().filter((one) => !one.self && one.online && one.id !== target.id);
++      await Promise.allSettled(others.map((one) => link.call(one.id, homeSet, { home: target.id, at }, { timeoutMs: 10_000 })));
++      return json(res, 200, view());
++    },
++  };
++}
+diff --git a/server/home/seal.ts b/server/home/seal.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6d47076bc8840505f2a4ee1819ba30a1abdddfb5
+--- /dev/null
++++ b/server/home/seal.ts
+@@ -0,0 +1,33 @@
++// Security: a vault value is plain only inside a server process, never on the wire or on disk. The keys are made fresh
++// each start and never written anywhere.
++import { createCipheriv, createDecipheriv, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes } from "node:crypto";
++
++export interface Sealer {
++  publicKey: string;
++  seal(value: unknown, theirKey: string): string;
++  open(sealed: string, theirKey: string): unknown;
++}
++
++export function createSealer(): Sealer {
++  const { privateKey, publicKey } = generateKeyPairSync("x25519");
++  const ownKey = publicKey.export({ type: "spki", format: "der" }).toString("base64");
++  const secretWith = (theirKey: string) => {
++    const shared = diffieHellman({ privateKey, publicKey: createPublicKey({ key: Buffer.from(theirKey, "base64"), format: "der", type: "spki" }) });
++    return Buffer.from(hkdfSync("sha256", shared, Buffer.alloc(0), `dusk home ${[ownKey, theirKey].sort().join(" ")}`, 32));
++  };
++  return {
++    publicKey: ownKey,
++    seal(value, theirKey) {
++      const iv = randomBytes(12);
++      const cipher = createCipheriv("aes-256-gcm", secretWith(theirKey), iv);
++      const data = Buffer.concat([cipher.update(JSON.stringify(value), "utf8"), cipher.final()]);
++      return Buffer.concat([iv, cipher.getAuthTag(), data]).toString("base64");
++    },
++    open(sealed, theirKey) {
++      const bytes = Buffer.from(sealed, "base64");
++      const decipher = createDecipheriv("aes-256-gcm", secretWith(theirKey), bytes.subarray(0, 12));
++      decipher.setAuthTag(bytes.subarray(12, 28));
++      return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString("utf8"));
++    },
++  };
++}
+diff --git a/server/index.ts b/server/index.ts
+index b14f52c746baeb76b6310c6fdf723f6e820e2fdf..e2025a54a1428fd1f85b50c794e643ca0c2ce0ed 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -673,7 +673,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
+ import { createWebhookRoutes } from "./routes/webhooks.ts";
+ import { withBrowserFallback, withScopeHint } from "./connector-scope-hint.ts";
+ import { connectorRequestItems } from "./connector-request-items.ts";
+-import { startDeviceLink } from "./device-link/link.ts";
++import { startDeviceLink } from "./device-link/link.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts";
+ import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
+ 
+ let recheckRemoteViewers = () => {};
+@@ -13633,7 +13633,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+   place: { id: ENVIRONMENT_ID, label: (process.env.DUSK_ENVIRONMENT_LABEL?.trim() || hostname()).slice(0, 120).trim() || "dusk bot" },
+   // the desktop brings the person's other places level at once
+   changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });
+-settingsSyncRef = settingsSync;
++settingsSyncRef = settingsSync; ROUTES.push(startHome({ dataDir: DATA_DIR, link: deviceLink, docs: sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, store, connectors: connectorSync, settings: settingsSync }) }).routes);
+ const appSettings = createAppSettings({ sync: () => (CLOUD_TEAM ? null : settingsSync), changed: () => broadcast({ kind: "ui-prefs" }),
+   refusal: ownerControl }); const duskManage = createDuskManage({ bot: (id) => store.bot(id) ?? undefined, bots: () => store.bots, refusal: ownerControl, frozen: () => moveFreeze.frozen(), route: ownerRoute, config: () => cfg as unknown as Record<string, unknown>,
+     engines: async () => selectableInstances(await registry.describe()), decided: (row) => appendDecision(DATA_DIR, { ...row, decision: "auto-approved", source: "level" }) }); const botSkillManage = createBotSkillManage({ bots: () => store.bots, refusal: ownerControl });
+diff --git a/server/login-store.ts b/server/login-store.ts
+index 6beee4bb1923a542523fb6aba466f57e00419d26..2f335047805f5c4c33cb81f4f054b5e558409de3 100644
+--- a/server/login-store.ts
++++ b/server/login-store.ts
+@@ -158,6 +158,9 @@ export class LoginStore {
+     this.version++;
+   }
+ 
++  exportAll(): DiskFile { const data = this.read(); return { ...data, logins: data.logins.map(toDisk) }; }
++  importAll(data: unknown): void { const disk = fileSchema.parse(data); this.write({ ...disk, logins: disk.logins.map(fromDisk) }); }
++
+   list(): LoginSummary[] {
+     return this.read().logins.map(summarizeLogin).sort((a, b) => a.site.localeCompare(b.site) || a.username.localeCompare(b.username));
+   }
+diff --git a/server/saved-secrets.ts b/server/saved-secrets.ts
+index 96a29aa7116205fd08d2ff13b3e04a29db471afe..a467cdad16df74cd9bb5386e14aeee0a2a96e3a3 100644
+--- a/server/saved-secrets.ts
++++ b/server/saved-secrets.ts
+@@ -293,6 +293,9 @@ export class SavedSecretStore {
+     return this.read().secrets.map((record) => ({ label: record.label, bots: [...record.bots], value: record.value }));
+   }
+ 
++  exportAll(): SavedFile { return this.read(); }
++  importAll(data: unknown): void { this.write(fileSchema.parse(data)); }
++
+   markUsed(id: string): void {
+     const data = this.read();
+     const at = this.now();
+diff --git a/shared/home.ts b/shared/home.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ca3ce07099a620aef1fa3f6d15f0f33bc0e6db4c
+--- /dev/null
++++ b/shared/home.ts
+@@ -0,0 +1,10 @@
++import type { WireDevice } from "./device-link.ts";
++
++/** `GET /api/home`: the Device that holds the shared settings, and the device list as it keeps it. */
++export interface HomeView {
++  /** Null until the owner picks one. */
++  home: string | null;
++  /** False while this Device cannot reach Home: it works from its own copy of the shared settings. */
++  reachable: boolean;
++  devices: WireDevice[];
++}

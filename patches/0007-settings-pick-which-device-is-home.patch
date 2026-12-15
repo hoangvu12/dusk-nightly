@@ -1,0 +1,109 @@
+From f2d98a69df964cc3ec1cb91b3bdd763abc4eaa86 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 05:48:07 +0700
+Subject: [PATCH] Settings: pick which Device is Home
+
+---
+ src/components/HomeSettings.tsx  | 53 ++++++++++++++++++++++++++++++++
+ src/components/SettingsPanes.tsx |  2 ++
+ src/locales/en.json              |  7 +++++
+ 3 files changed, 62 insertions(+)
+ create mode 100644 src/components/HomeSettings.tsx
+
+diff --git a/src/components/HomeSettings.tsx b/src/components/HomeSettings.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..d80917209a72cbf1a3e53b3f138cbc8bcd0d58e6
+--- /dev/null
++++ b/src/components/HomeSettings.tsx
+@@ -0,0 +1,53 @@
++import { useEffect, useState } from "react";
++
++import { t } from "@/lib/i18n";
++import { friendlyError } from "@/lib/plain-error";
++import { api } from "@/state/store";
++import type { HomeView } from "../../shared/home";
++import { NoteRow, SelectRow } from "./ListRows";
++import { SettingsGroup, SettingsRows } from "./SettingsPrimitives";
++
++const POLL_MS = 3_000;
++const NONE = "none";
++
++export function HomeGroup() {
++  const [view, setView] = useState<HomeView | null>(null);
++  const [saving, setSaving] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++  useEffect(() => {
++    let live = true;
++    const read = () => void api<HomeView>("/api/home", { background: true }).then((next) => { if (live) setView(next); }, () => {});
++    read();
++    const timer = setInterval(read, POLL_MS);
++    return () => { live = false; clearInterval(timer); };
++  }, []);
++  if (!view || view.devices.length < 2) return null;
++
++  const homeName = view.devices.find((device) => device.id === view.home)?.name;
++  async function pick(home: string) {
++    if (home === NONE || saving) return;
++    setSaving(true);
++    setError(null);
++    try {
++      setView(await api<HomeView>("/api/home", { method: "PUT", body: JSON.stringify({ home }) }));
++    } catch (e) {
++      setError(t("settings.home.saveError", { error: friendlyError(e) }));
++    } finally {
++      setSaving(false);
++    }
++  }
++
++  const options = [
++    ...(view.home ? [] : [{ value: NONE, label: t("settings.home.none"), disabled: true }]),
++    ...view.devices.map((device) => ({ value: device.id, label: device.name, disabled: !device.online })),
++  ];
++  return (
++    <SettingsGroup label={t("settings.home.title")} hint={t("settings.home.hint")} block="home">
++      <SettingsRows>
++        <SelectRow data-panel-row="home" title={t("settings.home.device")} value={view.home ?? NONE} options={options} disabled={saving} onChange={(home) => void pick(home)} />
++        {view.home && !view.reachable && <NoteRow tone="warn">{t("settings.home.unreachable", { name: homeName ?? t("settings.home.unknown") })}</NoteRow>}
++        {error && <NoteRow tone="danger">{error}</NoteRow>}
++      </SettingsRows>
++    </SettingsGroup>
++  );
++}
+diff --git a/src/components/SettingsPanes.tsx b/src/components/SettingsPanes.tsx
+index a691db0404d817de0f6c98e05bff1fc5124acb61..e93c39b8bbf4f75453b5c03b624bea1064ad72d8 100644
+--- a/src/components/SettingsPanes.tsx
++++ b/src/components/SettingsPanes.tsx
+@@ -47,6 +47,7 @@ import { AddPlacePage, isAddPlacePage } from "./AddPlaceSettings";
+ import { CloudDesktopKeys } from "./keys/KeysPage";
+ import { InstallOnVpsGroup, WorkspacesGroup } from "./WorkspacesSettings";
+ import { DevicesGroup } from "./DevicesSettings";
++import { HomeGroup } from "./HomeSettings";
+ import { LoginsSettings } from "./LoginsSettings";
+ import { McpServersPanel } from "./McpServersPanel";
+ import { NotificationRows } from "./NotificationSettingsRows";
+@@ -317,6 +318,7 @@ export function ComputerPane({ has, remoteAccess, transfer, remoteActive = false
+     <>
+       <WorkspacesGroup onAdd={() => sub.open(ADD_PLACE_PAGE, t("placeSetup.title"))} />
+       <DevicesGroup />
++      <HomeGroup />
+       {!remoteActive && <InstallOnVpsGroup onStart={() => sub.open(PLACE_INSTALL_PAGE, t("placeSetup.relay"))} />}
+       <AdvancedFold open={more} onToggle={() => setMore(!more)}>
+         {has("computer") && (
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 7a513fecd8a10015ccd84544e1b7da2937f89c67..9a5840569cfa7d7c9088739a8fd1dd2637b3a202 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -6190,6 +6190,13 @@
+   "settings.devices.alwaysOnHint": "This device never sleeps.",
+   "settings.devices.noTailscale": "Tailscale isn't running here, so other devices can't be found.",
+   "settings.devices.saveError": "Couldn't save: {error}",
++  "settings.home.title": "Home",
++  "settings.home.hint": "The device that keeps the settings all your devices share: the Vault, saved logins, connected apps and sidebar sections. Each device keeps a copy for when Home can't be reached.",
++  "settings.home.device": "Home device",
++  "settings.home.none": "Not chosen",
++  "settings.home.unknown": "Home",
++  "settings.home.unreachable": "{name} can't be reached. This device uses its copy, and changes made here go to {name} when it's back.",
++  "settings.home.saveError": "Couldn't change Home: {error}",
+   "remote.serverPairing.signedInDevices": "Signed-in devices",
+   "engineSetup.claude.description": "Sign in to Claude Code with your own Claude subscription. Open Anthropic's sign-in page in your browser, sign in, then paste the code it shows you here. No terminal and no password sharing.",
+   "engineSetup.claude.start": "Sign in to Claude",

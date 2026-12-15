@@ -31,3 +31,11 @@ file = "patches/0004-settings-a-devices-list-with-names-online-state-and-always-
 [[patch]]
 name = "device-link-tests-run-the-fake-tailscale-cli-with-node-on-ev"
 file = "patches/0005-device-link-tests-run-the-fake-tailscale-cli-with-node-on-ev.patch"
+
+[[patch]]
+name = "home-one-device-keeps-the-shared-settings-and-every-other-de"
+file = "patches/0006-home-one-device-keeps-the-shared-settings-and-every-other-de.patch"
+
+[[patch]]
+name = "settings-pick-which-device-is-home"
+file = "patches/0007-settings-pick-which-device-is-home.patch"
