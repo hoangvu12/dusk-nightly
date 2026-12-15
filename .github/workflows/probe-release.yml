@@ -1,0 +1,15 @@
+name: probe-release
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          echo hi > a.txt
+          GH_DEBUG=api gh release create probe-a --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title probe-a --notes x --prerelease --latest=false 2>&1 | grep -E "^(\* Request|< HTTP|\{)" | head -20 || true
+          GH_DEBUG=api gh release create probe-b --repo "$GITHUB_REPOSITORY" --title probe-b --notes x --prerelease 2>&1 | grep -E "^(\* Request|< HTTP|\{)" | head -20 || true
+          gh api "repos/$GITHUB_REPOSITORY/releases" -X POST -f tag_name=probe-c -f target_commitish="$GITHUB_SHA" -f name=probe-c -F prerelease=true 2>&1 | head -5 || true
