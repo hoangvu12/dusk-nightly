@@ -20,11 +20,6 @@ directories:
 # Linux CUA trust boundary requires root-owned package ancestors to be 0755.
 afterPack: ./scripts/after-pack.mjs
 
-# The app is three self-contained pieces, none needing node_modules at
-# runtime: the Electron main/preload (plain .mjs/.cjs), the built UI
-# (Vite → ui/), and the compiled harness server (tsc → server/), both
-# shipped in Resources and run on Electron's own Node via
-# ELECTRON_RUN_AS_NODE (the agentcal-hq pattern).
 files:
   - electron/**
   - "!electron/**/*.test.*"
