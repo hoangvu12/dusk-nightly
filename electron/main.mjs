@@ -64,9 +64,9 @@ import {
 import {
   createManagedCompanionTunnel,
   managedCompanionTunnelAccess,
-  resolveCloudflaredBinary,
   resolveManagedCompanionGuardian,
 } from "./managed-companion-tunnel.mjs";
+import { bundledOrDownloadedCloudflared } from "./cloudflared-on-demand.mjs";
 import { createSecureCredentialState } from "./secure-credential-state.mjs";
 import {
   createPhoneSecretSaveCoordinator,
@@ -692,14 +692,11 @@ function companionLaunchOptions(hostedUrl = null) {
   };
 }
 
-function ensureManagedCompanionConnector() {
+async function ensureManagedCompanionConnector() {
   if (managedCompanionConnector) return managedCompanionConnector;
-  managedCompanionConnector = createManagedCompanionTunnel({
-    binaryPath: resolveCloudflaredBinary({
-      isPackaged: app.isPackaged,
-      resourcesPath: process.resourcesPath,
-      appPath: app.getAppPath(),
-    }),
+  const binaryPath = await bundledOrDownloadedCloudflared({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath(), userData: app.getPath("userData"), log: slog });
+  managedCompanionConnector ??= createManagedCompanionTunnel({
+    binaryPath,
     guardianEntry: resolveManagedCompanionGuardian({ appPath: app.getAppPath() }),
     runtimeExecutable: process.execPath,
     runtimeRoot: path.join(app.getPath("userData"), "managed-companion-tunnel"),
@@ -745,7 +742,7 @@ async function startManagedCompanionConnection({ waitForVerification = true } = 
   if (!access) return publicManagedCompanionState();
   const target = companionOriginTarget();
   if (!target) return publicManagedCompanionState();
-  const operation = ensureManagedCompanionConnector().start({ ...access, originTarget: target });
+  const operation = ensureManagedCompanionConnector().then((connector) => companionDesiredThisLaunch ? connector.start({ ...access, originTarget: target }) : connector.getStatus());
   if (!waitForVerification) {
     void operation.catch(() => {});
     return publicManagedCompanionState();
