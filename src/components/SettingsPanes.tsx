@@ -46,6 +46,7 @@ import { ADD_PLACE_PAGE, CLOUD_SETUP_PAGE, PHONE_ADVANCED_PAGE, PLACE_INSTALL_PA
 import { AddPlacePage, isAddPlacePage } from "./AddPlaceSettings";
 import { CloudDesktopKeys } from "./keys/KeysPage";
 import { InstallOnVpsGroup, WorkspacesGroup } from "./WorkspacesSettings";
+import { DevicesGroup } from "./DevicesSettings";
 import { LoginsSettings } from "./LoginsSettings";
 import { McpServersPanel } from "./McpServersPanel";
 import { NotificationRows } from "./NotificationSettingsRows";
@@ -315,6 +316,7 @@ export function ComputerPane({ has, remoteAccess, transfer, remoteActive = false
   return (
     <>
       <WorkspacesGroup onAdd={() => sub.open(ADD_PLACE_PAGE, t("placeSetup.title"))} />
+      <DevicesGroup />
       {!remoteActive && <InstallOnVpsGroup onStart={() => sub.open(PLACE_INSTALL_PAGE, t("placeSetup.relay"))} />}
       <AdvancedFold open={more} onToggle={() => setMore(!more)}>
         {has("computer") && (
