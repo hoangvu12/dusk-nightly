@@ -95,18 +95,19 @@ jobs:
           pnpm typecheck
           pnpm check:electron
 
-  # Upstream's Linux lane (scripts/ci-scope.mjs VITEST_SHARDS and
-  # VITEST_WORKERS): every file, 8 shards, 4 files at a time.
+  # Upstream's Linux lane (scripts/ci-scope.mjs), every file 4 at a time, in
+  # 16 shards instead of 8: with the 4 other jobs that is the free plan's 20
+  # concurrent jobs, and a shard takes about 5 minutes instead of 10.
   vitest:
     needs: assemble
     if: needs.assemble.outputs.build == 'true'
-    name: vitest (shard ${{ matrix.shard }}/8)
+    name: vitest (shard ${{ matrix.shard }}/16)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -123,18 +124,14 @@ jobs:
           DUSK_VITEST_RETRY_LOG: ${{ runner.temp }}/vitest-retries.jsonl
           DUSK_VITEST_E2E: all
           DUSK_VITEST_WORKERS: "4"
-        run: pnpm exec vitest run --shard=${{ matrix.shard }}/8 --reporter=default --reporter=github-actions
+        run: pnpm exec vitest run --shard=${{ matrix.shard }}/16 --reporter=default --reporter=github-actions
       - if: ${{ !cancelled() }}
         working-directory: src
         env:
           DUSK_VITEST_RETRY_LOG: ${{ runner.temp }}/vitest-retries.jsonl
         run: node scripts/testing/ci-retry-summary.mjs
-      - if: matrix.shard == 1
-        working-directory: src
-        timeout-minutes: 5
-        run: pnpm broker:test && pnpm test:electron
 
-  packaged-server:
+  node-tests:
     needs: assemble
     if: needs.assemble.outputs.build == 'true'
     runs-on: ubuntu-24.04
@@ -149,6 +146,9 @@ jobs:
           head: ${{ needs.assemble.outputs.head }}
       - working-directory: src
         run: pnpm test:packaged-server
+      - working-directory: src
+        timeout-minutes: 8
+        run: pnpm broker:test && pnpm test:electron
 
   windows:
     needs: assemble
@@ -251,7 +251,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [assemble, static, vitest, packaged-server, windows, linux-server]
+    needs: [assemble, static, vitest, node-tests, windows, linux-server]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:

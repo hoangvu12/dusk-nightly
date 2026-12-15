@@ -37,7 +37,7 @@ nightly → Run workflow; tick *force* to rebuild unchanged inputs).
    `0.2.46` → `0.2.47-nightly.YYYYMMDDHHMM`. If upstream and the queue are
    unchanged since the last release, the run stops here.
 3. Upstream's own checks run on the assembled tree: locale check, lint,
-   typecheck, every vitest file on Linux in 8 shards, the broker and
+   typecheck, every vitest file on Linux in 16 shards, the broker and
    Electron tests, and the packaged-server test.
 4. In parallel, the Windows installer and portable zip are built with
    upstream's `pnpm package:win` (unsigned), and the Linux server package
