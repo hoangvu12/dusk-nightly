@@ -197,6 +197,9 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   // A public hook origin on the reserved .invalid domain only (RFC 6761): it can never resolve, so nothing leaves the machine.
   if (/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.invalid$/.test(parentEnv.DUSK_WEBHOOK_PUBLIC_URL?.trim() ?? "")) childEnv.DUSK_WEBHOOK_PUBLIC_URL = parentEnv.DUSK_WEBHOOK_PUBLIC_URL!.trim();
   if (/^\d{1,2}$/.test(parentEnv.DUSK_TELEGRAM_POLL_SECONDS ?? "")) childEnv.DUSK_TELEGRAM_POLL_SECONDS = parentEnv.DUSK_TELEGRAM_POLL_SECONDS!;
+  // A Tailscale CLI in the temp folder only (a fake): a fixture never joins this machine's tailnet.
+  if (isAbsolute(parentEnv.DUSK_TAILSCALE_CLI ?? "") && !relative(tmpdir(), parentEnv.DUSK_TAILSCALE_CLI!).startsWith("..")) childEnv.DUSK_TAILSCALE_CLI = parentEnv.DUSK_TAILSCALE_CLI;
+  if (/^\d{1,5}$/.test(parentEnv.DUSK_LINK_PORT ?? "")) childEnv.DUSK_LINK_PORT = parentEnv.DUSK_LINK_PORT;
   // A loopback account service only (apps/dashboard/scripts/fixture.ts): a fixture's reports and feedback never reach dusk.bot.
   const reportUrl = parentEnv.DUSK_BUG_REPORT_URL?.trim() ?? "";
   if (/^http:\/\/127\.0\.0\.1:\d{1,5}\/api\/bug-reports$/.test(reportUrl)) childEnv.DUSK_BUG_REPORT_URL = reportUrl;

@@ -1,0 +1,233 @@
+import { readFileSync } from "node:fs";
+import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+
+import type { DeviceSettings, DevicesView, WireDevice } from "../../shared/device-link.ts";
+import { writeFileAtomicIfChanged } from "../atomic.ts";
+import { json, readBody } from "../harness/http.ts";
+import { PASS, type RouteHandler } from "../routes/table.ts";
+import { DeviceLinkError, deviceIdentity, deviceSettings, linkRoute, type LinkCaller, type LinkRoute } from "./route.ts";
+import { readTailnet, tailnetUserOf, tailscaleCli, type Tailnet, type TailnetNode } from "./tailnet.ts";
+
+const DEFAULT_LINK_PORT = 8797;
+const REFRESH_MS = 3_000;
+const PROBE_MS = 2_000;
+export const OFFLINE_WITHIN_MS = REFRESH_MS + PROBE_MS;
+const OWNER_CHECK_MS = 60_000;
+const CALLER_HEADER = "x-dusk-device";
+
+const identity = linkRoute("identity", z.object({}), deviceIdentity);
+const settings = linkRoute("device-settings", deviceSettings, deviceIdentity);
+
+const savedSchema = z.object({
+  self: z.object({ name: z.string().optional(), alwaysOn: z.boolean().optional() }).default({}),
+  peers: z.record(z.string(), z.object({ name: z.string(), alwaysOn: z.boolean(), address: z.string() })).default({}),
+});
+
+type Handler = (input: unknown, caller: LinkCaller) => Promise<unknown>;
+
+export interface DeviceLink {
+  readonly id: string;
+  devices(): WireDevice[];
+  call<In extends z.ZodType, Out extends z.ZodType>(deviceId: string, route: LinkRoute<In, Out>, input: z.input<In>, options?: { timeoutMs?: number }): Promise<z.output<Out>>;
+  handle<In extends z.ZodType, Out extends z.ZodType>(route: LinkRoute<In, Out>, handler: (input: z.output<In>, caller: LinkCaller) => Promise<z.input<Out>>): void;
+  routes: RouteHandler;
+}
+
+function linkPort(): number {
+  const port = Number(process.env.DUSK_LINK_PORT);
+  return Number.isInteger(port) && port > 0 && port < 65_536 ? port : DEFAULT_LINK_PORT;
+}
+
+function loadSaved(file: string): z.infer<typeof savedSchema> {
+  try {
+    return savedSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+  } catch {
+    return savedSchema.parse({});
+  }
+}
+
+function errorText(body: unknown): string | null {
+  const error = body && typeof body === "object" ? Reflect.get(body, "error") : undefined;
+  return typeof error === "string" ? error : null;
+}
+
+export function startDeviceLink(deps: { dataDir: string; id: string; headless: boolean }): DeviceLink {
+  const { id } = deps;
+  const cli = tailscaleCli(deps.dataDir);
+  const port = linkPort();
+  const file = join(deps.dataDir, "devices.json");
+  const saved = loadSaved(file);
+  const handlers = new Map<string, { input: z.ZodType; handler: Handler }>();
+  const ownerUntil = new Map<string, number>();
+  let tailnet: Tailnet | null = null;
+  let online = new Set<string>();
+  let listener: Server | null = null;
+  let boundAddress: string | null = null;
+  let lastBindError = "";
+
+  const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);
+  const selfIdentity = () => ({ id, name: saved.self.name ?? tailnet?.self.hostName ?? hostname(), alwaysOn: saved.self.alwaysOn ?? deps.headless });
+  const applySelf = (change: DeviceSettings) => {
+    Object.assign(saved.self, change);
+    save();
+    return selfIdentity();
+  };
+
+  const devices = (): WireDevice[] => [
+    { ...selfIdentity(), online: true, self: true },
+    ...Object.entries(saved.peers)
+      .map(([peerId, peer]) => ({ id: peerId, name: peer.name, alwaysOn: peer.alwaysOn, online: online.has(peerId), self: false }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  ];
+
+  async function isOwner(address: string): Promise<boolean> {
+    if ((ownerUntil.get(address) ?? 0) > Date.now()) return true;
+    if (!cli || !tailnet) return false;
+    if (await tailnetUserOf(cli, address) !== tailnet.self.userId) return false;
+    ownerUntil.set(address, Date.now() + OWNER_CHECK_MS);
+    return true;
+  }
+
+  async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const address = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
+    if (!await isOwner(address)) return json(res, 403, { error: "Only the owner's own devices may call this device." });
+    const name = /^\/link\/([\w-]+)$/.exec(new URL(req.url ?? "/", "http://link").pathname)?.[1];
+    const entry = name && req.method === "POST" ? handlers.get(name) : undefined;
+    if (!entry) return json(res, 404, { error: "No such device link route." });
+    const caller = req.headers[CALLER_HEADER];
+    if (typeof caller !== "string" || !caller) return json(res, 400, { error: `Send the calling device's id in ${CALLER_HEADER}.` });
+    try {
+      const input = entry.input.safeParse(await readBody(req));
+      if (!input.success) return json(res, 400, { error: z.prettifyError(input.error) });
+      json(res, 200, await entry.handler(input.data, { id: caller, address }));
+    } catch (error) {
+      const status = error instanceof DeviceLinkError ? error.status : Number(Reflect.get(Object(error), "status")) || 500;
+      json(res, status, { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  function bind(address: string): void {
+    if (boundAddress === address) return;
+    listener?.close();
+    boundAddress = address;
+    const next = createServer((req, res) => void serve(req, res));
+    listener = next;
+    next.on("error", (error) => {
+      if (listener !== next) return;
+      listener = null;
+      boundAddress = null;
+      if (error.message !== lastBindError) console.warn(`device link: cannot listen on ${address}:${port}: ${error.message}`);
+      lastBindError = error.message;
+    });
+    next.listen(port, address, () => {
+      lastBindError = "";
+      console.log(`device link on http://${address}:${port}`);
+    });
+  }
+
+  function send(address: string, name: string, input: unknown, timeoutMs: number): Promise<{ status: number; body: unknown }> {
+    const data = JSON.stringify(input);
+    return new Promise((resolve, reject) => {
+      const req = request({
+        host: address, port, path: `/link/${name}`, method: "POST", localAddress: tailnet?.self.address, signal: AbortSignal.timeout(timeoutMs),
+        headers: { "content-type": "application/json", "content-length": Buffer.byteLength(data), [CALLER_HEADER]: id },
+      }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("error", reject);
+        res.on("end", () => {
+          let body: unknown = null;
+          try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { body = null; }
+          resolve({ status: res.statusCode ?? 0, body });
+        });
+      });
+      req.on("error", reject);
+      req.end(data);
+    });
+  }
+
+  async function call<In extends z.ZodType, Out extends z.ZodType>(deviceId: string, route: LinkRoute<In, Out>, input: z.input<In>, options: { timeoutMs?: number } = {}): Promise<z.output<Out>> {
+    const peer = saved.peers[deviceId];
+    if (deviceId !== id && !peer) throw new DeviceLinkError(404, "No such device.");
+    const address = deviceId === id ? tailnet?.self.address : peer?.address;
+    if (!tailnet || !address) throw new DeviceLinkError(503, "Tailscale is not running on this device.");
+    const name = peer?.name ?? selfIdentity().name;
+    let answer: { status: number; body: unknown };
+    try {
+      answer = await send(address, route.name, input, options.timeoutMs ?? 30_000);
+    } catch {
+      throw new DeviceLinkError(504, `${name} did not answer.`);
+    }
+    if (answer.status !== 200) throw new DeviceLinkError(answer.status, errorText(answer.body) ?? `${name} answered ${answer.status}.`);
+    const output = route.output.safeParse(answer.body);
+    if (!output.success) throw new DeviceLinkError(502, `${name} answered ${route.name} with something else: ${z.prettifyError(output.error)}`);
+    return output.data;
+  }
+
+  async function probe(peer: TailnetNode): Promise<string | null> {
+    try {
+      const answer = await send(peer.address, identity.name, {}, PROBE_MS);
+      const them = deviceIdentity.safeParse(answer.body);
+      if (answer.status !== 200 || !them.success || them.data.id === id) return null;
+      saved.peers[them.data.id] = { name: them.data.name, alwaysOn: them.data.alwaysOn, address: peer.address };
+      return them.data.id;
+    } catch {
+      return null;
+    }
+  }
+
+  async function refresh(): Promise<void> {
+    const next = cli ? await readTailnet(cli) : null;
+    tailnet = next;
+    if (!next) {
+      online = new Set();
+      return;
+    }
+    bind(next.self.address);
+    const mine = next.peers.filter((peer) => peer.userId === next.self.userId && peer.online);
+    const answered = await Promise.all(mine.map(probe));
+    online = new Set(answered.filter((peerId): peerId is string => peerId !== null));
+    save();
+  }
+
+  const loop = async () => {
+    await refresh().catch((error: unknown) => console.warn(`device link: refresh failed: ${(error as Error).message}`));
+    setTimeout(() => void loop(), REFRESH_MS).unref();
+  };
+
+  const link: DeviceLink = {
+    id,
+    devices,
+    call,
+    handle(route, handler) {
+      handlers.set(route.name, { input: route.input, handler: handler as Handler });
+    },
+    routes: async ({ req, res, path, method, json, readBody }) => {
+      if (path === "/api/devices" && method === "GET") return json(res, 200, { tailnet: tailnet !== null, devices: devices() } satisfies DevicesView);
+      const deviceId = /^\/api\/devices\/([\w-]+)$/.exec(path)?.[1];
+      if (!deviceId || method !== "PATCH") return PASS;
+      const change = deviceSettings.safeParse(await readBody(req, 4_096));
+      if (!change.success) return json(res, 400, { error: z.prettifyError(change.error) });
+      if (deviceId === id) applySelf(change.data);
+      else {
+        try {
+          const them = await call(deviceId, settings, change.data);
+          saved.peers[deviceId] = { ...saved.peers[deviceId]!, name: them.name, alwaysOn: them.alwaysOn };
+          online.add(deviceId);
+          save();
+        } catch (error) {
+          if (!(error instanceof DeviceLinkError)) throw error;
+          return json(res, error.status === 404 ? 404 : 502, { error: error.message });
+        }
+      }
+      return json(res, 200, devices().find((device) => device.id === deviceId));
+    },
+  };
+  link.handle(identity, async () => selfIdentity());
+  link.handle(settings, async (change) => applySelf(change));
+  void loop();
+  return link;
+}
