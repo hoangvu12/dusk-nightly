@@ -234,6 +234,7 @@ describe("dashboard reporter and the help-improve switch", () => {
   it("keeps usage turned on while a report that carried only notes was on its way, whatever that report's answer says", async () => {
     const dir = mkdtempSync(join(tmpdir(), "dashboard-switch-")); dirs.push(dir);
     const sw = createUsageSignalsSwitch(dir, {});
+    sw.set({ enabled: true }); sw.pushed(false);
     sw.fromAccount({ optOut: true });
     sw.set({ notes: false });
     const bodies: WorkspaceReport[] = [];
@@ -265,6 +266,7 @@ describe("dashboard reporter and the help-improve switch", () => {
   it("reports at once when a wait answer says the account's switch moved, and takes it only from that report", async () => {
     const dir = mkdtempSync(join(tmpdir(), "dashboard-wake-")); dirs.push(dir);
     const sw = createUsageSignalsSwitch(dir, {});
+    sw.set({ enabled: true }); sw.pushed(false);
     let account = false, wake: (() => void) | null = null, waits = 0;
     const bodies: WorkspaceReport[] = [];
     const fetcher = (async (input: string, init?: { body?: string }) => {

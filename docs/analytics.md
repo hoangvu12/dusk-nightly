@@ -2,9 +2,7 @@
 
 The desktop app shares anonymous usage information to help improve dusk bot, but only once it has signed in to a dusk
 bot account: signing in is when a person agrees to the terms and privacy policy, and nothing is sent from the apps
-before that. **Help improve dusk bot** covers usage counts and crash reports. It is on by default (an opt-out), except
-where the account service places the person in the EU, the EEA, the UK or Switzerland, or cannot place them
-(`cookieless` in `apps/dashboard/server/analytics/context.ts`): there it reads off until they turn it on.
+before that. **Help improve dusk bot** covers usage counts and crash reports. It is off until the person turns it on.
 
 **Session summaries** are separate and need a yes. When a chat goes badly, after a long session and once a week, the
 person's own AI reads a few recent messages where the bots run (at most the last 12 or 14 of that chat, or for the
@@ -51,7 +49,7 @@ once it happens.
 - A page with no relay through the desktop's main process (the phone app, another server's page in the desktop
   window) sends only with a signed-in account's token.
 
-The switch in Settings shows on before sign-in too; it just has nothing to send yet.
+The switch in Settings can be turned on before sign-in too; it just has nothing to send yet.
 
 ## What help improve covers
 

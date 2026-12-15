@@ -93,9 +93,7 @@ export function createDesktopPrefs({ read, write, frameByDefault = true }) {
      * Usage events, notes and crash reports are sent only after it. */
     signedInAt: () => current().signedInAt ?? null,
     markSignedIn(at = Date.now()) { if (current().signedInAt === undefined) save({ ...current(), signedInAt: at }); },
-    /** crash and error reports, only ever sent by a build that names where to (electron/error-report.mjs); they follow
-     * the one "help improve dusk bot" switch, unset counting as on, and only once this app has signed in */
-    errorReports: () => current().analytics !== false && current().signedInAt !== undefined,
+    errorReports: () => current().analytics === true && current().signedInAt !== undefined,
     talkShortcut: () => current().talkShortcut ?? false,
     setTalkShortcut(enabled) { save({ ...current(), talkShortcut: enabled === true }); },
     talkKey: () => current().talkKey ?? DEFAULT_TALK_KEY,

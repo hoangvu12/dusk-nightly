@@ -19,9 +19,8 @@ export const REAL_USE_TURNS = 10, REAL_USE_DAYS = 2;
 export const realUse = (use: RealUse) => use.routine || (use.turns >= REAL_USE_TURNS && use.days.length >= REAL_USE_DAYS);
 
 /** "help improve dusk bot" (usage counts and, on the desktop, crash reports) and its separate "session notes" answer.
- * Counts are on unless the person turns them off (or DUSK_USAGE_SIGNALS=off), except where the account service says
- * to ask first; notes need an explicit yes and run only while counts are on too. Nothing is recorded or sent until the
- * workspace belongs to a dusk bot account: whoever signed in agreed to the terms and privacy policy.
+ * Nothing is recorded or sent until the workspace belongs to a dusk bot account: whoever signed in agreed to the terms
+ * and privacy policy.
  *
  * Both are the account's switches too. A change made here is kept as pending until a report to the account service
  * gets through, and the account's own state comes back on every report answer: the account turned off turns this off,
@@ -29,7 +28,7 @@ export const realUse = (use: RealUse) => use.routine || (use.turns >= REAL_USE_T
  * the account, so what was already sent can be deleted. */
 export function createUsageSignalsSwitch(dataDir: string, env: NodeJS.ProcessEnv = process.env, onOff?: (what: "usage" | "notes") => void) {
   const file = join(dataDir, "usage-signals.json");
-  let on = true;
+  let on = false;
   // the salt for hashing bot, chat and routine ids in usage records; it never leaves this file
   let salt = "";
   // a local change the account has not heard yet (true is off), and the account's last answer
@@ -42,7 +41,7 @@ export function createUsageSignalsSwitch(dataDir: string, env: NodeJS.ProcessEnv
   let use: RealUse = { turns: 0, days: [], routine: false };
   try {
     const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-    on = saved.enabled !== false;
+    on = saved.enabled === true;
     if (typeof saved.salt === "string" && /^[A-Za-z0-9_-]{22,}$/.test(saved.salt)) salt = saved.salt;
     if (typeof saved.push === "boolean") push = saved.push;
     if (typeof saved.seen === "boolean") seen = saved.seen;
@@ -67,7 +66,6 @@ export function createUsageSignalsSwitch(dataDir: string, env: NodeJS.ProcessEnv
     enabled: () => chosen() && account,
     /** whether session notes are written and sent: a yes to notes, with usage counts on */
     notesEnabled: () => chosen() && account && notes === true,
-    /** the switches as the person sees them; counts read on by default even before sign-in */
     choice,
     /** the person's own usage setting, without the ask-first default, for following them to their other places */
     setting: () => on,

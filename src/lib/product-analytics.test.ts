@@ -20,8 +20,7 @@ beforeEach(async () => {
   vi.useFakeTimers();
   vi.setSystemTime(1_800_000_000_000);
   vi.resetModules();
-  // a new desktop install: the switch has never been touched, which counts as on
-  const storage = new Map<string, string>();
+  const storage = new Map<string, string>([["dusk-usage-analytics", "on"]]);
   vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) });
   fetcher.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
   vi.stubGlobal("fetch", fetcher);
@@ -39,10 +38,17 @@ afterEach(() => {
 });
 
 describe("product analytics", () => {
-  it("on a new desktop install sends without being asked, and off stops everything at once", async () => {
+  it("a new desktop install sends nothing until it is turned on, and off stops everything at once", async () => {
+    localStorage.removeItem("dusk-usage-analytics");
     const relay = { send: vi.fn(async () => {}), clear: vi.fn(async () => {}) };
     client.configure({ ...config, origin: null, relay });
-    expect(client.usageAnalyticsEnabled(), "not set counts as on").toBe(true);
+    expect(client.usageAnalyticsEnabled(), "not set counts as off").toBe(false);
+    client.feature("bot_created");
+    await client.flush();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(relay.send).not.toHaveBeenCalled();
+
+    client.setUsageAnalytics(true);
     client.feature("bot_created");
     await client.flush();
     expect(relay.send).toHaveBeenCalledTimes(1);
@@ -100,6 +106,7 @@ describe("product analytics", () => {
   });
 
   it("the phone app sends nothing unless its switch was turned on", async () => {
+    localStorage.removeItem("dusk-usage-analytics");
     client.configure({ ...config, kind: "mobile" });
     client.feature("bot_created");
     client.messageSent();
@@ -442,9 +449,13 @@ describe("product analytics", () => {
     expect(events().filter(event => event.name === "app_pair_failed")).toEqual([{ name: "app_pair_failed", at: Date.now(), props: { reason: "expired_code" } }]);
   });
 
-  it("without storage is on for the desktop app, and off sticks for the session", async () => {
+  it("without storage is off until turned on for the session, and off sticks for the session", async () => {
     vi.stubGlobal("localStorage", { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } });
     client.configure(config);
+    client.feature("bot_created");
+    await client.flush();
+    expect(fetcher).not.toHaveBeenCalled();
+    client.setUsageAnalytics(true);
     client.feature("bot_created");
     await expect(client.flush()).resolves.toBeUndefined();
     expect(bodies()[0].install).toMatch(/^[A-Za-z0-9_-]{22}$/);

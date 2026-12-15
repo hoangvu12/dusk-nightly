@@ -212,8 +212,10 @@ describe("usage switches and what was shared", () => {
     const onUsageChoice = vi.fn();
     const { base } = await routes({ usageSignals, usageShared, onUsageChoice, usageNotes: { notes: () => null, sent: () => ({}) } });
     const call = (path: string, method = "GET", body?: object) => fetch(`${base}${path}`, { method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
-    expect(await (await call("/api/dashboard/usage-signals")).json()).toEqual({ enabled: true, notes: null, askUsage: false, askNotes: false });
+    expect(await (await call("/api/dashboard/usage-signals")).json()).toEqual({ enabled: false, notes: null, askUsage: false, askNotes: false });
     expect((await call("/api/dashboard/usage-signals", "PUT", {})).status).toBe(400);
+    expect(await (await call("/api/dashboard/usage-signals", "PUT", { enabled: true })).json()).toMatchObject({ enabled: true });
+    expect(await (await call("/api/dashboard/usage-signals")).json()).toMatchObject({ enabled: true });
     expect(await (await call("/api/dashboard/usage-signals", "PUT", { notes: true })).json()).toMatchObject({ notes: true });
     expect(usageSignals.notesPending()).toBe(true);
     const listed = await (await call("/api/dashboard/usage-shared")).json() as { notes: unknown[] };

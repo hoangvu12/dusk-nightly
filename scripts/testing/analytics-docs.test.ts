@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-// docs/analytics.md is the promise of what the app sends: anonymous usage, on by default in the desktop app and stopped
-// entirely by turning "help improve dusk bot" off; only the events its table lists; nothing from the phone app.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,13 +30,13 @@ describe("docs/analytics.md", () => {
     expect(eventRows(read("docs/analytics.md")).sort()).toEqual([...new Set(accepted)].sort());
   });
 
-  it("says it is on by default and how to turn it off, says the phone app sends none, and names no third-party SDK", () => {
+  it("says it is off until turned on and how to turn it off, says the phone app sends none, and names no third-party SDK", () => {
     const docs = read("docs/analytics.md");
-    expect(docs).toMatch(/on by default \(an opt-out\)/);
+    expect(docs).toMatch(/off until the person turns it on/);
     expect(docs).toMatch(/Turning either off stops it/);
     expect(docs).toMatch(/phone app sends none/i);
     expect(docs).not.toMatch(/posthog|\bfork\b/i);
-    expect(read("README.md")).toMatch(/on until you turn off "help improve dusk bot"/i);
+    expect(read("README.md")).toMatch(/off until you turn on "help improve dusk bot"/i);
   });
 
   const harness = async () => {
@@ -51,12 +49,17 @@ describe("docs/analytics.md", () => {
     return { storage, fetcher, relay, client: await import("../../src/lib/product-analytics") };
   };
 
-  it("holds the desktop client to it: on by default, and off stops everything", async () => {
+  it("holds the desktop client to it: off until turned on, and off stops everything", async () => {
     const { relay, fetcher, client } = await harness();
     client.configure({ origin: null, token: null, relay, platform: "darwin", version: "1.2.3", kind: "desktop", force: true });
     client.feature("bot_created");
     await client.flush();
-    expect(relay.send, "a new install sends").toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(relay.send, "a new install sends nothing").not.toHaveBeenCalled();
+    client.setUsageAnalytics(true);
+    client.feature("bot_created");
+    await client.flush();
+    expect(relay.send, "turned on, it sends").toHaveBeenCalledTimes(1);
     client.setUsageAnalytics(false);
     client.feature("bot_created");
     client.action("env", { os: "darwin" });

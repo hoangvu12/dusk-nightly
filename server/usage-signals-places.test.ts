@@ -53,9 +53,11 @@ describe("help improve dusk bot across the person's places", () => {
   it("keeps the person's last click when they turn it off and on again quickly", async () => {
     const { account, place, tick } = world();
     const desktop = place("desktop", "local"), cloud = place("cloud", "cloud");
+    desktop.click(true); cloud.click(true);
     desktop.report()(); cloud.report()();
     await pass(desktop, cloud);
     expect([on(desktop), on(cloud), account.optOut]).toEqual([true, true, false]);
+    account.carried.length = 0;
 
     tick(1_000); desktop.click(false); desktop.report()();
     await pass(desktop, cloud);

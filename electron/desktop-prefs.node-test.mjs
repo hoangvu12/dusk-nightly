@@ -414,7 +414,7 @@ test("Settings reads and changes the window's frame on any page of the window; o
   assert.throws(() => handlers.get("window-frame:set")({}, true), /only available in this app's window/);
 });
 
-test("crash reports follow the one help-improve switch once the app signed in: on until it is turned off", () => {
+test("crash reports follow the one help-improve switch once the app signed in: off until it is turned on", () => {
   let saved = null;
   const prefs = createDesktopPrefs({ read: () => saved, write: value => { saved = structuredClone(value); } });
   assert.equal(prefs.signedInAt(), null);
@@ -423,6 +423,8 @@ test("crash reports follow the one help-improve switch once the app signed in: o
   prefs.markSignedIn(1_900_000_000_000);
   assert.equal(prefs.signedInAt(), 1_800_000_000_000);
   assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).signedInAt(), 1_800_000_000_000);
+  assert.equal(prefs.errorReports(), false);
+  prefs.setAnalytics(true);
   assert.equal(prefs.errorReports(), true);
   prefs.setAnalytics(false);
   assert.equal(prefs.errorReports(), false);
