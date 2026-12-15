@@ -19,3 +19,15 @@ file = "patches/0001-tests-the-fixed-in-this-version-report-works-on-a-nightly-v
 [[patch]]
 name = "ci-retry-the-moderation-scan-s-wall-clock-bound-in-the-night"
 file = "patches/0002-ci-retry-the-moderation-scan-s-wall-clock-bound-in-the-night.patch"
+
+[[patch]]
+name = "device-link-discover-dusk-servers-on-the-tailnet-and-trust-t"
+file = "patches/0003-device-link-discover-dusk-servers-on-the-tailnet-and-trust-t.patch"
+
+[[patch]]
+name = "settings-a-devices-list-with-names-online-state-and-always-o"
+file = "patches/0004-settings-a-devices-list-with-names-online-state-and-always-o.patch"
+
+[[patch]]
+name = "device-link-tests-run-the-fake-tailscale-cli-with-node-on-ev"
+file = "patches/0005-device-link-tests-run-the-fake-tailscale-cli-with-node-on-ev.patch"

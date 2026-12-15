@@ -1,0 +1,665 @@
+From 1c4d2e0109648a40ad6ecf6a547561d09e5a701b Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 22:39:56 +0000
+Subject: [PATCH] Device link: discover dusk servers on the tailnet and trust
+ the owner
+
+---
+ scripts/control-dusk.ts          |   3 +
+ server/device-link.e2e.test.ts   | 100 +++++++++++++
+ server/device-link/link.ts       | 233 +++++++++++++++++++++++++++++++
+ server/device-link/route.ts      |  33 +++++
+ server/device-link/tailnet.ts    |  57 ++++++++
+ server/index.ts                  |   2 +
+ server/testing/fake-tailscale.ts |  31 ++++
+ server/testing/linked-servers.ts |  85 +++++++++++
+ shared/device-link.ts            |  25 ++++
+ 9 files changed, 569 insertions(+)
+ create mode 100644 server/device-link.e2e.test.ts
+ create mode 100644 server/device-link/link.ts
+ create mode 100644 server/device-link/route.ts
+ create mode 100644 server/device-link/tailnet.ts
+ create mode 100755 server/testing/fake-tailscale.ts
+ create mode 100644 server/testing/linked-servers.ts
+ create mode 100644 shared/device-link.ts
+
+diff --git a/scripts/control-dusk.ts b/scripts/control-dusk.ts
+index 2f370e405a7b8ccc0ccc4b91fe0cbb7893781a85..0e47ddd53dc4292ad8b85a8ba66f53cec3ba601f 100644
+--- a/scripts/control-dusk.ts
++++ b/scripts/control-dusk.ts
+@@ -197,6 +197,9 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
+   // A public hook origin on the reserved .invalid domain only (RFC 6761): it can never resolve, so nothing leaves the machine.
+   if (/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.invalid$/.test(parentEnv.DUSK_WEBHOOK_PUBLIC_URL?.trim() ?? "")) childEnv.DUSK_WEBHOOK_PUBLIC_URL = parentEnv.DUSK_WEBHOOK_PUBLIC_URL!.trim();
+   if (/^\d{1,2}$/.test(parentEnv.DUSK_TELEGRAM_POLL_SECONDS ?? "")) childEnv.DUSK_TELEGRAM_POLL_SECONDS = parentEnv.DUSK_TELEGRAM_POLL_SECONDS!;
++  // A Tailscale CLI in the temp folder only (a fake): a fixture never joins this machine's tailnet.
++  if (isAbsolute(parentEnv.DUSK_TAILSCALE_CLI ?? "") && !relative(tmpdir(), parentEnv.DUSK_TAILSCALE_CLI!).startsWith("..")) childEnv.DUSK_TAILSCALE_CLI = parentEnv.DUSK_TAILSCALE_CLI;
++  if (/^\d{1,5}$/.test(parentEnv.DUSK_LINK_PORT ?? "")) childEnv.DUSK_LINK_PORT = parentEnv.DUSK_LINK_PORT;
+   // A loopback account service only (apps/dashboard/scripts/fixture.ts): a fixture's reports and feedback never reach dusk.bot.
+   const reportUrl = parentEnv.DUSK_BUG_REPORT_URL?.trim() ?? "";
+   if (/^http:\/\/127\.0\.0\.1:\d{1,5}\/api\/bug-reports$/.test(reportUrl)) childEnv.DUSK_BUG_REPORT_URL = reportUrl;
+diff --git a/server/device-link.e2e.test.ts b/server/device-link.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..cef179e74ce8c9410123734ac7c1f12176f14e96
+--- /dev/null
++++ b/server/device-link.e2e.test.ts
+@@ -0,0 +1,100 @@
++// Linux and Windows route all of 127.0.0.0/8 to loopback, so each Device takes its own 127.0.0.x address on one link port.
++import { request } from "node:http";
++import { afterAll, beforeAll, describe, expect, it } from "vitest";
++
++import type { DevicesView, WireDevice } from "../shared/device-link.ts";
++import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
++import { launchLinkedServers, OFF_TAILNET_ADDRESS, STRANGER_ADDRESS, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++
++let linked: LinkedServers;
++let pc: LinkedServer;
++let sg: LinkedServer;
++
++function linkCall(to: string, from: string, path: string, method = "POST"): Promise<{ status: number; body: any }> {
++  return new Promise((resolve, reject) => {
++    const req = request({ host: to, port: linked.linkPort, path, method, localAddress: from, headers: { "content-type": "application/json", "x-dusk-device": "test" } }, (res) => {
++      const chunks: Buffer[] = [];
++      res.on("data", (chunk: Buffer) => chunks.push(chunk));
++      res.on("end", () => resolve({ status: res.statusCode ?? 0, body: JSON.parse(Buffer.concat(chunks).toString("utf8") || "null") }));
++    });
++    req.on("error", reject);
++    req.end(method === "POST" ? "{}" : undefined);
++  });
++}
++
++const view = async (server: LinkedServer): Promise<DevicesView> => (await fetch(`${server.url}/api/devices`)).json() as Promise<DevicesView>;
++const self = async (server: LinkedServer): Promise<WireDevice> => (await view(server)).devices.find((device) => device.self)!;
++const other = async (server: LinkedServer): Promise<WireDevice | undefined> => (await view(server)).devices.find((device) => !device.self);
++
++async function within<T>(ms: number, read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
++  const deadline = Date.now() + ms;
++  for (;;) {
++    const value = await read();
++    if (done(value) || Date.now() > deadline) return value;
++    await new Promise((resolve) => setTimeout(resolve, 200));
++  }
++}
++
++async function patch(server: LinkedServer, id: string, body: unknown) {
++  const response = await fetch(`${server.url}/api/devices/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
++  return { status: response.status, body: await response.json() as any };
++}
++
++beforeAll(async () => {
++  linked = await launchLinkedServers(["pc", "linux-sg"]);
++  [pc, sg] = linked.servers as [LinkedServer, LinkedServer];
++}, 120_000);
++
++afterAll(async () => { await linked?.close(); }, 60_000);
++
++describe("device link", () => {
++  it("each server lists the other, named after its Tailscale host and Always on as a headless server", async () => {
++    expect(await view(pc)).toEqual({ tailnet: true, devices: [
++      { id: pc.id, name: "pc", online: true, alwaysOn: true, self: true },
++      { id: sg.id, name: "linux-sg", online: true, alwaysOn: true, self: false },
++    ] });
++    expect(await other(sg)).toEqual({ id: pc.id, name: "pc", online: true, alwaysOn: true, self: false });
++  });
++
++  it("answers a link call only from the owner's own tailnet identity, and serves no app API on the tailnet", async () => {
++    expect((await linkCall(sg.address, STRANGER_ADDRESS, "/link/identity")).status).toBe(403);
++    expect((await linkCall(sg.address, OFF_TAILNET_ADDRESS, "/link/identity")).status).toBe(403);
++    expect(await linkCall(sg.address, pc.address, "/link/identity")).toEqual({ status: 200, body: { id: sg.id, name: "linux-sg", alwaysOn: true } });
++    expect((await linkCall(sg.address, pc.address, "/api/health", "GET")).status).toBe(404);
++    expect((await linkCall(sg.address, pc.address, "/api/bots", "GET")).status).toBe(404);
++  });
++
++  it("shows a rename and an Always on change, made on either Device, on both", async () => {
++    const sgId = sg.id, pcId = pc.id;
++    const changed = await patch(pc, sgId, { name: "Linux SG", alwaysOn: false });
++    expect(changed).toEqual({ status: 200, body: { id: sgId, name: "Linux SG", online: true, alwaysOn: false, self: false } });
++    expect(await self(sg)).toMatchObject({ name: "Linux SG", alwaysOn: false });
++
++    expect((await patch(pc, pcId, { name: "PC" })).body).toMatchObject({ name: "PC", self: true });
++    expect(await within(OFFLINE_WITHIN_MS, () => other(sg), (device) => device?.name === "PC")).toMatchObject({ id: pcId, name: "PC" });
++    expect((await patch(pc, "no-such-device", { name: "x" })).status).toBe(404);
++    expect((await patch(pc, pcId, { name: "  " })).status).toBe(400);
++  });
++
++  it(`shows a stopped Device offline within ${OFFLINE_WITHIN_MS / 1000} s, keeping its name, and online again when it returns`, async () => {
++    await sg.stop();
++    const gone = await within(OFFLINE_WITHIN_MS, () => other(pc), (device) => device?.online === false);
++    expect(gone).toMatchObject({ name: "Linux SG", online: false, alwaysOn: false });
++    const refused = await patch(pc, gone!.id, { name: "Asleep" });
++    expect(refused.status).toBe(502);
++    expect(refused.body.error).toBe("Linux SG did not answer.");
++
++    await sg.start();
++    expect(await within(OFFLINE_WITHIN_MS, () => other(pc), (device) => device?.online === true)).toMatchObject({ id: gone!.id, name: "Linux SG", online: true });
++  }, 90_000);
++
++  it("keeps upstream pairing for a caller outside the tailnet", async () => {
++    const proxied = { "content-type": "application/json", "x-forwarded-for": "203.0.113.7" };
++    const opened = await (await fetch(`${pc.url}/api/auth/pairing`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ label: "Phone", scopes: ["client"] }) })).json() as { code: string };
++    const paired = await fetch(`${pc.url}/api/auth/pair`, { method: "POST", headers: proxied, body: JSON.stringify({ code: opened.code, label: "Phone" }) });
++    expect(paired.status).toBe(200);
++    const { token } = await paired.json() as { token: string };
++    expect((await fetch(`${pc.url}/api/bots`, { headers: proxied })).status).toBe(403);
++    expect((await fetch(`${pc.url}/api/bots`, { headers: { ...proxied, authorization: `Bearer ${token}` } })).status).toBe(200);
++  });
++});
+diff --git a/server/device-link/link.ts b/server/device-link/link.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..57ef979b24273c8306b31e5162cba0f94fc1ed6b
+--- /dev/null
++++ b/server/device-link/link.ts
+@@ -0,0 +1,233 @@
++import { readFileSync } from "node:fs";
++import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
++import { hostname } from "node:os";
++import { join } from "node:path";
++import { z } from "zod";
++
++import type { DeviceSettings, DevicesView, WireDevice } from "../../shared/device-link.ts";
++import { writeFileAtomicIfChanged } from "../atomic.ts";
++import { json, readBody } from "../harness/http.ts";
++import { PASS, type RouteHandler } from "../routes/table.ts";
++import { DeviceLinkError, deviceIdentity, deviceSettings, linkRoute, type LinkCaller, type LinkRoute } from "./route.ts";
++import { readTailnet, tailnetUserOf, tailscaleCli, type Tailnet, type TailnetNode } from "./tailnet.ts";
++
++const DEFAULT_LINK_PORT = 8797;
++const REFRESH_MS = 3_000;
++const PROBE_MS = 2_000;
++export const OFFLINE_WITHIN_MS = REFRESH_MS + PROBE_MS;
++const OWNER_CHECK_MS = 60_000;
++const CALLER_HEADER = "x-dusk-device";
++
++const identity = linkRoute("identity", z.object({}), deviceIdentity);
++const settings = linkRoute("device-settings", deviceSettings, deviceIdentity);
++
++const savedSchema = z.object({
++  self: z.object({ name: z.string().optional(), alwaysOn: z.boolean().optional() }).default({}),
++  peers: z.record(z.string(), z.object({ name: z.string(), alwaysOn: z.boolean(), address: z.string() })).default({}),
++});
++
++type Handler = (input: unknown, caller: LinkCaller) => Promise<unknown>;
++
++export interface DeviceLink {
++  readonly id: string;
++  devices(): WireDevice[];
++  call<In extends z.ZodType, Out extends z.ZodType>(deviceId: string, route: LinkRoute<In, Out>, input: z.input<In>, options?: { timeoutMs?: number }): Promise<z.output<Out>>;
++  handle<In extends z.ZodType, Out extends z.ZodType>(route: LinkRoute<In, Out>, handler: (input: z.output<In>, caller: LinkCaller) => Promise<z.input<Out>>): void;
++  routes: RouteHandler;
++}
++
++function linkPort(): number {
++  const port = Number(process.env.DUSK_LINK_PORT);
++  return Number.isInteger(port) && port > 0 && port < 65_536 ? port : DEFAULT_LINK_PORT;
++}
++
++function loadSaved(file: string): z.infer<typeof savedSchema> {
++  try {
++    return savedSchema.parse(JSON.parse(readFileSync(file, "utf8")));
++  } catch {
++    return savedSchema.parse({});
++  }
++}
++
++function errorText(body: unknown): string | null {
++  const error = body && typeof body === "object" ? Reflect.get(body, "error") : undefined;
++  return typeof error === "string" ? error : null;
++}
++
++export function startDeviceLink(deps: { dataDir: string; id: string; headless: boolean }): DeviceLink {
++  const { id } = deps;
++  const cli = tailscaleCli(deps.dataDir);
++  const port = linkPort();
++  const file = join(deps.dataDir, "devices.json");
++  const saved = loadSaved(file);
++  const handlers = new Map<string, { input: z.ZodType; handler: Handler }>();
++  const ownerUntil = new Map<string, number>();
++  let tailnet: Tailnet | null = null;
++  let online = new Set<string>();
++  let listener: Server | null = null;
++  let boundAddress: string | null = null;
++  let lastBindError = "";
++
++  const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);
++  const selfIdentity = () => ({ id, name: saved.self.name ?? tailnet?.self.hostName ?? hostname(), alwaysOn: saved.self.alwaysOn ?? deps.headless });
++  const applySelf = (change: DeviceSettings) => {
++    Object.assign(saved.self, change);
++    save();
++    return selfIdentity();
++  };
++
++  const devices = (): WireDevice[] => [
++    { ...selfIdentity(), online: true, self: true },
++    ...Object.entries(saved.peers)
++      .map(([peerId, peer]) => ({ id: peerId, name: peer.name, alwaysOn: peer.alwaysOn, online: online.has(peerId), self: false }))
++      .sort((a, b) => a.name.localeCompare(b.name)),
++  ];
++
++  async function isOwner(address: string): Promise<boolean> {
++    if ((ownerUntil.get(address) ?? 0) > Date.now()) return true;
++    if (!cli || !tailnet) return false;
++    if (await tailnetUserOf(cli, address) !== tailnet.self.userId) return false;
++    ownerUntil.set(address, Date.now() + OWNER_CHECK_MS);
++    return true;
++  }
++
++  async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
++    const address = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
++    if (!await isOwner(address)) return json(res, 403, { error: "Only the owner's own devices may call this device." });
++    const name = /^\/link\/([\w-]+)$/.exec(new URL(req.url ?? "/", "http://link").pathname)?.[1];
++    const entry = name && req.method === "POST" ? handlers.get(name) : undefined;
++    if (!entry) return json(res, 404, { error: "No such device link route." });
++    const caller = req.headers[CALLER_HEADER];
++    if (typeof caller !== "string" || !caller) return json(res, 400, { error: `Send the calling device's id in ${CALLER_HEADER}.` });
++    try {
++      const input = entry.input.safeParse(await readBody(req));
++      if (!input.success) return json(res, 400, { error: z.prettifyError(input.error) });
++      json(res, 200, await entry.handler(input.data, { id: caller, address }));
++    } catch (error) {
++      const status = error instanceof DeviceLinkError ? error.status : Number(Reflect.get(Object(error), "status")) || 500;
++      json(res, status, { error: error instanceof Error ? error.message : String(error) });
++    }
++  }
++
++  function bind(address: string): void {
++    if (boundAddress === address) return;
++    listener?.close();
++    boundAddress = address;
++    const next = createServer((req, res) => void serve(req, res));
++    listener = next;
++    next.on("error", (error) => {
++      if (listener !== next) return;
++      listener = null;
++      boundAddress = null;
++      if (error.message !== lastBindError) console.warn(`device link: cannot listen on ${address}:${port}: ${error.message}`);
++      lastBindError = error.message;
++    });
++    next.listen(port, address, () => {
++      lastBindError = "";
++      console.log(`device link on http://${address}:${port}`);
++    });
++  }
++
++  function send(address: string, name: string, input: unknown, timeoutMs: number): Promise<{ status: number; body: unknown }> {
++    const data = JSON.stringify(input);
++    return new Promise((resolve, reject) => {
++      const req = request({
++        host: address, port, path: `/link/${name}`, method: "POST", localAddress: tailnet?.self.address, signal: AbortSignal.timeout(timeoutMs),
++        headers: { "content-type": "application/json", "content-length": Buffer.byteLength(data), [CALLER_HEADER]: id },
++      }, (res) => {
++        const chunks: Buffer[] = [];
++        res.on("data", (chunk: Buffer) => chunks.push(chunk));
++        res.on("error", reject);
++        res.on("end", () => {
++          let body: unknown = null;
++          try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { body = null; }
++          resolve({ status: res.statusCode ?? 0, body });
++        });
++      });
++      req.on("error", reject);
++      req.end(data);
++    });
++  }
++
++  async function call<In extends z.ZodType, Out extends z.ZodType>(deviceId: string, route: LinkRoute<In, Out>, input: z.input<In>, options: { timeoutMs?: number } = {}): Promise<z.output<Out>> {
++    const peer = saved.peers[deviceId];
++    if (deviceId !== id && !peer) throw new DeviceLinkError(404, "No such device.");
++    const address = deviceId === id ? tailnet?.self.address : peer?.address;
++    if (!tailnet || !address) throw new DeviceLinkError(503, "Tailscale is not running on this device.");
++    const name = peer?.name ?? selfIdentity().name;
++    let answer: { status: number; body: unknown };
++    try {
++      answer = await send(address, route.name, input, options.timeoutMs ?? 30_000);
++    } catch {
++      throw new DeviceLinkError(504, `${name} did not answer.`);
++    }
++    if (answer.status !== 200) throw new DeviceLinkError(answer.status, errorText(answer.body) ?? `${name} answered ${answer.status}.`);
++    const output = route.output.safeParse(answer.body);
++    if (!output.success) throw new DeviceLinkError(502, `${name} answered ${route.name} with something else: ${z.prettifyError(output.error)}`);
++    return output.data;
++  }
++
++  async function probe(peer: TailnetNode): Promise<string | null> {
++    try {
++      const answer = await send(peer.address, identity.name, {}, PROBE_MS);
++      const them = deviceIdentity.safeParse(answer.body);
++      if (answer.status !== 200 || !them.success || them.data.id === id) return null;
++      saved.peers[them.data.id] = { name: them.data.name, alwaysOn: them.data.alwaysOn, address: peer.address };
++      return them.data.id;
++    } catch {
++      return null;
++    }
++  }
++
++  async function refresh(): Promise<void> {
++    const next = cli ? await readTailnet(cli) : null;
++    tailnet = next;
++    if (!next) {
++      online = new Set();
++      return;
++    }
++    bind(next.self.address);
++    const mine = next.peers.filter((peer) => peer.userId === next.self.userId && peer.online);
++    const answered = await Promise.all(mine.map(probe));
++    online = new Set(answered.filter((peerId): peerId is string => peerId !== null));
++    save();
++  }
++
++  const loop = async () => {
++    await refresh().catch((error: unknown) => console.warn(`device link: refresh failed: ${(error as Error).message}`));
++    setTimeout(() => void loop(), REFRESH_MS).unref();
++  };
++
++  const link: DeviceLink = {
++    id,
++    devices,
++    call,
++    handle(route, handler) {
++      handlers.set(route.name, { input: route.input, handler: handler as Handler });
++    },
++    routes: async ({ req, res, path, method, json, readBody }) => {
++      if (path === "/api/devices" && method === "GET") return json(res, 200, { tailnet: tailnet !== null, devices: devices() } satisfies DevicesView);
++      const deviceId = /^\/api\/devices\/([\w-]+)$/.exec(path)?.[1];
++      if (!deviceId || method !== "PATCH") return PASS;
++      const change = deviceSettings.safeParse(await readBody(req, 4_096));
++      if (!change.success) return json(res, 400, { error: z.prettifyError(change.error) });
++      if (deviceId === id) applySelf(change.data);
++      else {
++        try {
++          const them = await call(deviceId, settings, change.data);
++          saved.peers[deviceId] = { ...saved.peers[deviceId]!, name: them.name, alwaysOn: them.alwaysOn };
++          online.add(deviceId);
++          save();
++        } catch (error) {
++          if (!(error instanceof DeviceLinkError)) throw error;
++          return json(res, error.status === 404 ? 404 : 502, { error: error.message });
++        }
++      }
++      return json(res, 200, devices().find((device) => device.id === deviceId));
++    },
++  };
++  link.handle(identity, async () => selfIdentity());
++  link.handle(settings, async (change) => applySelf(change));
++  void loop();
++  return link;
++}
+diff --git a/server/device-link/route.ts b/server/device-link/route.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d5f15db8717b2789fc55d30a0cf60086f09cd9d5
+--- /dev/null
++++ b/server/device-link/route.ts
+@@ -0,0 +1,33 @@
++import { z } from "zod";
++
++export interface LinkRoute<In extends z.ZodType, Out extends z.ZodType> {
++  name: string;
++  input: In;
++  output: Out;
++}
++
++export function linkRoute<In extends z.ZodType, Out extends z.ZodType>(name: string, input: In, output: Out): LinkRoute<In, Out> {
++  if (!/^[\w-]+$/.test(name)) throw new Error(`a device link route name is letters, digits, - and _: ${name}`);
++  return { name, input, output };
++}
++
++/** Only the owner's own Devices get as far as a handler. */
++export interface LinkCaller {
++  id: string;
++  address: string;
++}
++
++export class DeviceLinkError extends Error {
++  readonly status: number;
++  constructor(status: number, message: string) {
++    super(message);
++    this.status = status;
++  }
++}
++
++export const deviceSettings = z.object({
++  name: z.string().trim().min(1).max(60).optional(),
++  alwaysOn: z.boolean().optional(),
++}).strict();
++
++export const deviceIdentity = z.object({ id: z.string().min(1), name: z.string(), alwaysOn: z.boolean() });
+diff --git a/server/device-link/tailnet.ts b/server/device-link/tailnet.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..be4bf08c24b106845a0fa6d7e207ca2b58312e7b
+--- /dev/null
++++ b/server/device-link/tailnet.ts
+@@ -0,0 +1,57 @@
++import { execFile } from "node:child_process";
++import { existsSync } from "node:fs";
++import { isAbsolute } from "node:path";
++
++import { tailscaleCandidates, tailscaleEnvironment } from "../../apps/companion/src/listener.ts";
++import { throwawayWorkspace } from "../env-path.ts";
++
++export interface TailnetNode {
++  userId: number;
++  hostName: string;
++  address: string;
++  online: boolean;
++}
++
++export interface Tailnet {
++  self: TailnetNode;
++  peers: TailnetNode[];
++}
++
++export function tailscaleCli(dataDir: string): string | null {
++  const named = process.env.DUSK_TAILSCALE_CLI?.trim();
++  if (named) return named;
++  if (throwawayWorkspace(dataDir)) return null;
++  return tailscaleCandidates().find((cli) => !isAbsolute(cli) || existsSync(cli)) ?? null;
++}
++
++function runJson(cli: string, args: string[]): Promise<unknown> {
++  return new Promise((resolve) => {
++    execFile(cli, args, { timeout: 5_000, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024, env: tailscaleEnvironment() }, (error, stdout) => {
++      if (error) return resolve(null);
++      try { resolve(JSON.parse(String(stdout))); } catch { resolve(null); }
++    });
++  });
++}
++
++const field = (value: unknown, key: string): unknown => (value && typeof value === "object" ? Reflect.get(value, key) : undefined);
++
++function nodeOf(raw: unknown): TailnetNode | null {
++  const userId = field(raw, "UserID"), hostName = field(raw, "HostName"), ips = field(raw, "TailscaleIPs");
++  const address = Array.isArray(ips) ? ips.find((ip): ip is string => typeof ip === "string" && ip.includes(".")) : undefined;
++  if (typeof userId !== "number" || typeof hostName !== "string" || !address) return null;
++  return { userId, hostName, address, online: field(raw, "Online") === true };
++}
++
++export async function readTailnet(cli: string): Promise<Tailnet | null> {
++  const status = await runJson(cli, ["status", "--json"]);
++  if (field(status, "BackendState") !== "Running") return null;
++  const self = nodeOf(field(status, "Self"));
++  if (!self) return null;
++  const peers = Object.values(field(status, "Peer") ?? {}).map(nodeOf).filter((peer): peer is TailnetNode => peer !== null);
++  return { self, peers };
++}
++
++export async function tailnetUserOf(cli: string, address: string): Promise<number | null> {
++  const id = field(field(await runJson(cli, ["whois", "--json", address]), "UserProfile"), "ID");
++  return typeof id === "number" ? id : null;
++}
+diff --git a/server/index.ts b/server/index.ts
+index 7ea2a066f760ba0612b15d2b428e416951a28069..b14f52c746baeb76b6310c6fdf723f6e820e2fdf 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -673,6 +673,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
+ import { createWebhookRoutes } from "./routes/webhooks.ts";
+ import { withBrowserFallback, withScopeHint } from "./connector-scope-hint.ts";
+ import { connectorRequestItems } from "./connector-request-items.ts";
++import { startDeviceLink } from "./device-link/link.ts";
+ import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
+ 
+ let recheckRemoteViewers = () => {};
+@@ -13296,6 +13297,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+ ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
+ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
++const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes);
+ // `routines` is assigned at boot, so it is read per request.
+ const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
+   store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
+diff --git a/server/testing/fake-tailscale.ts b/server/testing/fake-tailscale.ts
+new file mode 100755
+index 0000000000000000000000000000000000000000..0c1c8337ad0f2fc762a02d282c1720cb4ec07933
+--- /dev/null
++++ b/server/testing/fake-tailscale.ts
+@@ -0,0 +1,31 @@
++#!/usr/bin/env node
++import { readFileSync } from "node:fs";
++
++export interface FakeNode { ip: string; user: number; host: string; online?: boolean; dataDirRoot?: string }
++
++const [file, command, ...rest] = process.argv.slice(2);
++const nodes = (JSON.parse(readFileSync(file!, "utf8")) as { nodes: FakeNode[] }).nodes;
++const dataDir = process.env.DUSK_DATA_DIR ?? "";
++const view = (node: FakeNode) => ({ HostName: node.host, UserID: node.user, TailscaleIPs: [node.ip], Online: node.online !== false });
++
++if (command === "status" && rest.includes("--json")) {
++  const self = nodes.find((node) => node.dataDirRoot && dataDir.startsWith(node.dataDirRoot));
++  if (!self) {
++    console.log(JSON.stringify({ BackendState: "NeedsLogin" }));
++    process.exit(0);
++  }
++  const peers = nodes.filter((node) => node !== self);
++  console.log(JSON.stringify({ BackendState: "Running", Self: view(self), Peer: Object.fromEntries(peers.map((node) => [`nodekey:${node.ip}`, view(node)])) }));
++  process.exit(0);
++}
++if (command === "whois" && rest[0] === "--json") {
++  const node = nodes.find((candidate) => candidate.ip === rest[1]);
++  if (!node) {
++    console.error("peer not found");
++    process.exit(1);
++  }
++  console.log(JSON.stringify({ Node: { Name: `${node.host}.fake.ts.net.` }, UserProfile: { ID: node.user, LoginName: `user${node.user}@fake` } }));
++  process.exit(0);
++}
++console.error(`fake-tailscale: unsupported ${process.argv.slice(3).join(" ")}`);
++process.exit(2);
+diff --git a/server/testing/linked-servers.ts b/server/testing/linked-servers.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1804376c3a4a525cb4f808989544474e9fe3323d
+--- /dev/null
++++ b/server/testing/linked-servers.ts
+@@ -0,0 +1,85 @@
++// Real fake-engine servers that find and trust each other over the device link, with only the Tailscale CLI faked.
++// Linux and Windows route all of 127.0.0.0/8 to loopback, so each server takes its own 127.0.0.x as its tailnet address.
++import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { dirname, join } from "node:path";
++import { fileURLToPath } from "node:url";
++
++import type { DevicesView } from "../../shared/device-link.ts";
++import type { FakeNode } from "./fake-tailscale.ts";
++import { removeTempDir } from "./cleanup.ts";
++import { freePortBlock } from "./ports.ts";
++import { launchRestartableServer, type RestartableServer } from "./restartable-server.ts";
++
++export const OWNER_USER = 1001;
++export const STRANGER_USER = 2002;
++/** The tailnet address of a node no server runs on, whose user is not the owner. */
++export const STRANGER_ADDRESS = "127.0.0.250";
++/** An address the fake tailnet does not know. */
++export const OFF_TAILNET_ADDRESS = "127.0.0.251";
++const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fake-tailscale.ts");
++const ENV_KEYS = ["DUSK_TAILSCALE_CLI", "DUSK_LINK_PORT"] as const;
++
++export interface LinkedServer extends RestartableServer {
++  /** The Tailscale host name, which is also the Device's name until renamed. */
++  host: string;
++  address: string;
++  /** The Device id other servers list it by. */
++  id: string;
++}
++
++export interface LinkedServers {
++  servers: LinkedServer[];
++  linkPort: number;
++  close(): Promise<void>;
++}
++
++async function devices(server: RestartableServer): Promise<DevicesView> {
++  return await (await fetch(`${server.url}/api/devices`)).json() as DevicesView;
++}
++
++/** One server per host name, owner's user, at 127.0.0.2, .3, …; resolves once every server lists every other online. */
++export async function launchLinkedServers(hosts: string[], options: { readyMs?: number } = {}): Promise<LinkedServers> {
++  const root = mkdtempSync(join(tmpdir(), "dusk-linked-"));
++  const roots = hosts.map((host) => mkdtempSync(join(root, `${host.replace(/\W/g, "")}-`)));
++  const addresses = hosts.map((_, index) => `127.0.0.${index + 2}`);
++  const nodes: FakeNode[] = [
++    ...hosts.map((host, index) => ({ ip: addresses[index]!, user: OWNER_USER, host, dataDirRoot: roots[index] })),
++    { ip: STRANGER_ADDRESS, user: STRANGER_USER, host: "strangers-laptop" },
++  ];
++  writeFileSync(join(root, "tailnet.json"), JSON.stringify({ nodes }));
++  const cli = join(root, "tailscale");
++  writeFileSync(cli, `#!/bin/sh\nexec node "${FAKE}" "${join(root, "tailnet.json")}" "$@"\n`);
++  chmodSync(cli, 0o755);
++  const linkPort = await freePortBlock([0]);
++  const before = ENV_KEYS.map((key) => process.env[key]);
++  process.env.DUSK_TAILSCALE_CLI = cli;
++  process.env.DUSK_LINK_PORT = String(linkPort);
++  const started = await Promise.allSettled(roots.map((dataDirRoot) => launchRestartableServer({ dataDirRoot })));
++  const close = async () => {
++    await Promise.all(started.map((outcome) => (outcome.status === "fulfilled" ? outcome.value.close() : undefined)));
++    ENV_KEYS.forEach((key, index) => { if (before[index] === undefined) delete process.env[key]; else process.env[key] = before[index]; });
++    await removeTempDir(root);
++  };
++  const failed = started.find((outcome) => outcome.status === "rejected");
++  if (failed) {
++    await close();
++    throw failed.reason;
++  }
++  const launched = started.map((outcome) => (outcome as PromiseFulfilledResult<RestartableServer>).value);
++  const deadline = Date.now() + (options.readyMs ?? 15_000);
++  for (;;) {
++    const views = await Promise.all(launched.map(devices));
++    if (views.every((view) => view.devices.filter((device) => device.online).length === hosts.length)) {
++      const servers = launched.map((server, index) => Object.assign(server, {
++        host: hosts[index]!, address: addresses[index]!, id: views[index]!.devices.find((device) => device.self)!.id,
++      }));
++      return { servers, linkPort, close };
++    }
++    if (Date.now() > deadline) {
++      await close();
++      throw new Error(`the servers did not all list each other online: ${JSON.stringify(views)}`);
++    }
++    await new Promise((resolve) => setTimeout(resolve, 200));
++  }
++}
+diff --git a/shared/device-link.ts b/shared/device-link.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..887a892cf880560aa1f86f674b2ee5a362561f89
+--- /dev/null
++++ b/shared/device-link.ts
+@@ -0,0 +1,25 @@
++/** One Device (a machine running a dusk server on the owner's tailnet), as `GET /api/devices` lists it. */
++export interface WireDevice {
++  /** The Device's environment id, stable across restarts and Tailscale address changes. */
++  id: string;
++  /** Editable; defaults to the Tailscale host name. */
++  name: string;
++  /** False for a Device seen before that does not answer the device link now. */
++  online: boolean;
++  /** The Device never sleeps; defaults to on for a server with no desktop app. */
++  alwaysOn: boolean;
++  /** The Device that answered this list. */
++  self: boolean;
++}
++
++/** `GET /api/devices`. `tailnet` is false while this Device has no running Tailscale, so it finds no others. */
++export interface DevicesView {
++  tailnet: boolean;
++  devices: WireDevice[];
++}
++
++/** `PATCH /api/devices/:id`: either or both. */
++export interface DeviceSettings {
++  name?: string;
++  alwaysOn?: boolean;
++}

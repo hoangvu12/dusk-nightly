@@ -1,0 +1,91 @@
+From fcba5d0319a2891e98f4eeda7019458f4dc4b747 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 22:46:12 +0000
+Subject: [PATCH] Device link tests: run the fake Tailscale CLI with node on
+ every OS
+
+---
+ server/device-link/tailnet.ts               | 3 ++-
+ server/testing/fake-tailscale.ts            | 8 +++++---
+ server/testing/fakes-self-contained.test.ts | 2 +-
+ server/testing/linked-servers.ts            | 7 +++----
+ 4 files changed, 11 insertions(+), 9 deletions(-)
+
+diff --git a/server/device-link/tailnet.ts b/server/device-link/tailnet.ts
+index be4bf08c24b106845a0fa6d7e207ca2b58312e7b..c44867ba8311975cc09d89cbff056e424a52d7bf 100644
+--- a/server/device-link/tailnet.ts
++++ b/server/device-link/tailnet.ts
+@@ -25,8 +25,9 @@ export function tailscaleCli(dataDir: string): string | null {
+ }
+ 
+ function runJson(cli: string, args: string[]): Promise<unknown> {
++  const [file, argv] = /\.(?:ts|mjs|js)$/.test(cli) ? [process.execPath, [cli, ...args]] : [cli, args];
+   return new Promise((resolve) => {
+-    execFile(cli, args, { timeout: 5_000, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024, env: tailscaleEnvironment() }, (error, stdout) => {
++    execFile(file, argv, { timeout: 5_000, killSignal: "SIGKILL", windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: tailscaleEnvironment() }, (error, stdout) => {
+       if (error) return resolve(null);
+       try { resolve(JSON.parse(String(stdout))); } catch { resolve(null); }
+     });
+diff --git a/server/testing/fake-tailscale.ts b/server/testing/fake-tailscale.ts
+index 0c1c8337ad0f2fc762a02d282c1720cb4ec07933..ba859ba55861f75cc3e7c1d383e6dc0ca3307a6d 100755
+--- a/server/testing/fake-tailscale.ts
++++ b/server/testing/fake-tailscale.ts
+@@ -1,10 +1,12 @@
+ #!/usr/bin/env node
+ import { readFileSync } from "node:fs";
++import { dirname, join } from "node:path";
++import { fileURLToPath } from "node:url";
+ 
+ export interface FakeNode { ip: string; user: number; host: string; online?: boolean; dataDirRoot?: string }
+ 
+-const [file, command, ...rest] = process.argv.slice(2);
+-const nodes = (JSON.parse(readFileSync(file!, "utf8")) as { nodes: FakeNode[] }).nodes;
++const [command, ...rest] = process.argv.slice(2);
++const nodes = (JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "tailnet.json"), "utf8")) as { nodes: FakeNode[] }).nodes;
+ const dataDir = process.env.DUSK_DATA_DIR ?? "";
+ const view = (node: FakeNode) => ({ HostName: node.host, UserID: node.user, TailscaleIPs: [node.ip], Online: node.online !== false });
+ 
+@@ -27,5 +29,5 @@ if (command === "whois" && rest[0] === "--json") {
+   console.log(JSON.stringify({ Node: { Name: `${node.host}.fake.ts.net.` }, UserProfile: { ID: node.user, LoginName: `user${node.user}@fake` } }));
+   process.exit(0);
+ }
+-console.error(`fake-tailscale: unsupported ${process.argv.slice(3).join(" ")}`);
++console.error(`fake-tailscale: unsupported ${process.argv.slice(2).join(" ")}`);
+ process.exit(2);
+diff --git a/server/testing/fakes-self-contained.test.ts b/server/testing/fakes-self-contained.test.ts
+index 1bb6e7af0aa49903f9d708f63f2e381d94c04c57..9f89e435f6850480b8a551044b2b240a4425fda4 100644
+--- a/server/testing/fakes-self-contained.test.ts
++++ b/server/testing/fakes-self-contained.test.ts
+@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
+ const HERE = dirname(fileURLToPath(import.meta.url));
+ 
+ /** Fakes a test copies out of the repo: nothing relative may be imported, not even a sibling. */
+-const COPIED_OUT = new Set(["fake-codex-app-server.ts"]);
++const COPIED_OUT = new Set(["fake-codex-app-server.ts", "fake-tailscale.ts"]);
+ 
+ /** Value imports only: `import type` is erased before the file runs. */
+ const importSpecifiers = (source: string): string[] =>
+diff --git a/server/testing/linked-servers.ts b/server/testing/linked-servers.ts
+index 1804376c3a4a525cb4f808989544474e9fe3323d..ae5b511e7f35265d31aed02e27d715c33ac0b5bf 100644
+--- a/server/testing/linked-servers.ts
++++ b/server/testing/linked-servers.ts
+@@ -1,6 +1,6 @@
+ // Real fake-engine servers that find and trust each other over the device link, with only the Tailscale CLI faked.
+ // Linux and Windows route all of 127.0.0.0/8 to loopback, so each server takes its own 127.0.0.x as its tailnet address.
+-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
++import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { dirname, join } from "node:path";
+ import { fileURLToPath } from "node:url";
+@@ -48,9 +48,8 @@ export async function launchLinkedServers(hosts: string[], options: { readyMs?:
+     { ip: STRANGER_ADDRESS, user: STRANGER_USER, host: "strangers-laptop" },
+   ];
+   writeFileSync(join(root, "tailnet.json"), JSON.stringify({ nodes }));
+-  const cli = join(root, "tailscale");
+-  writeFileSync(cli, `#!/bin/sh\nexec node "${FAKE}" "${join(root, "tailnet.json")}" "$@"\n`);
+-  chmodSync(cli, 0o755);
++  const cli = join(root, "tailscale.ts");
++  copyFileSync(FAKE, cli);
+   const linkPort = await freePortBlock([0]);
+   const before = ENV_KEYS.map((key) => process.env[key]);
+   process.env.DUSK_TAILSCALE_CLI = cli;

@@ -1,0 +1,133 @@
+From f1e2c617d2bdda60bd45b7bb2cf8d4c293933c51 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 22:39:56 +0000
+Subject: [PATCH] Settings: a Devices list with names, online state and Always
+ on
+
+---
+ src/components/DevicesSettings.tsx | 73 ++++++++++++++++++++++++++++++
+ src/components/SettingsPanes.tsx   |  2 +
+ src/locales/en.json                | 10 ++++
+ 3 files changed, 85 insertions(+)
+ create mode 100644 src/components/DevicesSettings.tsx
+
+diff --git a/src/components/DevicesSettings.tsx b/src/components/DevicesSettings.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..f1d6a749ebaa4f52f2c21aaf043042df793fdaaa
+--- /dev/null
++++ b/src/components/DevicesSettings.tsx
+@@ -0,0 +1,73 @@
++import { useEffect, useState } from "react";
++import { AnimatePresence } from "motion/react";
++
++import { t } from "@/lib/i18n";
++import { friendlyError } from "@/lib/plain-error";
++import { api } from "@/state/store";
++import type { DevicesView, WireDevice } from "../../shared/device-link";
++import { FormDialog, FormField, NavRow, NoteRow, SwitchRow } from "./ListRows";
++import { SettingsGroup, SettingsRows } from "./SettingsPrimitives";
++import { textFieldCls } from "./ui/GrokDialog";
++
++const POLL_MS = 3_000;
++
++function useDevices(): [DevicesView | null, (view: DevicesView) => void] {
++  const [view, setView] = useState<DevicesView | null>(null);
++  useEffect(() => {
++    let live = true;
++    const read = () => void api<DevicesView>("/api/devices", { background: true }).then((next) => { if (live) setView(next); }, () => {});
++    read();
++    const timer = setInterval(read, POLL_MS);
++    return () => { live = false; clearInterval(timer); };
++  }, []);
++  return [view, setView];
++}
++
++const statusOf = (device: WireDevice) => t(device.self ? "settings.devices.thisDevice" : device.online ? "settings.devices.online" : "settings.devices.offline");
++
++export function DevicesGroup() {
++  const [view, setView] = useDevices();
++  const [editing, setEditing] = useState<WireDevice | null>(null);
++  const [name, setName] = useState("");
++  const [alwaysOn, setAlwaysOn] = useState(false);
++  const [saving, setSaving] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++  if (!view) return null;
++
++  const edit = (device: WireDevice) => { setEditing(device); setName(device.name); setAlwaysOn(device.alwaysOn); setError(null); };
++  async function save() {
++    if (!editing || saving) return;
++    setSaving(true);
++    setError(null);
++    try {
++      const saved = await api<WireDevice>(`/api/devices/${editing.id}`, { method: "PATCH", body: JSON.stringify({ name: name.trim(), alwaysOn }) });
++      setView({ ...view!, devices: view!.devices.map((device) => (device.id === saved.id ? saved : device)) });
++      setEditing(null);
++    } catch (e) {
++      setError(t("settings.devices.saveError", { error: friendlyError(e) }));
++    } finally {
++      setSaving(false);
++    }
++  }
++
++  return (
++    <SettingsGroup label={t("settings.devices.title")} hint={t("settings.devices.hint")} block="devices">
++      <SettingsRows>
++        {view.devices.map((device) => (
++          <NavRow key={device.id} data-device-row={device.id} pixel="laptop" title={device.name} hint={statusOf(device)}
++            value={device.alwaysOn ? t("settings.devices.alwaysOn") : undefined} disabled={!device.online} onClick={() => edit(device)} />
++        ))}
++        {!view.tailnet && <NoteRow>{t("settings.devices.noTailscale")}</NoteRow>}
++      </SettingsRows>
++      <AnimatePresence>{editing && (
++        <FormDialog key="device" data-panel-modal="device" title={editing.name} busy={saving} canSave={Boolean(name.trim())}
++          error={error ?? undefined} onSave={save} onClose={() => setEditing(null)}>
++          <FormField label={t("settings.devices.name")}>
++            <input autoFocus value={name} disabled={saving} maxLength={60} onChange={(event) => setName(event.target.value)} className={textFieldCls} />
++          </FormField>
++          <SwitchRow title={t("settings.devices.alwaysOn")} hint={t("settings.devices.alwaysOnHint")} checked={alwaysOn} disabled={saving} onChange={() => setAlwaysOn(!alwaysOn)} />
++        </FormDialog>
++      )}</AnimatePresence>
++    </SettingsGroup>
++  );
++}
+diff --git a/src/components/SettingsPanes.tsx b/src/components/SettingsPanes.tsx
+index 09537cb40d8210aa894c5e40e2341a426630f662..a691db0404d817de0f6c98e05bff1fc5124acb61 100644
+--- a/src/components/SettingsPanes.tsx
++++ b/src/components/SettingsPanes.tsx
+@@ -46,6 +46,7 @@ import { ADD_PLACE_PAGE, CLOUD_SETUP_PAGE, PHONE_ADVANCED_PAGE, PLACE_INSTALL_PA
+ import { AddPlacePage, isAddPlacePage } from "./AddPlaceSettings";
+ import { CloudDesktopKeys } from "./keys/KeysPage";
+ import { InstallOnVpsGroup, WorkspacesGroup } from "./WorkspacesSettings";
++import { DevicesGroup } from "./DevicesSettings";
+ import { LoginsSettings } from "./LoginsSettings";
+ import { McpServersPanel } from "./McpServersPanel";
+ import { NotificationRows } from "./NotificationSettingsRows";
+@@ -315,6 +316,7 @@ export function ComputerPane({ has, remoteAccess, transfer, remoteActive = false
+   return (
+     <>
+       <WorkspacesGroup onAdd={() => sub.open(ADD_PLACE_PAGE, t("placeSetup.title"))} />
++      <DevicesGroup />
+       {!remoteActive && <InstallOnVpsGroup onStart={() => sub.open(PLACE_INSTALL_PAGE, t("placeSetup.relay"))} />}
+       <AdvancedFold open={more} onToggle={() => setMore(!more)}>
+         {has("computer") && (
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 210aaaab26e9586ef97953334eb2e25d098c3558..7a513fecd8a10015ccd84544e1b7da2937f89c67 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -6180,6 +6180,16 @@
+   "remote.computerName.helpNoPhone": "What your other devices call this computer. Leave it empty to use the default.",
+   "remote.computerName.placeholder": "e.g. office PC",
+   "remote.computerName.error": "Couldn't save the name: {error}",
++  "settings.devices.title": "Devices",
++  "settings.devices.hint": "Your computers on Tailscale that run this app's server. Click one to change it.",
++  "settings.devices.thisDevice": "This device",
++  "settings.devices.online": "Online",
++  "settings.devices.offline": "Offline",
++  "settings.devices.name": "Name",
++  "settings.devices.alwaysOn": "Always on",
++  "settings.devices.alwaysOnHint": "This device never sleeps.",
++  "settings.devices.noTailscale": "Tailscale isn't running here, so other devices can't be found.",
++  "settings.devices.saveError": "Couldn't save: {error}",
+   "remote.serverPairing.signedInDevices": "Signed-in devices",
+   "engineSetup.claude.description": "Sign in to Claude Code with your own Claude subscription. Open Anthropic's sign-in page in your browser, sign in, then paste the code it shows you here. No terminal and no password sharing.",
+   "engineSetup.claude.start": "Sign in to Claude",
