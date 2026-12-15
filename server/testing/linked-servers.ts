@@ -1,6 +1,6 @@
 // Real fake-engine servers that find and trust each other over the device link, with only the Tailscale CLI faked.
 // Linux and Windows route all of 127.0.0.0/8 to loopback, so each server takes its own 127.0.0.x as its tailnet address.
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,9 +48,8 @@ export async function launchLinkedServers(hosts: string[], options: { readyMs?: 
     { ip: STRANGER_ADDRESS, user: STRANGER_USER, host: "strangers-laptop" },
   ];
   writeFileSync(join(root, "tailnet.json"), JSON.stringify({ nodes }));
-  const cli = join(root, "tailscale");
-  writeFileSync(cli, `#!/bin/sh\nexec node "${FAKE}" "${join(root, "tailnet.json")}" "$@"\n`);
-  chmodSync(cli, 0o755);
+  const cli = join(root, "tailscale.ts");
+  copyFileSync(FAKE, cli);
   const linkPort = await freePortBlock([0]);
   const before = ENV_KEYS.map((key) => process.env[key]);
   process.env.DUSK_TAILSCALE_CLI = cli;

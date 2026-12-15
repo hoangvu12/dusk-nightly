@@ -25,8 +25,9 @@ export function tailscaleCli(dataDir: string): string | null {
 }
 
 function runJson(cli: string, args: string[]): Promise<unknown> {
+  const [file, argv] = /\.(?:ts|mjs|js)$/.test(cli) ? [process.execPath, [cli, ...args]] : [cli, args];
   return new Promise((resolve) => {
-    execFile(cli, args, { timeout: 5_000, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024, env: tailscaleEnvironment() }, (error, stdout) => {
+    execFile(file, argv, { timeout: 5_000, killSignal: "SIGKILL", windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: tailscaleEnvironment() }, (error, stdout) => {
       if (error) return resolve(null);
       try { resolve(JSON.parse(String(stdout))); } catch { resolve(null); }
     });

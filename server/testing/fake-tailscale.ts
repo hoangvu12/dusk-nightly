@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export interface FakeNode { ip: string; user: number; host: string; online?: boolean; dataDirRoot?: string }
 
-const [file, command, ...rest] = process.argv.slice(2);
-const nodes = (JSON.parse(readFileSync(file!, "utf8")) as { nodes: FakeNode[] }).nodes;
+const [command, ...rest] = process.argv.slice(2);
+const nodes = (JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "tailnet.json"), "utf8")) as { nodes: FakeNode[] }).nodes;
 const dataDir = process.env.DUSK_DATA_DIR ?? "";
 const view = (node: FakeNode) => ({ HostName: node.host, UserID: node.user, TailscaleIPs: [node.ip], Online: node.online !== false });
 
@@ -27,5 +29,5 @@ if (command === "whois" && rest[0] === "--json") {
   console.log(JSON.stringify({ Node: { Name: `${node.host}.fake.ts.net.` }, UserProfile: { ID: node.user, LoginName: `user${node.user}@fake` } }));
   process.exit(0);
 }
-console.error(`fake-tailscale: unsupported ${process.argv.slice(3).join(" ")}`);
+console.error(`fake-tailscale: unsupported ${process.argv.slice(2).join(" ")}`);
 process.exit(2);
