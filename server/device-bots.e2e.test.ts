@@ -1,0 +1,127 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { runControlDusk } from "../scripts/control-dusk.ts";
+import { removeTempDir } from "./testing/cleanup.ts";
+import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import type { RestartableServer } from "./testing/restartable-server.ts";
+import { openSse, type SseRecorder } from "./testing/sse.ts";
+
+const POLL = { timeout: 20_000, interval: 250 };
+const FAKE_KNOBS = ["FAKE_CLAUDE_MODE", "FAKE_CLAUDE_ELICIT", "FAKE_CLAUDE_RELEASE"] as const;
+
+let linked: LinkedServers;
+let desktopD: LinkedServer;
+let serverA: LinkedServer;
+let gates: string;
+let release: string;
+let writer: { id: string };
+let scout: { id: string; threadId: string };
+
+type ListedBot = { id: string; threadId: string; name: string; approvalMode?: string; section?: string; deviceOffline?: boolean; unread?: boolean; defaultBot?: unknown; tasks?: Array<{ threadId: string; activity?: string; unread?: boolean }> };
+
+async function api(server: RestartableServer, method: string, path: string, body?: unknown): Promise<any> {
+  const res = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: res.status, ...(await res.json().catch(() => ({})) as object) };
+}
+const listed = async (server: RestartableServer): Promise<{ bots: ListedBot[]; sections: string[] }> => api(server, "GET", "/api/bots?messages=0");
+const bot = async (server: RestartableServer, id: string) => (await listed(server)).bots.find((one) => one.id === id);
+const messages = async (server: RestartableServer, threadId: string): Promise<any[]> => (await api(server, "GET", `/api/threads/${threadId}/messages?limit=200`)).messages ?? [];
+async function newBot(server: RestartableServer, name: string, section?: string): Promise<{ id: string; threadId: string }> {
+  const { id } = (await runControlDusk(["new-bot", "--name", name, ...(section ? ["--section", section] : []), "--url", server.url]) as { bot: { id: string } }).bot;
+  return { id, threadId: (await bot(server, id))!.threadId };
+}
+beforeAll(async () => {
+  gates = mkdtempSync(join(tmpdir(), "dusk-device-bots-"));
+  release = join(gates, "release");
+  const before = FAKE_KNOBS.map((key) => process.env[key]);
+  Object.assign(process.env, {
+    FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: release,
+    FAKE_CLAUDE_ELICIT: JSON.stringify({ mcp_server_name: "github", message: "Allow access?", mode: "form", requested_schema: { type: "object", properties: {} } }),
+  });
+  try {
+    linked = await launchLinkedServers(["desktop-d", "server-a"]);
+  } finally {
+    FAKE_KNOBS.forEach((key, index) => { if (before[index] === undefined) delete process.env[key]; else process.env[key] = before[index]; });
+  }
+  [desktopD, serverA] = linked.servers as [LinkedServer, LinkedServer];
+  writer = await newBot(desktopD, "Writer", "Team");
+  scout = await newBot(serverA, "Scout", "Team");
+  await newBot(serverA, "Loner");
+  await vi.waitFor(async () => {
+    if (!await bot(desktopD, scout.id) || !await bot(serverA, writer.id)) throw new Error("the two Devices do not list each other's bots yet");
+  }, POLL);
+}, 120_000);
+
+afterAll(async () => {
+  await linked?.close();
+  await removeTempDir(gates);
+}, 60_000);
+
+describe("one bot list across Devices", () => {
+  it("lists both Devices' bots in one list, each in its own section, with one Dusk", async () => {
+    await expect.poll(async () => (await listed(desktopD)).bots.map((one) => one.name).sort(), POLL)
+      .toEqual(["Loner", "Scout", "Writer", "dusk bot"]);
+    const fromDesktopD = await listed(desktopD);
+    expect(fromDesktopD.sections).toEqual(["Team"]);
+    expect(fromDesktopD.bots.filter((one) => one.section === "Team").map((one) => one.name).sort()).toEqual(["Scout", "Writer"]);
+    expect(fromDesktopD.bots.find((one) => one.name === "Loner")).toMatchObject({ deviceOffline: false });
+    expect(fromDesktopD.bots.filter((one) => one.defaultBot)).toHaveLength(1);
+    await expect.poll(async () => (await bot(serverA, writer.id))?.name, POLL).toBe("Writer");
+    const boot = await api(desktopD, "GET", `/api/boot?messages=20&selected=${scout.id}`);
+    expect(boot.chat.bots.map((one: ListedBot) => one.id)).toContain(scout.id);
+  });
+
+  it("opens a bot on the other Device, shows its card and its unread reply, and clears both from desktop-d", async () => {
+    const live: SseRecorder = await openSse(`${desktopD.url}/api/events`);
+    try {
+      expect((await api(desktopD, "PATCH", `/api/bots/${scout.id}`, { approvalMode: "ask" })).status).toBe(200);
+      expect(await bot(serverA, scout.id)).toMatchObject({ approvalMode: "ask" });
+      expect((await api(desktopD, "POST", `/api/bots/${scout.id}/messages`, { text: "Check the repos", threadId: scout.threadId })).status).toBeLessThan(300);
+      await expect.poll(async () => (await messages(serverA, scout.threadId)).some((message) => message.role === "user" && message.text === "Check the repos"), POLL).toBe(true);
+
+      const card = await live.until((frame) => frame.kind === "message" && frame.threadId === scout.threadId && frame.message?.card?.requestId);
+      await expect.poll(async () => (await bot(desktopD, scout.id))?.tasks?.find((task) => task.threadId === scout.threadId)?.activity, POLL).toBe("waiting-on-you");
+      const shown = (await messages(desktopD, scout.threadId)).find((message) => message.card?.requestId === card.message.card.requestId);
+      expect(shown.card.answered).toBeFalsy();
+
+      expect((await api(desktopD, "POST", `/api/threads/${scout.threadId}/respond`, { requestId: card.message.card.requestId, behavior: "allow" })).status).toBe(200);
+      await expect.poll(async () => (await messages(serverA, scout.threadId)).find((message) => message.card?.requestId === card.message.card.requestId)?.card.answered, POLL).toBeTruthy();
+      writeFileSync(release, "");
+
+      const reply = await live.until((frame) => frame.kind === "message" && frame.threadId === scout.threadId && frame.message?.role === "bot" && frame.message.kind === "text");
+      expect((await messages(desktopD, scout.threadId)).map((message) => message.id)).toContain(reply.message.id);
+      await expect.poll(async () => (await bot(desktopD, scout.id))?.unread, POLL).toBe(true);
+      await expect.poll(async () => (await bot(desktopD, scout.id))?.tasks?.find((task) => task.threadId === scout.threadId)?.activity, POLL).not.toBe("waiting-on-you");
+
+      expect((await api(desktopD, "POST", `/api/bots/${scout.id}/read`, { threadId: scout.threadId })).status).toBeLessThan(300);
+      expect((await bot(serverA, scout.id))?.unread).toBe(false);
+      await live.until((frame) => frame.kind === "bot" && frame.bot?.id === scout.id && frame.bot.unread === false);
+      expect((await bot(desktopD, scout.id))?.unread).toBe(false);
+    } finally {
+      live.close();
+    }
+  }, 90_000);
+
+  it("keeps a stopped Device's bots listed as offline, across a restart of desktop-d, and brings them back", async () => {
+    const live = await openSse(`${desktopD.url}/api/events`);
+    await serverA.stop();
+    try {
+      await live.until((frame) => frame.kind === "bot" && frame.bot?.id === scout.id && frame.bot.deviceOffline === true, 20_000);
+    } finally {
+      live.close();
+    }
+    expect(await bot(desktopD, scout.id)).toMatchObject({ name: "Scout", section: "Team", deviceOffline: true });
+    expect((await api(desktopD, "GET", `/api/threads/${scout.threadId}/messages`)).status).toBe(502);
+
+    await desktopD.stop();
+    await desktopD.start();
+    expect(await bot(desktopD, scout.id)).toMatchObject({ name: "Scout", deviceOffline: true });
+
+    await serverA.start();
+    await expect.poll(async () => (await bot(desktopD, scout.id))?.deviceOffline, POLL).toBe(false);
+    expect((await messages(desktopD, scout.threadId)).some((message) => message.text === "Check the repos")).toBe(true);
+  }, 120_000);
+});

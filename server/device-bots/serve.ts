@@ -1,0 +1,108 @@
+import { request } from "node:http";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+
+import type { DeviceLink } from "../device-link/link.ts";
+import { linkRoute } from "../device-link/route.ts";
+
+export const OWN_ONLY_HEADER = "x-dusk-own-only";
+export const RELAYED_FIELD = "relayedFrom";
+
+export const appRequest = linkRoute("app-request",
+  z.object({ method: z.string().regex(/^[A-Z]+$/), path: z.string().regex(/^\/api\//), type: z.string().optional(), body: z.string().optional() }),
+  z.object({ status: z.number().int(), type: z.string(), body: z.string() }));
+
+const frame = z.object({ n: z.number().int(), payload: z.record(z.string(), z.unknown()) });
+export const appEvents = linkRoute("app-events",
+  z.object({ stream: z.string().nullable(), after: z.number().int(), waitMs: z.number().int().min(0).max(20_000) }),
+  z.object({ stream: z.string(), reset: z.boolean(), last: z.number().int(), frames: z.array(frame) }));
+
+const KEPT_FRAMES = 2_000;
+const IDLE_CLOSE_MS = 60_000;
+
+interface Loopback {
+  port: number;
+  ownerToken: () => string | undefined;
+}
+
+function headersFor(own: Loopback, type?: string): Record<string, string> {
+  const token = own.ownerToken();
+  return { host: `127.0.0.1:${own.port}`, [OWN_ONLY_HEADER]: "1", ...(type ? { "content-type": type } : {}), ...(token ? { "x-dusk-desktop-owner": token } : {}) };
+}
+
+function ownRequest(own: Loopback, input: z.output<typeof appRequest.input>): Promise<z.input<typeof appRequest.output>> {
+  const body = input.body === undefined ? undefined : Buffer.from(input.body, "base64");
+  return new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port: own.port, path: input.path, method: input.method, headers: headersFor(own, input.type) }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      res.on("error", reject);
+      res.on("end", () => resolve({ status: res.statusCode ?? 502, type: String(res.headers["content-type"] ?? "application/json"), body: Buffer.concat(chunks).toString("base64") }));
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+function ownFrames(own: Loopback) {
+  const stream = randomUUID();
+  const frames: z.output<typeof frame>[] = [];
+  const waiting = new Set<() => void>();
+  let next = 0;
+  let lastPoll = 0;
+  let open: ReturnType<typeof request> | null = null;
+
+  const add = (payload: Record<string, unknown>) => {
+    if (payload.kind === "hello" || payload.kind === "ping" || payload[RELAYED_FIELD]) return;
+    frames.push({ n: ++next, payload });
+    if (frames.length > KEPT_FRAMES) frames.shift();
+    for (const wake of waiting) wake();
+  };
+
+  const connect = () => {
+    let buffered = "";
+    const req = request({ host: "127.0.0.1", port: own.port, path: "/api/events?screens=off", headers: headersFor(own) }, (res) => {
+      res.setEncoding("utf8");
+      res.on("data", (chunk: string) => {
+        buffered += chunk;
+        let end: number;
+        while ((end = buffered.indexOf("\n\n")) >= 0) {
+          const data = buffered.slice(0, end).split("\n").filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("\n");
+          buffered = buffered.slice(end + 2);
+          try { if (data) add(JSON.parse(data) as Record<string, unknown>); } catch {}
+        }
+      });
+      res.on("close", () => { if (open === req) open = null; });
+    });
+    req.on("error", () => { if (open === req) open = null; });
+    req.end();
+    open = req;
+  };
+
+  setInterval(() => {
+    if (open && Date.now() - lastPoll > IDLE_CLOSE_MS) {
+      open.destroy();
+      open = null;
+    }
+  }, IDLE_CLOSE_MS).unref();
+
+  return async ({ stream: theirs, after, waitMs }: z.output<typeof appEvents.input>): Promise<z.input<typeof appEvents.output>> => {
+    lastPoll = Date.now();
+    const reset = theirs !== stream || !open || (frames.length > 0 && frames[0]!.n > after + 1);
+    if (!open) connect();
+    if (reset) return { stream, reset: true, last: next, frames: [] };
+    if (next <= after) {
+      await new Promise<void>((resolve) => {
+        const wake = () => { waiting.delete(wake); clearTimeout(timer); resolve(); };
+        const timer = setTimeout(wake, waitMs);
+        waiting.add(wake);
+      });
+    }
+    return { stream, reset: false, last: next, frames: frames.filter((entry) => entry.n > after) };
+  };
+}
+
+export function serveOwnApp(link: DeviceLink, own: Loopback): void {
+  link.handle(appRequest, (input) => ownRequest(own, input));
+  link.handle(appEvents, ownFrames(own));
+}
