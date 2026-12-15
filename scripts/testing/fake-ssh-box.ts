@@ -1,0 +1,1 @@
+export const FAKE_SSH_RUNS_DOCKER_ON_BOX = `if (!process.argv.includes('-N')) process.exit(process.getBuiltinModule('node:child_process').spawnSync('/bin/sh', ['-c', 'docker() { command docker -H "ssh://$0" "$@"; }; ' + process.argv.at(-1), process.argv.at(-2)], { stdio: 'inherit' }).status ?? 1);\n`;

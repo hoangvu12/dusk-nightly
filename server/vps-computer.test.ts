@@ -279,6 +279,12 @@ function fixture({
   return { calls, runner, state, name };
 }
 
+function boxDockerArgs(args: string[]): string[] {
+  if (!args.includes("--")) return args;
+  const words = [...args.at(-1)!.matchAll(/'((?:[^']|'\\'')*)'/g)].map((match) => match[1]!.replace(/'\\''/g, "'"));
+  return ["-H", `ssh://${args.at(-2)}`, ...words.slice(1)];
+}
+
 function mockTransport(runner: VpsCommandRunner): void {
   spawnMock.mockImplementation((_command: string, args: string[]) => {
     const child = Object.assign(new EventEmitter(), {
@@ -287,7 +293,7 @@ function mockTransport(runner: VpsCommandRunner): void {
       kill: () => true,
     });
     queueMicrotask(() => {
-      void runner(args).then((output) => {
+      void runner(boxDockerArgs(args)).then((output) => {
         child.stdout.end(output.stdout);
         child.stderr.end(output.stderr);
         child.emit("close", 0, null);
@@ -982,8 +988,9 @@ esac
         });
         queueMicrotask(() => {
           void (async () => {
-            if (args.includes("--screenshot-out-file") && ++captures === 1) { entered(); await gate; }
-            const output = await fake.runner(args);
+            const docker = boxDockerArgs(args);
+            if (docker.includes("--screenshot-out-file") && ++captures === 1) { entered(); await gate; }
+            const output = await fake.runner(docker);
             child.stdout.end(output.stdout);
             child.stderr.end(output.stderr);
             child.emit("close", 0, null);

@@ -146,7 +146,7 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
     expect(moved.status, JSON.stringify(moved.body)).toBe(200);
     expect(store.bot(bot.id)?.vpsAlias).toBe("gamma-vps");
     expect(moved.body.notice).toContain("production-vps could not be reached");
-    expect(moved.body.notice).toContain(`docker -H ssh://production-vps rm -f ${vps.vpsContainerName(bot.id)}`);
+    expect(moved.body.notice).toContain(`ssh production-vps docker rm -f ${vps.vpsContainerName(bot.id)}`);
   });
 
   it("never lets a member's session or a paired phone choose a bot's server", async () => {

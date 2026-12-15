@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { BASE_IMAGE_DIGEST, CUA_DRIVER_VERSION, IMAGE, IMAGE_LAYER_VERSION } from "../../server/container-computer.ts";
 import { fakeDesktopFrame } from "./fake-desktop-frame.ts";
 import { fakeVnc } from "./fake-vnc.ts";
+import { FAKE_SSH_RUNS_DOCKER_ON_BOX } from "./fake-ssh-box.ts";
 
 export async function createTeamVpsFixture(options: { frames?: boolean; missingInitially?: boolean; hold?: string; screens?: boolean; holdScreenshots?: boolean } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "dusk-team-vps-fixture-"));
@@ -116,7 +117,7 @@ process.stdout.write(typeof out==='string'?out:JSON.stringify(out));
 const net=require('node:net');
 const fs=require('node:fs');
 const args=process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(sshCalls)},JSON.stringify({pid:process.pid,args})+'\\n');
+${FAKE_SSH_RUNS_DOCKER_ON_BOX}fs.appendFileSync(${JSON.stringify(sshCalls)},JSON.stringify({pid:process.pid,args})+'\\n');
 const forward=args[args.indexOf('-L')+1];
 if(!args.includes('-N') || !/^127\\.0\\.0\\.1:[0-9]+:172\\.17\\.0\\.5:690[1-5]$/.test(forward))process.exit(64);
 const sockets=new Set();

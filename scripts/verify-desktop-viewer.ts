@@ -11,6 +11,7 @@ import { agentBrowser, ensureUiBrowser, sessionEnv } from "./testing/control-dus
 import { fixtureApi, mountPreview, type MountedPreview } from "./testing/preview-fixture.ts";
 import { connectCdp } from "../server/browser-sites.ts";
 import { fakeVnc } from "./testing/fake-vnc.ts";
+import { FAKE_SSH_RUNS_DOCKER_ON_BOX } from "./testing/fake-ssh-box.ts";
 import { BASE_IMAGE_DIGEST, CUA_DRIVER_VERSION, IMAGE, IMAGE_LAYER_VERSION } from "../server/container-computer.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -65,7 +66,7 @@ process.stdout.write(typeof result === 'string' ? result : JSON.stringify(result
 const net = require('node:net');
 const fs = require('node:fs');
 const args = process.argv.slice(2);
-const forward = args[args.indexOf('-L') + 1];
+${FAKE_SSH_RUNS_DOCKER_ON_BOX}const forward = args[args.indexOf('-L') + 1];
 if (!args.includes('-N') || !/^127\\.0\\.0\\.1:[0-9]+:172\\.17\\.0\\.5:6901$/.test(forward)) process.exit(1);
 const log = ${JSON.stringify(join(scratch, "tunnels.log"))};
 const server = net.createServer(socket => {

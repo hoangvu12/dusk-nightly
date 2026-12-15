@@ -52,9 +52,7 @@ it.skipIf(process.platform === "win32")("uses the owned Docker fixture for one s
     expect(screenshot.png).toMatch(/^iVBOR/);
     const config = JSON.parse(readFileSync(join(fixture.info.dataDir, "config.json"), "utf8"));
     expect(config).not.toHaveProperty("box");
-    const calls = readFileSync(vps.calls, "utf8");
-    expect(calls).toContain("ssh://fixture-vps");
-    expect(calls).toContain(vpsContainerName(teamComputerOwner(id)));
+    expect(readFileSync(vps.calls, "utf8")).toContain(vpsContainerName(teamComputerOwner(id)));
   } finally {
     await fixture?.close();
     await vps.close();

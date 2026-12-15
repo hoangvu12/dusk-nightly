@@ -3,7 +3,7 @@ import { runMcpBridge } from "./mcp-bridge.ts";
 import { vpsContainerMcpArgs, vpsDockerArgs } from "./vps-computer.ts";
 import { DATA_DIR } from "./config.ts";
 import { augmentedPath, withSystemPath } from "./env-path.ts";
-import { prepareVpsSsh } from "./vps-ssh.ts";
+import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts";
 import { sandboxComputerResultLine } from "./sandbox-computer-guidance.ts";
 import { createSandboxComputerSession } from "./sandbox-computer-session.ts";
 import { createBotPointerReporter } from "./bot-pointer.ts";
@@ -23,16 +23,15 @@ const controlUrl = process.env.DUSK_CONTROL_URL ?? "";
 const controlToken = process.env.DUSK_CONTROL_TOKEN ?? "";
 // spawned with no PATH (an MCP client passing only the config's env), docker would not be found
 if (!process.env.PATH) process.env.PATH = withSystemPath(process.env).PATH;
-const ssh = prepareVpsSsh(DATA_DIR, augmentedPath());
+const sshConfig = prepareVpsSsh(DATA_DIR);
 const session = createSandboxComputerSession();
 
 runMcpBridge({
-  command: "docker",
-  args,
-  env: { ...process.env, PATH: ssh.path },
+  ...vpsDockerCommand(args, sshConfig),
+  env: { ...process.env, PATH: augmentedPath() },
   label: "VPS Cua Driver",
   // Probe the transport, not the driver: a busy desktop mid-tool-call must never look dead.
-  liveness: { command: "docker", args: vpsDockerArgs(sshAlias, ["version", "--format", "{{.Server.Version}}"]) },
+  liveness: vpsDockerCommand(vpsDockerArgs(sshAlias, ["version", "--format", "{{.Server.Version}}"]), sshConfig),
   rewriteRequest: session.request,
   relay: session.relay,
   rewriteResponse: (line) => session.response(sandboxComputerResultLine(line)),

@@ -23,6 +23,7 @@ import { teamComputerOwner } from "./team-computers.ts";
 import { PIDS_LIMIT } from "./container-limits.ts";
 import { workerPort } from "./testing/worker-port.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { FAKE_SSH_RUNS_DOCKER_ON_BOX } from "../scripts/testing/fake-ssh-box.ts";
 import { BOT_DESKTOP_IMAGE, BOT_DESKTOP_LABEL, BOT_DESKTOP_MODE_LABEL, BOT_DESKTOP_NETWORK, BOT_DESKTOP_VERSION } from "../shared/bot-desktop.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -212,7 +213,7 @@ posixOnly("VPS turn routing e2e (fake ACP fleet + fake docker over SSH)", () => 
     // Only the viewer's local listening socket is simulated; no SSH network or real VPS is contacted.
     writeFileSync(join(fakeBin, "ssh"), `#!${process.execPath}
 import { createServer } from 'node:net';
-const args = process.argv.slice(2);
+${FAKE_SSH_RUNS_DOCKER_ON_BOX}const args = process.argv.slice(2);
 const forward = args[args.indexOf('-L') + 1];
 const port = Number(forward.split(':')[1]);
 createServer(socket => socket.end()).listen(port, '127.0.0.1');
@@ -1119,7 +1120,7 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
       expect(moved.status, JSON.stringify(moved.body)).toBe(200);
       expect(moved.body.bot.vpsAlias).toBeUndefined();
       expect(moved.body.notice).toContain("gone-vps could not be reached");
-      expect(moved.body.notice).toContain(`docker -H ssh://gone-vps rm -f ${vpsContainerName(leaving.id)}`);
+      expect(moved.body.notice).toContain(`ssh gone-vps docker rm -f ${vpsContainerName(leaving.id)}`);
 
       expect((await api("PATCH", `/api/bots/${switching.id}`, { cloudBackend: "box" })).status).toBe(200);
       const deleted = await api("DELETE", `/api/bots/${switching.id}`);

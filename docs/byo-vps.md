@@ -1,7 +1,7 @@
 # Bring Your Own VPS
 
 dusk bot can turn a Linux server you already own into a bot's computer. The agent process stays on your
-machine; Docker's own SSH transport reaches the daemon on the VPS, and each bot gets one managed, hardened
+machine; every Docker command runs on the VPS over plain SSH, and each bot gets one managed, hardened
 bot desktop container there — a Linux desktop it can see and control. SSH is the only credential involved and the
 only surface exposed: dusk bot never opens a public port on the VPS, never stores your SSH key or
 passphrase, and never runs an agent remotely.
@@ -23,8 +23,7 @@ passphrase, and never runs an agent remotely.
 
 ## Prerequisites
 
-- **Locally:** a `docker` CLI, version 18.09 or newer (that is when `docker -H ssh://` shipped). The Docker
-  daemon does not need to run locally — only the CLI is used.
+- **Locally:** an OpenSSH client (`ssh`). No Docker is needed on this computer.
 - **On the VPS:** a running Docker daemon (`dockerd`) on arm64 or x86_64 Linux. For a box the bot can fully use
   (sudo, installs, servers), also gVisor or user-namespace remapping and the network fence: see
   [the bot desktop's host setup](../deploy/bot-desktop/README.md#host-setup-the-box-expects-for-the-installer).
@@ -85,7 +84,7 @@ computer with the alias that holds it.
 
 A bot cannot be moved to another server while its computer still lives on the old one, and the default alias
 cannot change while any computer it manages still exists: remove the computer first from Settings → Local VM →
-Self-hosted VPS computers (or by hand: `docker -H ssh://old-server rm -f <container>`). A server
+Self-hosted VPS computers (or by hand: `ssh old-server docker rm -f <container>`). A server
 that cannot be reached never traps a bot: moving the bot to another server, switching its computer, or deleting
 it goes ahead, and the app says what may be left on that server and the command that removes it once the server
 is back. (Changing the default alias still waits until its server can be listed.) Any alias from your
@@ -149,7 +148,7 @@ A bot can never take its own VPS down:
 - **Start** only wakes an existing stopped container; it never creates one.
 - **Sleep** stops the container. The VPS stops spending CPU on it; the filesystem stays put.
 - **Remove** is yours, done by hand when a bot no longer needs the server:
-  `docker -H ssh://my-vps rm -f <container>`. dusk bot never deletes a container on its own.
+  `ssh my-vps docker rm -f <container>`. dusk bot never deletes a container on its own.
 
 What survives what: sleep/start preserves the container's filesystem; removal — including the recreate that
 follows an image upgrade, since a container pinned to an old image is refused rather than reused — wipes
@@ -201,7 +200,7 @@ Work up the same path the app takes, cheapest signal first:
 
 1. **The alias works by hand:** `ssh my-vps true` returns silently. A password prompt means the key/agent is
    not set up; a host-key prompt means the first manual connect has not happened yet.
-2. **Docker over SSH reaches the daemon:** `docker -H ssh://my-vps info` prints server details. A permission
+2. **Docker over SSH reaches the daemon:** `ssh my-vps docker info` prints server details. A permission
    error means the SSH user is not in the `docker` group.
 3. **Provision:** choose **Cloud** with the **Self-hosted VPS** backend in the bot's Computer panel. The
    first provision pulls and builds the Cua image on the VPS, which can take minutes; later ones are fast.

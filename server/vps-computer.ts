@@ -38,7 +38,7 @@ import {
 import { DATA_DIR, isValidSshAlias, vpsSshAlias, type AppConfig } from "./config.ts";
 import { augmentedPath } from "./env-path.ts";
 import { killCliTree, spawnCli } from "./procs.ts";
-import { prepareVpsSsh } from "./vps-ssh.ts";
+import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts";
 import { boxChromeExecArgs, boxChromeRelay, forwardViewer, isThisServerVps } from "./vps-local.ts";
 import { sshViewer } from "./vps-viewer.ts";
 import { dockerUnreachableProblem, gateDockerHost, retryTransient } from "./vps-docker-transport.ts";
@@ -297,11 +297,10 @@ export function defaultRunner(args: string[], options: VpsCommandOptions = {}): 
   const cancelled = () => Object.assign(new Error("Docker-over-SSH command cancelled"), { name: "AbortError", status: 499 });
   if (options.signal?.aborted) return Promise.reject(cancelled());
   return new Promise((resolve, reject) => {
-    // Docker's SSH transport runs the first `ssh` on PATH: the app's shim, which shares one connection.
-    const ssh = prepareVpsSsh(DATA_DIR, augmentedPath());
-    const child = spawnCli("docker", args, {
+    const docker = vpsDockerCommand(args, prepareVpsSsh(DATA_DIR));
+    const child = spawnCli(docker.command, docker.args, {
       shell: false,
-      env: { ...process.env, PATH: ssh.path, ...(process.env.DOCKER_HOST ? { DOCKER_HOST: gateDockerHost(process.env.DOCKER_HOST) } : {}) },
+      env: { ...process.env, PATH: augmentedPath(), ...(process.env.DOCKER_HOST ? { DOCKER_HOST: gateDockerHost(process.env.DOCKER_HOST) } : {}) },
       stdio: ["pipe", "pipe", "pipe"],
     });
     const stdout = tailCollector();
@@ -1339,8 +1338,9 @@ export async function vpsBoxChrome(cfg: AppConfig, botId: string, expectedContai
   known?.close();
   boxChromes.delete(cacheKey);
   if (screen) await ensureVpsScreenBrowser(runner, alias, containerId, screen.target, { requireLive: () => requireLiveScreen(botId, screen) });
-  const relayEnv = isThisServerVps(alias) ? process.env : { ...process.env, PATH: prepareVpsSsh(DATA_DIR, augmentedPath()).path };
-  const relay = await boxChromeRelay(() => spawn("docker", vpsDockerArgs(alias, boxChromeExecArgs(containerId, screen?.target)), {
+  const relayEnv = isThisServerVps(alias) ? process.env : { ...process.env, PATH: augmentedPath() };
+  const relayCommand = vpsDockerCommand(vpsDockerArgs(alias, boxChromeExecArgs(containerId, screen?.target)), prepareVpsSsh(DATA_DIR));
+  const relay = await boxChromeRelay(() => spawn(relayCommand.command, relayCommand.args, {
     shell: false, stdio: ["pipe", "pipe", "ignore"], windowsHide: true, env: relayEnv,
   }), () => {
     invalidateVpsStatus(`${alias}:${vpsContainerName(botId)}`);

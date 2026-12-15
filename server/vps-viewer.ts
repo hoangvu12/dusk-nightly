@@ -42,10 +42,9 @@ function loopbackAnswers(port: number): Promise<boolean> {
 /** An SSH -L forward to a remote VPS container's noVNC, ready once its loopback port answers. */
 export async function sshViewer(args: (localPort: number, configPath: string | null) => string[], exited: (link: ViewerLink) => void): Promise<ViewerLink> {
   const localPort = await unusedLoopbackPort();
-  const ssh = prepareVpsSsh(DATA_DIR, augmentedPath());
-  const child = spawn("ssh", args(localPort, ssh.configPath), {
+  const child = spawn("ssh", args(localPort, prepareVpsSsh(DATA_DIR)), {
     shell: false,
-    env: { ...process.env, PATH: ssh.path },
+    env: { ...process.env, PATH: augmentedPath() },
     stdio: ["ignore", "ignore", "pipe"],
     windowsHide: true,
   });

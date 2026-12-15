@@ -1,18 +1,18 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { prepareVpsSsh as prepare, vpsSshConfigText } from "./vps-ssh.ts";
+import { prepareVpsSsh as prepare, vpsDockerCommand, vpsSshConfigText } from "./vps-ssh.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 const scratch = () => { const dir = mkdtempSync(join(tmpdir(), "dusk-vps-ssh-")); dirs.push(dir); return dir; };
 function prepareVpsSsh(...args: Parameters<typeof prepare>) {
   const result = prepare(...args);
-  if (result.configPath) {
-    const dir = dirname(JSON.parse(readFileSync(result.configPath, "utf8").match(/^  ControlPath (.+)$/m)![1]!));
+  if (result) {
+    const dir = dirname(JSON.parse(readFileSync(result, "utf8").match(/^  ControlPath (.+)$/m)![1]!));
     if (dir.startsWith("/tmp/dusk-ssh-") && !dirs.includes(dir)) dirs.push(dir);
   }
   return result;
@@ -21,7 +21,7 @@ function prepareVpsSsh(...args: Parameters<typeof prepare>) {
 describe("VPS SSH connection sharing supplied by the app", () => {
   it("does nothing on Windows, where OpenSSH has no connection sharing", () => {
     const data = scratch();
-    expect(prepareVpsSsh(data, "C:\\Windows\\System32", "win32")).toEqual({ configPath: null, path: "C:\\Windows\\System32" });
+    expect(prepareVpsSsh(data, "win32")).toBeNull();
     expect(existsSync(join(data, "ssh"))).toBe(false);
   });
 });
@@ -43,28 +43,13 @@ describe.skipIf(process.platform === "win32")("VPS SSH connection sharing on POS
     expect(vpsSshConfigText("/data/ssh", join(home, "absent"), join(home, "absent2"))).not.toContain("Include");
   });
 
-  it("installs a shim docker finds ahead of the real ssh, pointing at that config, with private modes", () => {
-    const data = scratch(), fakeBin = scratch();
-    const realSsh = join(fakeBin, "ssh"); writeFileSync(realSsh, "#!/bin/sh\nexit 0\n"); chmodSync(realSsh, 0o755);
-    const setup = prepareVpsSsh(data, `${fakeBin}:/usr/bin`, "darwin");
-    expect(setup.configPath).toBe(join(data, "ssh", "config"));
-    expect(setup.path.split(":")[0]).toBe(join(data, "ssh", "bin"));
-    const shim = readFileSync(join(data, "ssh", "bin", "ssh"), "utf8");
-    expect(shim).toContain(`exec '${realSsh}' -F '${setup.configPath}' "$@"`);
-    expect(statSync(join(data, "ssh", "bin", "ssh")).mode & 0o777).toBe(0o700);
-    expect(statSync(setup.configPath!).mode & 0o777).toBe(0o600);
-    expect(statSync(join(data, "ssh")).mode & 0o777).toBe(0o700);
-    expect(prepareVpsSsh(data, `${fakeBin}:/usr/bin`, "darwin")).toEqual(setup);
-  });
-
-  it("never picks its own shim as the real ssh, and leaves PATH alone when no ssh exists", () => {
+  it("writes that config with private modes and returns its path", () => {
     const data = scratch();
-    mkdirSync(join(data, "ssh", "bin"), { recursive: true });
-    writeFileSync(join(data, "ssh", "bin", "ssh"), "#!/bin/sh\n"); chmodSync(join(data, "ssh", "bin", "ssh"), 0o700);
-    const setup = prepareVpsSsh(data, `${join(data, "ssh", "bin")}:${scratch()}`, "linux");
-    expect(setup.path.startsWith(join(data, "ssh", "bin"))).toBe(true);
-    expect(setup.path.split(":").filter((entry) => entry === join(data, "ssh", "bin"))).toHaveLength(1);
-    expect(existsSync(setup.configPath!)).toBe(true);
+    const configPath = prepareVpsSsh(data, "linux");
+    expect(configPath).toBe(join(data, "ssh", "config"));
+    expect(statSync(configPath!).mode & 0o777).toBe(0o600);
+    expect(statSync(join(data, "ssh")).mode & 0o777).toBe(0o700);
+    expect(prepareVpsSsh(data, "linux")).toBe(configPath);
   });
 
   it.skipIf(!existsSync("/usr/bin/ssh"))("quotes spaces in user config and socket paths for OpenSSH", () => {
@@ -83,12 +68,12 @@ describe.skipIf(process.platform === "win32")("VPS SSH connection sharing on POS
 
   it("uses a stable private short socket path for a long data directory", () => {
     const data = join(scratch(), "long-data-path-".repeat(10));
-    const setup = prepareVpsSsh(data, "/usr/bin", "darwin");
-    const controlPath = JSON.parse(readFileSync(setup.configPath!, "utf8").match(/^  ControlPath (.+)$/m)![1]!);
+    const setup = prepareVpsSsh(data, "darwin");
+    const controlPath = JSON.parse(readFileSync(setup!, "utf8").match(/^  ControlPath (.+)$/m)![1]!);
     expect(Buffer.byteLength(controlPath.replace("%C", "0".repeat(40)))).toBeLessThanOrEqual(80);
     expect(statSync(dirname(controlPath)).mode & 0o777).toBe(0o700);
     expect(statSync(dirname(controlPath)).uid).toBe(process.getuid!());
-    expect(prepareVpsSsh(data, "/usr/bin", "darwin")).toEqual(setup);
+    expect(prepareVpsSsh(data, "darwin")).toBe(setup);
   });
 
   it("does not follow a pre-existing symlink for the short control directory", () => {
@@ -98,19 +83,25 @@ describe.skipIf(process.platform === "win32")("VPS SSH connection sharing on POS
     dirs.push(controlDir);
     const target = scratch();
     symlinkSync(target, controlDir);
-    expect(() => prepare(data, "/usr/bin", "linux")).toThrow("not private");
+    expect(() => prepare(data, "linux")).toThrow("not private");
+  });
+});
+
+describe.skipIf(process.platform === "win32")("Docker commands for an SSH box", () => {
+  it("leaves this server's own docker calls to the local docker", () => {
+    expect(vpsDockerCommand(["ps", "-a"], "/data/ssh/config")).toEqual({ command: "docker", args: ["ps", "-a"] });
   });
 
-  it("keeps shell metacharacters literal in executable and data paths", () => {
-    const data = join(scratch(), "data $UNSET `literal` 'quoted'");
-    const bin = join(scratch(), "bin $UNSET `literal` 'quoted'");
-    mkdirSync(bin);
-    const realSsh = join(bin, "ssh");
-    writeFileSync(realSsh, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
-    const setup = prepareVpsSsh(data, bin, "linux");
-    const result = spawnSync(join(data, "ssh", "bin", "ssh"), ["fixture-vps", "arg with spaces"], { encoding: "utf8" });
+  it("runs the box's docker over plain ssh, with every word reaching it unchanged", () => {
+    const bin = scratch();
+    writeFileSync(join(bin, "ssh"), '#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n', { mode: 0o700 });
+    writeFileSync(join(bin, "docker"), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
+    const words = ["exec", "-e", "A=it's $HOME `x`", "box", "python3", "-c", "print(\"a\")\nprint('b')"];
+    const { command, args } = vpsDockerCommand(["-H", "ssh://my-box", ...words], "/data/ssh/config");
+    expect(args.slice(0, 6)).toEqual(["-F", "/data/ssh/config", "-T", "-o", "BatchMode=yes", "--"]);
+    expect(args[6]).toBe("my-box");
+    const result = spawnSync(join(bin, command), args, { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.split("\n").slice(0, -1)).toEqual(["-F", setup.configPath, "fixture-vps", "arg with spaces"]);
+    expect(result.stdout).toBe(`${words.join("\n")}\n`);
   });
-
 });

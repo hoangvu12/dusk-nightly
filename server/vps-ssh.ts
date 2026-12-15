@@ -1,8 +1,7 @@
-// An ssh_config and an `ssh` shim that add connection sharing and fail-fast timeouts to every VPS command, whatever the user's alias sets.
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 export const VPS_SSH_DIR = "ssh";
 
@@ -23,18 +22,6 @@ function controlDirectory(sshDir: string): string {
   if (!stat.isDirectory() || stat.uid !== uid) throw new Error("The VPS SSH control directory is not private to this user");
   chmodSync(dir, 0o700);
   return dir;
-}
-
-function findExecutable(name: string, pathValue: string, exclude: string): string | null {
-  for (const dir of pathValue.split(delimiter)) {
-    if (!dir || dir === exclude) continue;
-    const candidate = join(dir, name);
-    try {
-      const stat = statSync(candidate);
-      if (stat.isFile() && (stat.mode & 0o111) !== 0) return candidate;
-    } catch {}
-  }
-  return null;
 }
 
 function writeIfChanged(path: string, content: string, mode: number): void {
@@ -62,29 +49,23 @@ export function vpsSshConfigText(sshDir: string, userConfig = join(homedir(), ".
   ].join("\n");
 }
 
-export interface VpsSshSetup {
-  configPath: string | null;
-  path: string;
-}
-
-/** Windows OpenSSH has no ControlMaster, so there nothing changes. */
-export function prepareVpsSsh(dataDir: string, pathValue: string, platform: NodeJS.Platform = process.platform): VpsSshSetup {
-  if (platform === "win32") return { configPath: null, path: pathValue };
+/** Windows OpenSSH has no ControlMaster, so there no config is written. */
+export function prepareVpsSsh(dataDir: string, platform: NodeJS.Platform = process.platform): string | null {
+  if (platform === "win32") return null;
   const sshDir = join(dataDir, VPS_SSH_DIR);
-  const binDir = join(sshDir, "bin");
-  mkdirSync(binDir, { recursive: true, mode: 0o700 });
+  mkdirSync(sshDir, { recursive: true, mode: 0o700 });
   chmodSync(sshDir, 0o700);
   const configPath = join(sshDir, "config");
   writeIfChanged(configPath, vpsSshConfigText(controlDirectory(sshDir)), 0o600);
-  const realSsh = findExecutable("ssh", pathValue, binDir);
-  if (!realSsh) return { configPath, path: pathValue };
-  const shim = [
-    "#!/bin/sh",
-    "# Written by dusk bot. docker's SSH transport finds this ssh first, so",
-    "# every VPS command shares one connection whether or not the alias says so.",
-    `exec ${shellQuote(realSsh)} -F ${shellQuote(configPath)} "$@"`,
-    "",
-  ].join("\n");
-  writeIfChanged(join(binDir, "ssh"), shim, 0o700);
-  return { configPath, path: `${binDir}${delimiter}${pathValue}` };
+  return configPath;
+}
+
+/** ssh joins the remote command into one string for the box's login shell, so every word is quoted for POSIX sh. */
+export function vpsDockerCommand(args: string[], configPath: string | null): { command: string; args: string[] } {
+  const [flag, host, ...rest] = args;
+  if (flag !== "-H" || !host?.startsWith("ssh://")) return { command: "docker", args };
+  return {
+    command: "ssh",
+    args: [...(configPath ? ["-F", configPath] : []), "-T", "-o", "BatchMode=yes", "--", host.slice("ssh://".length), ["docker", ...rest].map(shellQuote).join(" ")],
+  };
 }

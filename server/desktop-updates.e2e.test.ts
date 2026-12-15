@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { FAKE_SSH_RUNS_DOCKER_ON_BOX } from "../scripts/testing/fake-ssh-box.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { HOST_WHILE_UPDATING, LOCAL_VM_UPDATING, LOCAL_VM_UPDATING_PROBLEM, VPS_OUTDATED_HINT } from "./desktop-updates.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
@@ -152,6 +153,7 @@ describe.skipIf(process.platform === "win32")("a bot's old desktop after an app 
     writeFileSync(join(home, "static", "assets", "test.css"), "body{}");
     writeFileSync(join(fakeBin, "docker"), FAKE_DOCKER, { mode: 0o755 });
     chmodSync(join(fakeBin, "docker"), 0o755);
+    writeFileSync(join(fakeBin, "ssh"), `#!${process.execPath}\n${FAKE_SSH_RUNS_DOCKER_ON_BOX}process.exit(64);\n`, { mode: 0o755 });
     writeFileSync(join(fakeBin, "vps-container.json"), OLD_VPS_CONTAINER);
     // This computer's own desktop is on offer, as on a Mac with computer control turned on.
     mkdirSync(join(home, "user-data"), { recursive: true });
