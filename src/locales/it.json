@@ -5467,6 +5467,7 @@
   "settings.vault.nothing": "Ancora nessun elemento salvato. Aggiungi un login o salva un segreto quando un bot lo richiede.",
   "settings.vault.noneHere": "Ancora nulla qui.",
   "server.botDesktop.building": "Configurazione del computer in corso. Ci vorrà qualche minuto.",
+  "server.botDesktop.strict": "Questa macchina non ha gVisor né il remapping dei namespace utente, quindi il computer funziona in modalità rigida: niente sudo, e può cambiare solo la sua cartella home.",
   "computer.botWaking": "{name} si sta svegliando",
   "seal.untrusted": "Questo server non ha potuto dimostrare di essere quello collegato da questa app, quindi non è stato inviato nulla. Se l'hai reinstallato, collegalo di nuovo.",
   "routeTraffic.title": "Instrada il traffico tramite questo computer",

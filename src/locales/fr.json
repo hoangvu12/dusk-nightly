@@ -2724,6 +2724,7 @@
   "settings.vault.nothing": "Rien d’enregistré pour l’instant. Ajoutez un identifiant, ou enregistrez un secret lorsqu’un bot vous le demande.",
   "settings.vault.noneHere": "Rien ici pour l'instant.",
   "server.botDesktop.building": "Configuration de l’ordinateur. Cela prend quelques minutes.",
+  "server.botDesktop.strict": "Cette machine n'a ni gVisor ni remappage des espaces de noms utilisateur, donc l'ordinateur fonctionne en mode strict : pas de sudo, et seul son dossier personnel peut changer.",
   "computer.botWaking": "{name} se réveille",
   "seal.untrusted": "Ce serveur n'a pas pu prouver qu'il est celui que cette app a associé, donc rien n'a été envoyé. Si tu l'as réinstallé, associe-le à nouveau.",
   "signIn.actionNeeded": "Action requise",

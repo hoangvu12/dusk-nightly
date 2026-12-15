@@ -5505,6 +5505,7 @@
   "settings.vault.nothing": "Nada salvo ainda. Adicione um login ou salve um segredo quando um bot pedir.",
   "settings.vault.noneHere": "Nada aqui ainda.",
   "server.botDesktop.building": "Configurando o computador. Isso leva alguns minutos.",
+  "server.botDesktop.strict": "Esta máquina não tem gVisor nem remapeamento de namespaces de usuário, então o computador roda no modo estrito: sem sudo, e só a pasta pessoal dele pode mudar.",
   "computer.botWaking": "{name} está acordando",
   "seal.untrusted": "Este servidor não conseguiu provar que é o que este app vinculou, então nada foi enviado. Se você o reinstalou, vincule-o de novo.",
   "routeTraffic.title": "Rotear o tráfego por este computador",

@@ -4618,6 +4618,7 @@
   "settings.vault.nothing": "Henüz kayıtlı bir şey yok. Bir giriş bilgisi ekleyin veya bir bot istediğinde bir gizli bilgiyi kaydedin.",
   "settings.vault.noneHere": "Burada henüz bir şey yok.",
   "server.botDesktop.building": "Bilgisayar hazırlanıyor. Bu işlem birkaç dakika sürer.",
+  "server.botDesktop.strict": "Bu sunucuda gVisor veya kullanıcı ad alanı yeniden eşlemesi yok, bu yüzden bilgisayar katı modda çalışır: sudo yok ve yalnızca ana klasörü değişebilir.",
   "computer.botWaking": "{name} uyanıyor",
   "seal.untrusted": "Bu sunucu, bu uygulamanın bağladığı sunucu olduğunu kanıtlayamadı, bu yüzden hiçbir şey gönderilmedi. Yeniden kurduysan tekrar bağla.",
   "routeTraffic.title": "Trafiği bu bilgisayar üzerinden yönlendir",

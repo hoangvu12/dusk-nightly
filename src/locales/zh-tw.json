@@ -5227,6 +5227,7 @@
   "settings.vault.noneHere": "這裡還沒有內容。",
   "settings.vault.needsCheck": "需要檢查",
   "server.botDesktop.building": "正在設定電腦。這需要幾分鐘。",
+  "server.botDesktop.strict": "這台機器沒有 gVisor 或使用者命名空間重新對應，因此電腦以嚴格模式執行：不能使用 sudo，只有它的主資料夾可以變更。",
   "seal.untrusted": "這台伺服器無法證明它就是此 App 連結的那台，所以沒有傳送任何內容。如果你重新安裝了它，請再連結一次。",
   "routeTraffic.title": "透過這台電腦傳送流量",
   "routeTraffic.titleWeb": "透過你的電腦傳送流量",

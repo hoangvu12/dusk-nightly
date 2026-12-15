@@ -275,21 +275,25 @@ describe("bot desktop provisioning", () => {
 
   it("behind the host fence with gVisor: a free box, no address probe needed", async () => {
     const fake = host({ runsc: true, network: true, fenced: true });
-    expect(await provisionBotDesktop(fake.run, input)).toBe("free");
+    const progress: string[] = [];
+    expect(await provisionBotDesktop(fake.run, { ...input, onProgress: step => progress.push(step) })).toBe("free");
+    expect(progress).toEqual(["pulling"]);
     expect(steps(fake.calls)).toEqual([`pull ${BOT_DESKTOP_IMAGE}`, "image inspect", "network inspect", "info --format", "probe /usr/local/bin/omb-host-fence", "run -d"]);
     expect(fake.calls.at(-1)).toEqual(expect.arrayContaining(["--runtime", "runsc", "DUSK_MODE=free"]));
     expect(fake.calls.at(-1)).not.toContain("--read-only");
   });
 
-  it("behind the fence but on plain runc: still strict", async () => {
-    expect(await provisionBotDesktop(host({ network: true, fenced: true }).run, input)).toBe("strict");
+  it("behind the fence but on plain runc: still strict, and says so", async () => {
+    const progress: string[] = [];
+    expect(await provisionBotDesktop(host({ network: true, fenced: true }).run, { ...input, onProgress: step => progress.push(step) })).toBe("strict");
+    expect(progress).toEqual(["pulling", "strict"]);
   });
 
   it("builds the image on the docker host from the shipped kit when the registry refuses it, and reports the build", async () => {
     const fake = host({ pull: false, network: true });
     const progress: string[] = [];
     expect(await provisionBotDesktop(fake.run, { ...input, onProgress: step => progress.push(step) })).toBe("strict");
-    expect(progress).toEqual(["pulling", "building"]);
+    expect(progress).toEqual(["pulling", "building", "strict"]);
     const kit = botDesktopKit()!;
     expect(kit).toBe(resolve(import.meta.dirname, "..", "deploy", "bot-desktop"));
     expect(fake.calls[1]).toEqual(["build", "--build-arg", `BOT_DESKTOP_VERSION=${BOT_DESKTOP_VERSION}`, "-t", BOT_DESKTOP_IMAGE, kit]);
@@ -346,7 +350,7 @@ describe("bot desktop provisioning", () => {
       try {
         const fake = building(3), progress: string[] = [];
         expect(await provisionBotDesktop(fake.run, { ...input, onProgress: step => progress.push(step) })).toBe("strict");
-        expect(progress).toEqual(["pulling", "building"]);
+        expect(progress).toEqual(["pulling", "building", "strict"]);
         expect(fake.calls.some(args => args[0] === "build")).toBe(false);
         expect(fake.calls.filter(args => args[0] === "image" && args[2] === BOT_DESKTOP_IMAGE)).toHaveLength(5);
       } finally { vi.unstubAllEnvs(); }
@@ -625,7 +629,7 @@ describe("bot desktop on the VPS path", () => {
     const progress: string[] = [];
     const status = await vpsComputerAction("provision", CONFIG, BOT, runner, { onProgress: step => progress.push(step) });
     expect(status).toMatchObject({ desktop: "bot-desktop", image_ref: BOT_DESKTOP_IMAGE, ready: true });
-    expect(progress).toEqual(["pulling", "building"]);
+    expect(progress).toEqual(["pulling", "building", "strict"]);
     expect(builds.map(args => args.at(-1))).toEqual([botDesktopKit()]);
     expect(fake.calls.some(args => args.some(arg => arg.includes("cua-local-vm")))).toBe(false);
 

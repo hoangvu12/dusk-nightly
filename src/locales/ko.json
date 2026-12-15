@@ -6045,6 +6045,7 @@
   "settings.vault.nothing": "아직 저장된 항목이 없습니다. 로그인 정보를 추가하거나, 봇이 요청할 때 시크릿을 저장하세요.",
   "settings.vault.noneHere": "아직 아무것도 없어요.",
   "server.botDesktop.building": "컴퓨터를 설정하고 있어요. 몇 분 정도 걸려요.",
+  "server.botDesktop.strict": "이 서버에는 gVisor나 사용자 네임스페이스 리매핑이 없어서 컴퓨터가 엄격 모드로 실행됩니다. sudo를 쓸 수 없고 홈 폴더만 바꿀 수 있습니다.",
   "computer.botWaking": "{name}이(가) 깨어나는 중이에요",
   "seal.untrusted": "이 서버가 이 앱이 연결한 서버임을 증명하지 못해 아무것도 보내지 않았습니다. 다시 설치했다면 다시 연결하세요.",
   "routeTraffic.title": "이 컴퓨터를 통해 트래픽 전송",

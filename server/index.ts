@@ -6536,7 +6536,7 @@ async function mountHostComputer(owner: TurnOwner, botId: string, providerSuppor
 }
 
 function announceDesktopBuild(threadId: string): (step: BotDesktopProgress) => void {
-  return (step) => { if (step === "building") store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(threadId), "server.botDesktop.building") } }); };
+  return (step) => { if (step !== "pulling") store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(threadId), step === "strict" ? "server.botDesktop.strict" : "server.botDesktop.building") } }); };
 }
 
 async function mountBotVps(

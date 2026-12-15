@@ -5655,6 +5655,7 @@
   "settings.vault.nothing": "保存されたものはまだありません。ログインを追加するか、ボットに求められたときにシークレットを保存してください。",
   "settings.vault.noneHere": "まだ何もありません。",
   "server.botDesktop.building": "コンピューターを準備しています。数分かかります。",
+  "server.botDesktop.strict": "このマシンには gVisor もユーザー名前空間のリマップもないため、コンピューターは厳格モードで動作します。sudo は使えず、変更できるのはホームフォルダーだけです。",
   "computer.botWaking": "{name}が起きています",
   "seal.untrusted": "このサーバーは、このアプリがリンクしたサーバーであることを証明できなかったため、何も送信しませんでした。再インストールした場合は、もう一度リンクしてください。",
   "routeTraffic.title": "このコンピュータ経由で通信する",

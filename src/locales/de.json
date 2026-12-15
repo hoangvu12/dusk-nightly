@@ -8016,6 +8016,7 @@
   "vpsLink.progress.paused": "Einrichtung erfordert Aufmerksamkeit",
   "vpsLink.progress.continue": "Einrichtung fortsetzen",
   "server.botDesktop.building": "Der Computer wird eingerichtet. Das dauert ein paar Minuten.",
+  "server.botDesktop.strict": "Diese Box hat weder gVisor noch User-Namespace-Remapping, daher läuft der Computer im strengen Modus: kein sudo, und nur sein Home-Ordner kann sich ändern.",
   "server.intro.hello": "Hallo, ich bin {name}. Sag mir, womit du anfangen möchtest, und ich kümmere mich darum.",
   "server.importNote.lead": "Ich habe übernommen, was du in {apps} hattest:",
   "server.importNote.start": "Verstanden. Ich richte jetzt deine Bots, Erinnerungen und Routinen ein…",

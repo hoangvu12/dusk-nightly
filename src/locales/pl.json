@@ -5629,6 +5629,7 @@
   "settings.vault.nothing": "Nic jeszcze nie zapisano. Dodaj dane logowania lub zapisz sekret, gdy bot o niego poprosi.",
   "settings.vault.noneHere": "Na razie nic tu nie ma.",
   "server.botDesktop.building": "Trwa konfigurowanie komputera. Zajmie to kilka minut.",
+  "server.botDesktop.strict": "Ta maszyna nie ma gVisor ani remapowania przestrzeni nazw użytkownika, więc komputer działa w trybie ścisłym: bez sudo, a zmieniać może się tylko jego folder domowy.",
   "computer.botWaking": "{name} się budzi",
   "seal.untrusted": "Ten serwer nie udowodnił, że jest tym, który ta aplikacja połączyła, więc nic nie zostało wysłane. Jeśli zainstalowałeś go ponownie, połącz go jeszcze raz.",
   "routeTraffic.title": "Kieruj ruch przez ten komputer",

@@ -242,7 +242,7 @@ interface BotDesktopPreparation {
 
 const pendingPreparations = new Map<string, Promise<BotDesktopPreparation>>();
 
-export type BotDesktopProgress = "pulling" | "building";
+export type BotDesktopProgress = "pulling" | "building" | "strict";
 
 /**
  * The build folder for BOT_DESKTOP_IMAGE that ships with this server (deploy/bot-desktop beside dist-server or server),
@@ -373,6 +373,7 @@ async function prepareBotDesktop(run: DockerRun, imageId: string | null, onProgr
   ]);
   const isolation = hostIsolation(info.stdout);
   const mode = botDesktopMode(fenced, isolation);
+  if (mode === "strict") onProgress?.("strict");
   const hostAddresses = mode === "strict"
     ? parseHostAddresses((await run(hostAddressProbeArgs(imageId), 30_000).catch(() => ({ stdout: "" }))).stdout)
     : [];
