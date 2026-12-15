@@ -10,6 +10,4 @@ jobs:
     steps:
       - run: |
           echo hi > a.txt
-          GH_DEBUG=api gh release create probe-a --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title probe-a --notes x --prerelease --latest=false 2>&1 | grep -E "^(\* Request|< HTTP|\{)" | head -20 || true
-          GH_DEBUG=api gh release create probe-b --repo "$GITHUB_REPOSITORY" --title probe-b --notes x --prerelease 2>&1 | grep -E "^(\* Request|< HTTP|\{)" | head -20 || true
-          gh api "repos/$GITHUB_REPOSITORY/releases" -X POST -f tag_name=probe-c -f target_commitish="$GITHUB_SHA" -f name=probe-c -F prerelease=true 2>&1 | head -5 || true
+          GH_DEBUG=api gh release create probe-d --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title probe-d --notes x --prerelease --latest=false a.txt 2>&1 | grep -E "^(\* Request to|< HTTP)|message" | head -20 || true
