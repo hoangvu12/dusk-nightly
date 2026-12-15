@@ -16,6 +16,7 @@ import { routineSetsScript, type RoutineRequestSchedule } from "../../shared/rou
 import type { SkillShareRecord } from "../../shared/skill-request";
 import { cardAutomation } from "@/lib/automations";
 import { yourComputerAsk } from "@/lib/your-computer";
+import { deviceCommandLine } from "@/lib/device-command";
 import { TriggerCard } from "./TriggerCard";
 import { ASK_CARD_LIFT, ASK_CARD_RING } from "./AskCard";
 import { EventChip, EventLabel, EventLine } from "./EventLine";
@@ -647,7 +648,7 @@ export function ApprovalCard({
     const allowed = settled === "allow" && !expired;
     const done = !waiting && allowed && !ask && !outbound ? doneStepLine(displayTool) : null;
     const appLine = !ask && !outbound ? appActionLine(card) : undefined;
-    const header = done ?? appLine ?? (ask ? ask.line : outbound
+    const header = done ?? appLine ?? deviceCommandLine(card, bot?.name ?? t("approval.someone")) ?? (ask ? ask.line : outbound
       ? waiting ? outbound.headline : outbound.headline.replace(/\s*[?？]$/, "")
       : bot
         ? t("approval.card.namedWantsTo", { name: bot.name, action: lowerFirst(toolLabel(displayTool)) })

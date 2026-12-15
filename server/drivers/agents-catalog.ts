@@ -9,7 +9,7 @@ import { agentToolAnnotations } from "../agent-tool-policy.ts";
 import { CHAT_CARD_TOOL_DEFINITIONS } from "./agents-chat-card-tools.ts";
 import { APP_SETTINGS_TOOL_DEFINITIONS } from "./agents-app-settings-tool.ts"; import { AI_KEY_TOOL_DEFINITIONS } from "./agents-ai-key-tool.ts"; import { BOT_SETUP_TOOL_DEFINITIONS, BOT_SETUP_TOOL_NAMES } from "./agents-skill-tools.ts"; import { MANAGE_TOOL_DEFINITIONS } from "./agents-manage-tool.ts";
 import { MESSENGER_TOOL_DEFINITION } from "./agents-messenger-tool.ts";
-import { DEVS_TOOL_DEFINITIONS } from "./agents-devs-tools.ts";
+import { DEVS_TOOL_DEFINITIONS } from "./agents-devs-tools.ts"; import { DEVICE_TOOL_DEFINITIONS } from "./agents-device-tools.ts";
 import { HELPER_TOOL_DEFINITIONS } from "./agents-helper-tools.ts";
 import { USAGE_LIMITS_TOOL_DEFINITION } from "./agents-usage-tool.ts";
 import { CHECKLIST_TOOL_DEFINITION } from "./agents-checklist-tool.ts";
@@ -578,7 +578,7 @@ const TOOL_DEFINITIONS = [
       required: ["text"],
     },
   },
-  ...SLACK_TOOL_DEFINITIONS, ...RESEARCH_TOOL_DEFINITIONS, READ_PAGES_DEFINITION, ...HELPER_TOOL_DEFINITIONS, ...PERSON_TOOL_DEFINITIONS, ...DEVS_TOOL_DEFINITIONS, ...APP_SETTINGS_TOOL_DEFINITIONS, ...MANAGE_TOOL_DEFINITIONS, ...BOT_SETUP_TOOL_DEFINITIONS, ...AI_KEY_TOOL_DEFINITIONS, MESSENGER_TOOL_DEFINITION,
+  ...SLACK_TOOL_DEFINITIONS, ...RESEARCH_TOOL_DEFINITIONS, READ_PAGES_DEFINITION, ...HELPER_TOOL_DEFINITIONS, ...PERSON_TOOL_DEFINITIONS, ...DEVS_TOOL_DEFINITIONS, ...APP_SETTINGS_TOOL_DEFINITIONS, ...MANAGE_TOOL_DEFINITIONS, ...BOT_SETUP_TOOL_DEFINITIONS, ...AI_KEY_TOOL_DEFINITIONS, MESSENGER_TOOL_DEFINITION, ...DEVICE_TOOL_DEFINITIONS,
   {
     name: "memory_update",
     description:

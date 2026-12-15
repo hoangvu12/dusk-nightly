@@ -156,6 +156,7 @@ describe("run_command", () => {
     expect(shellInvocation("git pull && git push", "win32", { ProgramFiles: "C:\\Program Files" }, found).file).toBe(pwsh);
     expect(shellInvocation("x", "win32", { Path: "C:\\Tools;C:\\Program Files\\PowerShell\\7" }, found).file).toBe(pwsh);
     expect(shellInvocation("x", "win32", { Path: "C:\\Tools" }, () => false).file).toBe("powershell.exe");
+    expect(shellInvocation("x", "win32", { Path: "C:\\Tools", SystemRoot: "C:\\Windows" }, () => false).file).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
   });
   it("refuses an empty command", async () => {
     expect(await runCommand({ command: "  " }, { cwd })).toEqual({ text: "command is required.", isError: true });

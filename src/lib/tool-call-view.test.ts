@@ -12,6 +12,13 @@ describe("callView", () => {
     expect(callView({ name: "shell", summary: "ls -la" }, true)).toMatchObject({ kind: "command", state: "running", verb: "Running", target: "ls -la", code: true });
   });
 
+  it("names the Device a run_command ran on, with the exact command as its target", () => {
+    const input = json({ device: "Server A", command: "uname -a" });
+    expect(callView({ name: "mcp__agents__run_command", ok: true, input })).toMatchObject({ kind: "command", verb: "Ran on Server A", target: "uname -a", code: true });
+    expect(callView({ name: "agents_run_command", input }, true)).toMatchObject({ state: "running", verb: "Running on Server A" });
+    expect(callView({ name: "shell_run_command", ok: true, input: json({ command: "ls" }) })).toMatchObject({ verb: "Ran", target: "ls" });
+  });
+
   it("names a failed call in the past tense, like the others, its failure said beside it", () => {
     expect(callView({ name: "Edit", ok: false, input: json({ file_path: "/r/a.ts", old_string: "a", new_string: "b" }) })).toMatchObject({ state: "failed", verb: "Edited", target: "a.ts" });
   });

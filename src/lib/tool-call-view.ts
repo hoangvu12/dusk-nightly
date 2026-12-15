@@ -3,6 +3,7 @@ import type { Message } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { toolStepLabel } from "@/lib/tool-step-label";
 import { isCancelledToolOutput } from "../../shared/tool-cancel";
+import { RUN_COMMAND_TOOL } from "../../shared/device-command";
 
 type Tool = NonNullable<Message["tool"]>;
 
@@ -183,7 +184,9 @@ export function callView(tool: Tool, live = false): CallView {
       const raw = fields?.command;
       const command = (Array.isArray(raw) ? raw.filter((part) => typeof part === "string").join(" ") : str(raw)) ?? tool.summary ?? tool.step?.detail ?? tool.step?.target ?? text;
       const purpose = commandPurpose(field(fields, "description", "purpose"));
-      return { ...base, verb: tense(VERBS.command, state), target: purpose ? clip(purpose, 80) : command ? clip(command, 80) : undefined, code: !purpose && Boolean(command), command };
+      const device = bare === RUN_COMMAND_TOOL ? field(fields, "device") : undefined;
+      const verb = device ? t(state === "running" ? "advanced.verb.commandOn.running" : "advanced.verb.commandOn.done", { device }) : tense(VERBS.command, state);
+      return { ...base, verb, target: purpose ? clip(purpose, 80) : command ? clip(command, 80) : undefined, code: !purpose && Boolean(command), command };
     }
     case "read": {
       const offset = Number(fields?.offset), limit = Number(fields?.limit);

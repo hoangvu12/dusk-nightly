@@ -98,13 +98,19 @@ export function commandEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv
 /** Windows PowerShell writes in the console's code page, which turns any name outside it into question marks. */
 const WINDOWS_UTF8 = "try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding } catch {}; ";
 
+const namedIn = (env: NodeJS.ProcessEnv, name: string) => Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
+
+function system32(env: NodeJS.ProcessEnv, ...path: string[]): string {
+  const root = namedIn(env, "SYSTEMROOT");
+  return root ? win32.join(root, "System32", ...path) : path.at(-1)!;
+}
+
 /** PowerShell 7 when installed (on PATH or in its default folder), else the Windows PowerShell every Windows has. */
 function windowsPowerShell(env: NodeJS.ProcessEnv, exists: (path: string) => boolean): string {
-  const named = (name: string) => Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
-  const programFiles = named("PROGRAMFILES");
-  const candidates = [...(named("PATH") ?? "").split(";").filter(Boolean).map((dir) => win32.join(dir, "pwsh.exe")),
+  const programFiles = namedIn(env, "PROGRAMFILES");
+  const candidates = [...(namedIn(env, "PATH") ?? "").split(";").filter(Boolean).map((dir) => win32.join(dir, "pwsh.exe")),
     ...(programFiles ? [win32.join(programFiles, "PowerShell", "7", "pwsh.exe")] : [])];
-  return candidates.find((candidate) => exists(candidate)) ?? "powershell.exe";
+  return candidates.find((candidate) => exists(candidate)) ?? system32(env, "WindowsPowerShell", "v1.0", "powershell.exe");
 }
 
 export function shellInvocation(command: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv, exists: (path: string) => boolean = existsSync): { file: string; args: string[] } {
@@ -132,7 +138,7 @@ export const runProcess: Runner = (file, args, { cwd, env, timeoutMs }) => new P
     timedOut = true;
     try {
       if (posix && child.pid) process.kill(-child.pid, "SIGKILL");
-      else if (child.pid) execFile("taskkill", ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true }, () => {});
+      else if (child.pid) execFile(system32(process.env, "taskkill.exe"), ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true }, () => {});
     } catch { child.kill("SIGKILL"); }
   };
   const timer = setTimeout(stop, timeoutMs);

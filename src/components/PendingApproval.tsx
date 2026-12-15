@@ -17,6 +17,8 @@ import { routineSetsScript } from "../../shared/routine-request";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useInboxOrigin } from "./InboxLine";
 import { yourComputerAsk } from "@/lib/your-computer";
+import { deviceCommandLine } from "@/lib/device-command";
+import { RUN_COMMAND_TOOL } from "../../shared/device-command";
 import { draftEdits, draftOf, EmailReviewView, MessageReviewView, messageDraftEdits, messageDraftOf, PurchaseSummaryView, useEmailDraft } from "./ReviewCards";
 import type { EmailEdits, EmailReview } from "../../shared/email-review";
 import type { MessageEdits, MessageReview } from "../../shared/message-review";
@@ -121,7 +123,7 @@ function label(pending: Pending): string {
   return key ? t(key) : t("approval.label.requested");
 }
 
-const COMMAND_TOOLS = new Set(["Bash", "shell"]);
+const COMMAND_TOOLS = new Set(["Bash", "shell", RUN_COMMAND_TOOL]);
 
 /** The card's question without the asker's name, which its titlebar already shows: "Wants to send an email". */
 export function questionUnderName(line: string, name: string | undefined): string {
@@ -160,6 +162,8 @@ function approvalWords(pending: Pending, botName?: string): { line: string; summ
   if (card?.messageReview) return { line: t(card.messageReview.post ? "messageReview.postTitle" : "messageReview.title"), detail: "" };
   if (outbound) return { line: outbound.headline, ...(outbound.summary ? { summary: outbound.summary } : {}), detail };
   if (ask) return { line: ask.line, detail };
+  const onDevice = deviceCommandLine(card, botName ?? t("approval.someone"));
+  if (onDevice) return { line: onDevice, inline: detail, detail };
   // a connected app's call reads as what it does; its raw input folds behind Details
   const appLine = appActionLine(card);
   if (appLine) return { line: appLine, detail };
