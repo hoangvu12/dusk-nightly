@@ -11,6 +11,7 @@ type UiNode = { text: string; description: string; id: string; className: string
 type ClaimOutcome = { ok: true } | { ok: false; message: string };
 
 const MAX_ADB_OUTPUT = 16 * 1024 * 1024;
+const ADB_MISSING = "Android platform tools (adb) aren't installed on this computer. Install them from https://developer.android.com/tools/releases/platform-tools and put adb on PATH, or set DUSK_ADB_PATH.";
 const PHONE_BUSY_TEXT = "Another thread is using the phone. This call was not performed. Pause phone work until that thread finishes, then read the screen again before acting.";
 const PACKAGE = /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/;
 const COMPONENT = /^([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+)\/\S+$/;
@@ -62,7 +63,7 @@ export function resolveAdbPath(env: NodeJS.ProcessEnv = process.env, platform = 
 
 async function runAdb(args: string[], options: { binary?: boolean; timeoutMs?: number } = {}): Promise<Buffer> {
   const adb = resolveAdbPath();
-  if (!adb) throw new Error("Android platform tools are unavailable. Reopen dusk bot or install adb.");
+  if (!adb) throw new Error(ADB_MISSING);
   return new Promise((resolve, reject) => {
     const child = spawn(adb, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     const stdout: Buffer[] = [];
@@ -118,7 +119,6 @@ export function parseDevices(output: string): Device[] {
 }
 
 async function usbDevices() {
-  if (!resolveAdbPath()) return [];
   return parseDevices((await runAdb(["devices", "-l"])).toString("utf8")).filter((device) => device.connection === "usb");
 }
 
@@ -281,7 +281,7 @@ async function callTool(name: string, args: Json): Promise<ToolResult> {
   if (name === "status") {
     const adb = resolveAdbPath();
     const devices = adb ? await usbDevices() : [];
-    return textResult(JSON.stringify({ available: Boolean(adb), devices }, null, 2));
+    return textResult(JSON.stringify({ available: Boolean(adb), devices, ...(adb ? {} : { problem: ADB_MISSING }) }, null, 2));
   }
   const serial = await readySerial(args.serial);
   if (name === "read_screen") return textResult(nodeLines(await readNodes(serial)));

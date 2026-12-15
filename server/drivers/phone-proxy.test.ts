@@ -1,3 +1,9 @@
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { createPhoneClaim, findPackages, parseDevices, parseLaunchablePackages, parseUiNodes } from "./phone-proxy.ts";
@@ -95,5 +101,29 @@ describe("phone MCP lazy claim gate", () => {
     await expect(ensure()).resolves.toEqual({ ok: false, message: "This turn no longer has phone access. Start a new turn to use the phone." });
     reject = true;
     await expect(ensure()).resolves.toMatchObject({ ok: false, message: expect.stringContaining("could not be reached") });
+  });
+});
+
+describe("phone MCP without adb", () => {
+  it("tells the bot adb is missing instead of reporting no phone", async () => {
+    const home = mkdtempSync(join(tmpdir(), "dusk-phone-no-adb-"));
+    const proxy = spawn(process.execPath, [fileURLToPath(new URL("./phone-proxy.ts", import.meta.url))], { env: { HOME: home, PATH: "" } });
+    const replies = createInterface({ input: proxy.stdout })[Symbol.asyncIterator]();
+    const call = async (id: number, name: string) => {
+      proxy.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } })}\n`);
+      const reply = await replies.next();
+      if (reply.done) throw new Error("the phone proxy closed its output");
+      return JSON.parse(reply.value).result;
+    };
+    try {
+      const status = await call(1, "status");
+      expect(JSON.parse(status.content[0].text)).toMatchObject({ available: false, devices: [], problem: expect.stringContaining("adb") });
+      const screen = await call(2, "read_screen");
+      expect(screen.isError).toBe(true);
+      expect(screen.content[0].text).toContain("Android platform tools (adb) aren't installed");
+    } finally {
+      proxy.kill();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
