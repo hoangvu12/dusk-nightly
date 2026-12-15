@@ -44,8 +44,8 @@ function rawBody(req: IncomingMessage): Promise<Buffer> {
   });
 }
 
-export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string; broadcast: (payload: Record<string, unknown>) => void }): RouteHandler {
-  const { link, broadcast } = deps;
+export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string; broadcast: (payload: Record<string, unknown>) => void; here: (botId: string) => boolean }): RouteHandler {
+  const { link, broadcast, here } = deps;
   const file = join(deps.dataDir, "device-bots.json");
   const held = new Map<string, Held>(Object.entries(((): Record<string, Held> => {
     try { return JSON.parse(readFileSync(file, "utf8")) as Record<string, Held>; } catch { return {}; }
@@ -53,11 +53,12 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
   const online = new Set<string>();
   const following = new Set<string>();
   const owners = { bots: new Map<string, string>(), groups: new Map<string, string>(), threads: new Map<string, string>() };
+  const threadBots = new Map<string, string>();
 
   const index = () => {
-    for (const map of Object.values(owners)) map.clear();
+    for (const map of [...Object.values(owners), threadBots]) map.clear();
     for (const [deviceId, { bots, groups }] of held) {
-      for (const bot of bots) { owners.bots.set(bot.id, deviceId); for (const id of threadIds(bot)) owners.threads.set(id, deviceId); }
+      for (const bot of bots) { owners.bots.set(bot.id, deviceId); for (const id of threadIds(bot)) { owners.threads.set(id, deviceId); threadBots.set(id, bot.id); } }
       for (const group of groups) { owners.groups.set(group.id, deviceId); for (const id of threadIds(group)) owners.threads.set(id, deviceId); }
     }
   };
@@ -90,7 +91,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
   }
 
   const announce = (deviceId: string) => {
-    for (const bot of held.get(deviceId)?.bots ?? []) broadcast({ kind: "bot", bot: shown(bot, deviceId), [RELAYED_FIELD]: deviceId });
+    for (const bot of (held.get(deviceId)?.bots ?? []).filter((one) => !here(one.id))) broadcast({ kind: "bot", bot: shown(bot, deviceId), [RELAYED_FIELD]: deviceId });
   };
   const wentOffline = (deviceId: string) => {
     if (online.delete(deviceId)) announce(deviceId);
@@ -103,16 +104,18 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
     held.set(deviceId, { bots, groups: (chat.groups ?? []).map(asOtherDeviceBot) });
     save();
     online.add(deviceId);
-    for (const gone of before.filter((bot) => !bots.some((now) => now.id === bot.id))) broadcast({ kind: "bot.deleted", botId: gone.id, [RELAYED_FIELD]: deviceId });
+    for (const gone of before.filter((bot) => !here(bot.id) && !bots.some((now) => now.id === bot.id))) broadcast({ kind: "bot.deleted", botId: gone.id, [RELAYED_FIELD]: deviceId });
     announce(deviceId);
   }
 
   function relay(deviceId: string, payload: Record<string, unknown>): void {
     const kind = String(payload.kind);
     if (!RELAYED_KINDS.has(kind)) return;
+    const about = kind === "bot" ? (payload.bot as Wire).id : typeof payload.botId === "string" ? payload.botId : typeof payload.threadId === "string" ? threadBots.get(payload.threadId) : undefined;
+    const shownHere = !about || !here(about);
     if (kind === "bot") {
       upsert(deviceId, "bots", asOtherDeviceBot(payload.bot as Wire));
-      broadcast({ ...payload, bot: { ...elsewhere(payload.bot as Wire), chiefOfStaff: undefined, deviceOffline: false }, [RELAYED_FIELD]: deviceId });
+      if (shownHere) broadcast({ ...payload, bot: { ...elsewhere(payload.bot as Wire), chiefOfStaff: undefined, deviceOffline: false }, [RELAYED_FIELD]: deviceId });
       return;
     }
     if (kind === "group") {
@@ -122,7 +125,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
     if (kind === "bot.deleted") remove(deviceId, "bots", String(payload.botId));
     if (kind === "group.deleted") remove(deviceId, "groups", String(payload.groupId));
     if (typeof payload.threadId === "string") owners.threads.set(payload.threadId, deviceId);
-    broadcast({ ...payload, [RELAYED_FIELD]: deviceId });
+    if (shownHere) broadcast({ ...payload, [RELAYED_FIELD]: deviceId });
   }
 
   async function follow(deviceId: string): Promise<void> {
@@ -184,11 +187,12 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
         const answer = answers.get(deviceId);
         if (!answer) return holding.bots.map((bot) => ({ ...shown(bot, deviceId), messages: [], hasMore: false, activeLeafId: null }));
         return (answer.bots ?? []).map((bot) => ({ ...elsewhere(bot), chiefOfStaff: undefined, deviceOffline: false }));
-      });
+      }).filter((bot) => !here(bot.id));
       const fromAnswers = [...answers.values()];
+      const runElsewhere = new Set(bots.map((bot) => bot.id));
       return {
         ...chat,
-        bots: [...chat.bots, ...bots],
+        bots: [...chat.bots.filter((bot) => !runElsewhere.has(bot.id)), ...bots],
         groups: [...(chat.groups ?? []), ...fromAnswers.flatMap((answer) => answer.groups ?? [])],
         sections: [...new Set([...(chat.sections ?? []), ...fromAnswers.flatMap((answer) => answer.sections ?? [])])],
         botQueuedMessages: Object.assign({}, chat.botQueuedMessages, ...fromAnswers.map((answer) => answer.botQueuedMessages)),
@@ -233,7 +237,9 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
     const { req, path, method, auth } = ctx;
     if (!path.startsWith("/api/") || req.headers[OWN_ONLY_HEADER] || !ownerOrAdmin(auth)) return PASS;
     const owned = /^\/api\/(bots|groups|threads)\/([^/]+)/.exec(path);
-    const deviceId = (owned ? owners[owned[1] as keyof typeof owners].get(decodeURIComponent(owned[2]!)) : undefined) ?? ctx.url.searchParams.get(ON_DEVICE_PARAM);
+    const id = owned ? decodeURIComponent(owned[2]!) : undefined;
+    const runsHere = id !== undefined && here(owned![1] === "threads" ? threadBots.get(id) ?? id : id);
+    const deviceId = (owned && !runsHere ? owners[owned[1] as keyof typeof owners].get(id!) : undefined) ?? ctx.url.searchParams.get(ON_DEVICE_PARAM);
     if (deviceId && deviceId !== link.id) return forward(deviceId, ctx);
     if (method !== "GET") return PASS;
     if (path === "/api/bots") return mergedChat(ctx);
