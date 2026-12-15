@@ -196,6 +196,13 @@
       "owner": "Yabuku-xD",
       "reason": "Failed in CI of PR #479 (run 46740020170, windows shard 5/8) on Dec 1; that PR changes only src/lib/live-events.ts. Passes locally.",
       "since": "2026-12-01"
+    },
+    {
+      "file": "apps/artifacts/server/moderation/rules.test.ts",
+      "test": "bounds > scans 2 MB of the worst inputs, and a 4 MB doc, in bounded time, reading at most the limits",
+      "owner": "hoangvu12",
+      "reason": "A 3 s wall-clock bound; took 3.12 s in dusk-nightly's ubuntu shard 7/8 (run 49652739412) with 4 files at once. Passes locally.",
+      "since": "2026-12-15"
     }
   ]
 }
