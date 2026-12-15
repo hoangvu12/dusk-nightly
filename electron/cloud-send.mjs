@@ -198,18 +198,20 @@ const movedResult = () => ({ moved: 0, memory: 0, files: { sent: 0, kept: 0 }, c
  *   engineWaitMs?: number,
  *   space?: { disk(): unknown, grow(sizeGb: number): Promise<unknown> },
  *   team?: { bot: string, name: string, label: string },
+ *   bot?: string,
  * }} deps `open({ move: true })`: the move's session, which counts as someone using My Cloud. `engineWaitMs`: how long a
  * move waits for My Cloud to run the engines whose keys it just took. `local(route, { method })`: a change on this
  * computer's server (an app event My Cloud now collects). `space`: My Cloud's plan disk and the Admin's grow. `team`: a
  * move of this one bot into a team (team-move.mjs): only the bot, its skills, files, chats and routines go, under the
  * name the team gave it; never apps, keys, logins, settings or its notes about the person. `local` is then the bot's
- * own Cloud, and `label` names the person beside a file or bot of the same name.
+ * own Cloud, and `label` names the person beside a file or bot of the same name. `bot`: a move of this one bot to another
+ * of the person's own servers: the bot with its memory, under its own name and main chat; never apps, keys or the Vault.
  */
-export function createCloudSend({ local, cloud, handoff, store, onChange = () => {}, now = Date.now, engineWaitMs, space, team = null }) {
+export function createCloudSend({ local, cloud, handoff, store, onChange = () => {}, now = Date.now, engineWaitMs, space, team = null, bot = null }) {
   let saved = parseSendState(safeRead(store));
   let view = { cloud: "none", plan: null, local: null, theirs: null, chats: null };
   let running = null, progress = null;
-  const only = team?.bot ?? null;
+  const only = team?.bot ?? bot;
   /** A route as a move of one bot asks it of either side: kept to that bot. */
   const scoped = (route) => (only ? `${route}${route.includes("?") ? "&" : "?"}bot=${only}` : route);
 
@@ -386,8 +388,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       let computer = team ? { label: team.label } : null;
       if (move) {
         await assertTakesMove(session);
-        // A bot moving into a team carries nothing of the person's: their apps and keys stay.
-        if (!team) computer = await moveConnections(origin, session, result, job.final);
+        if (!only) computer = await moveConnections(origin, session, result, job.final);
       }
       settleCreating(origin, theirs);
       const planned = plan(origin, mine, theirs, force, { everything: move });
@@ -434,7 +435,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       if (move) {
         try { result.conversationSettings = await kinds.moveSettings(ctx); }
         catch (error) { result.failed.push({ key: "conversation-settings", kind: "chats", label: "Chats", error: sentence(error?.message) ?? "The chats' settings could not be added." }); }
-        if (!team) await moveVault(ctx);
+        if (!only) await moveVault(ctx);
         const last = rows.filter((entry) => automations.has(entry.kind));
         for (const row of last) await goRow(row);
         // The pass's closing plan reads My Cloud as it is now: read before the automations went, it would take each one
@@ -937,7 +938,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
         && (head.room ? going.has(head.room) && !removed.has(`room:${head.room}`) : bots.has(head.bot))).map((head) => head.threadId);
       const chats = await checkChats({ localJson, session, threads });
       const attachments = await missingAttachments(session, Array.isArray(here.attachments) ? here.attachments : []);
-      const secrets = team ? { equal: [], differs: [], missing: [] } : await checkSecrets({ handoff, session, skip: secretsSkipped(new Set([...removed, ...refused])) });
+      const secrets = only ? { equal: [], differs: [], missing: [] } : await checkSecrets({ handoff, session, skip: secretsSkipped(new Set([...removed, ...refused])) });
       const ok = checkPassed({ gaps, chats, attachments, secrets });
       // What the person knows things by, for what stayed behind (move-gaps.mjs): bots and rooms by name, and the bot or room
       // each conversation the check found short belongs to.

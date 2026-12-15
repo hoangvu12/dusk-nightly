@@ -196,6 +196,9 @@ export function createCloudSend(deps: {
   /** A move of this one bot into a team: its own things only, under the name the team gave it (read when it is added);
    * `label` names the person beside a file or bot of the same name. */
   team?: { bot: string; name: string; label: string } | null;
+  /** A move of this one bot to another of the person's own servers: the bot with its memory, under its own name and main
+   * chat; never apps, keys or the Vault. */
+  bot?: string | null;
 }): {
   snapshot(): CloudSendSnapshot;
   compare(): Promise<CloudSendSnapshot>;
