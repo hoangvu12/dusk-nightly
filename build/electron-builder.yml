@@ -23,6 +23,9 @@ afterPack: ./scripts/after-pack.mjs
 files:
   - electron/**
   - "!electron/**/*.test.*"
+  - "!electron/**/*.node-test.mjs"
+  - "!electron/**/*.d.mts"
+  - "!electron/fixtures/**"
   # cloud-seal's typescript entry; the app loads deps.bundle.mjs (package:prepare) instead
   - "!electron/seal/deps.ts"
   - "!electron/resources/speech-helper"
