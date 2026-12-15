@@ -1,0 +1,138 @@
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import type { DevicesView } from "../shared/device-link.ts";
+import { runControlDusk } from "../scripts/control-dusk.ts";
+import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
+import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+
+const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-claude-cli.ts");
+const CHOSEN = { instanceId: "reviewer", model: "claude-opus-5" };
+
+let linked: LinkedServers;
+let desktopD: LinkedServer;
+let serverA: LinkedServer;
+let scratch: string;
+let desktopDBot: string;
+let serverABot: string;
+const files = () => ({
+  tools: join(scratch, "desktop-d-tools.json"), results: join(scratch, "desktop-d-results.jsonl"), desktopDDumps: join(scratch, "desktop-d-dumps"),
+  release: join(scratch, "server-a-release"), serverADumps: join(scratch, "server-a-dumps"),
+});
+
+type Bot = { id: string; threadId: string; tasks: Array<{ threadId: string; title: string; busy?: boolean; modelSelection?: { instanceId: string; model: string } }> };
+
+const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
+const serverATasks = async () => (await bots(serverA)).find((bot) => bot.id === serverABot)!.tasks;
+const messages = async (server: LinkedServer, botId: string, threadId: string): Promise<Array<{ role: string; kind: string; text?: string }>> =>
+  ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: never[] }).messages;
+
+async function engines(server: LinkedServer, instances: Record<string, unknown>): Promise<void> {
+  await server.stop();
+  writeFileSync(join(server.dataDir, "config.json"), JSON.stringify({ language: "en", instances }));
+  await server.start();
+}
+
+async function bothOnline(): Promise<void> {
+  await vi.waitFor(async () => {
+    const views = await Promise.all([desktopD, serverA].map(async (server) => (await (await fetch(`${server.url}/api/devices`)).json()) as DevicesView));
+    expect(views.every((view) => view.devices.every((device) => device.online))).toBe(true);
+  }, { timeout: 20_000, interval: 250 });
+}
+
+async function desktopDTurn(calls: Array<{ tool: string; arguments?: Record<string, unknown> }>): Promise<string[]> {
+  const { tools, results } = files();
+  writeFileSync(tools, JSON.stringify(calls.map((call) => ({ server: "agents", name: call.tool, input: call.arguments ?? {} }))));
+  const before = existsSync(results) ? readFileSync(results, "utf8").split("\n").filter(Boolean).length : 0;
+  const main = (await bots(desktopD)).find((bot) => bot.id === desktopDBot)!.threadId;
+  await runControlDusk(["send", "--bot", desktopDBot, "--text", "go", "--url", desktopD.url]);
+  await expect.poll(() => existsSync(results) ? readFileSync(results, "utf8").split("\n").filter(Boolean).length : 0, { timeout: 60_000 }).toBeGreaterThanOrEqual(before + calls.length);
+  writeFileSync(tools, "[]");
+  await runControlDusk(["wait", "--bot", desktopDBot, "--task", main, "--timeout", "60", "--url", desktopD.url]);
+  return readFileSync(results, "utf8").split("\n").filter(Boolean).slice(before)
+    .map((line) => (JSON.parse(line) as { content: Array<{ text: string }> | string }).content)
+    .map((content) => (typeof content === "string" ? content : content.map((part) => part.text).join("\n")));
+}
+
+const startOnServerA = (title: string, extra: Record<string, unknown> = {}) =>
+  ({ tool: "start_thread", arguments: { title, message: `Do ${title}.`, device: "server-a", model_selection: CHOSEN, ...extra } });
+
+beforeAll(async () => {
+  scratch = mkdtempSync(join(tmpdir(), "dusk-remote-threads-"));
+  const { tools, results, desktopDDumps, release, serverADumps } = files();
+  writeFileSync(tools, "[]");
+  for (const dir of [desktopDDumps, serverADumps]) mkdirSync(dir);
+  linked =await launchLinkedServers(["desktop-d", "server-a"]);
+  [desktopD, serverA] = linked.servers as [LinkedServer, LinkedServer];
+  const fake = (environment: Record<string, string>) => ({ driver: "claudeAgent", displayName: "Fixture", config: { cli: FAKE_CLI }, environment });
+  await engines(desktopD, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results, FAKE_CLAUDE_DUMP_DIR: desktopDDumps }) });
+  await engines(serverA, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS: "[]" }), reviewer: fake({ FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: release, FAKE_CLAUDE_DUMP_DIR: serverADumps }) });
+  await bothOnline();
+  const patched = await fetch(`${serverA.url}/api/config`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ threads: { maxConcurrentPerBot: 16 } }) });
+  expect(patched.status).toBe(200);
+  [desktopDBot, serverABot] = await Promise.all([desktopD, serverA].map(async (server) => (await bots(server))[0]!.id));
+}, 180_000);
+
+afterAll(async () => {
+  await linked?.close();
+  if (scratch) rmSync(scratch, { recursive: true, force: true });
+}, 60_000);
+
+describe("threads on another device", () => {
+  it("runs on the other Device's helper bot with the chosen harness and model, is listed with its Device and state, and resumes its starter with the result", async () => {
+    const [started] = await desktopDTurn([startOnServerA("Count files")]);
+    expect(started).toMatch(/^Started thread #Count files on server-a \[thread id: [\w-]+\]\. It is running now\./);
+    const threadId = /thread id: ([\w-]+)/.exec(started!)![1]!;
+
+    const task = (await serverATasks()).find((one) => one.threadId === threadId);
+    expect(task).toMatchObject({ title: "Count files", busy: true, modelSelection: CHOSEN });
+    await expect.poll(() => existsSync(files().serverADumps) ? readdirSync(files().serverADumps).length : 0, { timeout: 30_000 }).toBeGreaterThan(0);
+    const dump = JSON.parse(readFileSync(join(files().serverADumps, readdirSync(files().serverADumps)[0]!), "utf8")) as { argv: string[] };
+    expect(dump.argv[dump.argv.indexOf("--model") + 1]).toBe(CHOSEN.model);
+    expect((await messages(serverA, serverABot, threadId)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Do Count files."]);
+
+    expect((await desktopDTurn([{ tool: "list_threads" }]))[0]).toContain(`#Count files (on device server-a, running) [thread id: ${threadId}]`);
+
+    writeFileSync(files().release, "");
+    const main = (await bots(desktopD)).find((bot) => bot.id === desktopDBot)!.threadId;
+    await expect.poll(async () => (await messages(desktopD, desktopDBot, main)).some((message) => message.role === "user" && message.text?.includes(`#Count files on server-a finished [thread id: ${threadId}]:\n\nreleased`)), { timeout: 30_000 }).toBe(true);
+    await expect.poll(() => readdirSync(files().desktopDDumps).map((name) => JSON.stringify((JSON.parse(readFileSync(join(files().desktopDDumps, name), "utf8")) as { prompt: unknown }).prompt))
+      .some((prompt) => prompt.includes(`#Count files on server-a finished [thread id: ${threadId}]:\\n\\nreleased`)), { timeout: 30_000 }).toBe(true);
+    await runControlDusk(["wait", "--bot", desktopDBot, "--task", main, "--timeout", "60", "--url", desktopD.url]);
+    expect((await desktopDTurn([{ tool: "list_threads" }]))[0]).toContain(`#Count files (on device server-a, done) [thread id: ${threadId}]`);
+  }, 180_000);
+
+  it("runs 16 of 20 threads on one Device at once and queues 4, which start as the others finish", async () => {
+    rmSync(files().release, { force: true });
+    const titles = Array.from({ length: 20 }, (_, index) => `Batch ${index + 1}`);
+    const started = await desktopDTurn(titles.map((title) => startOnServerA(title)));
+    expect(started.filter((text) => text.includes("It is running now"))).toHaveLength(16);
+    expect(started.filter((text) => text.includes("waits in line"))).toHaveLength(4);
+    const ids = started.map((text) => /thread id: ([\w-]+)/.exec(text)![1]!);
+
+    const batch = async () => (await serverATasks()).filter((task) => ids.includes(task.threadId));
+    expect((await batch()).filter((task) => task.busy)).toHaveLength(16);
+    const listed = (await desktopDTurn([{ tool: "list_threads" }]))[0]!;
+    expect(listed.match(/#Batch \d+ \(on device server-a, running\)/g)).toHaveLength(16);
+    expect(listed.match(/#Batch \d+ \(on device server-a, queued\)/g)).toHaveLength(4);
+    const queued = titles.filter((title) => listed.includes(`#${title} (on device server-a, queued)`));
+
+    writeFileSync(files().release, "");
+    await expect.poll(async () => (await batch()).filter((task) => task.busy).length, { timeout: 60_000 }).toBe(0);
+    for (const title of queued) {
+      const task = (await batch()).find((one) => one.title === title)!;
+      expect((await messages(serverA, serverABot, task.threadId)).some((message) => message.role === "bot" && message.text === "released")).toBe(true);
+    }
+    await expect.poll(async () => ((await desktopDTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device server-a, done\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
+  }, 300_000);
+
+  it("refuses to start a thread on an offline Device, naming it", async () => {
+    await serverA.stop();
+    await expect.poll(async () => ((await (await fetch(`${desktopD.url}/api/devices`)).json()) as DevicesView).devices.find((device) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
+    const [refused] = await desktopDTurn([startOnServerA("While away")]);
+    expect(refused).toBe("Couldn't start that thread: server-a is offline, so the thread was not started there.");
+  }, 120_000);
+});

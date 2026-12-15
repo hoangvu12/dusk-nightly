@@ -235,6 +235,7 @@
   "server.rooms.someoneStillStopping": "Участник группы ещё останавливается, это сообщение не отправлено",
   "server.rooms.postedIn": "Опубликовано в {room}",
   "server.rooms.openedThread": "Открыта ветка #{title}",
+  "server.remoteThreads.started": "Запущена ветка #{title} на {device}",
   "server.rooms.held": "{bot} приостановлен (вы его остановили). Упомяните его через @ или напишите «resume»",
   "server.rooms.finishedNoSummary": "{bot} закончил без итога",
   "server.rooms.finishedNoSummaryAsking": "{bot} закончил без итога, прошу краткий результат",

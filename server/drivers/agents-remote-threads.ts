@@ -1,0 +1,47 @@
+import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
+import type { CatalogProfile } from "./agents-catalog-profile.ts";
+
+const PATH = "/api/internal/remote-threads";
+
+const DEVICE_PROPERTY = {
+  type: "string",
+  description: "Optional: another of your devices, by name, to run this as a new thread there on that device's helper bot, with only the message you give it (no persona, no memory). Its result resumes you here. A refusal lists your devices.",
+};
+const START_THREAD_ON_A_DEVICE = " With device, the thread runs on another of your devices instead, from any conversation, and its result resumes you.";
+
+type CatalogTool = { name: string; description: string; inputSchema: { properties: Record<string, unknown> } };
+
+export function withDeviceOption<T extends CatalogTool>(profile: Pick<CatalogProfile, "devices">, tools: readonly T[]): T[] {
+  if (profile.devices !== true) return [...tools];
+  return tools.map((tool) => tool.name !== "start_thread" && tool.name !== "coordinate_bots" ? tool : {
+    ...tool,
+    description: tool.name === "start_thread" ? `${tool.description}${START_THREAD_ON_A_DEVICE}` : tool.description,
+    inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, device: DEVICE_PROPERTY } },
+  });
+}
+
+export async function callRemoteThread(
+  request: { device: string; title: string; message: string; modelSelection?: { instanceId: string; model: string } },
+  context: ToolCallContext,
+): Promise<ToolCallResult> {
+  const { ok, body } = await context.client.apiResponse(PATH, { method: "POST", body: JSON.stringify(request) });
+  if (!ok) return { text: `Couldn't start that thread: ${String(body.error ?? "unknown reason")}`, isError: true };
+  const opened = `Started thread #${String(body.title)} on ${String(body.device)} [thread id: ${String(body.threadId)}].`;
+  if (body.state === "failed") return { text: `${opened} It could not start there: ${String(body.error ?? "unknown reason")}.`, isError: true };
+  const timing = body.state === "queued"
+    ? ` That device's helper is running all the threads it may at once, so this one waits in line (number ${Number(body.position) || 1}) and starts by itself when one ends.`
+    : " It is running now.";
+  return { text: `${opened}${timing} Its result resumes you here automatically: end your turn, and do not wait for it or check on it in this turn.` };
+}
+
+const STATE_WORDS: Record<string, string> = { running: "running", queued: "queued", "waiting-on-you": "waiting on the person", done: "done", failed: "failed" };
+
+export async function remoteThreadLines(context: ToolCallContext): Promise<string[]> {
+  const { ok, body } = await context.client.apiResponse(PATH);
+  if (!ok) return [`(Couldn't read the threads you started on other devices: ${String(body.error ?? "unknown reason")})`];
+  if (!Array.isArray(body.threads)) return [];
+  return body.threads.map((row: Record<string, unknown>) => {
+    const offline = row.online === false ? `, last known while ${String(row.device)} is offline` : "";
+    return `- #${String(row.title)} (on device ${String(row.device)}, ${STATE_WORDS[String(row.state)] ?? String(row.state)}${offline}) [thread id: ${String(row.threadId)}]`;
+  });
+}

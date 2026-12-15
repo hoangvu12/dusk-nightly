@@ -47,6 +47,7 @@ import { STATUS_TOOL } from "../../shared/turn-progress.ts";
 import { callStatusTool } from "./agents-status-tool.ts";
 import { callSendMessageTool, SEND_MESSAGE_TOOL } from "./agents-send-message-tool.ts";
 import { recallLink } from "./recall-link.ts";
+import { callRemoteThread, remoteThreadLines } from "./agents-remote-threads.ts";
 
 /** What a turn with no computer still does: most "use your computer" asks are reads a page fetch answers. */
 export const NO_COMPUTER_NOTE = "\nNo computer is available here, but reading pages and searching the web need none: do every part of the task you can with those and your other tools, and say in one line only what setup would let you do the rest.";
@@ -293,6 +294,11 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
         isError: true,
       };
     }
+    if (typeof canonical.device === "string" && canonical.device.trim()) {
+      const title = typeof canonical.title === "string" && canonical.title.trim() ? canonical.title.trim() : (canonical.message as string).trim().split("\n")[0]!.slice(0, 80);
+      const results = await Promise.all((ids as string[]).map(() => callRemoteThread({ device: canonical.device as string, title, message: peerBrief(canonical.message as string, canonical) }, context)));
+      return { text: results.map((result) => result.text).join("\n"), ...(results.some((result) => result.isError) ? { isError: true } : {}) };
+    }
     const r = await api("/api/internal/coordinate-bots", { method: "POST", body: JSON.stringify({
       groupId: canonical.group_id, botIds: ids, message: canonical.answers === undefined ? peerBrief(canonical.message as string, canonical) : canonical.message,
       reason: typeof canonical.reason === "string" && canonical.reason.trim() ? canonical.reason.trim() : undefined,
@@ -399,7 +405,9 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const r = await api(`/api/internal/threads?${query.toString()}`);
     if (r.error) return { text: `Couldn't list threads: ${String(r.error)}`, isError: true };
     const threads = Array.isArray(r.threads) ? r.threads.filter(jsonRecord) : [];
-    if (!threads.length) return { text: "No threads yet: you have none of your own beyond this one, and you have not opened any on a teammate." };
+    const remote = await remoteThreadLines(context);
+    const elsewhere = remote.length ? `\n\nThreads you started on other devices, newest first:\n${remote.join("\n")}` : "";
+    if (!threads.length) return { text: elsewhere.trim() || "No threads yet: you have none of your own beyond this one, and you have not opened any on a teammate." };
     const stateWord: Record<string, string> = { running: "running", "waiting-on-you": "waiting on the person", queued: "queued", idle: "idle" };
     const lines = threads.map((thread) => {
       const where = thread.own === true ? "yours" : `on @${String(thread.botName)}${typeof thread.openedBy === "string" && thread.openedBy ? `, opened by @${thread.openedBy}` : ""}`;
@@ -409,7 +417,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       const waiting = typeof thread.waiting === "string" && thread.waiting ? `: ${thread.waiting}` : "";
       return `- #${String(thread.title)} (${where}, ${state}${waiting}${unread}) [thread id: ${String(thread.threadId)}]${handoff}`;
     });
-    return { text: `Threads, newest first:\n${lines.join("\n")}` };
+    return { text: `Threads, newest first:\n${lines.join("\n")}${elsewhere}` };
   }
   if (name === "close_thread") {
     const threadId = String(args.thread_id ?? "").trim();
@@ -434,7 +442,8 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       }
       body.modelSelection = { instanceId: fields.instanceId.trim(), model: fields.model.trim() };
     }
-    const r = await api("/api/internal/threads", { method: "POST", body: JSON.stringify(body) });
+    if (typeof args.device === "string" && args.device.trim()) return callRemoteThread({ device: args.device, title, message, modelSelection: body.modelSelection as never }, context);
+    const r =await api("/api/internal/threads", { method: "POST", body: JSON.stringify(body) });
     if (r.error && r.state !== "failed") return { text: `Couldn't open that thread: ${String(r.error)}`, isError: true };
     const receipt = r.self !== true && Array.isArray(r.receipts) && jsonRecord(r.receipts[0]) ? r.receipts[0] : undefined;
     const threadTitle = String(r.title ?? receipt?.title ?? title);

@@ -285,6 +285,7 @@
   "server.rooms.someoneStillStopping": "有群组成员仍在停止中，这条消息没有发出",
   "server.rooms.postedIn": "已发布到 {room}",
   "server.rooms.openedThread": "已打开对话 #{title}",
+  "server.remoteThreads.started": "已在 {device} 上开始对话 #{title}",
   "server.rooms.held": "{bot} 已暂停（由你停止）。用 @ 提及它，或输入「resume」",
   "server.rooms.finishedNoSummary": "{bot} 结束了，但没有总结",
   "server.rooms.finishedNoSummaryAsking": "{bot} 结束了，但没有总结；正在请它给出简短结果",

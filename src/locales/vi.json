@@ -229,6 +229,7 @@
   "server.rooms.someoneStillStopping": "Một thành viên của phòng vẫn đang dừng; tin nhắn này chưa được gửi",
   "server.rooms.postedIn": "Đã đăng trong {room}",
   "server.rooms.openedThread": "Đã mở luồng #{title}",
+  "server.remoteThreads.started": "Đã bắt đầu luồng #{title} trên {device}",
   "server.rooms.held": "{bot} đang tạm dừng (do bạn dừng). Hãy nhắc bằng @ hoặc gõ “resume”",
   "server.rooms.finishedNoSummary": "{bot} đã xong mà không có tóm tắt",
   "server.rooms.finishedNoSummaryAsking": "{bot} đã xong mà không có tóm tắt; đang xin một kết quả ngắn",

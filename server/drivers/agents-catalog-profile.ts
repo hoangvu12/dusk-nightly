@@ -43,6 +43,8 @@ export interface CatalogProfile {
   /** Artifacts are on for this server (DUSK_ARTIFACTS): create_artifact, update_artifact, list_artifacts and share_artifact are mounted.
    * Absent means off. */
   artifacts?: boolean;
+  /** This server knows other devices of the owner's: start_thread and coordinate_bots take a device. Absent means off. */
+  devices?: boolean;
 }
 
 /** Everything is off unless the harness says "1". */
@@ -67,5 +69,6 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     pageReader: env.DUSK_PAGE_READER === "1",
     skillReader: env.DUSK_SKILL_READER === "1",
     artifacts: env.DUSK_ARTIFACTS === "1",
+    ...(env.DUSK_DEVICES === "1" ? { devices: true } : {}),
   };
 }

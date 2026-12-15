@@ -235,6 +235,7 @@
   "server.rooms.someoneStillStopping": "ルームのメンバーがまだ停止中のため、このメッセージは送られませんでした",
   "server.rooms.postedIn": "{room} に投稿しました",
   "server.rooms.openedThread": "スレッド #{title} を開きました",
+  "server.remoteThreads.started": "{device} でスレッド #{title} を開始しました",
   "server.rooms.held": "{bot} は保留中です（あなたが停止しました）。@ でメンションするか「resume」と送ってください",
   "server.rooms.finishedNoSummary": "{bot} は要約なしで終了しました",
   "server.rooms.finishedNoSummaryAsking": "{bot} は要約なしで終了しました。短い結果を求めています",

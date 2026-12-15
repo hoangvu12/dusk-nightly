@@ -1,0 +1,269 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+
+import type { WireDevice } from "../../shared/device-link.ts";
+import { viewersDefaultBot } from "../../shared/default-bot.ts";
+import { writeFileAtomicIfChanged } from "../atomic.ts";
+import type { DeviceLink } from "../device-link/link.ts";
+import { DeviceLinkError } from "../device-link/route.ts";
+import { workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
+import { conversationLanguage, serverLine } from "../server-lines.ts";
+import { hasQueuedSteeredMessages, queuedThreadPosition, queueSteeredMessage } from "../steer-queue.ts";
+import type { BotRecord, Message, Store } from "../store.ts";
+import { PASS, type RouteHandler } from "../routes/table.ts";
+import { remoteParent, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
+
+const REDELIVER_MS = 10_000;
+const STATES_TIMEOUT_MS = 3_000;
+
+const startedSchema = z.object({
+  threadId: z.string(),
+  deviceId: z.string(),
+  title: z.string(),
+  parent: remoteParent,
+  origin: workOriginSchema,
+  startedAt: z.number(),
+  state: remoteThreadState,
+});
+
+const hostedSchema = z.object({
+  threadId: z.string(),
+  botId: z.string(),
+  title: z.string(),
+  parentDeviceId: z.string(),
+  parent: remoteParent,
+  startedAt: z.number(),
+  reported: z.object({ messageId: z.string(), ok: z.boolean(), result: z.string(), delivered: z.boolean() }).optional(),
+});
+
+const savedSchema = z.object({ started: z.array(startedSchema).default([]), hosted: z.array(hostedSchema).default([]) });
+
+type HostedRemoteThread = z.infer<typeof hostedSchema>;
+
+interface RemoteThreadRow {
+  threadId: string;
+  title: string;
+  device: string;
+  online: boolean;
+  state: RemoteThreadState;
+  startedAt: number;
+}
+
+type Opened = { state: "running" } | { state: "queued"; position: number } | { state: "failed"; error: string };
+
+export interface RemoteThreadsDeps {
+  dataDir: string;
+  link: DeviceLink;
+  store: Pick<Store, "bots" | "bot" | "createTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
+  openThread(botId: string, threadId: string, text: string, origin: WorkOrigin): Promise<Opened>;
+  checkModel(raw: unknown): { ok: true; selection: { instanceId: string; model: string } } | { ok: false; error: string };
+  threadBusy(botId: string, threadId: string): boolean;
+  awaitingAnswer(threadId: string): boolean;
+  drainQueue(): void;
+}
+
+function load(file: string): z.infer<typeof savedSchema> {
+  try {
+    return savedSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+  } catch {
+    return savedSchema.parse({});
+  }
+}
+
+function lastOutcome(path: readonly Message[]): { messageId: string; ok: boolean; result: string } | null {
+  const sent = path.findLastIndex((message) => message.role === "user");
+  const after = sent < 0 ? [] : path.slice(sent + 1);
+  const last = after.at(-1);
+  if (!last) return null;
+  const replies = after.filter((message) => message.role === "bot" && message.kind === "text" && message.text?.trim()).map((message) => message.text!.trim());
+  if (replies.length) return { messageId: last.id, ok: true, result: replies.join("\n\n") };
+  const failure = after.findLast((message) => message.kind === "activity" && message.tool?.ok === false)?.tool?.name;
+  return { messageId: last.id, ok: false, result: failure ?? "The thread ended without a reply." };
+}
+
+function findDevice(devices: WireDevice[], wanted: string): WireDevice | undefined {
+  const key = wanted.trim().toLowerCase();
+  return devices.find((device) => device.id === wanted.trim()) ?? devices.find((device) => device.name.trim().toLowerCase() === key);
+}
+
+export function createRemoteThreads(deps: RemoteThreadsDeps) {
+  const { link, store } = deps;
+  const file = join(deps.dataDir, "remote-threads.json");
+  const saved = load(file);
+  const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);
+  const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
+
+  function liveState({ botId, threadId }: HostedRemoteThread): "running" | "queued" | "waiting-on-you" | null {
+    const task = store.taskByThread(botId, threadId);
+    if (!task) return null;
+    if (task.activity === "waiting-on-you" || deps.awaitingAnswer(threadId)) return "waiting-on-you";
+    if (deps.threadBusy(botId, threadId)) return "running";
+    if (queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId)) return "queued";
+    return null;
+  }
+
+  function hostedState(record: HostedRemoteThread): RemoteThreadState {
+    const live = liveState(record);
+    if (live) return live;
+    if (!record.reported) return store.taskByThread(record.botId, record.threadId) ? "running" : "failed";
+    return record.reported.ok ? "done" : "failed";
+  }
+
+  async function deliver(record: HostedRemoteThread): Promise<void> {
+    const reported = record.reported;
+    if (!reported || reported.delivered) return;
+    try {
+      await link.call(record.parentDeviceId, reportRemoteThread, { threadId: record.threadId, parentThreadId: record.parent.threadId, ok: reported.ok, result: reported.result });
+    } catch (error) {
+      if (!(error instanceof DeviceLinkError) || error.status >= 500) return;
+    }
+    if (record.reported !== reported) return;
+    reported.delivered = true;
+    save();
+  }
+
+  const unsettled = new Set(saved.hosted.map((record) => record.threadId));
+  function settle(): void {
+    let changed = false;
+    for (const record of saved.hosted) {
+      if (liveState(record)) unsettled.add(record.threadId);
+      if (!unsettled.has(record.threadId) || liveState(record)) continue;
+      const outcome = store.taskByThread(record.botId, record.threadId) ? lastOutcome(store.activePath(record.threadId)) : { messageId: "deleted", ok: false, result: "The thread was deleted." };
+      if (!outcome) continue;
+      unsettled.delete(record.threadId);
+      if (outcome.messageId === record.reported?.messageId) continue;
+      record.reported = { ...outcome, delivered: false };
+      changed = true;
+      void deliver(record);
+    }
+    if (changed) save();
+  }
+
+  let settling = false;
+  store.onChange(() => {
+    if (settling || !saved.hosted.length) return;
+    settling = true;
+    setImmediate(() => {
+      settling = false;
+      settle();
+    });
+  });
+  const redeliver = setInterval(() => {
+    for (const record of saved.hosted) void deliver(record);
+  }, REDELIVER_MS);
+  redeliver.unref();
+
+  link.handle(startRemoteThread, async (input, caller) => {
+    const helper = viewersDefaultBot(store.bots.filter((bot) => !bot.hidden));
+    if (!helper) throw new DeviceLinkError(409, `${link.devices()[0]!.name} has no helper bot to run the thread.`);
+    const picked = input.modelSelection ? deps.checkModel(input.modelSelection) : null;
+    if (picked && !picked.ok) throw new DeviceLinkError(400, picked.error);
+    const task = store.createTask(helper.id, input.title, false, undefined, undefined, undefined, picked?.ok ? picked.selection : undefined);
+    if (!task) throw new DeviceLinkError(500, "Could not create the thread.");
+    const record: HostedRemoteThread = { threadId: task.threadId, botId: helper.id, title: task.title, parentDeviceId: caller.id, parent: input.parent, startedAt: Date.now() };
+    saved.hosted.push(record);
+    unsettled.add(task.threadId);
+    save();
+    const opened = await deps.openThread(helper.id, task.threadId, input.message, input.origin);
+    if (opened.state === "failed") {
+      record.reported = { messageId: "not-started", ok: false, result: opened.error, delivered: true };
+      unsettled.delete(task.threadId);
+      save();
+      return { threadId: task.threadId, title: task.title, state: "failed" as const, error: opened.error };
+    }
+    return { threadId: task.threadId, title: task.title, state: opened.state, ...(opened.state === "queued" ? { position: opened.position } : {}) };
+  });
+
+  link.handle(reportRemoteThread, async (input, caller) => {
+    const record = saved.started.find((started) => started.threadId === input.threadId && started.deviceId === caller.id && started.parent.threadId === input.parentThreadId);
+    if (!record) throw new DeviceLinkError(404, "No thread was started from here with that id.");
+    record.state = input.ok ? "done" : "failed";
+    save();
+    const parent = store.bot(record.parent.botId);
+    if (!parent || (!store.taskByThread(parent.id, record.parent.threadId) && parent.threadId !== record.parent.threadId)) return { delivered: true };
+    const where = `#${record.title} on ${deviceName(record.deviceId)}`;
+    const text = `${input.ok ? `${where} finished` : `${where} failed`} [thread id: ${record.threadId}]:\n\n${input.result}`;
+    queueSteeredMessage(parent.id, record.parent.threadId, text, {
+      peerAsk: { botId: parent.id, name: parent.name },
+      origin: record.origin,
+      prompt: `${text}\n\n(This is the reply of the thread you started on another device, not the person's words.)`,
+    });
+    deps.drainQueue();
+    return { delivered: true };
+  });
+
+  link.handle(remoteThreadStates, async ({ threadIds }, caller) => {
+    const states: Record<string, RemoteThreadState> = {};
+    for (const record of saved.hosted) {
+      if (record.parentDeviceId === caller.id && threadIds.includes(record.threadId)) states[record.threadId] = hostedState(record);
+    }
+    return { states };
+  });
+
+  async function start(from: BotRecord, fromThreadId: string, origin: WorkOrigin, body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
+    const wanted = typeof body.device === "string" ? body.device : "";
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    const message = typeof body.message === "string" ? body.message.trim() : "";
+    if (!wanted.trim() || !title || !message) return { status: 400, body: { error: "device, title and message are required" } };
+    if (title.length > 80 || /[\r\n]/.test(title)) return { status: 400, body: { error: "title must be one line of at most 80 characters" } };
+    const devices = link.devices();
+    const device = findDevice(devices, wanted);
+    const others = devices.filter((one) => !one.self).map((one) => `${one.name}${one.online ? "" : " (offline)"}`);
+    if (!device) return { status: 404, body: { error: `No device is named "${wanted.trim()}". ${others.length ? `Your other devices: ${others.join(", ")}.` : "This device sees no other devices."}` } };
+    if (device.self) return { status: 400, body: { error: `${device.name} is this device: leave device out to start a thread here.` } };
+    if (!device.online) return { status: 503, body: { error: `${device.name} is offline, so the thread was not started there.` } };
+    const parent = { botId: from.id, botName: from.name, threadId: fromThreadId };
+    const sentOrigin: WorkOrigin = origin.kind === "user" ? { kind: "user", request: origin.request } : origin;
+    let opened: z.output<typeof startRemoteThread.output>;
+    try {
+      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, ...(body.modelSelection ? { modelSelection: body.modelSelection as { instanceId: string; model: string } } : {}) });
+    } catch (error) {
+      if (!(error instanceof DeviceLinkError)) throw error;
+      const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;
+      return { status: error.status === 400 || error.status === 409 ? error.status : 502, body: { error: text } };
+    }
+    saved.started.push({ threadId: opened.threadId, deviceId: device.id, title: opened.title, parent, origin, startedAt: Date.now(), state: opened.state });
+    save();
+    store.appendMessage(fromThreadId, {
+      role: "bot", kind: "activity",
+      tool: { name: serverLine(conversationLanguage(fromThreadId), "server.remoteThreads.started", { title: opened.title, device: device.name }), ok: opened.state !== "failed" },
+    });
+    return { status: 201, body: { ...opened, device: device.name } };
+  }
+
+  async function list(from: BotRecord): Promise<RemoteThreadRow[]> {
+    const mine = saved.started.filter((record) => record.parent.botId === from.id);
+    const online = new Set(link.devices().filter((device) => device.online).map((device) => device.id));
+    await Promise.all([...new Set(mine.map((record) => record.deviceId))].filter((id) => online.has(id)).map(async (deviceId) => {
+      const records = mine.filter((record) => record.deviceId === deviceId);
+      try {
+        const { states } = await link.call(deviceId, remoteThreadStates, { threadIds: records.map((record) => record.threadId) }, { timeoutMs: STATES_TIMEOUT_MS });
+        for (const record of records) record.state = states[record.threadId] ?? record.state;
+      } catch {
+        online.delete(deviceId);
+      }
+    }));
+    save();
+    return mine.sort((a, b) => b.startedAt - a.startedAt).map((record) => ({
+      threadId: record.threadId, title: record.title, device: deviceName(record.deviceId), online: online.has(record.deviceId), state: record.state, startedAt: record.startedAt,
+    }));
+  }
+
+  const internalRoutes = (scope: {
+    from: BotRecord; fromThreadId: string; origin: () => WorkOrigin;
+    ownsThread: (botId: string, threadId: string) => boolean; startRefusal: () => string | null;
+  }): RouteHandler =>
+    async ({ req, res, path, method, json, readBody }) => {
+      if (path !== "/api/internal/remote-threads") return PASS;
+      if (!scope.ownsThread(scope.from.id, scope.fromThreadId)) return json(res, 403, { error: "source conversation does not belong to sender" });
+      if (method === "GET") return json(res, 200, { threads: await list(scope.from) });
+      if (method !== "POST") return PASS;
+      const refused = scope.startRefusal();
+      if (refused) return json(res, 403, { error: refused });
+      const started = await start(scope.from, scope.fromThreadId, scope.origin(), await readBody(req, 200_000));
+      return json(res, started.status, started.body);
+    };
+
+  return { internalRoutes };
+}

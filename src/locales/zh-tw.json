@@ -261,6 +261,7 @@
   "server.rooms.someoneStillStopping": "有房間成員仍在停止中，這則訊息沒有送出",
   "server.rooms.postedIn": "已發布到 {room}",
   "server.rooms.openedThread": "已開啟對話 #{title}",
+  "server.remoteThreads.started": "已在 {device} 開啟對話 #{title}",
   "server.rooms.held": "{bot} 已暫停（由你停止）。用 @ 提及它，或輸入「resume」",
   "server.rooms.finishedNoSummary": "{bot} 結束了，但沒有摘要",
   "server.rooms.finishedNoSummaryAsking": "{bot} 結束了，但沒有摘要；正在請它給出簡短結果",
