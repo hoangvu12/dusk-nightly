@@ -1149,9 +1149,9 @@ esac
     const status = await vpsComputerStatus(CONFIG, BOT_ID, flaky);
     expect(status.daemonUp).toBe(false);
     expect(status.ready).toBe(false);
-    expect(status.problem).toMatch(/The VPS didn't answer in time/);
+    expect(status.problem).toMatch(/production-vps didn't answer in time/);
 
-    await expect(vpsComputerAction("provision", CONFIG, BOT_ID, flaky)).rejects.toThrow(/The VPS didn't answer in time/);
+    await expect(vpsComputerAction("provision", CONFIG, BOT_ID, flaky)).rejects.toThrow(/production-vps didn't answer in time/);
     expect(fake.calls.some(({ args }) => args[2] === "run")).toBe(false);
 
     const imageFlaky: VpsCommandRunner = async (args, options) => {
@@ -1160,7 +1160,7 @@ esac
     };
     const imageStatus = await vpsComputerStatus(CONFIG, BOT_ID, imageFlaky);
     expect(imageStatus.daemonUp).toBe(false);
-    expect(imageStatus.problem).toBe("The VPS's Docker can't be reached over SSH right now. Check that the VPS is online and Docker is running on it, then try again.");
+    expect(imageStatus.problem).toBe("Docker on production-vps can't be reached over SSH right now. Check that production-vps is online and Docker is running on it, then try again.");
   });
 
   const GATE_EOF = 'error during connect: Get "http://%2Frun%2Fopenmausbot-docker%2Fdocker.sock/v1.56/images/ghcr.io/duskbotai/dusk-desktop:v6/json": EOF';
@@ -1187,7 +1187,7 @@ esac
     const status = await vpsComputerStatus(CONFIG, BOT_ID, runner);
     expect(status.daemonUp).toBe(false);
     expect(status.problem).not.toMatch(/%2F|docker\.sock|EOF|error during connect|openmausbot/);
-    expect(status.problem).toMatch(/^The VPS's Docker can't be reached/);
+    expect(status.problem).toMatch(/^Docker on production-vps can't be reached/);
   });
 
   it.each(["image", "inspect"])("recovers one transient %s inspection failure without recreating the computer", async (command) => {

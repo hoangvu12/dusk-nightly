@@ -12,6 +12,7 @@ async function harness() {
   const box = await createTeamVpsFixture({ missingInitially: true });
   const directory = mkdtempSync(join(tmpdir(), "dusk-plain-ssh-"));
   const here = join(directory, "here");
+  const cooldown = join(directory, "cooldown");
   const sshLog = join(directory, "ssh.jsonl");
   const toolCalls = join(directory, "tool-calls.json");
   mkdirSync(here);
@@ -21,6 +22,10 @@ const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(sshLog)}, JSON.stringify(args) + '\\n');
+if (fs.existsSync(${JSON.stringify(cooldown)})) {
+  process.stderr.write('ssh: error machine_cooldown: fixture-vps is in a cooldown\\n');
+  process.exit(255);
+}
 if (args.includes('-N')) {
   const tunnel = spawn(${JSON.stringify(join(box.localVm.binDir, "ssh"))}, args, { stdio: 'inherit' });
   process.on('SIGTERM', () => tunnel.kill('SIGTERM'));
@@ -54,7 +59,7 @@ if (args.includes('-N')) {
   const sshCalls = () => readFileSync(sshLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
   const boxCommands = () => readFileSync(box.calls, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
   const script = (calls: unknown[]) => writeFileSync(toolCalls, JSON.stringify(calls));
-  return { api, bot, row, sshCalls, boxCommands, script,
+  return { api, bot, row, cooldown, sshCalls, boxCommands, script,
     async close() {
       try { await fixture.close(); }
       finally { await box.close(); rmSync(directory, { recursive: true, force: true }); }
@@ -91,3 +96,14 @@ it.skipIf(process.platform === "win32")("creates, watches, hands over, idles out
     expect(h.boxCommands().filter((args) => ["start", "stop"].includes(args[0]!)).map((args) => args[0]).slice(0, 2)).toEqual(["stop", "start"]);
   } finally { await h.close(); }
 }, 60_000);
+
+it.skipIf(process.platform === "win32")("names the box when it is in a cooldown", async () => {
+  const h = await harness();
+  try {
+    writeFileSync(h.cooldown, "");
+    const refused = await h.api("POST", `/api/bots/${h.bot.id}/computer/provision`, {});
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe("fixture-vps is in a cooldown and refuses connections for now, so the bot has no computer until it ends. Try again later.");
+    expect(h.row()).toBeNull();
+  } finally { await h.close(); }
+}, 30_000);

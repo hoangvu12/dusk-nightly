@@ -35,10 +35,14 @@ export function dockerUnreachableProblem(
   if (where.thisServer) {
     return repairable() ? `${COMPUTER_UNREACHABLE} If it keeps happening, run ${SERVER_REPAIR_COMMAND} on the server.` : COMPUTER_UNREACHABLE;
   }
-  if (/timed out/i.test(message)) {
-    return "The VPS didn't answer in time. Check that it is online and reachable over SSH from this computer, then try again. No computer was reset.";
+  const box = where.alias ?? "The VPS";
+  if (/cooldown/i.test(message)) {
+    return `${box} is in a cooldown and refuses connections for now, so the bot has no computer until it ends. Try again later.`;
   }
-  return "The VPS's Docker can't be reached over SSH right now. Check that the VPS is online and Docker is running on it, then try again.";
+  if (/timed out/i.test(message)) {
+    return `${box} didn't answer in time. Check that it is online and reachable over SSH from this computer, then try again. No computer was reset.`;
+  }
+  return `Docker on ${box} can't be reached over SSH right now. Check that ${box} is online and Docker is running on it, then try again.`;
 }
 
 const GATE_SOCKET = /^unix:\/\/\/run\/(duskbot|openmausbot)-docker\/docker\.sock$/;

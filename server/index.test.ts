@@ -3179,8 +3179,8 @@ describe("harness HTTP API", () => {
       writeFileSync(fakeSharedVpsFixture, JSON.stringify({ failure: true }));
       const failed = await api("POST", "/api/team-computers", { requestId, name: "Build machine", acknowledgeCost: true });
       expect(failed.status).toBeGreaterThanOrEqual(400);
-      expect(failed.body.error).toMatch(/Docker can.t be reached/);
-      expect(await record()).toMatchObject({ id: requestId, name: "Build machine", section: null, problem: expect.stringMatching(/Docker can.t be reached/) });
+      expect(failed.body.error).toMatch(/Docker on fixture-vps can.t be reached/);
+      expect(await record()).toMatchObject({ id: requestId, name: "Build machine", section: null, problem: expect.stringMatching(/Docker on fixture-vps can.t be reached/) });
       const persisted = JSON.parse(readFileSync(join(home, ".duskbot", "team-computers.json"), "utf8"));
       expect(persisted.computers).toContainEqual(expect.objectContaining({ id: requestId, name: "Build machine", section: null }));
       expect((await api("POST", "/api/team-computers", { requestId, name: "Different machine", acknowledgeCost: true })).status).toBe(409);
