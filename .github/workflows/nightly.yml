@@ -272,12 +272,25 @@ jobs:
           path: dist
           merge-multiple: true
       - name: release
+        env:
+          DUSK_RELEASE_SIGNING_KEY: ${{ secrets.DUSK_RELEASE_SIGNING_KEY }}
         run: |
           cp src/LICENSE dist/LICENSE
           (cd dist && sha256sum DuskBot-* duskbot-* > SHA256SUMS)
+          node --input-type=module -e '
+            import { readFileSync, writeFileSync } from "node:fs";
+            import { releaseManifest } from "./src/scripts/release-manifest.ts";
+            const manifest = releaseManifest(readFileSync("dist/SHA256SUMS", "utf8"), process.env.VERSION, process.env.DUSK_RELEASE_SIGNING_KEY);
+            writeFileSync("dist/latest.json", `${JSON.stringify(manifest, null, 2)}\n`);'
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "dusk nightly $VERSION" --notes-file source/report.md --prerelease --latest=false \
-            dist/DuskBot-* dist/duskbot-* dist/LICENSE dist/SHA256SUMS source/nightly.bundle
+            dist/DuskBot-* dist/duskbot-* dist/LICENSE dist/SHA256SUMS dist/latest.json source/nightly.bundle
+      - name: point the update feed at this release
+        run: |
+          gh release view feed --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create feed --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "update feed" --notes "The signed latest.json installed dusk nightly apps and servers update from."
+          gh release upload feed dist/latest.json --repo "$GITHUB_REPOSITORY" --clobber
       # Upstream's workflows stay out of the pushed branch: some run on a push to any branch.
       - name: push the generated nightly branch
         if: env.PUSH_TOKEN != ''

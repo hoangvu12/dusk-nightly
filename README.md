@@ -47,6 +47,10 @@ nightly → Run workflow; tick *force* to rebuild unchanged inputs).
    the installer, zip, server package, `LICENSE`, `SHA256SUMS` and the
    nightly commits as a git bundle. A red test or a failed patch publishes
    nothing, so the last good release stays the newest. The last 14 are kept.
+6. The release's `latest.json` is signed with the `DUSK_RELEASE_SIGNING_KEY`
+   secret and copied into the `feed` release. Installed apps and servers
+   read `feed/latest.json`, check its signature against the key their build
+   pins, and update from the release it names.
 
 With a `NIGHTLY_PUSH_TOKEN` secret (a token with `contents` and `workflows`
 write), the generated tree is also pushed to the `nightly` branch, without
