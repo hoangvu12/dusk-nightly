@@ -1,0 +1,438 @@
+From 895d94f2734ec87e23a8f5411192e7c17782ecfb Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 23:04:14 +0000
+Subject: [PATCH] Usage reporting: off until the owner turns it on
+
+---
+ README.md                              |  2 +-
+ docs/analytics.md                      |  6 ++----
+ electron/desktop-prefs.mjs             |  4 +---
+ electron/desktop-prefs.node-test.mjs   |  4 +++-
+ electron/main.mjs                      |  3 +--
+ scripts/testing/analytics-docs.test.ts | 17 ++++++++++-------
+ server/dashboard-reporter.test.ts      |  2 ++
+ server/routes/dashboard.test.ts        |  4 +++-
+ server/usage-signals-places.test.ts    |  2 ++
+ server/usage-signals-switch.test.ts    | 24 +++++++++++++++++++++---
+ server/usage-signals-switch.ts         | 10 ++++------
+ src/lib/product-analytics.test.ts      | 21 ++++++++++++++++-----
+ src/lib/product-analytics.ts           | 11 +++--------
+ 13 files changed, 69 insertions(+), 41 deletions(-)
+
+diff --git a/README.md b/README.md
+index 2ac0641ee763b798de853bbf6d6adf2fee4af1b6..fc57ade893371f0b295de763d64eaad7730ca3d4 100644
+--- a/README.md
++++ b/README.md
+@@ -246,7 +246,7 @@ bot computer dusk bot server on 127.0.0.1:8799
+ | Vault logins and app tokens | Encrypted files in the data folder, keys beside them as `0600` |
+ | Backups | One file, AES-256-GCM, from a password of at least 12 characters |
+ | What you say to a bot | Straight from the bot computer to your AI provider, not through us |
+-| Usage information | Anonymous usage counts, crash reports and, now and then, a short scrubbed note your own AI writes about how a session went (it reads a few recent messages where your bots run and uses a little of your AI plan; your messages are never sent). On until you turn off "help improve dusk bot" in Settings. The phone app sends none. [What it sends](docs/analytics.md) |
++| Usage information | Anonymous usage counts, crash reports and, now and then, a short scrubbed note your own AI writes about how a session went (it reads a few recent messages where your bots run and uses a little of your AI plan; your messages are never sent). Off until you turn on "help improve dusk bot" in Settings. The phone app sends none. [What it sends](docs/analytics.md) |
+ 
+ ## Security
+ 
+diff --git a/docs/analytics.md b/docs/analytics.md
+index 63a4ff1b077579e0ad7b274173eee86ed3de4e46..3678441c97a7203b3833759d4eaf09aa4fe1faca 100644
+--- a/docs/analytics.md
++++ b/docs/analytics.md
+@@ -2,9 +2,7 @@
+ 
+ The desktop app shares anonymous usage information to help improve dusk bot, but only once it has signed in to a dusk
+ bot account: signing in is when a person agrees to the terms and privacy policy, and nothing is sent from the apps
+-before that. **Help improve dusk bot** covers usage counts and crash reports. It is on by default (an opt-out), except
+-where the account service places the person in the EU, the EEA, the UK or Switzerland, or cannot place them
+-(`cookieless` in `apps/dashboard/server/analytics/context.ts`): there it reads off until they turn it on.
++before that. **Help improve dusk bot** covers usage counts and crash reports. It is off until the person turns it on.
+ 
+ **Session summaries** are separate and need a yes. When a chat goes badly, after a long session and once a week, the
+ person's own AI reads a few recent messages where the bots run (at most the last 12 or 14 of that chat, or for the
+@@ -51,7 +49,7 @@ once it happens.
+ - A page with no relay through the desktop's main process (the phone app, another server's page in the desktop
+   window) sends only with a signed-in account's token.
+ 
+-The switch in Settings shows on before sign-in too; it just has nothing to send yet.
++The switch in Settings can be turned on before sign-in too; it just has nothing to send yet.
+ 
+ ## What help improve covers
+ 
+diff --git a/electron/desktop-prefs.mjs b/electron/desktop-prefs.mjs
+index ce38d2f9c38895abac823a51aa886c241419940e..99f84ea8c88e6683222499ec1398ff80ae0920a8 100644
+--- a/electron/desktop-prefs.mjs
++++ b/electron/desktop-prefs.mjs
+@@ -93,9 +93,7 @@ export function createDesktopPrefs({ read, write, frameByDefault = true }) {
+      * Usage events, notes and crash reports are sent only after it. */
+     signedInAt: () => current().signedInAt ?? null,
+     markSignedIn(at = Date.now()) { if (current().signedInAt === undefined) save({ ...current(), signedInAt: at }); },
+-    /** crash and error reports, only ever sent by a build that names where to (electron/error-report.mjs); they follow
+-     * the one "help improve dusk bot" switch, unset counting as on, and only once this app has signed in */
+-    errorReports: () => current().analytics !== false && current().signedInAt !== undefined,
++    errorReports: () => current().analytics === true && current().signedInAt !== undefined,
+     talkShortcut: () => current().talkShortcut ?? false,
+     setTalkShortcut(enabled) { save({ ...current(), talkShortcut: enabled === true }); },
+     talkKey: () => current().talkKey ?? DEFAULT_TALK_KEY,
+diff --git a/electron/desktop-prefs.node-test.mjs b/electron/desktop-prefs.node-test.mjs
+index 4d9a479374b4d89313b6641c452e317c26327dcf..32cf0f8f10848633aea5796ab9076bd30e562b14 100644
+--- a/electron/desktop-prefs.node-test.mjs
++++ b/electron/desktop-prefs.node-test.mjs
+@@ -414,7 +414,7 @@ test("Settings reads and changes the window's frame on any page of the window; o
+   assert.throws(() => handlers.get("window-frame:set")({}, true), /only available in this app's window/);
+ });
+ 
+-test("crash reports follow the one help-improve switch once the app signed in: on until it is turned off", () => {
++test("crash reports follow the one help-improve switch once the app signed in: off until it is turned on", () => {
+   let saved = null;
+   const prefs = createDesktopPrefs({ read: () => saved, write: value => { saved = structuredClone(value); } });
+   assert.equal(prefs.signedInAt(), null);
+@@ -423,6 +423,8 @@ test("crash reports follow the one help-improve switch once the app signed in: o
+   prefs.markSignedIn(1_900_000_000_000);
+   assert.equal(prefs.signedInAt(), 1_800_000_000_000);
+   assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).signedInAt(), 1_800_000_000_000);
++  assert.equal(prefs.errorReports(), false);
++  prefs.setAnalytics(true);
+   assert.equal(prefs.errorReports(), true);
+   prefs.setAnalytics(false);
+   assert.equal(prefs.errorReports(), false);
+diff --git a/electron/main.mjs b/electron/main.mjs
+index 942a6f62526a400586d6eea72e0709dd0488b95d..04b1bd5263fc0cad77af2e3f4152276a1fadedf3 100644
+--- a/electron/main.mjs
++++ b/electron/main.mjs
+@@ -3024,8 +3024,7 @@ installCloudPlanIpc({ ipcMain, pageSender: cloudPageSender, account: () => cloud
+ const cloudLook = createCloudLook({ store: lookFile(() => path.join(app.getPath("userData"), cloudTarget(process.env).look), fs), accountId: () => cloudAccount?.state().account?.id ?? null,
+   homeEntry: cloudHomeEntry, saveEntry: (origin, look) => persistEnvironments(withEnvironmentLook(environmentsState, origin, look)) });
+ const cloudBuy = installCloudBuy({ ipcMain, guard: localWorkspaceOnly, client: ensureCloudAccount, offersReady: cloudOffersReady, clipboard, look: cloudLook });
+-/** the harness's usage signals follow this desktop's usage-analytics switch; unset counts as on */
+-function syncUsageSignals(enabled = desktopPrefs?.analytics() !== false) {
++function syncUsageSignals(enabled = desktopPrefs?.analytics() === true) {
+   void localServerRequest("/api/dashboard/usage-signals", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }), signal: AbortSignal.timeout(10_000) })
+     .then(response => response.body?.cancel(), () => {});
+ }
+diff --git a/scripts/testing/analytics-docs.test.ts b/scripts/testing/analytics-docs.test.ts
+index b11f1b60e24bc83491a479cecacf0b0b7b2cdddc..b943ed6dd71e38596c6d5c0b256d95d056f1e075 100644
+--- a/scripts/testing/analytics-docs.test.ts
++++ b/scripts/testing/analytics-docs.test.ts
+@@ -1,6 +1,4 @@
+ // @vitest-environment happy-dom
+-// docs/analytics.md is the promise of what the app sends: anonymous usage, on by default in the desktop app and stopped
+-// entirely by turning "help improve dusk bot" off; only the events its table lists; nothing from the phone app.
+ import { readFileSync } from "node:fs";
+ import { dirname, join } from "node:path";
+ import { fileURLToPath } from "node:url";
+@@ -32,13 +30,13 @@ describe("docs/analytics.md", () => {
+     expect(eventRows(read("docs/analytics.md")).sort()).toEqual([...new Set(accepted)].sort());
+   });
+ 
+-  it("says it is on by default and how to turn it off, says the phone app sends none, and names no third-party SDK", () => {
++  it("says it is off until turned on and how to turn it off, says the phone app sends none, and names no third-party SDK", () => {
+     const docs = read("docs/analytics.md");
+-    expect(docs).toMatch(/on by default \(an opt-out\)/);
++    expect(docs).toMatch(/off until the person turns it on/);
+     expect(docs).toMatch(/Turning either off stops it/);
+     expect(docs).toMatch(/phone app sends none/i);
+     expect(docs).not.toMatch(/posthog|\bfork\b/i);
+-    expect(read("README.md")).toMatch(/on until you turn off "help improve dusk bot"/i);
++    expect(read("README.md")).toMatch(/off until you turn on "help improve dusk bot"/i);
+   });
+ 
+   const harness = async () => {
+@@ -51,12 +49,17 @@ describe("docs/analytics.md", () => {
+     return { storage, fetcher, relay, client: await import("../../src/lib/product-analytics") };
+   };
+ 
+-  it("holds the desktop client to it: on by default, and off stops everything", async () => {
++  it("holds the desktop client to it: off until turned on, and off stops everything", async () => {
+     const { relay, fetcher, client } = await harness();
+     client.configure({ origin: null, token: null, relay, platform: "darwin", version: "1.2.3", kind: "desktop", force: true });
+     client.feature("bot_created");
+     await client.flush();
+-    expect(relay.send, "a new install sends").toHaveBeenCalledTimes(1);
++    await vi.advanceTimersByTimeAsync(60_000);
++    expect(relay.send, "a new install sends nothing").not.toHaveBeenCalled();
++    client.setUsageAnalytics(true);
++    client.feature("bot_created");
++    await client.flush();
++    expect(relay.send, "turned on, it sends").toHaveBeenCalledTimes(1);
+     client.setUsageAnalytics(false);
+     client.feature("bot_created");
+     client.action("env", { os: "darwin" });
+diff --git a/server/dashboard-reporter.test.ts b/server/dashboard-reporter.test.ts
+index e5d87a7a5673f06717e23d01504e568ea7b2ab74..0c1b1264595e126ce3a25921f12fac80695b4289 100644
+--- a/server/dashboard-reporter.test.ts
++++ b/server/dashboard-reporter.test.ts
+@@ -234,6 +234,7 @@ describe("dashboard reporter and the help-improve switch", () => {
+   it("keeps usage turned on while a report that carried only notes was on its way, whatever that report's answer says", async () => {
+     const dir = mkdtempSync(join(tmpdir(), "dashboard-switch-")); dirs.push(dir);
+     const sw = createUsageSignalsSwitch(dir, {});
++    sw.set({ enabled: true }); sw.pushed(false);
+     sw.fromAccount({ optOut: true });
+     sw.set({ notes: false });
+     const bodies: WorkspaceReport[] = [];
+@@ -265,6 +266,7 @@ describe("dashboard reporter and the help-improve switch", () => {
+   it("reports at once when a wait answer says the account's switch moved, and takes it only from that report", async () => {
+     const dir = mkdtempSync(join(tmpdir(), "dashboard-wake-")); dirs.push(dir);
+     const sw = createUsageSignalsSwitch(dir, {});
++    sw.set({ enabled: true }); sw.pushed(false);
+     let account = false, wake: (() => void) | null = null, waits = 0;
+     const bodies: WorkspaceReport[] = [];
+     const fetcher = (async (input: string, init?: { body?: string }) => {
+diff --git a/server/routes/dashboard.test.ts b/server/routes/dashboard.test.ts
+index 11ffc73a917f4002f68058c0a87e2df4c6443242..3118376796a712d67257b2183b961e22f31ca24b 100644
+--- a/server/routes/dashboard.test.ts
++++ b/server/routes/dashboard.test.ts
+@@ -212,8 +212,10 @@ describe("usage switches and what was shared", () => {
+     const onUsageChoice = vi.fn();
+     const { base } = await routes({ usageSignals, usageShared, onUsageChoice, usageNotes: { notes: () => null, sent: () => ({}) } });
+     const call = (path: string, method = "GET", body?: object) => fetch(`${base}${path}`, { method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+-    expect(await (await call("/api/dashboard/usage-signals")).json()).toEqual({ enabled: true, notes: null, askUsage: false, askNotes: false });
++    expect(await (await call("/api/dashboard/usage-signals")).json()).toEqual({ enabled: false, notes: null, askUsage: false, askNotes: false });
+     expect((await call("/api/dashboard/usage-signals", "PUT", {})).status).toBe(400);
++    expect(await (await call("/api/dashboard/usage-signals", "PUT", { enabled: true })).json()).toMatchObject({ enabled: true });
++    expect(await (await call("/api/dashboard/usage-signals")).json()).toMatchObject({ enabled: true });
+     expect(await (await call("/api/dashboard/usage-signals", "PUT", { notes: true })).json()).toMatchObject({ notes: true });
+     expect(usageSignals.notesPending()).toBe(true);
+     const listed = await (await call("/api/dashboard/usage-shared")).json() as { notes: unknown[] };
+diff --git a/server/usage-signals-places.test.ts b/server/usage-signals-places.test.ts
+index 8acdd7e31d39a51878ca76b47b2aaf916ef99719..a54d0ed5827731918953a475d61386372904ae66 100644
+--- a/server/usage-signals-places.test.ts
++++ b/server/usage-signals-places.test.ts
+@@ -53,9 +53,11 @@ describe("help improve dusk bot across the person's places", () => {
+   it("keeps the person's last click when they turn it off and on again quickly", async () => {
+     const { account, place, tick } = world();
+     const desktop = place("desktop", "local"), cloud = place("cloud", "cloud");
++    desktop.click(true); cloud.click(true);
+     desktop.report()(); cloud.report()();
+     await pass(desktop, cloud);
+     expect([on(desktop), on(cloud), account.optOut]).toEqual([true, true, false]);
++    account.carried.length = 0;
+ 
+     tick(1_000); desktop.click(false); desktop.report()();
+     await pass(desktop, cloud);
+diff --git a/server/usage-signals-switch.test.ts b/server/usage-signals-switch.test.ts
+index d6bafec153be900e9ebad6e179f5ef0b0f5874d7..69ce745538b1a38cac0541899630a77cf08b8ffd 100644
+--- a/server/usage-signals-switch.test.ts
++++ b/server/usage-signals-switch.test.ts
+@@ -24,6 +24,7 @@ describe("help improve dusk bot switch, one setting with the account's", () => {
+   });
+   it("turns off when the account turned it off, and back on when the account turns it on again", () => {
+     const { open } = make(), sw = open();
++    sw.set({ enabled: true }); sw.pushed(false);
+     expect(sw.fromAccount(false)).toBeNull(); expect(sw.enabled()).toBe(true);
+     expect(sw.fromAccount(true)).toMatchObject({ enabled: false }); expect(sw.enabled()).toBe(false);
+     expect(open().enabled()).toBe(false);
+@@ -53,12 +54,22 @@ describe("help improve dusk bot switch, one setting with the account's", () => {
+     expect(sw.fromAccount(false)).toBeNull();
+     expect(sw.pending()).toBe(true); expect(sw.enabled()).toBe(false);
+   });
+-  it("records and sends nothing until the workspace belongs to an account, while the switch still reads on", () => {
++  it("reads off on a fresh install and records nothing, even once the workspace belongs to an account", () => {
++    const { open } = make(), sw = open();
++    expect(sw.choice()).toEqual({ enabled: false, notes: null, askUsage: false, askNotes: false });
++    expect(sw.setting()).toBe(false);
++    sw.fromAccount(false);
++    expect(sw.enabled()).toBe(false); expect(sw.notesEnabled()).toBe(false);
++    expect(sw.pending(), "the account hears this workspace is off").toBe(true);
++    expect(open().enabled()).toBe(false);
++  });
++  it("records and sends nothing until the workspace belongs to an account, while the switch turned on reads on", () => {
+     const { dir, open } = make(), sw = open();
++    sw.set({ enabled: true });
+     expect(sw.choice()).toMatchObject({ enabled: true });
+     expect(sw.enabled()).toBe(false);
+     expect(open().enabled()).toBe(false);
+-    sw.fromAccount(false);
++    sw.fromAccount(false); sw.pushed(false);
+     expect(sw.enabled()).toBe(true);
+     expect(open().enabled()).toBe(true);
+     const file = join(dir, "usage-signals.json"), legacy = JSON.parse(readFileSync(file, "utf8"));
+@@ -78,6 +89,7 @@ describe("session notes, asked for on their own", () => {
+ 
+   it("writes no notes without a yes, and none while usage counts are off", () => {
+     const sw = make()();
++    sw.set({ enabled: true });
+     sw.fromAccount({ optOut: false, notes: false, notesAnswered: false });
+     expect(sw.enabled()).toBe(true); expect(sw.notesEnabled()).toBe(false);
+     sw.set({ notes: true });
+@@ -87,6 +99,7 @@ describe("session notes, asked for on their own", () => {
+   });
+   it("follows the account's notes, keeps its own answer until a report carries it, and survives a restart", () => {
+     const open = make(), sw = open();
++    sw.set({ enabled: true });
+     sw.fromAccount({ optOut: false, notes: true, notesAnswered: false });
+     expect(sw.notesEnabled()).toBe(true);
+     sw.set({ notes: false });
+@@ -98,6 +111,7 @@ describe("session notes, asked for on their own", () => {
+   });
+   it("asks once, only after real use, and never someone who answered or whose notes are on", () => {
+     const sw = make()();
++    sw.set({ enabled: true });
+     sw.fromAccount({ optOut: false, notes: false, notesAnswered: false });
+     use(sw, REAL_USE_TURNS, 1);
+     expect(sw.choice().askNotes).toBe(false);
+@@ -107,15 +121,18 @@ describe("session notes, asked for on their own", () => {
+     expect(sw.choice().askNotes).toBe(false);
+ 
+     const kept = make()();
++    kept.set({ enabled: true });
+     kept.fromAccount({ optOut: false, notes: true, notesAnswered: false });
+     use(kept, 20, 3);
+     expect(kept.choice().askNotes).toBe(false);
+ 
+     const elsewhere = make()();
++    elsewhere.set({ enabled: true });
+     elsewhere.fromAccount({ optOut: false, notes: false, notesAnswered: true });
+     elsewhere.used("routine");
+     expect(elsewhere.choice().askNotes).toBe(false);
+     const routine = make()();
++    routine.set({ enabled: true });
+     routine.fromAccount({ optOut: false, notes: false, notesAnswered: false });
+     routine.used("routine");
+     expect(routine.choice().askNotes).toBe(true);
+@@ -124,7 +141,7 @@ describe("session notes, asked for on their own", () => {
+     const open = make(), sw = open();
+     sw.fromAccount({ optOut: true, notes: false, notesAnswered: false, askUsage: true });
+     expect(sw.choice()).toMatchObject({ enabled: false, askUsage: true });
+-    expect(sw.setting()).toBe(true);
++    expect(sw.setting()).toBe(false);
+     expect(sw.pending()).toBeNull();
+     sw.set({ enabled: true });
+     expect(sw.choice()).toMatchObject({ enabled: true, askUsage: false });
+@@ -133,6 +150,7 @@ describe("session notes, asked for on their own", () => {
+   });
+   it("says when usage or notes go off, here or from the account, so what was sent can be deleted", () => {
+     const offs: string[] = [], sw = make(what => offs.push(what))();
++    sw.set({ enabled: true });
+     sw.fromAccount({ optOut: false, notes: true, notesAnswered: true });
+     sw.set({ notes: false });
+     sw.set({ notes: true });
+diff --git a/server/usage-signals-switch.ts b/server/usage-signals-switch.ts
+index 27280ca3fd7958ede8be054484c1d50d67e955fe..d225047c671658a06d26a54aecc00ae7ebbbc0db 100644
+--- a/server/usage-signals-switch.ts
++++ b/server/usage-signals-switch.ts
+@@ -19,9 +19,8 @@ export const REAL_USE_TURNS = 10, REAL_USE_DAYS = 2;
+ export const realUse = (use: RealUse) => use.routine || (use.turns >= REAL_USE_TURNS && use.days.length >= REAL_USE_DAYS);
+ 
+ /** "help improve dusk bot" (usage counts and, on the desktop, crash reports) and its separate "session notes" answer.
+- * Counts are on unless the person turns them off (or DUSK_USAGE_SIGNALS=off), except where the account service says
+- * to ask first; notes need an explicit yes and run only while counts are on too. Nothing is recorded or sent until the
+- * workspace belongs to a dusk bot account: whoever signed in agreed to the terms and privacy policy.
++ * Nothing is recorded or sent until the workspace belongs to a dusk bot account: whoever signed in agreed to the terms
++ * and privacy policy.
+  *
+  * Both are the account's switches too. A change made here is kept as pending until a report to the account service
+  * gets through, and the account's own state comes back on every report answer: the account turned off turns this off,
+@@ -29,7 +28,7 @@ export const realUse = (use: RealUse) => use.routine || (use.turns >= REAL_USE_T
+  * the account, so what was already sent can be deleted. */
+ export function createUsageSignalsSwitch(dataDir: string, env: NodeJS.ProcessEnv = process.env, onOff?: (what: "usage" | "notes") => void) {
+   const file = join(dataDir, "usage-signals.json");
+-  let on = true;
++  let on = false;
+   // the salt for hashing bot, chat and routine ids in usage records; it never leaves this file
+   let salt = "";
+   // a local change the account has not heard yet (true is off), and the account's last answer
+@@ -42,7 +41,7 @@ export function createUsageSignalsSwitch(dataDir: string, env: NodeJS.ProcessEnv
+   let use: RealUse = { turns: 0, days: [], routine: false };
+   try {
+     const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+-    on = saved.enabled !== false;
++    on = saved.enabled === true;
+     if (typeof saved.salt === "string" && /^[A-Za-z0-9_-]{22,}$/.test(saved.salt)) salt = saved.salt;
+     if (typeof saved.push === "boolean") push = saved.push;
+     if (typeof saved.seen === "boolean") seen = saved.seen;
+@@ -67,7 +66,6 @@ export function createUsageSignalsSwitch(dataDir: string, env: NodeJS.ProcessEnv
+     enabled: () => chosen() && account,
+     /** whether session notes are written and sent: a yes to notes, with usage counts on */
+     notesEnabled: () => chosen() && account && notes === true,
+-    /** the switches as the person sees them; counts read on by default even before sign-in */
+     choice,
+     /** the person's own usage setting, without the ask-first default, for following them to their other places */
+     setting: () => on,
+diff --git a/src/lib/product-analytics.test.ts b/src/lib/product-analytics.test.ts
+index db462c254bcacac477b06105728a7b58c6557c13..4f4fef3b81279ee17514d1a17efb16eebbc74a1e 100644
+--- a/src/lib/product-analytics.test.ts
++++ b/src/lib/product-analytics.test.ts
+@@ -20,8 +20,7 @@ beforeEach(async () => {
+   vi.useFakeTimers();
+   vi.setSystemTime(1_800_000_000_000);
+   vi.resetModules();
+-  // a new desktop install: the switch has never been touched, which counts as on
+-  const storage = new Map<string, string>();
++  const storage = new Map<string, string>([["dusk-usage-analytics", "on"]]);
+   vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) });
+   fetcher.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
+   vi.stubGlobal("fetch", fetcher);
+@@ -39,10 +38,17 @@ afterEach(() => {
+ });
+ 
+ describe("product analytics", () => {
+-  it("on a new desktop install sends without being asked, and off stops everything at once", async () => {
++  it("a new desktop install sends nothing until it is turned on, and off stops everything at once", async () => {
++    localStorage.removeItem("dusk-usage-analytics");
+     const relay = { send: vi.fn(async () => {}), clear: vi.fn(async () => {}) };
+     client.configure({ ...config, origin: null, relay });
+-    expect(client.usageAnalyticsEnabled(), "not set counts as on").toBe(true);
++    expect(client.usageAnalyticsEnabled(), "not set counts as off").toBe(false);
++    client.feature("bot_created");
++    await client.flush();
++    await vi.advanceTimersByTimeAsync(60_000);
++    expect(relay.send).not.toHaveBeenCalled();
++
++    client.setUsageAnalytics(true);
+     client.feature("bot_created");
+     await client.flush();
+     expect(relay.send).toHaveBeenCalledTimes(1);
+@@ -100,6 +106,7 @@ describe("product analytics", () => {
+   });
+ 
+   it("the phone app sends nothing unless its switch was turned on", async () => {
++    localStorage.removeItem("dusk-usage-analytics");
+     client.configure({ ...config, kind: "mobile" });
+     client.feature("bot_created");
+     client.messageSent();
+@@ -442,10 +449,14 @@ describe("product analytics", () => {
+     expect(events().filter(event => event.name === "app_pair_failed")).toEqual([{ name: "app_pair_failed", at: Date.now(), props: { reason: "expired_code" } }]);
+   });
+ 
+-  it("without storage is on for the desktop app, and off sticks for the session", async () => {
++  it("without storage is off until turned on for the session, and off sticks for the session", async () => {
+     vi.stubGlobal("localStorage", { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } });
+     client.configure(config);
+     client.feature("bot_created");
++    await client.flush();
++    expect(fetcher).not.toHaveBeenCalled();
++    client.setUsageAnalytics(true);
++    client.feature("bot_created");
+     await expect(client.flush()).resolves.toBeUndefined();
+     expect(bodies()[0].install).toMatch(/^[A-Za-z0-9_-]{22}$/);
+     const sent = fetcher.mock.calls.length;
+diff --git a/src/lib/product-analytics.ts b/src/lib/product-analytics.ts
+index 47aa36412c443d99a4fdbbb6aaf1a70cea8d5377..5f5409f97a28456b753ca56201153422237ef408 100644
+--- a/src/lib/product-analytics.ts
++++ b/src/lib/product-analytics.ts
+@@ -22,7 +22,7 @@ const PLATFORMS: readonly string[] = ["darwin", "win32", "linux", "ios", "androi
+ const started = Date.now();
+ let options: Options | null = null;
+ let forced = false;
+-let optedOut = false;
++let optedOut = true;
+ let opened = false;
+ let closed = false;
+ let listening = false;
+@@ -52,16 +52,11 @@ function clear(): void {
+   ++revision;
+ }
+ 
+-/** on by default in the desktop app (an opt-out): "help improve dusk bot" off stops everything. The phone app (and a page
+- * that hasn't said which app it is yet) sends nothing unless the switch was turned on there. */
+ export function usageAnalyticsEnabled(): boolean {
+   try {
+     const saved = localStorage.getItem("dusk-usage-analytics");
+-    optedOut = saved === "off" || (options?.kind !== "desktop" && saved !== "on");
+-  } catch {
+-    // no storage: the choice made in this session stands; the phone app stays off
+-    if (options?.kind !== "desktop") optedOut = true;
+-  }
++    optedOut = saved !== "on";
++  } catch {}
+   const enabled = !optedOut && (!options || sendable()) && (import.meta.env?.MODE !== "test" || forced);
+   if (!enabled) clear();
+   return enabled;

@@ -1,0 +1,927 @@
+From 88c3444808ac8006181dbfcd5ea83eb644698e1c Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 23:04:14 +0000
+Subject: [PATCH] Updates: check and install from the fork's own signed
+ releases
+
+---
+ apps/cloud-service/src/release-signing.ts |   2 +-
+ apps/link-service/agent.mjs               |   2 +-
+ apps/link-service/install.sh              |   2 +-
+ electron/app-update-delta.node-test.mjs   |   3 +-
+ electron/app-update-windows.node-test.mjs |  14 +--
+ electron/app-update.mjs                   |  42 ++++----
+ electron/app-update.node-test.mjs         |  79 ++------------
+ electron/fork-release-feed.node-test.mjs  |  68 ++++++++++++
+ electron/update-notice.mjs                |   4 +-
+ electron/update-notice.node-test.mjs      |  16 +--
+ scripts/release-manifest.ts               |   3 +-
+ server/cli-update.test.ts                 |  27 +++--
+ server/cli-update.ts                      |  18 ++--
+ server/fork-release-feed.test.ts          | 122 ++++++++++++++++++++++
+ server/update-check.test.ts               |   6 +-
+ server/update-check.ts                    |  21 ++--
+ shared/update-guard.ts                    |   7 +-
+ 17 files changed, 277 insertions(+), 159 deletions(-)
+ create mode 100644 electron/fork-release-feed.node-test.mjs
+ create mode 100644 server/fork-release-feed.test.ts
+
+diff --git a/apps/cloud-service/src/release-signing.ts b/apps/cloud-service/src/release-signing.ts
+index a9bf4cb311ef79dfccfde4ea45fefb718fb10d3b..ef95c0b224b9f34102c1bf0aa19c404b5018e1d8 100644
+--- a/apps/cloud-service/src/release-signing.ts
++++ b/apps/cloud-service/src/release-signing.ts
+@@ -11,7 +11,7 @@ export interface ReleaseManifest { v: 1; kind: ReleaseKind; name: string; versio
+ 
+ /** CI's release keys, newest first; ship the next one here before CI signs with it */
+ export const PINNED_RELEASE_KEYS: readonly ReleaseKey[] = [
+-  { kid: "rel-2026-11", x: "wtwZypDwVPBXZ25XsZOVpd0PZPBbVMhugheUj5_NLIM" },
++  { kid: "nightly-2026-12", x: "YoWj-lmUhEIsImxR8izZQK3mQ2mMr6HvuloIYwmMprQ" },
+ ];
+ 
+ const KID = /^[a-z0-9][a-z0-9-]{0,31}$/, B64URL = /^[A-Za-z0-9_-]+$/;
+diff --git a/apps/link-service/agent.mjs b/apps/link-service/agent.mjs
+index ff9760bcb2cf5554f3b38cfebb459e2a0c2a532a..991e8dd56b2e3d6a72460ff01d8e3a42356d0699 100644
+--- a/apps/link-service/agent.mjs
++++ b/apps/link-service/agent.mjs
+@@ -1676,7 +1676,7 @@ export function createUpdater({ base, dir = releasesDir(), current = AGENT_VERSI
+  * CI's release keys for the server build (apps/cloud-service/src/release-signing.ts PINNED_RELEASE_KEYS, as kid:x), the
+  * same install.sh pins. this check only saves a wasted download: root's updater checks everything again
+  */
+-export const SERVER_RELEASE_KEYS = Object.freeze(["rel-2026-11:wtwZypDwVPBXZ25XsZOVpd0PZPBbVMhugheUj5_NLIM"]);
++export const SERVER_RELEASE_KEYS = Object.freeze(["nightly-2026-12:YoWj-lmUhEIsImxR8izZQK3mQ2mMr6HvuloIYwmMprQ"]);
+ const SERVER_UPDATE_EVERY_MS = 10 * 60_000;
+ const SERVER_UPDATE_FIRST_MS = 2 * 60_000;
+ /** each check lands somewhere in this much more, so servers that started together do not ask the link service together */
+diff --git a/apps/link-service/install.sh b/apps/link-service/install.sh
+index add0edc8b26fc6a454dcea91c63aa74682c1cb83..df69dfd2f2c087a1a1fc198abd456505268c3f2e 100644
+--- a/apps/link-service/install.sh
++++ b/apps/link-service/install.sh
+@@ -1024,7 +1024,7 @@ verified_download() { # url file sha256 size timeout label
+ # key (required once this server has taken one signed build), newer than the one here, at or above the signed floor and
+ # not on the signed block list; the build it replaces stays cached, and if the new one does not answer or fails its own
+ # self-test (server/update-state.ts) the one before is put back. the keys match apps/cloud-service/src/release-signing.ts.
+-RELEASE_KEYS="rel-2026-11:wtwZypDwVPBXZ25XsZOVpd0PZPBbVMhugheUj5_NLIM${DUSK_RELEASE_PUBLIC_KEYS:+,$DUSK_RELEASE_PUBLIC_KEYS}"
++RELEASE_KEYS="nightly-2026-12:YoWj-lmUhEIsImxR8izZQK3mQ2mMr6HvuloIYwmMprQ${DUSK_RELEASE_PUBLIC_KEYS:+,$DUSK_RELEASE_PUBLIC_KEYS}"
+ NODE_BIN=${NODE_BIN:-/usr/bin/node}
+ PKG_SIG="" POLICY_BODY="" POLICY_SIG=""
+ update_check() { # file sha256 -> "ok <version> signed|unsigned" or "refuse <reason> [version]"
+diff --git a/electron/app-update-delta.node-test.mjs b/electron/app-update-delta.node-test.mjs
+index 89f093c2fc3eb582dbc846b542be8c5b0e97c87a..bfa99e993494094f9d293de6e96e213a3cb46d4d 100644
+--- a/electron/app-update-delta.node-test.mjs
++++ b/electron/app-update-delta.node-test.mjs
+@@ -243,7 +243,6 @@ test("the base is the newest other version of the asset in the folder, else a fi
+   assert.equal(deltaBase(dir, "DuskBot-0.2.12-x86_64.AppImage", "0.2.12", ["/nowhere", join(dir, "running.AppImage")]), join(dir, "running.AppImage"));
+   assert.equal(deltaBase(join(dir, "missing"), "DuskBot-0.2.12-setup.exe", "0.2.12"), null);
+   assert.deepEqual(blocksSources("0.2.12", "DuskBot-0.2.12-setup.exe.blocks"), [
+-    "https://dusk.bot/releases/0.2.12/DuskBot-0.2.12-setup.exe.blocks",
+-    "https://github.com/DuskBotAI/duskbot-releases/releases/download/v0.2.12/DuskBot-0.2.12-setup.exe.blocks",
++    "https://github.com/hoangvu12/dusk-nightly/releases/download/v0.2.12/DuskBot-0.2.12-setup.exe.blocks",
+   ]);
+ });
+diff --git a/electron/app-update-windows.node-test.mjs b/electron/app-update-windows.node-test.mjs
+index 6bff10a616c5695efff02064665557bd501927a0..9b2025861d487f0f5c8a0cb9867aacf9138ba0a5 100644
+--- a/electron/app-update-windows.node-test.mjs
++++ b/electron/app-update-windows.node-test.mjs
+@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import test from "node:test";
+ 
+-import { createAppUpdater, DESKTOP_MANIFEST_URL, mirrorUrl, setupIn, setupSources, sumsUrl, zipUrl } from "./app-update.mjs";
++import { createAppUpdater, DESKTOP_MANIFEST_URL, mirrorUrl, setupIn, setupSources, sumsUrl } from "./app-update.mjs";
+ import { isPidAlive, nsisInstaller, packagedResourcesReady, setupArgs, startAfterWindowsInstall, TRIED, waitForWindowsInstall, windowsPlace } from "./app-update-windows.mjs";
+ 
+ const { privateKey } = generateKeyPairSync("ed25519");
+@@ -43,7 +43,7 @@ function world({ exe = Buffer.from("setup bytes"), routes: extra = {}, installer
+ }
+ const done = (w) => rmSync(w.dir, { recursive: true, force: true });
+ 
+-test("windows downloads the release's installer from dusk.bot, checked against the signed sums", async () => {
++test("windows downloads the release's installer from the fork's releases, checked against the signed sums", async () => {
+   const w = world();
+   assert.equal(await w.updater.check(), "1.1.0");
+   assert.equal(w.prepared.length, 1);
+@@ -54,14 +54,8 @@ test("windows downloads the release's installer from dusk.bot, checked against t
+   done(w);
+ });
+ 
+-test("without dusk.bot's copy it takes the downloads repo's stable installer, and a changed one installs nothing", async () => {
+-  const repo = world({ exe: undefined, routes: { [zipUrl("1.1.0", "DuskBot-setup.exe")]: Buffer.from("setup bytes") } });
+-  assert.deepEqual(setupSources("1.1.0", SETUP), [mirrorUrl("1.1.0", SETUP), zipUrl("1.1.0", "DuskBot-setup.exe")]);
+-  assert.equal(await repo.updater.check(), "1.1.0");
+-  assert.equal(repo.prepared[0].bytes, "setup bytes");
+-  done(repo);
+-
+-  const tampered = world({ exe: Buffer.from("evil bytes"), routes: { [zipUrl("1.1.0", "DuskBot-setup.exe")]: Buffer.from("evil bytes") } });
++test("a changed installer installs nothing", async () => {
++  const tampered = world({ exe: Buffer.from("evil bytes") });
+   assert.equal(await tampered.updater.check(), null);
+   assert.equal(tampered.prepared.length, 0);
+   assert.equal(tampered.failures.at(-1).stage, "checksum");
+diff --git a/electron/app-update.mjs b/electron/app-update.mjs
+index 9071d67123f38e1e9fa4f2256467fcf6ad964ec1..3c5d29541760b4c9b978d7604b4f089289c01daf 100644
+--- a/electron/app-update.mjs
++++ b/electron/app-update.mjs
+@@ -21,14 +21,12 @@ import { blocksName } from "./app-update-blocks.mjs";
+ import { updateDownload } from "./app-update-delta.mjs";
+ import { failReason, UpdateError } from "./app-update-download.mjs";
+ 
+-export const DESKTOP_MANIFEST_URL = "https://dusk.bot/releases/latest.json";
+-export const sumsUrl = (version) => `https://dusk.bot/releases/${version}/SHA256SUMS`;
+-export const zipUrl = (version, name) => `https://github.com/DuskBotAI/duskbot-releases/releases/download/v${version}/${name}`;
+-/** where a signed latest.json can come from: dusk.bot, and the downloads repo's latest release
+- * (scripts/publish-downloads.sh uploads the same signed file there). the newer one a pinned key signed is used */
+-export const MANIFEST_SOURCES = Object.freeze([DESKTOP_MANIFEST_URL, "https://github.com/DuskBotAI/duskbot-releases/releases/latest/download/latest.json"]);
+-/** where a release's SHA256SUMS can come from; either copy must hash to the signed manifest's sha256 */
+-export const sumsSources = (version) => [sumsUrl(version), zipUrl(version, "SHA256SUMS")];
++const RELEASES = "https://github.com/hoangvu12/dusk-nightly/releases";
++export const DESKTOP_MANIFEST_URL = `${RELEASES}/download/feed/latest.json`;
++export const zipUrl = (version, name) => `${RELEASES}/download/v${version}/${name}`;
++export const sumsUrl = (version) => zipUrl(version, "SHA256SUMS");
++export const MANIFEST_SOURCES = Object.freeze([DESKTOP_MANIFEST_URL]);
++export const sumsSources = (version) => [sumsUrl(version)];
+ /** a lookup tries every source once per round, waiting this long before each next round */
+ export const LOOKUP_BACKOFF_MS = Object.freeze([3_000, 15_000]);
+ // failure codes that mean this computer reached no server at all (offline, DNS down, a dropped wifi)
+@@ -41,13 +39,14 @@ export const OFFLINE_CHECKS_BEFORE_FAILED = 6;
+ export const SLOW_UNPACKS_BEFORE_FAILED = 3;
+ const slowUnpack = (error) => error instanceof UpdateError && error.stage === "install" && /did not unpack in time|squirrel never asked for the update in time|squirrel stopped taking the update in time/.test(error.message);
+ /** CI's release keys (apps/cloud-service/src/release-signing.ts pins the same ones; a test keeps them equal) */
+-export const RELEASE_KEYS = Object.freeze([{ kid: "rel-2026-11", x: "wtwZypDwVPBXZ25XsZOVpd0PZPBbVMhugheUj5_NLIM" }]);
++export const RELEASE_KEYS = Object.freeze([{ kid: "nightly-2026-12", x: "YoWj-lmUhEIsImxR8izZQK3mQ2mMr6HvuloIYwmMprQ" }]);
+ const CHECK_EVERY_MS = 30 * 60_000;
+ /** each check lands somewhere in this much more, so every app does not ask dusk.bot in the same minute */
+ const JITTER_MS = 10 * 60_000;
+-/** the signed update policy (shared/update-guard.ts), first answer that verifies wins: the account service, then dusk.bot's copy */
+-export const POLICY_SOURCES = Object.freeze(["https://dusk.bot/v1/updates/policy", "https://dusk.bot/releases/update-policy.json"]);
++export const POLICY_SOURCES = Object.freeze([`${RELEASES}/download/feed/update-policy.json`]);
+ const SEMVER = /^\d+\.\d+\.\d+$/;
++const RELEASE_VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-nightly\.(\d+))?$/;
++const AFTER_EVERY_NIGHTLY = Infinity;
+ 
+ /** `{ serial, floor, blocked, paused, rollout }` from a `{ body, signature }` policy a pinned key signed, or null */
+ export function verifiedPolicy(doc, keys = RELEASE_KEYS) {
+@@ -124,19 +123,18 @@ export function verifiedRelease(body, keys = RELEASE_KEYS) {
+     const publicKey = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key.x }, format: "jwk" });
+     if (!verify(null, Buffer.from(parts.slice(0, 3).join(".")), publicKey, Buffer.from(parts[3], "base64url"))) return null;
+     const m = JSON.parse(Buffer.from(parts[2], "base64url").toString("utf8"));
+-    if (m.v !== 1 || m.kind !== "desktop" || !/^\d+\.\d+\.\d+$/.test(m.version ?? "") || !/^[0-9a-f]{64}$/.test(m.sha256 ?? "")) return null;
++    if (m.v !== 1 || m.kind !== "desktop" || !RELEASE_VERSION.test(m.version ?? "") || !/^[0-9a-f]{64}$/.test(m.sha256 ?? "")) return null;
+     return { version: m.version, sums: m.sha256 };
+   } catch {
+     return null;
+   }
+ }
+ 
+-/** a > b for plain x.y.z versions */
+ export function newer(a, b) {
+-  const parse = (value) => /^(\d+)\.(\d+)\.(\d+)$/.exec(String(value))?.slice(1).map(Number);
++  const parse = (value) => RELEASE_VERSION.exec(String(value))?.slice(1).map((part) => (part === undefined ? AFTER_EVERY_NIGHTLY : Number(part)));
+   const left = parse(a), right = parse(b);
+   if (!left || !right) return false;
+-  for (let i = 0; i < 3; i += 1) if (left[i] !== right[i]) return left[i] > right[i];
++  for (let i = 0; i < 4; i += 1) if (left[i] !== right[i]) return left[i] > right[i];
+   return false;
+ }
+ 
+@@ -299,13 +297,11 @@ export function justUpdated(memory, current, installedHere = () => false) {
+   return typeof before === "string" ? newer(current, before) : installedHere();
+ }
+ 
+-export const DOWNLOAD_PAGE = "https://dusk.bot/download";
+-/** dusk.bot's own copy of a release file, next to its SHA256SUMS (scripts/mirror-release.sh puts it there) */
+-export const mirrorUrl = (version, name) => `https://dusk.bot/releases/${version}/${name}`;
++export const DOWNLOAD_PAGE = RELEASES;
++export const mirrorUrl = zipUrl;
+ /** where a release's update zip can come from, in the order they are tried */
+-export const zipSources = (version, name) => [zipUrl(version, name), mirrorUrl(version, name)];
+-/** where a release file's block map can come from: dusk.bot's copy, then the downloads repo's */
+-export const blocksSources = (version, name) => [mirrorUrl(version, name), zipUrl(version, name)];
++export const zipSources = (version, name) => [zipUrl(version, name)];
++export const blocksSources = (version, name) => [zipUrl(version, name)];
+ 
+ /**
+  * the file a delta update of `name` (`version`'s asset) starts from: the newest other version of the same asset left in
+@@ -328,9 +324,7 @@ export function deltaBase(dir, name, version, others = [], list = readdirSync) {
+ }
+ const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+ 
+-/** where a release's windows installer can come from: dusk.bot's copy, then the downloads repo's stable name (the same
+- * bytes, checked against the same sha256) */
+-export const setupSources = (version, name) => [mirrorUrl(version, name), zipUrl(version, "DuskBot-setup.exe")];
++export const setupSources = (version, name) => [zipUrl(version, name)];
+ 
+ // the downloads repo keeps the installers under the stable names dusk.bot/download links to
+ const STABLE = { "setup.exe": "DuskBot-setup.exe", "x86_64.AppImage": "DuskBot.AppImage", "amd64.deb": "DuskBot-amd64.deb" };
+diff --git a/electron/app-update.node-test.mjs b/electron/app-update.node-test.mjs
+index 0e3d8eb41180ff5fed6533725bb2a5dd44d1b202..101574454f9170597d494b8970d2e6dffbde2e77 100644
+--- a/electron/app-update.node-test.mjs
++++ b/electron/app-update.node-test.mjs
+@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import test from "node:test";
+ 
+-import { blocksSources, createAppUpdater, DESKTOP_MANIFEST_URL, DOWNLOAD_PAGE, installerIn, installerUrl, justUpdated, LOOKUP_BACKOFF_MS, MANIFEST_SOURCES, mirrorUrl, OFFLINE_CHECKS_BEFORE_FAILED, POLICY_SOURCES, SLOW_UNPACKS_BEFORE_FAILED, quietNow, RELEASE_KEYS, SKEWED_IDLE_MS, storedBucket, sumsUrl, updatePlace, verifiedRelease, zipIn, zipUrl } from "./app-update.mjs";
++import { blocksSources, createAppUpdater, DESKTOP_MANIFEST_URL, DOWNLOAD_PAGE, installerIn, installerUrl, justUpdated, LOOKUP_BACKOFF_MS, mirrorUrl, OFFLINE_CHECKS_BEFORE_FAILED, POLICY_SOURCES, SLOW_UNPACKS_BEFORE_FAILED, quietNow, RELEASE_KEYS, SKEWED_IDLE_MS, storedBucket, sumsUrl, updatePlace, verifiedRelease, zipIn, zipUrl } from "./app-update.mjs";
+ import { blockMap } from "./app-update-blocks.mjs";
+ import { failReason, resumableDownload, UpdateError } from "./app-update-download.mjs";
+ import { updateFailStage } from "./experience-relay.mjs";
+@@ -99,19 +99,17 @@ test("the signed update policy holds a paused, blocked or staged version back, a
+   assert.equal(await paused.updater.check(), "1.1.0");
+   done(paused);
+ 
+-  const forged = world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }, generateKeyPairSync("ed25519").privateKey),
+-    [POLICY_SOURCES[1]]: policyDoc({ serial: 1, floor: null, blocked: ["1.1.0"] }) } });
+-  assert.equal(await forged.updater.check(), null);
+-  assert.equal(forged.prepared.length, 0);
++  const forged = world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }, generateKeyPairSync("ed25519").privateKey) } });
++  assert.equal(await forged.updater.check(), "1.1.0", "a policy no pinned key signed holds nothing back");
+   done(forged);
+ 
+-  const staged = (bucket) => world({ extra: { [POLICY_SOURCES[1]]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => bucket } });
++  const staged = (bucket) => world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => bucket } });
+   const inside = staged(19), outside = staged(20);
+   assert.equal(await inside.updater.check(), "1.1.0");
+   assert.equal(await outside.updater.check(), null);
+   done(inside); done(outside);
+ 
+-  const linked = (server) => world({ extra: { [POLICY_SOURCES[1]]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => 80, serverRuns: () => server } });
++  const linked = (server) => world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => 80, serverRuns: () => server } });
+   const runsIt = linked("1.1.0"), runsNewer = linked("1.2.0"), runsOlder = linked("1.0.0"), none = linked(null);
+   assert.equal(await runsIt.updater.check(), "1.1.0", "the own server already runs it");
+   assert.equal(await runsNewer.updater.check(), "1.1.0");
+@@ -159,11 +157,11 @@ test("it restarts into the update only at a quiet moment, or when the person ask
+   done(asked);
+ });
+ 
+-test("an unsigned build downloads nothing: it names the version and dusk.bot, and tells the person", async () => {
++test("an unsigned build downloads nothing: it names the version and the releases page, and tells the person", async () => {
+   const w = world({ signed: false });
+   assert.equal(await w.updater.check(), null);
+   assert.equal(w.told, 1);
+-  assert.deepEqual(w.fetched, [DESKTOP_MANIFEST_URL, MANIFEST_SOURCES[1], sumsUrl("1.1.0")]);
++  assert.deepEqual(w.fetched, [DESKTOP_MANIFEST_URL, sumsUrl("1.1.0")]);
+   assert.deepEqual(w.updater.state(), { ...IDLE, available: "1.1.0", manual: { version: "1.1.0", url: DOWNLOAD_PAGE } });
+   done(w);
+ });
+@@ -229,70 +227,15 @@ test("a dropped download resumes from its .part with a Range request instead of
+   const asked = [];
+   let tries = 0;
+   const w = world({ zip, extra: { [url]: (init) => { asked.push(init?.headers?.range ?? null); tries += 1; return tries === 1 ? breaks(zip.subarray(0, 20_000), "drop", zip.length) : served(zip, init); } } });
+-  w.routes.set(mirrorUrl("1.1.0", "DuskBot-1.1.0-arm64.zip"), (init) => { asked.push(`mirror ${init?.headers?.range ?? null}`); return served(zip, init); });
+   assert.equal(await w.updater.check(), "1.1.0");
+-  assert.deepEqual(asked, [null, "mirror bytes=20000-"], "the second try asks the other source for the rest only");
++  assert.deepEqual(asked, [null, "bytes=20000-"], "the second try asks for the rest only");
+   assert.equal(w.prepared[0].bytes.equals(zip), true);
+   assert.ok(w.states.some((s) => s.retrying && s.progress !== null), "the window hears the download paused, with how far it got");
+   assert.equal(w.states.at(-1).retrying, false);
+   done(w);
+ });
+ 
+-test("GitHub failing (an error answer or no answer at all) falls back to dusk.bot's copy", async () => {
+-  const zip = Buffer.from("the real zip");
+-  const name = "DuskBot-1.1.0-arm64.zip";
+-  for (const github of [() => new Response("rate limited", { status: 403 }), () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" }) }); }]) {
+-    const w = world({ zip, extra: { [zipUrl("1.1.0", name)]: github, [mirrorUrl("1.1.0", name)]: zip } });
+-    assert.equal(await w.updater.check(), "1.1.0");
+-    assert.deepEqual(w.fetched.filter((u) => u.endsWith(".zip")), [zipUrl("1.1.0", name), mirrorUrl("1.1.0", name)]);
+-    done(w);
+-  }
+-});
+-
+-const dnsMiss = () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo ENOTFOUND dusk.bot"), { code: "ENOTFOUND" }) }); };
+-
+-test("dusk.bot unreachable (DNS, a proxy) takes the signed manifest and its sums from the downloads repo", async () => {
+-  const probe = world();
+-  const manifestCopy = probe.routes.get(DESKTOP_MANIFEST_URL), sumsCopy = probe.routes.get(sumsUrl("1.1.0"));
+-  done(probe);
+-  const w = world({ extra: { [DESKTOP_MANIFEST_URL]: dnsMiss, [sumsUrl("1.1.0")]: dnsMiss, [MANIFEST_SOURCES[1]]: manifestCopy, [zipUrl("1.1.0", "SHA256SUMS")]: sumsCopy } });
+-  assert.equal(await w.updater.check(), "1.1.0");
+-  assert.deepEqual(w.fetched.slice(0, 4), [DESKTOP_MANIFEST_URL, MANIFEST_SOURCES[1], sumsUrl("1.1.0"), zipUrl("1.1.0", "SHA256SUMS")]);
+-  assert.deepEqual(w.failures, []);
+-  done(w);
+-  const forged = world({ extra: { [DESKTOP_MANIFEST_URL]: dnsMiss, [MANIFEST_SOURCES[1]]: JSON.stringify(manifest("1.1.0", "other sums", "test-desk", generateKeyPairSync("ed25519").privateKey)) } });
+-  assert.equal(await forged.updater.check(), null);
+-  assert.deepEqual(forged.failures.map((f) => [f.stage, f.reason]), [["manifest", "not_signed"]]);
+-  assert.equal(forged.prepared.length, 0);
+-  done(forged);
+-});
+-
+-test("the newer verified manifest is kept when one source is older, down, or not signed", async () => {
+-  const fresh = world({ version: "1.2.0", current: "1.1.0" });
+-  const release = fresh.routes.get(DESKTOP_MANIFEST_URL);
+-  const sums = fresh.routes.get(sumsUrl("1.2.0"));
+-  const zip = fresh.routes.get(zipUrl("1.2.0", "DuskBot-1.2.0-arm64.zip"));
+-  done(fresh);
+-  const ahead = { [sumsUrl("1.2.0")]: sums, [zipUrl("1.2.0", "DuskBot-1.2.0-arm64.zip")]: zip };
+-
+-  const stale = world({ current: "1.1.0", extra: { [DESKTOP_MANIFEST_URL]: JSON.stringify(manifest("1.0.0", "stale sums")), [MANIFEST_SOURCES[1]]: release, ...ahead } });
+-  assert.equal(await stale.updater.check(), "1.2.0");
+-  assert.equal(stale.prepared[0].v, "1.2.0");
+-  done(stale);
+-
+-  const keepsFirst = world({ version: "1.3.0", current: "1.1.0", extra: { [MANIFEST_SOURCES[1]]: release, ...ahead } });
+-  assert.equal(await keepsFirst.updater.check(), "1.3.0");
+-  done(keepsFirst);
+-
+-  const down = world({ version: "1.2.0", current: "1.1.0", extra: { [DESKTOP_MANIFEST_URL]: dnsMiss, [MANIFEST_SOURCES[1]]: release } });
+-  assert.equal(await down.updater.check(), "1.2.0");
+-  done(down);
+-
+-  const unsigned = world({ version: "1.2.0", current: "1.1.0", extra: { [MANIFEST_SOURCES[1]]: JSON.stringify(manifest("9.9.9", "forged", "test-desk", generateKeyPairSync("ed25519").privateKey)) } });
+-  assert.equal(await unsigned.updater.check(), "1.2.0");
+-  assert.equal(unsigned.prepared[0].v, "1.2.0");
+-  done(unsigned);
+-});
++const dnsMiss = () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo ENOTFOUND github.com"), { code: "ENOTFOUND" }) }); };
+ 
+ test("a network blip is waited out and tried again; an offline computer is not a failure until it lasts or the person asks", async () => {
+   const probe = world();
+@@ -300,12 +243,12 @@ test("a network blip is waited out and tried again; an offline computer is not a
+   done(probe);
+   let hiccups = 2;
+   const waits = [];
+-  const blip = world({ download: { wait: async (ms) => { waits.push(ms); } }, extra: { [DESKTOP_MANIFEST_URL]: (init) => (hiccups-- > 0 ? new Response("busy", { status: 503 }) : served(manifestText, init)), [MANIFEST_SOURCES[1]]: dnsMiss } });
++  const blip = world({ download: { wait: async (ms) => { waits.push(ms); } }, extra: { [DESKTOP_MANIFEST_URL]: (init) => (hiccups-- > 0 ? new Response("busy", { status: 503 }) : served(manifestText, init)) } });
+   assert.equal(await blip.updater.check(), "1.1.0");
+   assert.deepEqual(waits, LOOKUP_BACKOFF_MS);
+   done(blip);
+ 
+-  const off = world({ extra: { [DESKTOP_MANIFEST_URL]: dnsMiss, [MANIFEST_SOURCES[1]]: () => { throw Object.assign(new Error("timed out"), { name: "TimeoutError" }); } } });
++  const off = world({ extra: { [DESKTOP_MANIFEST_URL]: dnsMiss } });
+   for (let i = 1; i < OFFLINE_CHECKS_BEFORE_FAILED; i += 1) {
+     assert.equal(await off.updater.check(), null);
+     assert.equal(off.updater.state().failed, false);
+diff --git a/electron/fork-release-feed.node-test.mjs b/electron/fork-release-feed.node-test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..baa7cb201eba737107e27504aa2612acc6bbec57
+--- /dev/null
++++ b/electron/fork-release-feed.node-test.mjs
+@@ -0,0 +1,68 @@
++import assert from "node:assert/strict";
++import { createHash, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
++import { mkdtempSync, readFileSync, rmSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import test from "node:test";
++
++import { createAppUpdater, newer, setupIn, setupSources } from "./app-update.mjs";
++
++const FORK = "https://github.com/hoangvu12/dusk-nightly/releases";
++const RUNNING = "0.2.47-nightly.202612150300", NEXT = "0.2.47-nightly.202612160300";
++const SETUP = `DuskBot-${NEXT}-setup.exe`;
++const sha = (value) => createHash("sha256").update(value).digest("hex");
++const { privateKey } = generateKeyPairSync("ed25519");
++const keys = [{ kid: "nightly-test", x: createPublicKey(privateKey).export({ format: "jwk" }).x }];
++
++function manifest(version, sums, key = privateKey) {
++  const head = `r1.nightly-test.${Buffer.from(JSON.stringify({ v: 1, kind: "desktop", name: "dusk bot", version, sha256: sha(sums), signedAt: 1 })).toString("base64url")}`;
++  return JSON.stringify({ v: 1, version, sha256sums: sha(sums), signature: `${head}.${sign(null, Buffer.from(head), key).toString("base64url")}` });
++}
++
++function windowsInstall({ manifestKey = privateKey } = {}) {
++  const exe = Buffer.from("next setup bytes");
++  const sums = `${sha(exe)}  ${SETUP}\n${sha("zip")}  DuskBot-${NEXT}-win-x64.zip\n`;
++  const files = new Map([
++    [`${FORK}/download/feed/latest.json`, manifest(NEXT, sums, manifestKey)],
++    [`${FORK}/download/v${NEXT}/SHA256SUMS`, sums],
++    [`${FORK}/download/v${NEXT}/${SETUP}`, exe],
++  ]);
++  const w = { fetched: [], prepared: [], dir: mkdtempSync(join(tmpdir(), "dusk-fork-update-")) };
++  w.updater = createAppUpdater({
++    current: RUNNING, arch: "x64", dir: w.dir, keys, platform: "win32", signed: async () => true, asset: setupIn, sources: setupSources,
++    installer: { prepare: async (file, version) => { w.prepared.push({ version, bytes: readFileSync(file, "utf8") }); }, install: () => {} },
++    quiet: async () => false, fallback: { check: async () => null }, download: { wait: async () => {} }, timers: { setTimeout: () => 0, clearTimeout: () => {} },
++    fetchImpl: async (url) => {
++      w.fetched.push(url);
++      const body = files.get(url);
++      if (!url.startsWith(FORK)) throw new TypeError("fetch failed: blocked in this test");
++      return body === undefined ? new Response("no", { status: 404 }) : new Response(body, { headers: { "content-length": String(Buffer.byteLength(body)) } });
++    },
++  });
++  return w;
++}
++
++test("a nightly is newer than the one before it and older than the release it leads up to", () => {
++  assert.equal(newer(NEXT, RUNNING), true);
++  assert.equal(newer(RUNNING, NEXT), false);
++  assert.equal(newer("0.2.47", NEXT), true);
++  assert.equal(newer("0.2.48-nightly.202612010000", "0.2.47"), true);
++  assert.equal(newer("0.2.47-beta.1", "0.2.46"), false);
++});
++
++test("a windows install takes the next nightly's installer from the fork's releases and asks nothing else", async () => {
++  const w = windowsInstall();
++  assert.equal(await w.updater.check(), NEXT);
++  assert.deepEqual(w.prepared, [{ version: NEXT, bytes: "next setup bytes" }]);
++  assert.deepEqual(w.fetched.filter((url) => !url.startsWith(FORK)), []);
++  assert.deepEqual(w.fetched.slice(0, 2), [`${FORK}/download/feed/latest.json`, `${FORK}/download/v${NEXT}/SHA256SUMS`]);
++  rmSync(w.dir, { recursive: true, force: true });
++});
++
++test("a manifest another key signed installs nothing", async () => {
++  const w = windowsInstall({ manifestKey: generateKeyPairSync("ed25519").privateKey });
++  assert.equal(await w.updater.check(), null);
++  assert.deepEqual(w.prepared, []);
++  assert.deepEqual(w.fetched.filter((url) => !url.startsWith(FORK)), []);
++  rmSync(w.dir, { recursive: true, force: true });
++});
+diff --git a/electron/update-notice.mjs b/electron/update-notice.mjs
+index 5cc03c1d3cf477e361803d47edbea1d8c74ea8f5..9bd07471f5a21c0563edaf87b13fb978e2271665 100644
+--- a/electron/update-notice.mjs
++++ b/electron/update-notice.mjs
+@@ -13,7 +13,7 @@ export function createUpdateNotice({ request, notify, open, memory, held = async
+       if (!response.ok) return null;
+       const answer = await response.json();
+       if (answer?.install !== "desktop" || answer.available !== true || typeof answer.latest !== "string" || typeof answer.releaseUrl !== "string") return null;
+-      if (!answer.releaseUrl.startsWith("https://dusk.bot/")) return null;
++      if (!answer.releaseUrl.startsWith("https://github.com/hoangvu12/dusk-nightly/")) return null;
+       let told = null;
+       try { told = memory.read()?.told ?? null; } catch {}
+       if (told === answer.latest) return null;
+@@ -23,7 +23,7 @@ export function createUpdateNotice({ request, notify, open, memory, held = async
+         return null;
+       }
+       memory.write({ told: answer.latest });
+-      notify({ title: `dusk bot ${answer.latest} is available`, body: "Click to download it from dusk.bot.", click: () => open(answer.releaseUrl) });
++      notify({ title: `dusk bot ${answer.latest} is available`, body: "Click to download it.", click: () => open(answer.releaseUrl) });
+       return answer.latest;
+     } catch (error) {
+       log(`update notice: check failed (${error instanceof Error ? error.message : String(error)})`);
+diff --git a/electron/update-notice.node-test.mjs b/electron/update-notice.node-test.mjs
+index 30d138e31d058bd2086b0f4d9fe382d725ff8346..bc5169fde44db222b5beb05a5634abd41fa95c06 100644
+--- a/electron/update-notice.node-test.mjs
++++ b/electron/update-notice.node-test.mjs
+@@ -27,19 +27,19 @@ function policyDoc(policy) {
+ }
+ 
+ test("a newer release is told once, and clicking opens the download page", async () => {
+-  const { notice, notes, opened } = setup({ current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://dusk.bot/download" });
++  const { notice, notes, opened } = setup({ current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://github.com/hoangvu12/dusk-nightly/releases" });
+   assert.equal(await notice.check(), "0.1.150");
+   assert.equal(await notice.check(), null);
+   assert.equal(notes.length, 1);
+   assert.equal(notes[0].title, "dusk bot 0.1.150 is available");
+   notes[0].click();
+-  assert.deepEqual(opened, ["https://dusk.bot/download"]);
++  assert.deepEqual(opened, ["https://github.com/hoangvu12/dusk-nightly/releases"]);
+ });
+ 
+-test("nothing is told for an up-to-date app, another install kind or a link off dusk.bot", async () => {
++test("nothing is told for an up-to-date app, another install kind or a link off the fork's releases", async () => {
+   for (const answer of [
+     { install: "desktop", available: false },
+-    { install: "docker", available: true, latest: "0.1.150", releaseUrl: "https://dusk.bot/download" },
++    { install: "docker", available: true, latest: "0.1.150", releaseUrl: "https://github.com/hoangvu12/dusk-nightly/releases" },
+     { install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://evil.example/download" },
+   ]) {
+     const { notice, notes } = setup(answer);
+@@ -56,9 +56,9 @@ test("a failing server is logged, never thrown", async () => {
+ });
+ 
+ test("a release the signed policy holds back from this install is not told, and is told once the rollout reaches it", async () => {
+-  const routes = new Map([[POLICY_SOURCES[1], policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "0.1.150": 20 } })]]);
++  const routes = new Map([[POLICY_SOURCES[0], policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "0.1.150": 20 } })]]);
+   const fetchImpl = async url => routes.has(url) ? new Response(routes.get(url), { status: 200 }) : new Response("no", { status: 404 });
+-  const answer = { current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://dusk.bot/download" };
++  const answer = { current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://github.com/hoangvu12/dusk-nightly/releases" };
+   const lines = [];
+   const outside = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, bucket: () => 80 }).held, log: line => lines.push(line) });
+   assert.equal(await outside.notice.check(), null);
+@@ -68,13 +68,13 @@ test("a release the signed policy holds back from this install is not told, and
+   assert.deepEqual(lines, ["update notice: 0.1.150 is held back (rollout)"]);
+   const inside = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, bucket: () => 5 }).held });
+   assert.equal(await inside.notice.check(), "0.1.150");
+-  routes.set(POLICY_SOURCES[1], policyDoc({ serial: 2, floor: null, blocked: [] }));
++  routes.set(POLICY_SOURCES[0], policyDoc({ serial: 2, floor: null, blocked: [] }));
+   assert.equal(await outside.notice.check(), "0.1.150");
+   assert.equal(outside.notes.length, 1);
+ });
+ 
+ test("a paused or blocked release is not told, and a policy no source gives holds nothing back", async () => {
+-  const answer = { current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://dusk.bot/download" };
++  const answer = { current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://github.com/hoangvu12/dusk-nightly/releases" };
+   for (const policy of [{ serial: 3, floor: null, blocked: [], paused: true }, { serial: 3, floor: null, blocked: ["0.1.150"] }]) {
+     const fetchImpl = async url => url === POLICY_SOURCES[0] ? new Response(policyDoc(policy), { status: 200 }) : new Response("no", { status: 404 });
+     const { notice, notes } = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, bucket: () => 0 }).held });
+diff --git a/scripts/release-manifest.ts b/scripts/release-manifest.ts
+index 41393876881268c8acabc1be2fda18178a3a260b..c2a1a641981cba9bd589b4a15cf2b3587c3b1e5d 100644
+--- a/scripts/release-manifest.ts
++++ b/scripts/release-manifest.ts
+@@ -7,6 +7,7 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { parseArgs } from "node:util";
+ import { parseReleaseKeys, PINNED_RELEASE_KEYS, signRelease, verifyRelease } from "../apps/cloud-service/src/release-signing.ts";
++import { RELEASE_VERSION } from "../shared/update-guard.ts";
+ 
+ /** the versioned files the apps update from and their block maps, and the stable names the download page links to (the same bytes) */
+ export const INSTALLER = /^DuskBot-\d+\.\d+\.\d+(-[a-z0-9]+)?(-setup)?\.(dmg|zip|exe|AppImage|deb)$|^DuskBot-\d+\.\d+\.\d+-(win-)?(arm64|x64|amd64|x86_64)\.(dmg|zip|AppImage|deb)$|^DuskBot(-intel)?\.dmg$|^DuskBot-setup\.exe$|^DuskBot-amd64\.deb$|^DuskBot\.(AppImage|apk)$|^DuskBot-windows\.zip$|^duskbot(-\d+\.\d+\.\d+)?\.tgz$|^DuskBot-\d+\.\d+\.\d+-(arm64\.zip|x64\.zip|setup\.exe|x86_64\.AppImage)\.blocks$/;
+@@ -20,7 +21,7 @@ export function sha256sums(dir: string): string {
+ /** `extras` (scripts/release-assets.ts releaseExtras: android, cli, docker) ride beside the signature, each checkable
+  * against its SHA256SUMS line */
+ export function releaseManifest(sums: string, version: string, signingKey: string, now = Date.now(), extras: object = {}) {
+-  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`not a release version: ${version}`);
++  if (!RELEASE_VERSION.test(version)) throw new Error(`not a release version: ${version}`);
+   const sha256 = createHash("sha256").update(sums).digest("hex");
+   const signature = signRelease({ kind: "desktop", name: "dusk bot", version, sha256, signedAt: now }, signingKey);
+   // a key the apps do not pin would announce a release nobody hears about: refuse it here
+diff --git a/server/cli-update.test.ts b/server/cli-update.test.ts
+index 5e486e3d5be96468f409674d3dfdc39ae0986b11..401f85e8001849206509850a5cd490539654a56c 100644
+--- a/server/cli-update.test.ts
++++ b/server/cli-update.test.ts
+@@ -5,7 +5,7 @@ import { join, sep } from "node:path";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+ 
+ import { signRelease } from "../apps/cloud-service/src/release-signing.ts";
+-import { detectInstall, EXIT_UPDATE_AVAILABLE, npmInstallOf, parseUpdateArgs, runUpdate, serverChanges, type UpdateArgs, type UpdateProbes } from "./cli-update.ts";
++import { detectInstall, EXIT_UPDATE_AVAILABLE, npmInstallOf, parseUpdateArgs, RELEASE_FEED, runUpdate, serverChanges, type UpdateArgs, type UpdateProbes } from "./cli-update.ts";
+ 
+ const pair = generateKeyPairSync("ed25519");
+ const kid = "rel-test";
+@@ -35,14 +35,13 @@ function feed(opts: { sums?: string; cli?: object | null; tamperSums?: boolean;
+   const manifest = {
+     v: 1, version: "0.2.33", sha256sums: sha(sums),
+     signature: signRelease({ kind: "desktop", name: "dusk bot", version: "0.2.33", sha256: sha(sums), signedAt: 1 }, key),
+-    ...(opts.cli === null ? {} : { cli: opts.cli ?? { version: "0.2.33", url: `${FEED}/0.2.33/duskbot-0.2.33.tgz`, sha256: sha(tgz) } }),
++    ...(opts.cli === null ? {} : { cli: opts.cli ?? { version: "0.2.33", url: `${FEED}/v0.2.33/duskbot-0.2.33.tgz`, sha256: sha(tgz) } }),
+   };
+   const files: Record<string, string | Buffer> = {
+-    [`${FEED}/latest.json`]: JSON.stringify(manifest),
+-    [`${FEED}/changelog.json`]: JSON.stringify(opts.changelog ?? changelog),
+-    [`${FEED}/0.2.33/SHA256SUMS`]: opts.tamperSums ? `${sums}${"c".repeat(64)}  duskbot-evil.tgz\n` : sums,
+-    [`${FEED}/0.2.33/duskbot-0.2.33.tgz`]: opts.served ?? tgz,
+-    "https://github.com/DuskBotAI/duskbot-releases/releases/download/v0.2.33/duskbot-0.2.33.tgz": opts.served ?? tgz,
++    [`${FEED}/feed/latest.json`]: JSON.stringify(manifest),
++    [`${FEED}/feed/changelog.json`]: JSON.stringify(opts.changelog ?? changelog),
++    [`${FEED}/v0.2.33/SHA256SUMS`]: opts.tamperSums ? `${sums}${"c".repeat(64)}  duskbot-evil.tgz\n` : sums,
++    [`${FEED}/v0.2.33/duskbot-0.2.33.tgz`]: opts.served ?? tgz,
+   };
+   return vi.fn(async (url: string | URL | Request) => {
+     const body = files[String(url)];
+@@ -150,7 +149,7 @@ describe("duskbot update for each install", () => {
+       `duskbot update downloads 0.2.33, checks it against the signed release and installs it into ${root.prefix}.`,
+     ].join("\n"));
+     expect(p.run).not.toHaveBeenCalled();
+-    expect((p.value.fetch as ReturnType<typeof vi.fn>).mock.calls.map(call => String(call[0]))).toEqual([`${FEED}/latest.json`, `${FEED}/changelog.json`]);
++    expect((p.value.fetch as ReturnType<typeof vi.fn>).mock.calls.map(call => String(call[0]))).toEqual([`${FEED}/feed/latest.json`, `${FEED}/feed/changelog.json`]);
+   });
+ 
+   it("npm --yes: downloads, checks and installs into the prefix it runs from", async () => {
+@@ -196,17 +195,17 @@ describe("duskbot update for each install", () => {
+     const tampered = probes({ serverRoot: root.serverRoot, fetch: feed({ tamperSums: true }) as unknown as typeof fetch });
+     expect(await runUpdate(args({ yes: true }), tampered.value)).toBe(1);
+     expect(tampered.err).toEqual(["The release checksums don't match the signed release, so nothing was installed."]);
+-    const listed = probes({ serverRoot: root.serverRoot, fetch: feed({ cli: { version: "0.2.33", url: `${FEED}/0.2.33/duskbot-0.2.33.tgz`, sha256: "b".repeat(64) } }) as unknown as typeof fetch });
++    const listed = probes({ serverRoot: root.serverRoot, fetch: feed({ cli: { version: "0.2.33", url: `${FEED}/v0.2.33/duskbot-0.2.33.tgz`, sha256: "b".repeat(64) } }) as unknown as typeof fetch });
+     expect(await runUpdate(args({ yes: true }), listed.value)).toBe(1);
+     expect(listed.err).toEqual(["The release names a server package that doesn't match its checksums, so nothing was installed."]);
+     for (const p of [tampered, listed]) expect(p.run).not.toHaveBeenCalled();
+   });
+ 
+-  it("npm: an older release without a cli entry uses the versioned GitHub file, and says plainly when there is none", async () => {
++  it("npm: an older release without a cli entry uses the versioned file in the feed, and says plainly when there is none", async () => {
+     const root = npmRoot();
+     const fallback = probes({ serverRoot: root.serverRoot, fetch: feed({ cli: null }) as unknown as typeof fetch });
+     expect(await runUpdate(args({ yes: true }), fallback.value)).toBe(0);
+-    expect((fallback.value.fetch as ReturnType<typeof vi.fn>).mock.calls.map(call => String(call[0]))).toContain("https://github.com/DuskBotAI/duskbot-releases/releases/download/v0.2.33/duskbot-0.2.33.tgz");
++    expect((fallback.value.fetch as ReturnType<typeof vi.fn>).mock.calls.map(call => String(call[0]))).toContain(`${FEED}/v0.2.33/duskbot-0.2.33.tgz`);
+     const missing = probes({ serverRoot: npmRoot().serverRoot, fetch: feed({ cli: null, sums: `${sha("dmg")}  DuskBot-0.2.33-arm64.dmg\n` }) as unknown as typeof fetch });
+     expect(await runUpdate(args({ yes: true }), missing.value)).toBe(1);
+     expect(missing.err).toEqual(["The server package for 0.2.33 isn't published, so nothing was installed. See https://dusk.bot/docs/your-own-server"]);
+@@ -226,7 +225,7 @@ describe("duskbot update for each install", () => {
+   });
+ 
+   it("trusts extra keys only with a feed of its own", async () => {
+-    const p = probes({ env: { DUSK_RELEASE_PUBLIC_KEYS: `${kid}:${x}` }, fetch: vi.fn(async (url: string | URL | Request) => feed()(String(url).replace("https://dusk.bot/releases", FEED))) as unknown as typeof fetch });
++    const p = probes({ env: { DUSK_RELEASE_PUBLIC_KEYS: `${kid}:${x}` }, fetch: vi.fn(async (url: string | URL | Request) => feed()(String(url).replace(RELEASE_FEED, FEED))) as unknown as typeof fetch });
+     expect(await runUpdate(args({ check: true }), p.value)).toBe(1);
+     expect(p.err[0]).toMatch(/signature check/);
+   });
+@@ -251,10 +250,10 @@ describe("duskbot update for each install", () => {
+     ["docker", ["/.dockerenv"], {}, "This server runs in a container and is updated from the host. In the folder with its compose file, run: docker compose pull dusk && docker compose up -d"],
+     ["docker", ["/.dockerenv"], { DUSK_COMPOSE_IMAGE: "ghcr.io/duskbotai/duskbot:v0.2.31" }, "This server runs in a container pinned to ghcr.io/duskbotai/duskbot:v0.2.31. On the host, set DUSK_IMAGE to ghcr.io/duskbotai/duskbot:v0.2.33, then run: docker compose up -d"],
+     ["podman", ["/run/.containerenv"], {}, "This server runs in a container and is updated from the host. In the folder with its compose file, run: podman compose pull dusk && podman compose up -d"],
+-    ["desktop", [], { DUSK_DESKTOP_PARENT: "1" }, "The dusk bot app runs this server and updates it. Update the app, or get it from https://dusk.bot/download"],
++    ["desktop", [], { DUSK_DESKTOP_PARENT: "1" }, "The dusk bot app runs this server and updates it. Update the app, or get it from https://github.com/hoangvu12/dusk-nightly/releases"],
+     ["managed", [], { DUSK_CLOUD_ROLE: "home" }, "dusk cloud keeps this server up to date for you. Nothing to do."],
+     ["git", [join(["", "srv", "duskbot", "dist-server"].join(sep), "..", ".git")], {}, `This server runs from a git checkout. In ${["", "srv", "duskbot"].join(sep)}, run: git pull && pnpm install && pnpm build:server, then restart the server.`],
+-    ["unknown", [], {}, "Get the server package from https://github.com/DuskBotAI/duskbot/releases/tag/v0.2.33 and follow https://dusk.bot/docs/your-own-server"],
++    ["unknown", [], {}, "Get the server package from https://github.com/hoangvu12/dusk-nightly/releases/tag/v0.2.33 and follow https://dusk.bot/docs/your-own-server"],
+   ] as const)("%s: shows the news and the one step that updates it, and changes nothing", async (kind, markers, env, step) => {
+     const p = probes({ markers: [...markers], env: { DUSK_RELEASE_FEED: FEED, DUSK_RELEASE_PUBLIC_KEYS: `${kid}:${x}`, ...env } });
+     expect(detectInstall(p.value)).toBe(kind);
+diff --git a/server/cli-update.ts b/server/cli-update.ts
+index 767e73572d56f9fe9dbd34ddcf7efa7ff7ff9502..82f4b4365e2efe3a3db9a1f2f16973c3442375a2 100644
+--- a/server/cli-update.ts
++++ b/server/cli-update.ts
+@@ -13,9 +13,9 @@ import { pipeline } from "node:stream/promises";
+ import { parseReleaseKeys } from "../apps/cloud-service/src/release-signing.ts";
+ import { cloudHomeConfigured } from "./cloud-home.ts";
+ import { LAUNCHD_LABEL, SYSTEMD_UNIT_NAME } from "./service-unit.ts";
+-import { DESKTOP_RELEASE_KEYS, installKind, LINKED_MARKER, newerVersion, OFFICIAL_SERVER_IMAGE, tracksOfficialLatest, verifiedDesktopRelease } from "./update-check.ts";
++import { DESKTOP_RELEASE_KEYS, installKind, LINKED_MARKER, newerVersion, OFFICIAL_SERVER_IMAGE, RELEASES_PAGE, tracksOfficialLatest, verifiedDesktopRelease } from "./update-check.ts";
+ 
+-export const RELEASE_FEED = "https://dusk.bot/releases";
++export const RELEASE_FEED = `${RELEASES_PAGE}/download`;
+ export const CHANGELOG_PAGE = "https://dusk.bot/changelog";
+ export const SERVER_DOCS = "https://dusk.bot/docs/your-own-server";
+ const ISSUES = "https://github.com/DuskBotAI/duskbot";
+@@ -217,7 +217,7 @@ export interface UpdateReport {
+ function actionFor(install: UpdateInstall, latest: string, probes: UpdateProbes): UpdateReport["action"] {
+   switch (install) {
+     case "desktop":
+-      return { kind: "app", message: "The dusk bot app runs this server and updates it. Update the app, or get it from https://dusk.bot/download" };
++      return { kind: "app", message: `The dusk bot app runs this server and updates it. Update the app, or get it from ${RELEASES_PAGE}` };
+     case "managed":
+       return { kind: "managed", message: "dusk cloud keeps this server up to date for you. Nothing to do." };
+     case "docker":
+@@ -242,7 +242,7 @@ function actionFor(install: UpdateInstall, latest: string, probes: UpdateProbes)
+       return { kind: "command", command, message: `This server runs from a git checkout. In ${dirname(probes.serverRoot)}, run: ${command}, then restart the server.` };
+     }
+     default:
+-      return { kind: "manual", message: `Get the server package from ${ISSUES}/releases/tag/v${latest} and follow ${SERVER_DOCS}` };
++      return { kind: "manual", message: `Get the server package from ${RELEASES_PAGE}/tag/v${latest} and follow ${SERVER_DOCS}` };
+   }
+ }
+ 
+@@ -303,7 +303,7 @@ async function installNpm(probes: UpdateProbes, feed: ReturnType<typeof feedOf>,
+     throw new UpdateError(`Installing into ${where.prefix} needs more rights than this account has. Run it again as the account that installed duskbot, or with sudo: sudo "$(command -v duskbot)" update --yes`);
+   }
+   // the hashes of every file in the release, as signed
+-  const sums = await getText(probes, `${feed.base}/${latest}/SHA256SUMS`, "dusk.bot");
++  const sums = await getText(probes, `${feed.base}/v${latest}/SHA256SUMS`, "dusk.bot");
+   if (sums.status === 404) throw new UpdateError(`The checksums for ${latest} aren't published yet, so nothing was installed. Try again later.`);
+   if (createHash("sha256").update(sums.bytes).digest("hex") !== sumsSha) {
+     throw new UpdateError("The release checksums don't match the signed release, so nothing was installed.");
+@@ -314,12 +314,12 @@ async function installNpm(probes: UpdateProbes, feed: ReturnType<typeof feedOf>,
+     if (match) lines.set(match[2]!, match[1]!);
+   }
+   const listed = cliPackageOf(manifest, latest);
+-  const url = listed?.url ?? `https://github.com/DuskBotAI/duskbot-releases/releases/download/v${latest}/duskbot-${latest}.tgz`;
++  const url = listed?.url ?? `${feed.base}/v${latest}/duskbot-${latest}.tgz`;
+   let parsed: URL;
+   try { parsed = new URL(url); } catch (error) { throw new UpdateError("The release names a download that isn't a web address, so nothing was installed.", error); }
+   if (parsed.protocol !== "https:" && !(feed.overridden && parsed.protocol === "http:")) throw new UpdateError("The release names a download that isn't https, so nothing was installed.");
+   const name = basename(parsed.pathname);
+-  if (!/^duskbot(-\d+\.\d+\.\d+)?\.tgz$/.test(name)) throw new UpdateError("The release names a download that isn't a server package, so nothing was installed.");
++  if (!/^duskbot(-\d+\.\d+\.\d+(-nightly\.\d+)?)?\.tgz$/.test(name)) throw new UpdateError("The release names a download that isn't a server package, so nothing was installed.");
+   const expected = lines.get(name);
+   if (!expected) throw new UpdateError(`The server package for ${latest} isn't published, so nothing was installed. See ${SERVER_DOCS}`);
+   if (listed?.sha256 && listed.sha256 !== expected) throw new UpdateError("The release names a server package that doesn't match its checksums, so nothing was installed.");
+@@ -387,8 +387,8 @@ export async function runUpdate(args: UpdateArgs, probes: UpdateProbes): Promise
+   try {
+     const feed = feedOf(probes.env);
+     const [manifestText, changelogText] = await Promise.all([
+-      getText(probes, `${feed.base}/latest.json`, "dusk.bot"),
+-      getText(probes, `${feed.base}/changelog.json`, "dusk.bot").catch(() => null),
++      getText(probes, `${feed.base}/feed/latest.json`, "dusk.bot"),
++      getText(probes, `${feed.base}/feed/changelog.json`, "dusk.bot").catch(() => null),
+     ]);
+     if (manifestText.status === 404) throw new UpdateError("dusk.bot has no release to compare with right now. Try again later.");
+     let manifest: unknown;
+diff --git a/server/fork-release-feed.test.ts b/server/fork-release-feed.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..24f839fd5e68d5124109c397039dab87540c9101
+--- /dev/null
++++ b/server/fork-release-feed.test.ts
+@@ -0,0 +1,122 @@
++import { createHash, generateKeyPairSync } from "node:crypto";
++import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { createServer, type Server } from "node:http";
++import type { AddressInfo } from "node:net";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++
++import { releaseManifest } from "../scripts/release-manifest.ts";
++import { RELEASE_FEED, runUpdate, type UpdateProbes } from "./cli-update.ts";
++import { createUpdateChecker, DESKTOP_MANIFEST_URL, resetDesktopUpdateCacheForTests } from "./update-check.ts";
++
++const FORK = "https://github.com/hoangvu12/dusk-nightly/releases";
++const RUNNING = "0.2.47-nightly.202612150300";
++const NEXT = "0.2.47-nightly.202612160300";
++
++const keyPair = (kid: string) => {
++  const pair = generateKeyPairSync("ed25519");
++  return { kid, x: pair.publicKey.export({ format: "jwk" }).x!, signing: `${kid}:${pair.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64url")}` };
++};
++const ours = keyPair("nightly-test"), stranger = keyPair("nightly-test");
++const sha = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
++
++async function fakeFeed(manifest: (sums: string) => unknown) {
++  const tgz = Buffer.from(`the ${NEXT} package`);
++  const sums = `${sha("exe")}  DuskBot-${NEXT}-setup.exe\n${sha(tgz)}  duskbot-${NEXT}.tgz\n`;
++  const files = new Map<string, string | Buffer>([
++    ["/download/feed/latest.json", JSON.stringify(manifest(sums))],
++    [`/download/v${NEXT}/SHA256SUMS`, sums],
++    [`/download/v${NEXT}/duskbot-${NEXT}.tgz`, tgz],
++  ]);
++  const asked: string[] = [];
++  const server: Server = createServer((req, res) => {
++    const path = req.url ?? "";
++    asked.push(path);
++    if (path.startsWith("/objects")) {
++      const body = files.get(path.slice("/objects".length));
++      return body === undefined ? res.writeHead(404).end() : res.writeHead(200).end(body);
++    }
++    return files.has(path) ? res.writeHead(302, { location: `/objects${path}` }).end() : res.writeHead(404).end();
++  });
++  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
++  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
++  return { base, asked, close: () => new Promise<void>((done) => server.close(() => done())) };
++}
++
++let feed: Awaited<ReturnType<typeof fakeFeed>> | null = null;
++let blocked: string[] = [];
++const network = (base: string): typeof fetch => (input, init) => {
++  const url = String(input instanceof Request ? input.url : input);
++  if (url.startsWith(FORK)) return fetch(base + url.slice(FORK.length), init);
++  if (url.startsWith(base)) return fetch(url, init);
++  blocked.push(url);
++  return Promise.reject(new TypeError("fetch failed: blocked in this test"));
++};
++
++beforeEach(() => { blocked = []; vi.stubEnv("DUSK_RELEASE_PUBLIC_KEYS", `${ours.kid}:${ours.x}`); });
++afterEach(async () => { await feed?.close(); feed = null; resetDesktopUpdateCacheForTests(); vi.unstubAllEnvs(); });
++
++const signedBy = (key: string) => (sums: string) => releaseManifest(sums, NEXT, key);
++
++describe("updates come from the fork's own releases", () => {
++  it("looks for the signed manifest in the fork's feed release", () => {
++    expect(DESKTOP_MANIFEST_URL).toBe(`${FORK}/download/feed/latest.json`);
++    expect(RELEASE_FEED).toBe(`${FORK}/download`);
++  });
++
++  it("the server's update check finds the next nightly from the fork's feed and asks nothing else", async () => {
++    feed = await fakeFeed(signedBy(ours.signing));
++    const check = createUpdateChecker({ current: RUNNING, install: "npm", fetch: network(feed.base), keys: [ours] });
++    expect(await check()).toEqual({ current: RUNNING, install: "npm", available: true, latest: NEXT,
++      releaseUrl: `${FORK}/tag/v${NEXT}`, command: "duskbot update", restart: true });
++    expect(feed.asked).toEqual(["/download/feed/latest.json", "/objects/download/feed/latest.json"]);
++    expect(blocked).toEqual([]);
++  });
++
++  it("refuses an unsigned manifest and one signed by another key", async () => {
++    for (const manifest of [
++      (sums: string) => ({ v: 1, version: NEXT, sha256sums: sha(sums), signature: "(dry run: DUSK_RELEASE_SIGNING_KEY is not set)" }),
++      (sums: string) => { vi.stubEnv("DUSK_RELEASE_PUBLIC_KEYS", `${stranger.kid}:${stranger.x}`); return releaseManifest(sums, NEXT, stranger.signing); },
++    ]) {
++      feed = await fakeFeed(manifest);
++      resetDesktopUpdateCacheForTests();
++      const check = createUpdateChecker({ current: RUNNING, install: "npm", fetch: network(feed.base), keys: [ours] });
++      expect(await check()).toEqual({ current: RUNNING, install: "npm", available: false });
++      await feed.close(); feed = null;
++    }
++    expect(blocked).toEqual([]);
++  });
++
++  it("duskbot update installs the next nightly from the feed after checking it against the signed sums", async () => {
++    feed = await fakeFeed(signedBy(ours.signing));
++    const prefix = mkdtempSync(join(tmpdir(), "dusk-fork-feed-"));
++    try {
++      const packageDir = join(prefix, "lib", "node_modules", "duskbot");
++      mkdirSync(join(packageDir, "dist-server"), { recursive: true });
++      writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name: "duskbot", version: RUNNING }));
++      const installed: string[] = [], out: string[] = [], err: string[] = [];
++      const probes: UpdateProbes = {
++        current: RUNNING, serverRoot: join(packageDir, "dist-server"), platform: "linux", home: prefix, isRoot: false, isTTY: false,
++        env: { DUSK_RELEASE_FEED: `${feed.base}/download`, DUSK_RELEASE_PUBLIC_KEYS: `${ours.kid}:${ours.x}` },
++        fetch: network(feed.base), exists: () => false, writable: () => true, confirm: async () => true,
++        run: async (_file, args) => {
++          installed.push(args.at(-1)!);
++          writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name: "duskbot", version: NEXT }));
++          return { code: 0, stdout: "", stderr: "" };
++        },
++        tmpDir: () => mkdtempSync(join(prefix, "dl-")), log: (line) => out.push(line), error: (line) => err.push(line),
++      };
++      expect(await runUpdate({ command: "update", check: false, yes: true, json: false, verbose: true }, probes)).toBe(0);
++      expect(err).toEqual([]);
++      expect(out).toContain(`Installed dusk bot ${NEXT}.`);
++      expect(installed).toEqual([expect.stringMatching(new RegExp(`duskbot-${NEXT.replace(/\./g, "\\.")}\\.tgz$`))]);
++      expect(new Set(feed.asked.filter((path) => !path.startsWith("/objects")))).toEqual(new Set([
++        "/download/feed/latest.json", "/download/feed/changelog.json", `/download/v${NEXT}/SHA256SUMS`, `/download/v${NEXT}/duskbot-${NEXT}.tgz`,
++      ]));
++      expect(blocked).toEqual([]);
++    } finally {
++      rmSync(prefix, { recursive: true, force: true });
++    }
++  });
++});
+diff --git a/server/update-check.test.ts b/server/update-check.test.ts
+index 7da86845cb14257c0df73a03036fab179a6ad511..4bf81f9f7433ad101584491260d9315b95893a66 100644
+--- a/server/update-check.test.ts
++++ b/server/update-check.test.ts
+@@ -106,7 +106,7 @@ describe("desktop update check", () => {
+     const fetchManifest = vi.fn(async () => new Response(JSON.stringify(sign("0.1.150"))));
+     const check = createUpdateChecker({ current: "0.1.141", install: "desktop", fetch: fetchManifest, keys: [testKey] });
+     expect(await check()).toEqual({ current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: DESKTOP_DOWNLOAD_URL });
+-    expect(fetchManifest).toHaveBeenCalledWith(DESKTOP_MANIFEST_URL, expect.objectContaining({ redirect: "error" }));
++    expect(fetchManifest).toHaveBeenCalledWith(DESKTOP_MANIFEST_URL, expect.objectContaining({ redirect: "follow" }));
+     expect(await check()).toMatchObject({ available: true });
+     expect(fetchManifest).toHaveBeenCalledTimes(1);
+   });
+@@ -133,9 +133,9 @@ describe("desktop update check", () => {
+     const fetchManifest = vi.fn(async () => new Response(JSON.stringify(sign("0.2.33"))));
+     expect(await createUpdateChecker({ current: "0.2.31", install: "npm", fetch: fetchManifest, keys: [testKey] })()).toEqual({
+       current: "0.2.31", install: "npm", latest: "0.2.33", available: true,
+-      releaseUrl: "https://github.com/DuskBotAI/duskbot/releases/tag/v0.2.33", command: "duskbot update", restart: true,
++      releaseUrl: "https://github.com/hoangvu12/dusk-nightly/releases/tag/v0.2.33", command: "duskbot update", restart: true,
+     });
+-    expect(fetchManifest).toHaveBeenCalledWith(DESKTOP_MANIFEST_URL, expect.objectContaining({ redirect: "error" }));
++    expect(fetchManifest).toHaveBeenCalledWith(DESKTOP_MANIFEST_URL, expect.objectContaining({ redirect: "follow" }));
+     // a linked server installs it itself, with its own restart
+     expect(await createUpdateChecker({ current: "0.2.31", install: "npm", fetch: fetchManifest, keys: [testKey], linked: true })())
+       .toMatchObject({ available: true, command: "duskbot update", restart: false });
+diff --git a/server/update-check.ts b/server/update-check.ts
+index 5932f44c269221def8acb55f20cfaf4d35870f16..0696566f51eff99e9d9f3ff6c0d624a0ace16f6d 100644
+--- a/server/update-check.ts
++++ b/server/update-check.ts
+@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
+ import { join, sep } from "node:path";
+ 
+ import { CHANGELOG_URL, parseChangelog, type Release } from "../shared/release-notes.ts";
++import { compareVersions, RELEASE_VERSION } from "../shared/update-guard.ts";
+ import type { InstallKind, UpdateCheck } from "../shared/server-update.ts";
+ export type { InstallKind, UpdateCheck } from "../shared/server-update.ts";
+ 
+@@ -32,13 +33,14 @@ export function installKind(input: {
+   return "unknown";
+ }
+ 
++export const RELEASES_PAGE = "https://github.com/hoangvu12/dusk-nightly/releases";
+ /** the signed desktop release manifest: `{ v: 1, signature: "r1.<kid>.<manifest>.<sig>" }`, written by scripts/release-manifest.ts */
+-export const DESKTOP_MANIFEST_URL = "https://dusk.bot/releases/latest.json";
+-export const DESKTOP_DOWNLOAD_URL = "https://dusk.bot/download";
++export const DESKTOP_MANIFEST_URL = `${RELEASES_PAGE}/download/feed/latest.json`;
++export const DESKTOP_DOWNLOAD_URL = RELEASES_PAGE;
+ 
+ /** CI's release keys (apps/cloud-service/src/release-signing.ts pins the same ones; a test keeps them equal) */
+ export const DESKTOP_RELEASE_KEYS: readonly { kid: string; x: string }[] = [
+-  { kid: "rel-2026-11", x: "wtwZypDwVPBXZ25XsZOVpd0PZPBbVMhugheUj5_NLIM" },
++  { kid: "nightly-2026-12", x: "YoWj-lmUhEIsImxR8izZQK3mQ2mMr6HvuloIYwmMprQ" },
+ ];
+ 
+ /** the version a manifest vouches for and the sha256 of that release's SHA256SUMS, or null when it is not a desktop release signed by a pinned key */
+@@ -53,7 +55,7 @@ export function verifiedDesktopRelease(body: unknown, keys: readonly { kid: stri
+     const publicKey = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key.x }, format: "jwk" });
+     if (!verify(null, Buffer.from(parts.slice(0, 3).join(".")), publicKey, Buffer.from(parts[3]!, "base64url"))) return null;
+     const manifest = JSON.parse(Buffer.from(parts[2]!, "base64url").toString("utf8")) as { v?: unknown; kind?: unknown; version?: unknown; sha256?: unknown };
+-    return manifest.v === 1 && manifest.kind === "desktop" && typeof manifest.version === "string" && /^\d+\.\d+\.\d+$/.test(manifest.version)
++    return manifest.v === 1 && manifest.kind === "desktop" && typeof manifest.version === "string" && RELEASE_VERSION.test(manifest.version)
+       && typeof manifest.sha256 === "string" && /^[a-f0-9]{64}$/.test(manifest.sha256) ? { version: manifest.version, sha256: manifest.sha256 } : null;
+   } catch {
+     return null;
+@@ -65,13 +67,8 @@ export function verifiedDesktopVersion(body: unknown, keys: readonly { kid: stri
+   return verifiedDesktopRelease(body, keys)?.version ?? null;
+ }
+ 
+-/** a > b for plain x.y.z versions; anything else is never newer */
+ export function newerVersion(a: string, b: string): boolean {
+-  const parse = (value: string) => /^(\d+)\.(\d+)\.(\d+)$/.exec(value)?.slice(1).map(Number);
+-  const left = parse(a), right = parse(b);
+-  if (!left || !right) return false;
+-  for (let i = 0; i < 3; i++) if (left[i] !== right[i]) return left[i]! > right[i]!;
+-  return false;
++  return RELEASE_VERSION.test(a) && RELEASE_VERSION.test(b) && compareVersions(a, b) > 0;
+ }
+ 
+ const RELEASE_CHECK_TTL_MS = 60 * 60_000;
+@@ -120,7 +117,7 @@ export function createUpdateChecker(options: {
+     }
+     if (options.install !== "desktop" && options.install !== "npm") return base;
+     if (!desktopCache || now() - desktopCache.at >= RELEASE_CHECK_TTL_MS) {
+-      const response = await (options.fetch ?? fetch)(options.manifestUrl ?? DESKTOP_MANIFEST_URL, { redirect: "error", signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } });
++      const response = await (options.fetch ?? fetch)(options.manifestUrl ?? DESKTOP_MANIFEST_URL, { redirect: "follow", signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } });
+       if (response.status === 404) desktopCache = { at: now(), latest: null };
+       else if (!response.ok) throw new Error(`the release manifest answered ${response.status}`);
+       else desktopCache = { at: now(), latest: verifiedDesktopVersion(await response.json().catch(() => null), options.keys) };
+@@ -130,7 +127,7 @@ export function createUpdateChecker(options: {
+     if (options.install === "npm") {
+       if (!latest) return base;
+       return newerVersion(latest, options.current)
+-        ? { ...base, latest, available: true, releaseUrl: `https://github.com/DuskBotAI/duskbot/releases/tag/v${latest}`, command: "duskbot update", restart: !options.linked }
++        ? { ...base, latest, available: true, releaseUrl: `${RELEASES_PAGE}/tag/v${latest}`, command: "duskbot update", restart: !options.linked }
+         : { ...base, latest };
+     }
+     return latest && newerVersion(latest, options.current) ? { ...base, latest, available: true, releaseUrl: DESKTOP_DOWNLOAD_URL } : base;
+diff --git a/shared/update-guard.ts b/shared/update-guard.ts
+index 8fb96a3bcdff5290b53683d49311f2b4e0b1a3d3..523f1899b6964c863b3d2e2de119c16734aa0a97 100644
+--- a/shared/update-guard.ts
++++ b/shared/update-guard.ts
+@@ -6,13 +6,14 @@
+ import { runOutcome, type RunFailure, type UsageReason } from "./usage-signals.ts";
+ 
+ export const SEMVER = /^\d+\.\d+\.\d+$/;
++export const RELEASE_VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-nightly\.(\d+))?$/;
++const AFTER_EVERY_NIGHTLY = Infinity;
+ 
+-/** a.b.c compared as numbers; anything else sorts below every version */
+ export function compareVersions(a: string | null | undefined, b: string | null | undefined): number {
+-  const parts = (value: string | null | undefined) => (value && SEMVER.test(value) ? value.split(".").map(Number) : null);
++  const parts = (value: string | null | undefined) => (value ? RELEASE_VERSION.exec(value)?.slice(1).map(part => (part === undefined ? AFTER_EVERY_NIGHTLY : Number(part))) ?? null : null);
+   const left = parts(a), right = parts(b);
+   if (!left || !right) return left ? 1 : right ? -1 : 0;
+-  for (let at = 0; at < 3; at += 1) if (left[at] !== right[at]) return left[at]! < right[at]! ? -1 : 1;
++  for (let at = 0; at < 4; at += 1) if (left[at] !== right[at]) return left[at]! < right[at]! ? -1 : 1;
+   return 0;
+ }
+ 

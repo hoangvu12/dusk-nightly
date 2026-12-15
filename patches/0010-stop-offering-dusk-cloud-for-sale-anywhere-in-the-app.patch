@@ -1,0 +1,1135 @@
+From adb4998a36403ce76f3f3f1e952b67a6c6fae924 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 23:00:02 +0000
+Subject: [PATCH] Stop offering dusk cloud for sale anywhere in the app
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+One fork flag, sellsDuskCloud() in src/lib/cloud-sales.ts, turns off every
+purchase prompt: the Computer tab's cloud card, the sidebar and mobile cloud
+cards, the Add-a-place and rail cloud choice, the late-routine and asleep
+notices' cloud offer, the Pro introduction, the published-page upgrade, the
+Try cloud chip, and plans shown after signing in from Settings. Main's
+cloudOffersAllowed() now returns false, which also hides the menu's Add a
+Cloud… and moving a linked server to dusk cloud.
+
+Cloud move and packing code stays; owners who already have a cloud keep
+signing in, opening it and moving bots to it.
+---
+ electron/cloud-entry.node-test.mjs            |   3 +-
+ electron/main.mjs                             |   4 +-
+ src/components/AddPlaceSettings.tsx           |   3 +-
+ src/components/AppNotices.test.ts             | 148 +++---------------
+ src/components/AppNotices.tsx                 |   2 +-
+ .../BotSettingsDialog.simple.test.ts          |  51 ++----
+ src/components/BotsElsewhere.tsx              |   3 +-
+ src/components/CloudAccountSettings.test.ts   |  34 ++--
+ src/components/CloudAddDialog.test.ts         |  14 ++
+ src/components/CloudAddDialog.tsx             |   3 +-
+ src/components/CloudUpsell.test.ts            |  73 +--------
+ src/components/LateRoutineCard.tsx            |   3 +-
+ src/components/PlaceSetup.dom.test.ts         |  27 ++--
+ src/components/PlaceSetup.tsx                 |   3 +-
+ src/components/ProIntroduction.test.ts        |  31 +---
+ src/components/PublishedPageCard.test.ts      |   8 +-
+ src/components/PublishedPageCard.tsx          |   5 +-
+ src/components/WorkspacesSettings.tsx         |   5 +-
+ src/components/app/PageTools.tsx              |   3 +-
+ .../bot-panel/CloudDesktop.dom.test.ts        |  13 +-
+ src/components/bot-panel/CloudDesktop.tsx     |   3 +-
+ src/components/bot-panel/ComputerTab.tsx      |   5 +-
+ src/components/vps-link/TransferSettings.tsx  |   3 +-
+ src/lib/cloud-plan.ts                         |   3 +-
+ src/lib/cloud-sales.ts                        |  18 +++
+ src/lib/cloud-upsell.test.ts                  |   6 +-
+ src/lib/default-bot.test.ts                   |  10 +-
+ src/lib/default-bot.ts                        |   3 +-
+ src/mobile/sheets/SettingsSheet.tsx           |   3 +-
+ 29 files changed, 160 insertions(+), 330 deletions(-)
+ create mode 100644 src/lib/cloud-sales.ts
+
+diff --git a/electron/cloud-entry.node-test.mjs b/electron/cloud-entry.node-test.mjs
+index e257b9c1bc29c8cbbd96eec31faff1a6df36faa6..4079f5346d9dd358a14497cf2fba57ca1aed7e2f 100644
+--- a/electron/cloud-entry.node-test.mjs
++++ b/electron/cloud-entry.node-test.mjs
+@@ -165,7 +165,6 @@ test("Add a Cloud… is always the sheet on this computer's page, never a native
+   assert.match(add, /const action = source === "app_howto" \? "cloud-add-howto" : "cloud-add";/);
+   assert.deepEqual([...add.matchAll(/webContents\.send\(([^)]*)\)/g)].map(match => match[1]), ['"app:open-settings", action']);
+   assert.deepEqual([...add.matchAll(/loadURL\((.*)\);/g)].map(match => match[1]), ["`${rendererOrigin()}/?desktop-settings=${action}`"]);
+-  // since 34fadb411 the packaged app (or a custom cloud target) and no remote access is accountApp()
+-  assert.match(between("function cloudOffersAllowed()", "\n}\n"), /return accountApp\(\);/);
++  assert.match(between("function cloudOffersAllowed()", "\n}\n"), /return false;/);
+   assert.match(main, /const accountApp = \(\) => \(app\.isPackaged \|\| cloudTarget\(process\.env\)\.custom\) && !desktopRemoteAccess;/);
+ });
+diff --git a/electron/main.mjs b/electron/main.mjs
+index 04b1bd5263fc0cad77af2e3f4152276a1fadedf3..8ecfe0850bff59e74b525acdbe5f7fdc5c08648a 100644
+--- a/electron/main.mjs
++++ b/electron/main.mjs
+@@ -978,7 +978,7 @@ function cloudTrialNotices() {
+ }
+ 
+ function cloudOffersAllowed() {
+-  return accountApp();
++  return false;
+ }
+ async function cloudOffersReady() {
+   return cloudOffersAllowed();
+@@ -3097,7 +3097,7 @@ function showHome(options) {
+ }
+ const openOwnCloud = id => showHome({ place: { cloud: id, name: environmentsState.environments.find(entry => entry.cloud?.id === id)?.name } });
+ /** A server of the person's own this app linked, which can move to dusk cloud from here now. */
+-const serverCanMove = id => Boolean(!desktopRemoteAccess && vpsCloudMove && !vpsCloudMove.away() && vpsLink.servers().some(server => server.id === id));
++const serverCanMove = id => Boolean(cloudOffersAllowed() && !desktopRemoteAccess && vpsCloudMove && !vpsCloudMove.away() && vpsLink.servers().some(server => server.id === id));
+ const railList = () => { ownHome?.refresh(); return railPlaces({ saved: environmentsState, home: homeWindow.cloudOrigin() ?? ownHome?.origin() ?? null, mine: myCloud(), state: desktopRemoteAccess ? null : cloudAccount?.state(), offers: entry => !desktopRemoteAccess && ownHome?.offers(entry) === true, cloudMoves: entry => serverCanMove(entry.id), accounts: accountRing.waiting() }); };
+ // The accounts sheet's page over the window, and the frame's traffic lights (chrome-rail.mjs).
+ const chromeRail = createChromeRail({ createView: options => new WebContentsView(options), preload: path.join(__dirname, "preload.cjs"), log: slog, prefs: () => desktopPrefs,
+diff --git a/src/components/AddPlaceSettings.tsx b/src/components/AddPlaceSettings.tsx
+index ff82611f9d0d52a89124fc055a53df80334bfea3..e9e32cbe3217a7c2c03430e91a762fab28d142f8 100644
+--- a/src/components/AddPlaceSettings.tsx
++++ b/src/components/AddPlaceSettings.tsx
+@@ -1,6 +1,7 @@
+ import { useState } from "react";
+ import { t } from "@/lib/i18n";
+ import { buyOfferAllowed, usd } from "@/lib/cloud-plan";
++import { sellsDuskCloud } from "@/lib/cloud-sales";
+ import { usePlaces } from "@/lib/places";
+ import { useCloudOffer } from "@/lib/use-cloud-offer";
+ import { useStore } from "@/state/store";
+@@ -51,7 +52,7 @@ function CloudWay() {
+   const [error, setError] = useState("");
+   const remote = window.duskDesktop?.remoteClient?.active === true;
+   const mine = rail.places.find((place) => place.kind === "cloud");
+-  const canBuy = Boolean(window.duskDesktop?.cloudAccount) && !remote;
++  const canBuy = sellsDuskCloud() && Boolean(window.duskDesktop?.cloudAccount) && !remote;
+   if (!mine && !canBuy) return null;
+   const cheapest = offer?.plans.length ? Math.min(...offer.plans.map((entry) => entry.amount)) : null;
+   const open = () => {
+diff --git a/src/components/AppNotices.test.ts b/src/components/AppNotices.test.ts
+index 65b769e6781c0b3a59c7a101838dc83427b744a4..dae35808e3058665d00607894891c6c338148570 100644
+--- a/src/components/AppNotices.test.ts
++++ b/src/components/AppNotices.test.ts
+@@ -34,9 +34,8 @@ vi.mock("@/components/EngineLibrary", () => ({ engineReady: (instance: { snapsho
+ const sleep = vi.hoisted(() => ({ found: null as null | { botId: string; name: string; wokeAt: number } }));
+ vi.mock("@/lib/asleep-work", async original => ({ ...await original<typeof import("@/lib/asleep-work")>(), useAsleepWork: () => sleep.found }));
+ import { AppNotices } from "./AppNotices";
+-import { setLateCloudOnScreen } from "./onboarding/late-cloud";
+ import { TwoPlacesCard } from "./TwoPlacesCard";
+-import { ASLEEP_NOTICE, CLOUD_INTRO, GROK_MOVE_NOTICE, localDay, WHATS_NEW_NOTICE } from "@/lib/notices";
++import { CLOUD_INTRO, GROK_MOVE_NOTICE, WHATS_NEW_NOTICE } from "@/lib/notices";
+ import { track } from "@/lib/analytics";
+ import { api } from "@/state/store";
+ 
+@@ -131,7 +130,6 @@ let session: Map<string, string>;
+ // used before this launch, and invested (shared/cloud-upsell.ts INVESTED: 50 messages)
+ const returning = () => { f.state.bots = [{ tasks: [{ threadId: "t", createdAt: 1, usage: { turns: 50 } }] }]; };
+ const launchCardsSeen = () => { desk.saved = { seen: [WHATS_NEW_NOTICE] }; storage.set(GROK_MOVE_NOTICE, "1"); };
+-const hints = () => f.state.config.onboarding.hintsSeen as string[];
+ 
+ beforeEach(() => {
+   vi.clearAllMocks(); vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+@@ -161,50 +159,28 @@ beforeEach(() => {
+ afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); setLocale("en"); });
+ 
+ describe("the card after the update", () => {
+-  it("offers the free trial to someone signed out who has used the app before, in the Admin's numbers, with Start free trial and Show me how", async () => {
+-    vi.stubEnv("VITE_DUSK_PHONE_APP", "0");
++  it("offers no dusk cloud to anyone the card was for: signed out or free, invested, with a trial, or with a bot that worked while this computer slept", async () => {
+     returning();
+-    const html = await launch();
+-    const words = [INTRO, "Free for 7 days", "dusk cloud runs your bots for you in the cloud, always available.", "Routines run on time, day and night",
+-      "Then from $15/month + tax where applicable. Cancel any time.",
+-      "14-day money-back on every plan.", "Start free trial", "Show me how", "Sign in to your cloud plan", "Not now"];
+-    for (const text of words) expect(html).toContain(text);
+-    for (let i = 1; i < words.length; i++) expect(html.indexOf(words[i - 1]!), words[i]).toBeLessThan(html.indexOf(words[i]!));
+-    for (const gone of ["launch price", "first 100", "$89", "New features first", "Get Pro", STAR]) expect(html).not.toContain(gone);
+-    // the phone app is off until it ships (phoneAppEnabled), so its line stays off the card
+-    expect(html).not.toContain("Reach your bots from your phone");
+-    expect(html).not.toContain('aria-modal="true"');
+-    expect(bridges.cloud.offer).toHaveBeenCalled();
+-    expect(track).toHaveBeenCalledWith("cloud_card_shown", { variant: "signed_out" });
+-    expect(JSON.parse(storage.get(`${CLOUD_INTRO}:days`)!)).toEqual([localDay(NOW)]);
+-    expect(hints()).toContain(`${CLOUD_INTRO}:day-1`);
+-    expect(await settle()).toContain(INTRO);
+-    expect(await launch()).toBe("");
+-    now = NOW + 3 * 3600_000; expect(await launch()).toBe("");
+-    now = NOW + DAY; expect(await launch(), "an ignored card rests the next day").toBe("");
+-    now = NOW + 2 * DAY; account = free;
+-    const again = await launch();
+-    expect(again).toContain(INTRO); expect(again).not.toContain("Sign in to your cloud plan");
+-    expect(track).toHaveBeenCalledWith("cloud_card_shown", { variant: "free" });
+-  });
+-
+-  it("waits until someone is invested: a returning person with a few chats gets no corner cloud card", async () => {
+-    f.state.bots = [{ tasks: [{ threadId: "t", createdAt: 1, usage: { turns: 2 } }] }];
+-    expect(await launch()).not.toContain(INTRO);
+-    f.state.routines = [{ id: "a" }, { id: "b" }, { id: "c" }];
+-    expect(await relaunch()).toContain(INTRO);
++    sleep.found = { botId: "q", name: "Quill", wokeAt: NOW };
++    for (const state of [signedOut, free]) {
++      account = state;
++      const html = await relaunch();
++      for (const gone of [INTRO, "Start free trial", "Get dusk cloud", "Quill paused while this Mac slept"]) expect(html, `${state.status}: ${gone}`).not.toContain(gone);
++    }
++    expect(bridges.cloud.offer).not.toHaveBeenCalled();
++    expect(track).not.toHaveBeenCalledWith("cloud_card_shown", expect.anything());
++    sleep.found = null;
+   });
+ 
+-  it("needs a trial: without one it stays quiet, and without money-back from the Admin it says none", async () => {
+-    returning(); offer = { ...PLAIN_OFFER };
+-    let html = await launch();
+-    expect(html).not.toContain(INTRO); expect(html).not.toContain(STAR);
+-    expect(storage.get(`${CLOUD_INTRO}:days`)).toBeUndefined();
+-    offer = null; expect(await relaunch()).not.toContain(INTRO);
+-    offer = { ...TRIAL_OFFER, refundDays: undefined };
+-    html = await relaunch();
+-    expect(html).toContain(INTRO); expect(html).toContain("dusk cloud runs your bots for you in the cloud, always available.");
+-    expect(html).not.toContain("money-back"); expect(html).not.toContain("Claude credit");
++  it("a routine that stops while this computer sleeps gets keeping it awake, never dusk cloud", async () => {
++    returning(); f.state.routines = [{ id: "r", enabled: true, runOn: "maus" }];
++    const keepAwakePluggedIn = vi.fn(async () => {});
++    (window.duskDesktop as Record<string, unknown>).routines = { wakeState: async () => ({ pluggedIn: false, sleptAt: NOW }), keepAwakePluggedIn };
++    const html = await launch();
++    expect(html).toContain("Your routines won&#x27;t run while this Mac sleeps");
++    expect(html).not.toContain("Keep running in the cloud");
++    press("Keep Mac awake while plugged in");
++    expect(keepAwakePluggedIn).toHaveBeenCalledWith(true);
+   });
+ 
+   it("never to someone new this launch, who pays or may pay, or a desktop signed in with an organization", async () => {
+@@ -221,68 +197,6 @@ describe("the card after the update", () => {
+     expect(org).not.toContain(INTRO); expect(org).not.toContain(STAR);
+   });
+ 
+-  it("a bot working when this computer slept: dusk cloud offered once, counted as its own upsell", async () => {
+-    sleep.found = { botId: "q", name: "Quill", wokeAt: NOW };
+-    launchCardsSeen();
+-    expect(await launch()).toContain("Quill paused while this Mac slept");
+-    expect(track).toHaveBeenCalledWith("upsell_shown", { source: "app_asleep" });
+-    press("Get dusk cloud"); await flush();
+-    expect(f.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "openCloudAdd", source: "app_asleep" }));
+-    expect(track).toHaveBeenCalledWith("upsell_click", expect.objectContaining({ source: "app_asleep" }));
+-    expect(hints()).toContain(ASLEEP_NOTICE);
+-    sleep.found = null;
+-  });
+-
+-  it("Start free trial opens the Add a Cloud dialog from the card, and the card is done for good", async () => {
+-    returning(); await launch();
+-    press("Start free trial"); await flush();
+-    expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_card" });
+-    expect(track).toHaveBeenCalledWith("cloud_card_action", { action: "start", ms: expect.any(Number) });
+-    expect(storage.get(CLOUD_INTRO)).toBe("1"); expect(hints()).toContain(CLOUD_INTRO);
+-    expect(render()).toBe("");
+-    now = NOW + 5 * DAY; storage.clear(); launchCardsSeen(); expect(await launch()).not.toContain(INTRO);
+-  });
+-
+-  it("Show me how starts the one-step tip; Not now, the X and Escape end it for good, then say where Add a Cloud lives", async () => {
+-    returning(); await launch();
+-    press("Show me how");
+-    expect(f.dispatch).toHaveBeenCalledWith({ type: "cloudHowTo", open: true });
+-    expect(track).toHaveBeenCalledWith("cloud_card_action", { action: "howto", ms: expect.any(Number) });
+-    expect(storage.get(CLOUD_INTRO)).toBe("1");
+-    for (const close of ["Not now", "Dismiss for good", "Escape"]) {
+-      storage.clear(); launchCardsSeen(); f.state.config.onboarding.hintsSeen = []; now += DAY;
+-      expect(await launch(), close).toContain(INTRO);
+-      if (close === "Escape") {
+-        const card = tree().find(node => node.type === "aside")!;
+-        const event = { key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn() };
+-        card.props.onKeyDown(event); expect(event.preventDefault).toHaveBeenCalled();
+-      } else press(close);
+-      expect(storage.get(CLOUD_INTRO), close).toBe("1"); expect(hints()).toContain(CLOUD_INTRO);
+-      expect(render()).toContain("You can add a cloud any time from the menu on the left of the app.");
+-    }
+-    expect(track).toHaveBeenCalledWith("cloud_card_action", { action: "not_now", ms: expect.any(Number) });
+-    expect(track).toHaveBeenCalledWith("cloud_card_action", { action: "close", ms: expect.any(Number) });
+-  });
+-
+-  it("sign in to your Cloud plan opens the sheet at its own sign-in and only hides the card for now", async () => {
+-    returning(); await launch();
+-    press("Sign in to your cloud plan");
+-    expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_card", signIn: true });
+-    expect(storage.get(CLOUD_INTRO)).toBeUndefined(); expect(render()).toBe("");
+-    now = NOW + 2 * DAY; expect(await launch()).toContain(INTRO);
+-  });
+-
+-  it("shows on at most three days, or one for someone who closed the earlier Pro card", async () => {
+-    returning();
+-    for (let day = 0; day < 3; day++) { now = NOW + day * 2 * DAY; expect(await relaunch(), `day ${day}`).toContain(INTRO); }
+-    now = NOW + 6 * DAY;
+-    const after = await relaunch();
+-    expect(after).not.toContain(INTRO); expect(after).not.toContain(STAR);
+-    storage.clear(); launchCardsSeen(); f.state.config.onboarding.hintsSeen = ["pro-introduction-dismissed-v3"];
+-    now = NOW + 10 * DAY; expect(await relaunch()).toContain(INTRO);
+-    now = NOW + 11 * DAY; expect(await relaunch()).not.toContain(INTRO);
+-  });
+-
+   it("never after the welcome's Cloud step, which was this desktop's Cloud offer however it was answered", async () => {
+     returning(); f.state.config.onboarding.hintsSeen = ["onboarding-cloud-v1"];
+     for (const state of [signedOut, free]) {
+@@ -298,28 +212,6 @@ describe("the card after the update", () => {
+     expect(bridges.cloud.offer, "nothing to load the offer for").not.toHaveBeenCalled();
+   });
+ 
+-  it("never over setup, a dialog, the Add a Cloud dialog or its tip, busy work, or an update being offered", async () => {
+-    returning();
+-    const waits: Array<() => void> = [
+-      () => { f.state.welcomeOpen = true; }, () => { f.state.appSettingsOpen = true; },
+-      () => { f.state.cloudAdd = { source: "app_menu" }; }, () => { f.state.cloudHowTo = true; },
+-      () => { f.state.bots = [{ busy: true, tasks: [{ threadId: "t", createdAt: 1, usage: { turns: 2 } }] }]; }, () => { f.state.connected = false; },
+-    ];
+-    for (const wait of waits) {
+-      const saved = structuredClone(f.state); wait();
+-      expect(await launch(), wait.toString()).toBe("");
+-      f.state = saved;
+-    }
+-    expect(storage.get(`${CLOUD_INTRO}:days`)).toBeUndefined();
+-    expect(await launch()).toContain(INTRO);
+-  });
+-
+-  it("never over the late plan's making screen: the card waits until it closes", async () => {
+-    returning();
+-    setLateCloudOnScreen(true);
+-    try { expect(await launch()).toBe(""); } finally { setLateCloudOnScreen(false); }
+-    expect(await launch()).toContain(INTRO);
+-  });
+ });
+ 
+ describe("the free trial's notice, here and on My Cloud", () => {
+diff --git a/src/components/AppNotices.tsx b/src/components/AppNotices.tsx
+index 9cafd4f4f15dcfd49e3f9d5f6650223a4a8c2145..2dfca14c970df05f253b22b74b175b828f003248 100644
+--- a/src/components/AppNotices.tsx
++++ b/src/components/AppNotices.tsx
+@@ -147,7 +147,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
+     [WHATS_NEW_NOTICE]: false,
+     [BRING_NOTICE]: bring.fact,
+     [TWO_PLACES_NOTICE]: twoFact,
+-    [ROUTINE_SLEEP_NOTICE]: moving ? false : moving === null || sleep === undefined ? null : cloudCardDue(sleep),
++    [ROUTINE_SLEEP_NOTICE]: moving ? false : moving === null || sleep === undefined ? null : Boolean(sleep),
+     [LATE_ROUTINE_NOTICE]: moving ? false : moving === null ? null : cloudCardDue(late),
+     [ASLEEP_NOTICE]: moving ? false : moving === null ? null : cloudCardDue(slept),
+     [CLOUD_INTRO]: moving ? false : moving === null ? null : introDue(),
+diff --git a/src/components/BotSettingsDialog.simple.test.ts b/src/components/BotSettingsDialog.simple.test.ts
+index af616348fae075cbe0d1da55f8c8c29ccfd7bb3a..3b7ed98a35bcf1516b3bbf1e479cb272d8cd947f 100644
+--- a/src/components/BotSettingsDialog.simple.test.ts
++++ b/src/components/BotSettingsDialog.simple.test.ts
+@@ -752,32 +752,26 @@ describe("the Computer tab", () => {
+     expect(rendered.nodes.some((node) => node.props.inline === true)).toBe(true);
+   });
+ 
+-  it("on a server leads with the screen, then the move to dusk cloud, with no screen picker, Advanced fold or move back", () => {
++  it("on a server leads with the screen, with no move to dusk cloud, screen picker, Advanced fold or move back", () => {
+     const rendered = computer(cloudBot());
+-    const screen = rendered.html.indexOf('data-panel-screen=""'), card = rendered.html.indexOf('data-panel-card="cloud-desktop"');
+-    expect(screen).toBeGreaterThan(-1);
+-    expect(card).toBeGreaterThan(screen);
++    expect(rendered.html.indexOf('data-panel-screen=""')).toBeGreaterThan(-1);
+     expect(rendered.html).toContain(">Scout&#x27;s screen<");
+     expect(rendered.html, "no server name under the screen").not.toContain("Studio VPS");
+-    expect(rendered.html).toContain(">Move to dusk cloud<");
+-    expect(rendered.html).toContain(">Keep Scout working<");
+-    expect(rendered.html, "a server is always on: no sleep pitch").not.toMatch(/never sleeps|asleep or off/);
+-    for (const gone of ['data-panel-card="runs-on"', 'data-panel-select="place"', 'data-panel-advanced="computer"', 'data-panel-action="move-home"', 'data-panel-action="move-vps"']) {
++    for (const gone of ['data-panel-card="cloud-desktop"', ">Move to dusk cloud<", ">Keep Scout working<", 'data-panel-card="runs-on"', 'data-panel-select="place"', 'data-panel-advanced="computer"', 'data-panel-action="move-home"', 'data-panel-action="move-vps"']) {
+       expect(rendered.html, gone).not.toContain(gone);
+     }
+   });
+ 
+-  it("on a server shows a browser bot its browser there, not a screen with nothing on it, and keeps the move to dusk cloud", () => {
++  it("on a server shows a browser bot its browser there, not a screen with nothing on it, and no move to dusk cloud", () => {
+     const rendered = computer(makeBot({ computer: "browser" }));
+     const section = rendered.nodes.find((node) => node.type === LocalBrowserSection);
+     expect(section?.props.bot).toMatchObject({ id: "scout" });
+     expect(rendered.nodes.some((node) => node.props.inline === true)).toBe(false);
+     expect(rendered.html).not.toContain('data-panel-screen-of=""');
+-    const after = capture(() => section!.props.after as Node);
+-    expect(after.html).toContain('data-panel-card="cloud-desktop"');
++    expect(section!.props.after).toBe(false);
+   });
+ 
+-  it("on a server a bot with no computer shows its browser and the move to dusk cloud, never an add-a-computer screen", () => {
++  it("on a server a bot with no computer shows its browser, never an add-a-computer screen or the move to dusk cloud", () => {
+     const first = computer(makeBot());
+     const panel = first.nodes.find((node) => node.props.inline === true);
+     expect(panel?.props.addComputer, "only dusk cloud offers to add one").toBe(false);
+@@ -788,9 +782,8 @@ describe("the Computer tab", () => {
+     expect(rendered.nodes.some((node) => node.props.onlyWhileOpen === true)).toBe(false);
+     expect(rendered.nodes.find((node) => node.props.inline === true), "kept mounted for a computer it gets later").toBeDefined();
+     expect(rendered.html).not.toContain('data-panel-screen-of=""');
+-    const after = capture(() => section!.props.after as Node);
+-    expect(after.html).toContain('data-panel-card="cloud-desktop"');
+-    expect(rendered.html.match(/data-panel-card="cloud-desktop"/g) ?? [], "the card waits for the browser section, never drawn twice").toHaveLength(0);
++    expect(section!.props.after).toBe(false);
++    expect(rendered.html).not.toContain('data-panel-card="cloud-desktop"');
+   });
+ 
+   it("on dusk cloud a bot with no computer keeps the screen that adds one", () => {
+@@ -802,24 +795,15 @@ describe("the Computer tab", () => {
+     expect(rendered.nodes.some((node) => node.type === LocalBrowserSection)).toBe(false);
+   });
+ 
+-  it("on this computer drops the screen choice and preview, and offers dusk cloud through checkout", () => {
++  it("on this computer drops the screen choice and preview, and offers no dusk cloud", () => {
+     fixture.otherServer = null;
+     const rendered = computer(cloudBot());
+     expect(rendered.html).not.toContain('data-asleep-mascot=""');
+     expect(rendered.html).not.toContain('data-panel-screen-of=""');
+     expect(rendered.nodes.some((node) => node.props.inline === true)).toBe(false);
+-    // the card follows the bot's browser section once its first answer is in (5f1035a31), so it is handed over, not drawn yet
+-    const after = rendered.nodes.map((node) => node.props.after).find(isValidElement) as Node | undefined;
+-    expect(after?.type).toBe(CloudCtaCard);
++    expect(rendered.nodes.find((node) => node.type === LocalBrowserSection)?.props.after).toBe(false);
+     expect(rendered.html).not.toContain('data-panel-card="runs-on"');
+-    const card = cta(cloudBot(), null);
+-    expect(card.html).toContain('data-panel-card="dusk-cloud"');
+-    expect(card.html).toContain('data-cloud-cta="get"');
+-    expect(card.html).toContain('data-cloud-hop="laptop"');
+-    expect(card.html).toContain(">Keep Scout working<");
+-    expect(card.html).toContain(">Get dusk cloud<");
+-    click(find(card, "data-panel-action", "move-cloud"));
+-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_bot_panel" });
++    expect(rendered.html).not.toContain('data-panel-card="dusk-cloud"');
+   });
+ 
+   it("in the store phone app shows this computer's bot its browser, never a blank tab or the dusk cloud offer", () => {
+@@ -837,14 +821,13 @@ describe("the Computer tab", () => {
+     }
+   });
+ 
+-  it("on this computer still shows a Private desktop bot's own screen, with the dusk cloud offer under it", () => {
++  it("on this computer still shows a Private desktop bot's own screen, with no dusk cloud offer under it", () => {
+     fixture.otherServer = null;
+     const rendered = computer(makeBot({ computer: "vm" }));
+     expect(rendered.nodes.find((node) => node.props.inline === true)?.props.bot).toMatchObject({ id: "scout" });
+     expect(rendered.html).toContain('data-computer-waking=""');
+     expect(rendered.html).toContain(">Scout&#x27;s screen<");
+-    const screen = rendered.html.indexOf('data-panel-screen=""'), card = rendered.html.indexOf('data-panel-card="dusk-cloud"');
+-    expect(card).toBeGreaterThan(screen);
++    expect(rendered.html).not.toContain('data-panel-card="dusk-cloud"');
+     expect(has(rendered, "data-local-browser-first")).toBe(false);
+   });
+ 
+@@ -919,8 +902,8 @@ describe("the Computer tab with a dusk cloud already", () => {
+     shell.duskDesktop = { platform: "darwin", macPermissions };
+     try {
+       const rendered = computer(bot);
+-      const section = rendered.nodes.find((node) => isValidElement(node.props.after));
+-      return { rendered, section, after: section?.props.after as { type: unknown } | undefined };
++      const section = rendered.nodes.find((node) => node.type === LocalBrowserSection);
++      return { rendered, section, after: section?.props.after };
+     } finally {
+       fixture.cloudDesktop = undefined;
+       fixture.capabilities = undefined;
+@@ -928,13 +911,13 @@ describe("the Computer tab with a dusk cloud already", () => {
+     }
+   };
+ 
+-  it("leads with the browser on This Mac without screen permission, with no screen or permission words, then the dusk cloud card", () => {
++  it("leads with the browser on This Mac without screen permission, with no screen or permission words, and no dusk cloud card", () => {
+     const { rendered, section, after } = tab(makeBot({ computer: "local" }));
+     expect(rendered.nodes.some((node) => node.props.inline === true), "never this Mac's screen").toBe(false);
+     for (const gone of ['data-asleep-mascot=""', "Bots can&#x27;t use this Mac yet", "Your dusk cloud has its own computer", "Screen control", 'data-panel-screen-off']) {
+       expect(rendered.html, gone).not.toContain(gone);
+     }
+-    expect(after?.type).toBe(CloudCtaCard);
++    expect(after).toBe(false);
+     expect(section?.type).toBe(LocalBrowserSection);
+   });
+ 
+diff --git a/src/components/BotsElsewhere.tsx b/src/components/BotsElsewhere.tsx
+index 948701e7ff97147eb7c0e678cd83498ab0d2145c..39cbaa41af459d7b2567e1ab52d64da963ce0b1b 100644
+--- a/src/components/BotsElsewhere.tsx
++++ b/src/components/BotsElsewhere.tsx
+@@ -7,6 +7,7 @@ import { WindowDragStrip } from "@/components/DesktopCapabilities";
+ import { productName } from "@/lib/brand";
+ import { cn } from "@/lib/cn";
+ import { useCloudMoveOpen } from "@/lib/cloud-move";
++import { sellsDuskCloud } from "@/lib/cloud-sales";
+ import { t } from "@/lib/i18n";
+ import { usePlaces } from "@/lib/places";
+ import { openPlaceSetup } from "@/lib/place-setup";
+@@ -122,7 +123,7 @@ export function BotsElsewhere() {
+ 
+   const places = listed(rail.places, [screen.place, ...screen.others]);
+   const hasCloud = places.some((place) => place.kind === "cloud" || place.kind === "team");
+-  const canBuy = Boolean(window.duskDesktop?.cloudAccount) && window.duskDesktop?.remoteClient?.active !== true;
++  const canBuy = sellsDuskCloud() && Boolean(window.duskDesktop?.cloudAccount) && window.duskDesktop?.remoteClient?.active !== true;
+   const ownHere = state.bots.filter((bot) => !bot.defaultBot && !bot.hidden).length;
+   return (
+     <PlacesHub
+diff --git a/src/components/CloudAccountSettings.test.ts b/src/components/CloudAccountSettings.test.ts
+index a232b6f97ee26b36665ff0444f968dd1cf0c3954..fb86fd408bc0d06932e374fa6b18ba43fed0ce89 100644
+--- a/src/components/CloudAccountSettings.test.ts
++++ b/src/components/CloudAccountSettings.test.ts
+@@ -49,10 +49,8 @@ it("signed out, sign in continues in the browser for its context (the account co
+   click("Sign in to your cloud plan"); await flush();
+   expect(signIn.open).toHaveBeenCalledTimes(1); expect(bridge.begin).not.toHaveBeenCalled();
+ });
+-it("a free account starts in the Add a Cloud dialog, but only a verified native update displays Pro; unavailable/revoked states remove it", async () => {
+-  const onAddCloud = vi.fn();
+-  await ready(free); render({ onAddCloud }).nodes.find(node => node.type === "button" && node.props.children === "Add a cloud")!.props.onClick!();
+-  expect(onAddCloud).toHaveBeenCalledOnce(); expect(bridge.openDashboard).not.toHaveBeenCalled();
++it("a free account is offered no Cloud, and only a verified native update displays Pro; unavailable/revoked states remove it", async () => {
++  await ready(free); expect(render({ onAddCloud: vi.fn() }).html).not.toContain("Add a cloud");
+   expect(render().html).not.toContain("Pro active");
+   push({ ...free, entitlement: { plan: "pro", status: "active", expiresAt: null, version: 1 } }); expect(render().html).toContain("Pro active");
+   push({ status: "unavailable" }); expect(render().html).not.toContain("Pro active");
+@@ -169,10 +167,10 @@ it("where this app can keep another account beside this one, the other email is
+   all(render({ onAddCloud: vi.fn() }).html, ["data-accounts-sheet", "cloud-add-email"]);
+   expect(bridge.signOut).not.toHaveBeenCalled();
+ });
+-it("a free account may add a Cloud, and is told what to do if it bought with another email", async () => {
++it("a free account is offered no Cloud, and is told what to do if it bought with another email", async () => {
+   await ready(free);
+-  all(render({ onAddCloud: vi.fn() }).html, ["No plan yet", ">Add a cloud<", "Bought a plan with a different email?"]);
+-  none(render({ onAddCloud: vi.fn() }).html, ["Choose a Cloud plan", "Free account", "a checkout return alone"]);
++  all(render({ onAddCloud: vi.fn() }).html, ["No plan yet", "Bought a plan with a different email?"]);
++  none(render({ onAddCloud: vi.fn() }).html, ["Add a cloud", "Choose a Cloud plan", "Free account", "a checkout return alone"]);
+   button("Sign out and use that email")!.props.onClick!();
+   expect((render().nodes.find(node => node.type === CloudSignOutConfirm)!.props as { open?: boolean }).open).toBe(true); expect(bridge.signOut).not.toHaveBeenCalled();
+ });
+@@ -520,24 +518,16 @@ it("an ended trial is one message: what happens to the files, and Subscribe to k
+   none(html, ["Subscribe again on your plan page", "Your plan is not active right now", ...BUY]);
+   expect(button("Subscribe to keep it")).toBeTruthy();
+ });
+-it("signed out or with no plan, the Add a Cloud button names the trial only when the Admin offers one, with its money-back", async () => {
+-  const onAddCloud = vi.fn();
++it("signed out or with no plan, nothing is offered to buy and the Admin's offer is never asked for", async () => {
+   const offer = vi.fn().mockResolvedValue({ plans: [{ tier: "pro", amount: 4900, trialDays: 7 }], recommended: "pro", refundDays: 14 });
+   (bridge as CloudAccountBridge).offer = offer;
+   await ready({ status: "signed-out" });
+-  render({ onAddCloud }); f.effects.at(-1)!(); await flush();
+-  expect(offer).toHaveBeenCalledExactlyOnceWith();
+-  let html = render({ onAddCloud }).html;
+-  all(html, [">Start free trial<", "14-day money-back on every plan.", "Sign in to your cloud plan"]);
+-  expect(html.indexOf("Start free trial")).toBeLessThan(html.indexOf("Sign in to your cloud plan"));
+-  render({ onAddCloud }).nodes.find(node => node.type === "button" && node.props.children === "Start free trial")!.props.onClick!();
+-  expect(onAddCloud).toHaveBeenCalledOnce();
+-  offer.mockResolvedValue({ plans: [{ tier: "pro", amount: 4900 }], recommended: "pro" });
+-  push(free); render({ onAddCloud }); f.effects.at(-1)!(); await flush();
+-  html = render({ onAddCloud }).html;
+-  expect(html).toContain(">Add a cloud<"); none(html, ["free trial", "money-back"]);
+-  offer.mockClear(); push(pro); render({ onAddCloud }); f.effects.at(-1)!(); await flush();
+-  expect(offer).not.toHaveBeenCalled(); none(render({ onAddCloud }).html, BUY);
++  render({ onAddCloud: vi.fn() }); f.effects.at(-1)!(); await flush();
++  const html = render({ onAddCloud: vi.fn() }).html;
++  expect(html).toContain("Sign in to your cloud plan"); none(html, [...BUY, "money-back"]);
++  push(free); render({ onAddCloud: vi.fn() }); f.effects.at(-1)!(); await flush();
++  none(render({ onAddCloud: vi.fn() }).html, ["Start free trial", "Add a cloud", "money-back"]);
++  expect(offer).not.toHaveBeenCalled();
+ });
+ it("on My Cloud, Settings shows the trial, and its button names the trial's next step", async () => {
+   const plan = { state: vi.fn().mockResolvedValue({ status: "paid", tier: "pro", trial: onTrial("active", { chargeAt: ENDS }) }),
+diff --git a/src/components/CloudAddDialog.test.ts b/src/components/CloudAddDialog.test.ts
+index bfd536fbbea70635a27c1236e3416ad1ba8fbcfb..1ab09f8c2680e347fbbabab763c20a938eb32eb5 100644
+--- a/src/components/CloudAddDialog.test.ts
++++ b/src/components/CloudAddDialog.test.ts
+@@ -703,6 +703,20 @@ describe("the sheet", () => {
+     expect(bridge.signInStart).toHaveBeenCalledExactlyOnceWith(EMAIL);
+   });
+ 
++  it("signed in here to an account without a plan: Settings' dusk cloud page, never the plans", async () => {
++    f.state = { cloudAdd: { source: "app_settings", signIn: true }, config: {} };
++    expect(await settle()).toContain("Sign in to dusk cloud");
++    tree().find(node => node.props.id === "cloud-add-email")!.props.onChange({ target: { value: EMAIL } }); await settle();
++    tree().find(node => node.type === "form")!.props.onSubmit({ preventDefault() {} }); await flush(); await settle();
++    tree().filter(node => node.type === "input")[0]!.props.onChange({ target: { value: "48201937" }, currentTarget: { parentElement: { querySelectorAll: () => [] } } });
++    await flush(); await flush();
++    account = { ...free, offer: TRIAL };
++    expect(await settle()).toBe("");
++    expect(f.dispatch).toHaveBeenCalledWith({ type: "closeCloudAdd" });
++    expect(f.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "cloudAccount" });
++    expect(bridge.checkout).not.toHaveBeenCalled();
++  });
++
+   it("a refused checkout says why and changes nothing; a conflict shows what the account is now", async () => {
+     account = free;
+     await settle();
+diff --git a/src/components/CloudAddDialog.tsx b/src/components/CloudAddDialog.tsx
+index ecfcfb0a41a11899bb3f0e3daa6ea45997590279..38aad1511ab6f5c71ed5a8c19f5bc525300d4027 100644
+--- a/src/components/CloudAddDialog.tsx
++++ b/src/components/CloudAddDialog.tsx
+@@ -16,6 +16,7 @@ import { t } from "@/lib/i18n";
+ import { welcomeOnScreen } from "@/lib/onboarding";
+ import { useStore } from "@/state/store";
+ import { openCloudMove } from "@/lib/cloud-move";
++import { withoutOfferAfterSignIn } from "@/lib/cloud-sales";
+ import { AddCloudFlow } from "./cloud-buy/AddCloudFlow";
+ import { ChooseScreen } from "./cloud-buy/ChooseScreen";
+ import { OneCloudScreen, StatusScreen } from "./cloud-buy/OneCloudScreen";
+@@ -154,7 +155,7 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
+     void bridge.state().then(next => { if (active && !updated) setAccount(next); }).catch(() => {});
+     return () => { active = false; unsubscribe(); };
+   }, [open, bridge]);
+-  const view = open ? cloudAddView(account, offer, { now: now(), error, choosing, conflict, signIn, arrived, terms, following }) : null;
++  const view = open ? withoutOfferAfterSignIn(cloudAddView(account, offer, { now: now(), error, choosing, conflict, signIn, arrived, terms, following }), request?.signIn === true) : null;
+   const offerKey = open && view && OFFER_VIEWS.includes(view.kind) && account ? `${account.status}:${JSON.stringify(account.offer ?? null)}:${asked}` : null;
+   useEffect(() => {
+     if (!offerKey || !bridge?.offer) return;
+diff --git a/src/components/CloudUpsell.test.ts b/src/components/CloudUpsell.test.ts
+index a3f7d2b740f985f28ea73fbc91f081882142ba09..b2f1aefa7b570060ca36571e98c2fbd238299d7a 100644
+--- a/src/components/CloudUpsell.test.ts
++++ b/src/components/CloudUpsell.test.ts
+@@ -48,72 +48,13 @@ beforeEach(() => {
+ });
+ 
+ describe("the dusk cloud offer in the sidebar's spot", () => {
+-  it("is the website sidebar's card: dusk cloud keeps your bots working, and Keep them working, with no nap in it", async () => {
+-    const html = await launch();
+-    expect(html).toContain('data-spot-card=""');
+-    expect(html).toContain("dusk cloud keeps your bots working, even when your Mac is off.");
+-    expect(html).toContain(">Keep them working<");
+-    expect(html).not.toMatch(/\bnap/i);
+-    expect(track).toHaveBeenCalledWith("upsell_shown", { source: "app_sidebar" });
+-  });
+-
+-  it("switches to their own numbers once someone is invested, counted as app_invested, once per account", async () => {
+-    f.state.bots = bots(3);
+-    const html = await launch();
+-    expect(html).toContain('data-spot-cta="cloud-invested"');
+-    expect(html).toContain("good crew of bots");
+-    expect(html).toContain("dusk cloud keeps them working, even when your Mac is off.");
+-    expect(track).toHaveBeenCalledWith("upsell_shown", { source: "app_invested" });
+-    expect(track).not.toHaveBeenCalledWith("upsell_shown", { source: "app_sidebar" });
+-    expect(f.state.config.onboarding.hintsSeen).toContain("cloud-invested-v1");
+-    expect(await settle(), "holds for the rest of the launch").toContain("good crew of bots");
+-    today(1);
+-    expect(await launch(), "the next launch is back to the plain card").toContain('data-spot-cta="cloud"');
+-  });
+-
+-  it("quotes messages and routines too", async () => {
+-    f.state.bots = [...bots(1, 25), ...bots(1, 25)];
+-    expect(await launch()).toContain("heavy workload");
+-    f.state.bots = bots(1); f.state.config.onboarding.hintsSeen = []; storage.clear(); today(); f.state.routines = [{ id: "a" }, { id: "b" }, { id: "c" }];
+-    expect(await launch()).toContain("routines are doing real work");
+-  });
+-
+-  it("Get dusk cloud opens Add a Cloud as app_invested, and that showing is over", async () => {
+-    f.state.bots = bots(3);
+-    await launch();
+-    f.index = 0; f.ref = 0;
+-    const element = (Card as () => unknown)() as any;
+-    const buttons: any[] = [];
+-    const walk = (node: any) => { if (!node || typeof node !== "object") return; if (node.type === "button") buttons.push(node); [node.props?.children].flat().forEach(walk); };
+-    walk(element.type(element.props));
+-    buttons.find(button => button.props["data-spot-cta-start"] === "").props.onClick();
+-    expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_invested", signIn: true });
+-    expect(track).toHaveBeenCalledWith("upsell_click", { source: "app_invested", ms: expect.any(Number) });
+-    expect(await settle(), "clicked: this showing is over").toBe("");
+-  });
+-
+-  it("the x ends the showing for this launch and is counted as a dismiss", async () => {
+-    await launch();
+-    f.index = 0; f.ref = 0;
+-    const element = (Card as () => unknown)() as any;
+-    const buttons: any[] = [];
+-    const walk = (node: any) => { if (!node || typeof node !== "object") return; if (node.type === "button") buttons.push(node); [node.props?.children].flat().forEach(walk); };
+-    walk(typeof element.type === "function" ? element.type(element.props) : element);
+-    buttons.find(button => button.props["aria-label"] === "Hide").props.onClick();
+-    expect(track).toHaveBeenCalledWith("upsell_dismiss", { source: "app_sidebar", ms: expect.any(Number) });
+-    expect(await settle()).toBe("");
+-    expect(storage.has("dusk-cloud-sidebar-card-until")).toBe(false);
+-  });
+-
+-  it("twice a day at most while the app is in use, never again within three hours", async () => {
+-    today(0);
+-    expect(await launch(), "the app in use today").toContain("data-spot-cta");
+-    today(0, { shown: 1, lastShownAt: Date.now() - 3600_000 });
+-    expect(await launch()).toBe("");
+-    today(0, { shown: 1, lastShownAt: Date.now() - 3 * 3600_000 - 1 });
+-    expect(await launch(), "the second, three hours on").toContain("data-spot-cta");
+-    today(30, { shown: 2, lastShownAt: Date.now() - 5 * 3600_000 });
+-    expect(await launch(), "two at most, however busy the day").toBe("");
++  it("never shows: not the plain card, not someone's own numbers, at no time of day", async () => {
++    for (const crew of [bots(1), bots(3), [...bots(1, 25), ...bots(1, 25)]]) {
++      f.state.bots = crew;
++      for (const day of [() => today(0), () => today(1), () => today(30)]) { day(); expect(await launch()).toBe(""); }
++    }
++    expect(track).not.toHaveBeenCalledWith("upsell_shown", expect.anything());
++    expect(f.state.config.onboarding.hintsSeen).not.toContain("cloud-invested-v1");
+   });
+ 
+   it("never in a store build, nor before the first reply", async () => {
+diff --git a/src/components/LateRoutineCard.tsx b/src/components/LateRoutineCard.tsx
+index 4fbf164958621be033cb391caacf7b73183d54b2..d3178b4115b316e47baac16cc3a5ea37160dcd47 100644
+--- a/src/components/LateRoutineCard.tsx
++++ b/src/components/LateRoutineCard.tsx
+@@ -1,6 +1,7 @@
+ import { AlarmClock } from "../icons";
+ import type { AsleepWork } from "@/lib/asleep-work";
+ import { useUpsellShown } from "@/lib/cloud-upsell";
++import { sellsDuskCloud } from "@/lib/cloud-sales";
+ import { activeLocale, t } from "@/lib/i18n";
+ import type { LateRoutineRun } from "@/lib/late-routine";
+ import { routineDateTime } from "@/lib/routine-display";
+@@ -60,7 +61,7 @@ export function RoutineSleepCard({ sleep, onCloud, onKeepAwake, onDismiss }: { s
+       {sleep.reason === "missed" ? t("routines.sleep.bodyMissed", { count: sleep.count }) : t("routines.sleep.bodySlept")}
+     </p>
+     <div className="mt-3 flex flex-col items-stretch gap-2">
+-      <button type="button" data-routine-sleep-cloud="" className={PRIMARY_BUTTON} onClick={onCloud}>{t("routines.sleep.cloud")}</button>
++      {sellsDuskCloud() && <button type="button" data-routine-sleep-cloud="" className={PRIMARY_BUTTON} onClick={onCloud}>{t("routines.sleep.cloud")}</button>}
+       <button type="button" data-routine-sleep-awake="" className="ui-button min-h-9 px-3 py-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" onClick={onKeepAwake}>{t("routines.sleep.awake", { device })}</button>
+     </div>
+   </NoticeCard>;
+diff --git a/src/components/PlaceSetup.dom.test.ts b/src/components/PlaceSetup.dom.test.ts
+index bf17a1aa64696f13d549246185d7de25efb3c2ea..2a4ba34ac93c09e41e21ddecae8ed0ecae0c9fc4 100644
+--- a/src/components/PlaceSetup.dom.test.ts
++++ b/src/components/PlaceSetup.dom.test.ts
+@@ -63,8 +63,7 @@ it("adding a server by one line shows the line, then each step live, then opens
+   const onClose = vi.fn();
+   await act(async () => { root.render(createElement(PlaceSetup, { onClose })); });
+   await settle();
+-  expect(q("[data-place-setup=choose]")).toBeTruthy();
+-  await click(q("[data-place-add-choice=server]"));
++  expect(q("[data-place-setup=server]"), "with no cloud to offer, the sheet opens on adding a server").toBeTruthy();
+   expect(q("[data-setup-method=relay]")?.textContent).not.toContain("Recommended");
+   expect(q("[data-setup-method=cloudflare]")?.textContent).toContain("Recommended");
+   await click(q("[data-setup-method=relay]"));
+@@ -297,11 +296,11 @@ it("a dusk bot already running is connected by its address and code, and what wa
+   expect(onClose).toHaveBeenCalled();
+ });
+ 
+-it("from the rail it offers a new organization and another account under the two choices", async () => {
++it("from the rail it offers a new organization and another account under the server choice, and no dusk cloud", async () => {
+   const onAccount = vi.fn();
+   vi.stubGlobal("duskDesktop", { cloudAccount: {}, workspaces: { add: vi.fn() } });
+   await act(async () => { root.render(createElement(PlaceSetup, { onClose: vi.fn(), onAccount, choices: { cloud: true, link: true, address: true, organization: true, account: true } })); });
+-  expect(q("[data-place-add-choice=cloud]")).toBeTruthy();
++  expect(q("[data-place-add-choice=cloud]")).toBeNull();
+   expect(q("[data-place-add-choice=server]")).toBeTruthy();
+   await click(q("[data-place-add-choice=account]"));
+   expect(onAccount).toHaveBeenCalled();
+@@ -316,27 +315,27 @@ it("a server signed in to the account but not connected here goes straight to it
+   expect(q("[data-place-setup-way=address]")).toBeTruthy();
+ });
+ 
+-it("choosing dusk cloud opens the buying sheet, never Settings", async () => {
++it("the app's sheet offers no dusk cloud to buy: it opens on adding a server", async () => {
+   vi.stubGlobal("duskDesktop", { cloudAccount: {} });
+   const { openPlaceSetup } = await import("@/lib/place-setup");
+   const { PlaceSetupHost } = await import("./PlaceSetupHost");
+   openPlaceSetup();
+   await act(async () => { root.render(createElement(PlaceSetupHost)); });
+-  await click(q("[data-place-add-choice=cloud]"));
+-  expect(fixture.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_settings" });
+-  expect(fixture.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "toggleAppSettings" }));
++  await settle();
++  expect(q("[data-place-setup=server]")).toBeTruthy();
++  expect(q("[data-place-add-choice=cloud]")).toBeNull();
++  expect(fixture.dispatch).not.toHaveBeenCalled();
+ });
+ 
+-it("the rail's sheet buys a first cloud and hands a server to the app window, each through main", async () => {
++it("the rail's sheet offers no cloud to buy, and hands a server to the app window through main", async () => {
+   const onBuy = vi.fn(), onServer = vi.fn(), onClose = vi.fn();
+   vi.stubGlobal("duskDesktop", { cloudAccount: {}, workspaces: { add: vi.fn() } });
+-  await act(async () => { root.render(createElement(PlaceSetup, { onClose, onBuy, onServer, choices: { cloud: true, link: true, address: true } })); });
+-  await click(q("[data-place-add-choice=cloud]"));
+-  expect(onBuy).toHaveBeenCalledTimes(1);
+-  await act(async () => { root.render(createElement(PlaceSetup, { key: "again", onClose, onBuy, onServer, choices: { cloud: true, link: true, address: true } })); });
++  await act(async () => { root.render(createElement(PlaceSetup, { onClose, onBuy, onServer, choices: { cloud: true, link: true, address: true, organization: true } })); });
++  expect(q("[data-place-add-choice=cloud]")).toBeNull();
+   await click(q("[data-place-add-choice=server]"));
+   expect(onServer).toHaveBeenCalledTimes(1);
+-  expect(onClose).toHaveBeenCalledTimes(2);
++  expect(onClose).toHaveBeenCalledTimes(1);
++  expect(onBuy).not.toHaveBeenCalled();
+ });
+ 
+ it("this computer with no bots names the server they are on, switches there, or brings them back", async () => {
+diff --git a/src/components/PlaceSetup.tsx b/src/components/PlaceSetup.tsx
+index ec182593f1cc608732fb6f25e84186aea875d2fc..5f107bd352483f0d170309bdac3d2745ce6b3651 100644
+--- a/src/components/PlaceSetup.tsx
++++ b/src/components/PlaceSetup.tsx
+@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
+ import { Building2, ChevronRight, Loader2, UserRound } from "../icons";
+ import type { RailAddChoices } from "../../electron/cloud-rail.mjs";
+ import { track } from "@/lib/analytics";
++import { sellsDuskCloud } from "@/lib/cloud-sales";
+ import { cn } from "@/lib/cn";
+ import { useCopyFeedback } from "@/lib/copy-text";
+ import { t } from "@/lib/i18n";
+@@ -64,7 +65,7 @@ export function PlaceSetup({ onClose, start, choices, onAccount, onBuy, onServer
+   onClose: () => void; start?: PlaceSetupView; choices?: RailAddChoices; onAccount?: () => void; onBuy?: () => void; onServer?: () => void; connect?: string;
+ }) {
+   const rail = usePlaces();
+-  const canBuy = (choices ? choices.cloud : Boolean(window.duskDesktop?.cloudAccount)) && window.duskDesktop?.remoteClient?.active !== true;
++  const canBuy = sellsDuskCloud() && (choices ? choices.cloud : Boolean(window.duskDesktop?.cloudAccount)) && window.duskDesktop?.remoteClient?.active !== true;
+   const organization = choices?.organization === true;
+   const account = choices?.account === true && Boolean(onAccount);
+   const server = choices ? choices.link || choices.address === true : true;
+diff --git a/src/components/ProIntroduction.test.ts b/src/components/ProIntroduction.test.ts
+index 2ebda1285134c8fce728cd868d84b5ea8e271615..9e92e514ac1d52533d73f4b69c07b7bd1d22417b 100644
+--- a/src/components/ProIntroduction.test.ts
++++ b/src/components/ProIntroduction.test.ts
+@@ -1,4 +1,3 @@
+-import { LEGACY } from "../../electron/legacy-names.mjs";
+ import { Children, createElement, isValidElement, type EffectCallback, type ReactElement, type ReactNode } from "react";
+ import { renderToStaticMarkup } from "react-dom/server";
+ import { afterEach, beforeEach, expect, it, vi } from "vitest";
+@@ -48,30 +47,12 @@ const press = (label: string, Component = ProSettingsCard) => {
+   expect(button, label).toBeTruthy(); button!.props.onClick!();
+ };
+ 
+-it("for someone who may buy: what Cloud does, the Admin's lowest price and money-back; Start free trial and Compare plans both open the sheet, never the website", async () => {
+-  const html = await card(signedOut);
+-  for (const text of ["dusk cloud", "Keeps your bots and routines running, even when this computer is off.", "dusk cloud plans from $15/month + tax where applicable.",
+-    "14-day money-back on every plan.", "dusk bot on this computer stays free for noncommercial use.", "Compare plans", "Start free trial", "Sign in to your cloud plan"]) expect(html).toContain(text);
+-  for (const gone of [LEGACY.envPrefixes[0].slice(0, -1), "$89", "launch price", "New features first", "Get Pro", `${LEGACY.product} Pro`, `${LEGACY.product} Cloud`, "dusk bot Pro", "dusk bot Cloud"]) expect(html).not.toContain(gone);
+-  press("Start free trial");
+-  expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_settings" });
+-  f.dispatch.mockClear();
+-  press("Compare plans"); await flush();
+-  expect(f.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "openCloudAdd", source: "app_settings" });
+-  expect(openExternal).not.toHaveBeenCalled();
+-  press("Sign in to your cloud plan");
+-  expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_settings", signIn: true });
+-  expect(html).toMatch(/class="ui-button ui-button-primary"[^>]*>Start free trial</);
+-});
+-
+-it("without a trial it says Add a Cloud; signed in, no sign-in link; without the Admin's numbers, no price and no money-back", async () => {
+-  offer = { plans: PLANS.map(({ trialDays: _days, ...rest }) => rest), recommended: "pro" };
++it("offers no plan to someone who could buy one: signed out there is no card, signed in it only names the free plan", async () => {
++  expect(await card(signedOut)).toBe("");
+   const html = await card(plan());
+-  expect(html).toContain(">Add a cloud<"); expect(html).not.toContain("Start free trial");
+-  expect(html).not.toContain("sign in to your cloud plan"); expect(html).not.toContain("money-back");
+-  offer = null;
+-  const unknown = await card(plan());
+-  expect(unknown).toContain(">Add a cloud<"); expect(unknown).not.toContain("plans from");
++  expect(html).toContain("No plan yet"); expect(html).toContain("dusk cloud settings");
++  for (const gone of ["Start free trial", "Add a cloud", "Compare plans", "plans from", "money-back"]) expect(html).not.toContain(gone);
++  expect(bridge.offer).not.toHaveBeenCalled();
+ });
+ 
+ it("someone with a plan sees that plan and the way to it, never an offer, and Cloud is never asked", async () => {
+@@ -103,7 +84,7 @@ it("never offers a plan to anyone who pays, may pay, or whose state is unknown;
+     { status: "reauth-required", message: "expired", lastPlan: { active: true } }, { status: "reauth-required" },
+   ];
+   for (const state of nobodyToSell) expect(proOfferAvailable(state), JSON.stringify(state)).toBe(false);
+-  expect(proOfferAvailable(signedOut)).toBe(true); expect(proOfferAvailable(plan())).toBe(true);
++  expect(proOfferAvailable(signedOut)).toBe(false); expect(proOfferAvailable(plan())).toBe(false);
+   vi.stubGlobal("window", { duskDesktop: { remoteClient: { active: true }, cloudAccount: bridge } });
+   expect(await card(signedOut)).toBe("");
+   vi.stubGlobal("window", {});
+diff --git a/src/components/PublishedPageCard.test.ts b/src/components/PublishedPageCard.test.ts
+index 4f9e012317bc4a24286ab1dc54175fa287519bff..7176dee0d3cbe7d7f31d84fb1a7e35d552f31699 100644
+--- a/src/components/PublishedPageCard.test.ts
++++ b/src/components/PublishedPageCard.test.ts
+@@ -98,14 +98,14 @@ describe("a published page's card", () => {
+     } finally { root.unmount(); }
+   });
+ 
+-  it("at the free limit, says so in the person's words and opens the app's Get Cloud flow", () => {
++  it("at the free limit, says so in the person's words and offers no dusk cloud", () => {
+     desktop({ cloudAccount: {} });
+     const { container, root } = render(page({ state: "limit", title: "Bake sale", plan: "free", upgrade: true, usage: { pages: 5, limit: 5 }, message: "server words" }));
+     try {
+-      expect(container.textContent).toContain("You’ve used your 5 free pages. dusk cloud gives you more, and pages without the badge.");
++      expect(container.textContent).toContain("You’ve used all 5 pages. Unpublish a page to make room.");
++      expect(container.textContent).not.toContain("dusk cloud");
+       expect(container.textContent).toContain("5 of 5 pages");
+-      container.querySelector("button")!.click();
+-      expect(dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_pages" });
++      expect(container.querySelectorAll("button")).toHaveLength(0);
+     } finally { root.unmount(); }
+   });
+ 
+diff --git a/src/components/PublishedPageCard.tsx b/src/components/PublishedPageCard.tsx
+index 2ba0b2fbdb696e147f971166d4755037bec89828..f1a7cbcb701aec142f386e89d368e535c75e4d57 100644
+--- a/src/components/PublishedPageCard.tsx
++++ b/src/components/PublishedPageCard.tsx
+@@ -3,6 +3,7 @@ import { storeApp } from "@/lib/store-app";
+ import { ArrowUpRight, Check, Copy, Globe, Loader2, X } from "../icons";
+ import type { PublishedPageCard as Card } from "../../shared/published-page";
+ import { cloudPlanLabel } from "@/lib/cloud-plan";
++import { sellsDuskCloud } from "@/lib/cloud-sales";
+ import { cn } from "@/lib/cn";
+ import { useCopyFeedback } from "@/lib/copy-text";
+ import { usePageOpener } from "@/lib/page-open";
+@@ -15,7 +16,7 @@ const usageLine = (card: Card) => card.usage ? t("chat.page.usage", { pages: car
+ function limitLine(card: Card): string {
+   const limit = card.usage?.limit;
+   if (limit === undefined) return card.message ?? "";
+-  if (storeApp()) return t("chat.page.limitReached", { limit });
++  if (storeApp() || (card.plan === "free" && !sellsDuskCloud())) return t("chat.page.limitReached", { limit });
+   return card.plan === "free" ? t("chat.page.freeLimit", { limit }) : t("chat.page.planLimit", { limit, plan: cloudPlanLabel(card.plan) });
+ }
+ 
+@@ -66,7 +67,7 @@ export function PublishedPageCard({ message }: { message: Message }) {
+       {card.state === "unpublished" && <p className="mt-1 text-[13px] text-ink-secondary">{t("chat.page.unpublished")}</p>}
+       {card.state === "limit" && <>
+         <p dir="auto" className="mt-1 text-[13px] leading-snug text-ink-secondary">{limitLine(card)}</p>
+-        {card.upgrade && bridge && <button type="button" className={cn(ASK_PRIMARY_BUTTON, "mt-2")}
++        {card.upgrade && bridge && sellsDuskCloud() && <button type="button" className={cn(ASK_PRIMARY_BUTTON, "mt-2")}
+           onClick={() => dispatch({ type: "openCloudAdd", source: "app_pages" })}>{t("chat.page.morePages")}</button>}
+       </>}
+     </div>
+diff --git a/src/components/WorkspacesSettings.tsx b/src/components/WorkspacesSettings.tsx
+index b34c34f7dbb4cf89aa1514bb12a7918f0b178418..3475068e0b991eb4650645d839ef39a3979dc1e7 100644
+--- a/src/components/WorkspacesSettings.tsx
++++ b/src/components/WorkspacesSettings.tsx
+@@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
+ import { removePlace, usePlaces, type RailPlace } from "@/lib/places";
+ import { thisComputerPage, vpsLinkAvailable } from "@/lib/vps-link";
+ import { openCloudMove } from "@/lib/cloud-move";
++import { sellsDuskCloud } from "@/lib/cloud-sales";
+ import { desktopShowsOtherServer } from "@/lib/other-server";
+ import { useVpsCloudMove } from "@/lib/vps-cloud-move";
+ import { Trash2 } from "../icons";
+@@ -136,9 +137,9 @@ export function WorkspacesGroup({ onAdd }: { onAdd: () => void }) {
+     kind: currentKind(here.current),
+   }], desktopWindow());
+   const hasCloud = places.some((place) => place.kind === "cloud" || place.kind === "team");
+-  const canBuy = Boolean(window.duskDesktop?.cloudAccount) && window.duskDesktop?.remoteClient?.active !== true;
++  const canBuy = sellsDuskCloud() && Boolean(window.duskDesktop?.cloudAccount) && window.duskDesktop?.remoteClient?.active !== true;
+   // a server of the person's own on screen: main answers the move's view only there, so an answer means it can move
+-  const serverMove = useVpsCloudMove(desktopShowsOtherServer() && state.config?.cloudHome !== true).view;
++  const serverMove = useVpsCloudMove(sellsDuskCloud() && desktopShowsOtherServer() && state.config?.cloudHome !== true).view;
+   const moveServer = () => { dispatch({ type: "toggleSettings", open: false }); openCloudMove("cloud"); };
+ 
+   const open = (place: RailPlace) => {
+diff --git a/src/components/app/PageTools.tsx b/src/components/app/PageTools.tsx
+index cd36108bc62d85ab214f317a4d8f53f2e120eb5f..0944d6128776b7be70ef8db4295706a32148fcce 100644
+--- a/src/components/app/PageTools.tsx
++++ b/src/components/app/PageTools.tsx
+@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
+ import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Copy, Crosshair, Globe, Loader2, Maximize2, Share2, Trash2, X } from "../../icons";
+ import { useStore } from "@/state/store";
+ import { openExternalLink } from "@/lib/app-links";
++import { sellsDuskCloud } from "@/lib/cloud-sales";
+ import { cn } from "@/lib/cn";
+ import { useCopyFeedback } from "@/lib/copy-text";
+ import { t } from "@/lib/i18n";
+@@ -194,7 +195,7 @@ export function PageNotes({ version, point, share, className }: Pick<PageToolsPr
+     rows.push(
+       <div key="refused" role="alert" className="flex items-center gap-2 px-1 text-[13px] text-ink-secondary">
+         <span dir="auto" className="min-w-0 flex-1">{state.text}</span>
+-        {state.card?.upgrade && window.duskDesktop?.cloudAccount && !window.duskDesktop.remoteClient?.active && (
++        {state.card?.upgrade && sellsDuskCloud() && window.duskDesktop?.cloudAccount && !window.duskDesktop.remoteClient?.active && (
+           <button type="button" className={ASK_PRIMARY_BUTTON} onClick={() => dispatch({ type: "openCloudAdd", source: "app_pages" })}>{t("chat.page.morePages")}</button>
+         )}
+       </div>,
+diff --git a/src/components/bot-panel/CloudDesktop.dom.test.ts b/src/components/bot-panel/CloudDesktop.dom.test.ts
+index f630bfe5fa6de8fbc6e9490676a0c5a9ddd5031e..cd70db9d43861c448f9c8dd4366a4b0554070023 100644
+--- a/src/components/bot-panel/CloudDesktop.dom.test.ts
++++ b/src/components/bot-panel/CloudDesktop.dom.test.ts
+@@ -63,13 +63,12 @@ describe("the cloud desktop row", () => {
+     expect(host.querySelector("[data-none]")).not.toBeNull();
+   });
+ 
+-  it("offers Add a Cloud to an account without one", async () => {
+-    const bridges = desktop({ account: { status: "connected", clouds: [] } });
+-    await render();
+-    expect(row()?.textContent).toContain("Get one");
+-    row()!.click();
+-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_menu" });
+-    expect(bridges.cloudSendPage.setKeepHere).not.toHaveBeenCalled();
++  it("is not there for an account without a Cloud, signed out or with a stale checkout", async () => {
++    for (const account of [{ status: "connected", clouds: [] }, { status: "signed-out" }, { status: "connected", clouds: [{ ...HOME, status: "checkout" }] }] as CloudAccountState[]) {
++      desktop({ account });
++      await render();
++      expect(host.querySelector("[data-none]"), account.status).not.toBeNull();
++    }
+   });
+ 
+   it("says a Cloud being set up is on its way, and does nothing yet", async () => {
+diff --git a/src/components/bot-panel/CloudDesktop.tsx b/src/components/bot-panel/CloudDesktop.tsx
+index 04d968d9c44e438469762be6f482c85eed8615b3..4aa662dfe516fc17eeafab681a6512b407b9c942 100644
+--- a/src/components/bot-panel/CloudDesktop.tsx
++++ b/src/components/bot-panel/CloudDesktop.tsx
+@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
+ import type { CloudAccountState, CloudPlanSnapshot } from "../../../electron/cloud-account.mjs";
+ import type { KeepHereState } from "../../../electron/cloud-send.mjs";
+ import { cloudDesktopHint, cloudDesktopOnCloud, cloudDesktopOnComputer, type CloudDesktopView } from "@/lib/cloud-desktop";
++import { withoutCloudPurchase } from "@/lib/cloud-sales";
+ import { ipcErrorText } from "@/lib/cloud-send";
+ import { t } from "@/lib/i18n";
+ import { useStore } from "@/state/store";
+@@ -59,7 +60,7 @@ export function useCloudDesktop() {
+   }, [send, notice, account]);
+ 
+   const view: CloudDesktopView | null = !bridge ? null
+-    : cloudPage ? cloudDesktopOnCloud(plan, keep) : cloudDesktopOnComputer(account, keep, notice?.move ?? null);
++    : cloudPage ? cloudDesktopOnCloud(plan, keep) : withoutCloudPurchase(cloudDesktopOnComputer(account, keep, notice?.move ?? null));
+ 
+   const run = (work: () => Promise<unknown>, after?: () => void) => {
+     if (busy) return;
+diff --git a/src/components/bot-panel/ComputerTab.tsx b/src/components/bot-panel/ComputerTab.tsx
+index d738d05e086fe594564bcf8b8d8042e7eedc4eb0..88df1f0872781520371cf87d14175b609a8a72d2 100644
+--- a/src/components/bot-panel/ComputerTab.tsx
++++ b/src/components/bot-panel/ComputerTab.tsx
+@@ -4,6 +4,7 @@ import { phoneApp, storeApp } from "@/lib/store-app";
+ 
+ import { cloudMoveStage, openCloudMove, runsOnHost, type CloudMoveStage, type RunsOnHost } from "@/lib/cloud-move";
+ import { cloudPlanView } from "@/lib/cloud-plan";
++import { sellsDuskCloud } from "@/lib/cloud-sales";
+ import { cn } from "@/lib/cn";
+ import { builtInBrowserEnabled } from "@/lib/feature-flags";
+ import { writeComputerPanelView, type ComputerPanelView } from "@/lib/computer-panel-view";
+@@ -289,7 +290,7 @@ export function ComputerTab({ bot, derived, cloudFor }: {
+   const cloudBots = (cloudFor ?? [bot]).filter((one) => one.yourAccess !== "view");
+   const local = isLocalHost(host);
+   // a bot on a server moves to cloud desktop; one on dusk cloud that came from this computer can go back
+-  const toCloud = cloudBots.length > 0 && !local && host.kind !== "cloud" && stage !== null;
++  const toCloud = sellsDuskCloud() && cloudBots.length > 0 && !local && host.kind !== "cloud" && stage !== null;
+   const cloudLabel = stage === "preparing" || stage === "moving" ? t("runsOn.movingCloud")
+     : stage === "moved" || stage === "open" ? t("runsOn.openCloud")
+     : stage === "coming-back" ? t("runsOn.movingBack") : t("runsOn.moveDuskCloud");
+@@ -298,7 +299,7 @@ export function ComputerTab({ bot, derived, cloudFor }: {
+   // only dusk cloud offers to add a computer; anywhere else a bot with none shows its browser and the cloud card
+   const addComputer = host.kind === "cloud";
+   // a bot leads with its browser on this computer, and on a server when its computer is that browser; the dusk cloud card follows it
+-  const cloudOffer = local && cloudBots.length > 0 && !storeApp() && <CloudCtaCard bot={cloudBots[0]!} group={cloudBots} stage={stage} cloudDesktop={cloudDesktop} />;
++  const cloudOffer = sellsDuskCloud() && local && cloudBots.length > 0 && !storeApp() && <CloudCtaCard bot={cloudBots[0]!} group={cloudBots} stage={stage} cloudDesktop={cloudDesktop} />;
+   const ownScreen = current === "vm" || liveSurface === "vm" || (!local && current !== "browser");
+   const signInBrowser = state.signInFocus?.botId === bot.id && !state.signInFocus.consumed && state.signInFocus.place === "browser";
+   const helpBrowser = state.computerControl[bot.id]?.help?.place === "browser";
+diff --git a/src/components/vps-link/TransferSettings.tsx b/src/components/vps-link/TransferSettings.tsx
+index d87876e52a734501b4bf15ffaa749ef8d6ff1481..59ed3739233193ae39399542d58b4af604b5a087 100644
+--- a/src/components/vps-link/TransferSettings.tsx
++++ b/src/components/vps-link/TransferSettings.tsx
+@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
+ import { t } from "@/lib/i18n";
+ import { useStore } from "@/state/store";
+ import { openPlaceSetup } from "@/lib/place-setup";
++import { sellsDuskCloud } from "@/lib/cloud-sales";
+ import { formatBytes, useVpsLink, type VpsBackup, type VpsMoveBack, type VpsWhere } from "@/lib/vps-link";
+ import { Card, CopyRow, ItemRow, NavRow, NoteRow } from "../ListRows";
+ import { askConfirm, type ConfirmRequest } from "../ConfirmDialog";
+@@ -66,7 +67,7 @@ export function TransferSettings() {
+   const device = deviceWord();
+   const { state, dispatch } = useStore();
+   // dusk cloud is the way offered here; a server of one's own stays on the Connect from elsewhere page
+-  const cloud = Boolean(window.duskDesktop?.cloudAccount) && window.duskDesktop?.remoteClient?.active !== true && !state.config?.cloudHome;
++  const cloud = sellsDuskCloud() && Boolean(window.duskDesktop?.cloudAccount) && window.duskDesktop?.remoteClient?.active !== true && !state.config?.cloudHome;
+ 
+   const load = useCallback(() => {
+     if (!bridge) return;
+diff --git a/src/lib/cloud-plan.ts b/src/lib/cloud-plan.ts
+index 0654760b7d2afade7e086ed5827613dbc68b15ea..13d0faaf3eff957a843dc9840037bef7bced5218 100644
+--- a/src/lib/cloud-plan.ts
++++ b/src/lib/cloud-plan.ts
+@@ -3,6 +3,7 @@ import type { CloudOffer, CloudOfferPlan, CloudPlanAllowances, CloudSetupStep, C
+ import { planTeam, teamPlan } from "../../electron/cloud-team-plan.mjs";
+ import { activeLocale, t } from "@/lib/i18n";
+ import { phoneAppEnabled } from "@/lib/feature-flags";
++import { sellsDuskCloud } from "@/lib/cloud-sales";
+ import type { LocaleKey } from "@/locales";
+ 
+ const PLAN_LABEL: Record<string, string> = { starter: "Plus", personal: "Personal", pro: "Pro", max: "Max" };
+@@ -47,7 +48,7 @@ export function cloudPlanView(account: CloudAccountState | null | undefined): Cl
+ }
+ 
+ export function buyOfferAllowed(view: CloudPlanView): boolean {
+-  return view.kind === "signed-out" || view.kind === "free";
++  return sellsDuskCloud() && (view.kind === "signed-out" || view.kind === "free");
+ }
+ 
+ /** What the X research card offers someone whose server has no plan credential yet: a paying desktop is still connecting
+diff --git a/src/lib/cloud-sales.ts b/src/lib/cloud-sales.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..53ed42080a1e0fb7d8905c6dfea9a2e55d6daf4d
+--- /dev/null
++++ b/src/lib/cloud-sales.ts
+@@ -0,0 +1,18 @@
++import type { CloudDesktopStep, CloudDesktopView } from "@/lib/cloud-desktop";
++import type { CloudAddView } from "@/lib/cloud-plan";
++
++export function sellsDuskCloud(): boolean {
++  return false;
++}
++
++const PURCHASE_STEPS: ReadonlySet<CloudDesktopStep> = new Set(["get", "finish"]);
++
++export function withoutCloudPurchase(view: CloudDesktopView | null): CloudDesktopView | null {
++  return view && PURCHASE_STEPS.has(view.step) && !sellsDuskCloud() ? null : view;
++}
++
++const OFFER_VIEWS: ReadonlySet<CloudAddView["kind"]> = new Set(["offer", "waiting", "unreachable", "error"]);
++
++export function withoutOfferAfterSignIn(view: CloudAddView | null, signingIn: boolean): CloudAddView | null {
++  return view && signingIn && OFFER_VIEWS.has(view.kind) && !sellsDuskCloud() ? { kind: "settings" } : view;
++}
+diff --git a/src/lib/cloud-upsell.test.ts b/src/lib/cloud-upsell.test.ts
+index fa837cb78acb0d29751c78b08bf5f06c24121b02..94ee417be404b021992a95da5acdf809c0a01425 100644
+--- a/src/lib/cloud-upsell.test.ts
++++ b/src/lib/cloud-upsell.test.ts
+@@ -42,9 +42,9 @@ it("says 24/7 once per cooldown, shared by the inline note and the new-routine d
+   expect(alwaysOnCooling(NOW + ALWAYS_ON_COOLDOWN + 1)).toBe(false);
+ });
+ 
+-it("is hidden with a cloud, an organization, off this computer's page, and waits while loading", () => {
+-  expect(cloudUpsellAllowed({ here: true, view: { kind: "signed-out" }, managed: false })).toBe(true);
+-  expect(cloudUpsellAllowed({ here: true, view: { kind: "free" }, managed: false })).toBe(true);
++it("is hidden for everyone, with a cloud or without, and waits while loading", () => {
++  expect(cloudUpsellAllowed({ here: true, view: { kind: "signed-out" }, managed: false })).toBe(false);
++  expect(cloudUpsellAllowed({ here: true, view: { kind: "free" }, managed: false })).toBe(false);
+   expect(cloudUpsellAllowed({ here: true, view: { kind: "paid", label: "Pro", checking: false }, managed: false })).toBe(false);
+   expect(cloudUpsellAllowed({ here: true, view: { kind: "attention", label: null }, managed: false })).toBe(false);
+   expect(cloudUpsellAllowed({ here: true, view: { kind: "free" }, managed: true })).toBe(false);
+diff --git a/src/lib/default-bot.test.ts b/src/lib/default-bot.test.ts
+index be4b275c6df836230f6c881a3b823262156b25e2..8a77014253746d6116bae4f1479e1da1abd4642d 100644
+--- a/src/lib/default-bot.test.ts
++++ b/src/lib/default-bot.test.ts
+@@ -47,13 +47,13 @@ describe("what Dusk offers to set up", () => {
+   const fresh = { aiReady: false, ownBots: 0, onCloud: false, team: false, remote: false, phoneApp: true };
+ 
+   it("never offers the phone while the phone app is hidden", () => {
+-    expect(introChips({ ...fresh, phoneApp: false })).toEqual(["ai", "apps", "cloud"]);
++    expect(introChips({ ...fresh, phoneApp: false })).toEqual(["ai", "apps"]);
+   });
+ 
+-  it("chips for only what its look around found missing, in order: AI, apps, skills, phone, Cloud", () => {
+-    expect(introChips(fresh)).toEqual(["ai", "apps", "phone", "cloud"]);
+-    expect(introChips({ ...fresh, aiReady: true, importFound: true })).toEqual(["apps", "import", "phone", "cloud"]);
+-    expect(introChips({ ...fresh, aiReady: true, appsConnected: true, phonePaired: true })).toEqual(["cloud"]);
++  it("chips for only what its look around found missing, in order: AI, apps, skills, phone, and never Cloud", () => {
++    expect(introChips(fresh)).toEqual(["ai", "apps", "phone"]);
++    expect(introChips({ ...fresh, aiReady: true, importFound: true })).toEqual(["apps", "import", "phone"]);
++    expect(introChips({ ...fresh, aiReady: true, appsConnected: true, phonePaired: true })).toEqual([]);
+     expect(introChips({ ...fresh, aiReady: true, remote: true })).toEqual(["apps", "phone"]);
+     expect(introChips({ ...fresh, aiReady: true, onCloud: true, importFound: false })).toEqual(["apps", "phone"]);
+     expect(INTRO_CHIPS).toBe(3);
+diff --git a/src/lib/default-bot.ts b/src/lib/default-bot.ts
+index cce97775bd511c7cbede6c70eaf605bf30284042..a186ff6fe4938803e68fc0e9baa6ebc2ef2e7d27 100644
+--- a/src/lib/default-bot.ts
++++ b/src/lib/default-bot.ts
+@@ -1,6 +1,7 @@
+ import { useSyncExternalStore } from "react";
+ 
+ import { api } from "@/state/api";
++import { sellsDuskCloud } from "@/lib/cloud-sales";
+ import { chiefScope, type OwnedBot } from "../../shared/bot-owner";
+ import { defaultBotPerson, viewersDefaultBot, type DefaultBotFields } from "../../shared/default-bot";
+ 
+@@ -110,7 +111,7 @@ export function introChips(input: IntroFacts): IntroChip[] {
+     ...(fresh && !input.appsConnected ? ["apps" as const] : []),
+     ...(fresh && input.importFound ? ["import" as const] : []),
+     ...(fresh && input.phoneApp && !input.phonePaired ? ["phone" as const] : []),
+-    ...(fresh && !input.onCloud && !input.remote ? ["cloud" as const] : []),
++    ...(fresh && sellsDuskCloud() && !input.onCloud && !input.remote ? ["cloud" as const] : []),
+   ];
+ }
+ 
+diff --git a/src/mobile/sheets/SettingsSheet.tsx b/src/mobile/sheets/SettingsSheet.tsx
+index d7042e62e999c7e337b516f189e731b9d2ade81a..0a98f8bd8b433d316f51fac1aa89d46ffcf916c2 100644
+--- a/src/mobile/sheets/SettingsSheet.tsx
++++ b/src/mobile/sheets/SettingsSheet.tsx
+@@ -10,6 +10,7 @@ import { useGroupYou } from "@/components/GroupAvatar";
+ import { UserAvatarArt, UserFace } from "@/components/UserAvatar";
+ import { newAvatarSeed, parseAccountAvatarUrl, parseUserAvatarChoice, plainAvatarChoice, type SyncedAccountFace, type UserAvatarChoice } from "../../../shared/user-avatar";
+ import { trackUpsell, watchUpsell } from "@/lib/cloud-upsell";
++import { sellsDuskCloud } from "@/lib/cloud-sales";
+ import { activeLocale, t } from "@/lib/i18n";
+ import { effectiveLanguage, setLanguageChoice, useLanguageChoice, usePageLanguage } from "@/lib/language-preference";
+ import { applySkinChoice, readSkinChoice, subscribeSkin, THEME_SKINS } from "@/lib/skins";
+@@ -515,7 +516,7 @@ function SettingsList({ onClose, push, placesState }: { onClose: () => void; pus
+           {rows.signOut && <SettingsRow icon={<LogOut />} label={t("accountGate.signOut")} chevron={false} onClick={confirmSignOut} />}
+         </SettingsSection>
+       )}
+-      {rows.dashboard && !state.config?.cloudHome && <CloudCard onOpen={() => void accountDashboardUrl().then((url) => platform.openExternal(url))} />}
++      {rows.dashboard && sellsDuskCloud() && !state.config?.cloudHome && <CloudCard onOpen={() => void accountDashboardUrl().then((url) => platform.openExternal(url))} />}
+       {rows.deleteAccount && (
+         <button type="button" data-settings-delete-account onClick={() => { haptic("tap"); push("delete"); }} className="mx-auto mt-4 block min-h-11 px-4 text-center text-[13px] text-danger">
+           {t("mobile.settings.deleteAccount")}

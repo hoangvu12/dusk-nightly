@@ -1,0 +1,46 @@
+From f4f1695e3c0bd7efab47cd14ccc61c287d615a01 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 23:13:33 +0000
+Subject: [PATCH] Windows package: Chromium locales for English and the app's
+ languages only
+
+Keeps 17 of Electron's 55 locale packs (13.3 MB); the 38 others (35.6 MB) are left out.
+---
+ build/electron-builder.yml          |  1 +
+ src/locales/windows-package.test.ts | 15 +++++++++++++++
+ 2 files changed, 16 insertions(+)
+ create mode 100644 src/locales/windows-package.test.ts
+
+diff --git a/build/electron-builder.yml b/build/electron-builder.yml
+index 17b2f0aca9113c7e80d67fbf2f9668d9bda834e2..323bab19d7296b83636865c0de70654800700310 100644
+--- a/build/electron-builder.yml
++++ b/build/electron-builder.yml
+@@ -176,6 +176,7 @@ win:
+     - target: zip
+       arch: x64
+   icon: build/icon.ico
++  electronLanguages: [en-US, en-GB, de, es, fr, hi, it, ja, ko, pl, pt-BR, ru, tr, uk, vi, zh-CN, zh-TW]
+   extraResources:
+     # built-in dictation: Windows PowerShell 5.1 + System.Speech, run by electron/speech.mjs
+     - from: electron/resources/windows-speech.ps1
+diff --git a/src/locales/windows-package.test.ts b/src/locales/windows-package.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d52adb14d1bd974ed15cc08bbd726a95b7bc4550
+--- /dev/null
++++ b/src/locales/windows-package.test.ts
+@@ -0,0 +1,15 @@
++import { readFileSync } from "node:fs";
++import { describe, expect, it } from "vitest";
++import { parse } from "yaml";
++import { localeChoices } from "./index";
++
++const builder = parse(readFileSync(new URL("../../build/electron-builder.yml", import.meta.url), "utf8"));
++const CHROMIUM_PACK: Record<string, string> = { en: "en-us", zh: "zh-cn" };
++
++describe("the Windows package's Chromium locales", () => {
++  const kept: string[] = builder.win.electronLanguages.map((language: string) => language.toLowerCase());
++
++  it.each(localeChoices.map(({ code }) => code))("keeps the pack for %s", (code) => {
++    expect(kept).toContain(CHROMIUM_PACK[code] ?? code);
++  });
++});

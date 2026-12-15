@@ -39,3 +39,59 @@ file = "patches/0006-home-one-device-keeps-the-shared-settings-and-every-other-d
 [[patch]]
 name = "settings-pick-which-device-is-home"
 file = "patches/0007-settings-pick-which-device-is-home.patch"
+
+[[patch]]
+name = "updates-check-and-install-from-the-fork-s-own-signed-release"
+file = "patches/0008-updates-check-and-install-from-the-fork-s-own-signed-release.patch"
+
+[[patch]]
+name = "usage-reporting-off-until-the-owner-turns-it-on"
+file = "patches/0009-usage-reporting-off-until-the-owner-turns-it-on.patch"
+
+[[patch]]
+name = "stop-offering-dusk-cloud-for-sale-anywhere-in-the-app"
+file = "patches/0010-stop-offering-dusk-cloud-for-sale-anywhere-in-the-app.patch"
+
+[[patch]]
+name = "server-build-ship-only-the-esbuild-bundles-not-tsc-s-output"
+file = "patches/0011-server-build-ship-only-the-esbuild-bundles-not-tsc-s-output.patch"
+
+[[patch]]
+name = "phone-tools-tell-the-bot-adb-is-missing-instead-of-saying-no"
+file = "patches/0012-phone-tools-tell-the-bot-adb-is-missing-instead-of-saying-no.patch"
+
+[[patch]]
+name = "desktop-download-the-pinned-cloudflared-on-first-use-when-th"
+file = "patches/0013-desktop-download-the-pinned-cloudflared-on-first-use-when-th.patch"
+
+[[patch]]
+name = "windows-package-leave-out-cloudflared-adb-and-the-built-in-v"
+file = "patches/0014-windows-package-leave-out-cloudflared-adb-and-the-built-in-v.patch"
+
+[[patch]]
+name = "desktop-package-leave-test-and-type-files-out-of-the-app-arc"
+file = "patches/0015-desktop-package-leave-test-and-type-files-out-of-the-app-arc.patch"
+
+[[patch]]
+name = "windows-package-chromium-locales-for-english-and-the-app-s-l"
+file = "patches/0016-windows-package-chromium-locales-for-english-and-the-app-s-l.patch"
+
+[[patch]]
+name = "computers-this-pc-on-windows-works-through-winuse-the-owner"
+file = "patches/0017-computers-this-pc-on-windows-works-through-winuse-the-owner.patch"
+
+[[patch]]
+name = "bot-list-every-device-s-bots-in-one-list-opened-read-and-wri"
+file = "patches/0018-bot-list-every-device-s-bots-in-one-list-opened-read-and-wri.patch"
+
+[[patch]]
+name = "sidebar-mark-a-bot-whose-device-is-offline"
+file = "patches/0019-sidebar-mark-a-bot-whose-device-is-offline.patch"
+
+[[patch]]
+name = "bots-run-command-on-any-of-the-owner-s-devices"
+file = "patches/0020-bots-run-command-on-any-of-the-owner-s-devices.patch"
+
+[[patch]]
+name = "threads-start-a-thread-on-another-device-and-get-its-result"
+file = "patches/0021-threads-start-a-thread-on-another-device-and-get-its-result.patch"

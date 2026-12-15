@@ -1,0 +1,127 @@
+From a29eda4b4996c5614261c98a498e61fcce286987 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 06:05:58 +0700
+Subject: [PATCH] Sidebar: mark a bot whose Device is offline
+
+---
+ src/components/Sidebar.tsx               |  6 ++--
+ src/components/SidebarOfflineBot.test.ts | 40 ++++++++++++++++++++++++
+ src/components/SidebarRowMarkers.tsx     |  4 +++
+ src/locales/en.json                      |  1 +
+ src/state/store.tsx                      |  1 +
+ 5 files changed, 49 insertions(+), 3 deletions(-)
+ create mode 100644 src/components/SidebarOfflineBot.test.ts
+
+diff --git a/src/components/Sidebar.tsx b/src/components/Sidebar.tsx
+index adb5eefad839c9104a23c73249586b6485d680e6..93759969460b13a02f67532418d148266540b0e3 100644
+--- a/src/components/Sidebar.tsx
++++ b/src/components/Sidebar.tsx
+@@ -70,7 +70,7 @@ import { SidebarNoBots, SidebarTileGrid } from "./SidebarTiles";
+ import { BotContextMenu, GROK_LABEL, GROK_MENU_ITEM, GROK_ROW_FILL, GrokMenuIcon } from "./SidebarBotMenu";
+ import { GROK_DANGER } from "./menu-recipe";
+ export { BotContextMenu };
+-import { AvatarActivityDot, RowDot, RowStatusText, rowSurface } from "./SidebarRowMarkers";
++import { AvatarActivityDot, OfflineAvatarMark, RowDot, RowStatusText, rowSurface } from "./SidebarRowMarkers";
+ import { ShortcutBadge, useShortcutSlot } from "./SidebarShortcutHold";
+ 
+ 
+@@ -568,7 +568,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
+           animated={avatarAnimated}
+         />}
+         {/* Bottom-left, clear of the status dots on the right and of the row's hover actions. */}
+-        {simpleRow && <AvatarActivityDot activity={rowActivity} />}
++        {simpleRow && <AvatarActivityDot activity={rowActivity} />}{bot.deviceOffline && <OfflineAvatarMark />}
+         {!simpleRow && working && (
+           <span
+             data-testid="working-dot"
+@@ -661,7 +661,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
+               ) : working && !waiting && !teammateWait && !queued ? (
+                 <SidebarWorkingWord bot={bot} last={last} />
+               ) : (
+-                <span dir="auto" className="truncate">{preview}</span>
++                <span dir="auto" className="truncate">{bot.deviceOffline ? t("sidebar.bot.offline") : preview}</span>
+               )}
+             </span>
+           )}
+diff --git a/src/components/SidebarOfflineBot.test.ts b/src/components/SidebarOfflineBot.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..668f1d43cef22eadeb5fc217968793c76c475072
+--- /dev/null
++++ b/src/components/SidebarOfflineBot.test.ts
+@@ -0,0 +1,40 @@
++import { createElement } from "react";
++import { renderToStaticMarkup } from "react-dom/server";
++import { describe, expect, it, vi } from "vitest";
++
++import { initialState, reducer, type AppState, type Bot } from "@/state/store";
++
++vi.mock("./DesktopCapabilities", () => ({
++  useDesktopCapabilities: () => ({}),
++}));
++
++import { BotListItem, botRowProps } from "./Sidebar";
++
++const scout: Bot = {
++  id: "scout", threadId: "thread-scout", name: "Scout", title: "", description: "", notifications: true, color: "green", unread: false,
++  modelSelection: { instanceId: "claude", model: "test" },
++  messages: [{ id: "b1", role: "bot", kind: "text", text: "Repos checked.", at: 1 }] as Bot["messages"],
++};
++
++const preview = (text: string) => `<span dir="auto" class="truncate">${text}</span>`;
++
++function rowAfter(...frames: Array<Partial<Bot>>): string {
++  const state = frames.reduce<AppState>((current, frame) => reducer(current, { type: "botPatched", bot: { ...scout, ...frame } as Bot }), { ...initialState, bots: [scout] });
++  const shown = state.bots.find((bot) => bot.id === scout.id)!;
++  return renderToStaticMarkup(createElement(BotListItem, botRowProps(state, vi.fn(), shown, { density: "comfortable", query: "", onMenu: vi.fn() })));
++}
++
++describe("a bot on another Device", () => {
++  it("stays listed, marked offline, while its Device does not answer", () => {
++    const row = rowAfter({ deviceOffline: true });
++    expect(row).toContain("Scout");
++    expect(row).toContain('data-testid="offline-mark"');
++    expect(row).toContain(preview("Offline"));
++  });
++
++  it("shows its last reply again once its Device is back", () => {
++    const row = rowAfter({ deviceOffline: true }, { deviceOffline: false });
++    expect(row).toContain(preview("Repos checked."));
++    expect(row).not.toContain("offline-mark");
++  });
++});
+diff --git a/src/components/SidebarRowMarkers.tsx b/src/components/SidebarRowMarkers.tsx
+index f4977d97348ae6ff1a69836982371b902f94a80e..4d49d6b5fad91490d0da71468a483e908ec7d56f 100644
+--- a/src/components/SidebarRowMarkers.tsx
++++ b/src/components/SidebarRowMarkers.tsx
+@@ -46,3 +46,7 @@ export function RowStatusText({ working = false, unread }: { working?: boolean;
+   const text = [working ? t("chat.activity.working") : "", unread ? t("task.unread") : ""].filter(Boolean).join(", ");
+   return text ? <span className="sr-only">{text}</span> : null;
+ }
++
++export function OfflineAvatarMark() {
++  return <span data-testid="offline-mark" title={t("sidebar.bot.offline")} className="absolute inset-0 rounded-full bg-[var(--row,var(--color-panel))] opacity-60" />;
++}
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 9a5840569cfa7d7c9088739a8fd1dd2637b3a202..883db145bcdc7bad66255611a7901179a853337a 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -1933,6 +1933,7 @@
+   "sidebar.newChannel.more": "{count} more",
+   "sidebar.bot.pin": "Pin",
+   "sidebar.bot.unpin": "Unpin",
++  "sidebar.bot.offline": "Offline",
+   "sidebar.bot.makeChief": "Make chief of staff",
+   "sidebar.bot.removeChief": "Remove chief of staff",
+   "sidebar.bot.chiefNeedsEngine": "Choose Claude or an ACP model provider first",
+diff --git a/src/state/store.tsx b/src/state/store.tsx
+index 68f4ae2b0444ddf1cfc78a5dd13a65f223c8cc81..8587c63240c72df79f25f5eeb1deffc21832b058 100644
+--- a/src/state/store.tsx
++++ b/src/state/store.tsx
+@@ -315,6 +315,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" |
+   avatarFocusX?: number;
+   avatarFocusY?: number;
+   unread: boolean;
++  deviceOffline?: boolean;
+   busy?: boolean;
+   activity?: "working" | "waiting-on-you" | "idle" | "no-signal" | "dead" | "parked.computer";
+   turnStartedAt?: number | null;

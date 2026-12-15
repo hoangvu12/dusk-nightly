@@ -1,0 +1,554 @@
+From 53a45edd08e0bcbedc55ca262bdf3b8ae5f98b6e Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 06:05:58 +0700
+Subject: [PATCH] Bot list: every Device's bots in one list, opened, read and
+ written wherever they live
+
+---
+ server/device-bots.e2e.test.ts | 127 +++++++++++++++++
+ server/device-bots/routes.ts   | 245 +++++++++++++++++++++++++++++++++
+ server/device-bots/serve.ts    | 108 +++++++++++++++
+ server/device-bots/start.ts    |  10 ++
+ server/index.ts                |   4 +-
+ 5 files changed, 492 insertions(+), 2 deletions(-)
+ create mode 100644 server/device-bots.e2e.test.ts
+ create mode 100644 server/device-bots/routes.ts
+ create mode 100644 server/device-bots/serve.ts
+ create mode 100644 server/device-bots/start.ts
+
+diff --git a/server/device-bots.e2e.test.ts b/server/device-bots.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..9741e505532a33ce3907c3b08ac35bdb26c03b68
+--- /dev/null
++++ b/server/device-bots.e2e.test.ts
+@@ -0,0 +1,127 @@
++import { mkdtempSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
++
++import { runControlDusk } from "../scripts/control-dusk.ts";
++import { removeTempDir } from "./testing/cleanup.ts";
++import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import type { RestartableServer } from "./testing/restartable-server.ts";
++import { openSse, type SseRecorder } from "./testing/sse.ts";
++
++const POLL = { timeout: 20_000, interval: 250 };
++const FAKE_KNOBS = ["FAKE_CLAUDE_MODE", "FAKE_CLAUDE_ELICIT", "FAKE_CLAUDE_RELEASE"] as const;
++
++let linked: LinkedServers;
++let pc: LinkedServer;
++let sg: LinkedServer;
++let gates: string;
++let release: string;
++let writer: { id: string };
++let scout: { id: string; threadId: string };
++
++type ListedBot = { id: string; threadId: string; name: string; approvalMode?: string; section?: string; deviceOffline?: boolean; unread?: boolean; defaultBot?: unknown; tasks?: Array<{ threadId: string; activity?: string; unread?: boolean }> };
++
++async function api(server: RestartableServer, method: string, path: string, body?: unknown): Promise<any> {
++  const res = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
++  return { status: res.status, ...(await res.json().catch(() => ({})) as object) };
++}
++const listed = async (server: RestartableServer): Promise<{ bots: ListedBot[]; sections: string[] }> => api(server, "GET", "/api/bots?messages=0");
++const bot = async (server: RestartableServer, id: string) => (await listed(server)).bots.find((one) => one.id === id);
++const messages = async (server: RestartableServer, threadId: string): Promise<any[]> => (await api(server, "GET", `/api/threads/${threadId}/messages?limit=200`)).messages ?? [];
++async function newBot(server: RestartableServer, name: string, section?: string): Promise<{ id: string; threadId: string }> {
++  const { id } = (await runControlDusk(["new-bot", "--name", name, ...(section ? ["--section", section] : []), "--url", server.url]) as { bot: { id: string } }).bot;
++  return { id, threadId: (await bot(server, id))!.threadId };
++}
++beforeAll(async () => {
++  gates = mkdtempSync(join(tmpdir(), "dusk-device-bots-"));
++  release = join(gates, "release");
++  const before = FAKE_KNOBS.map((key) => process.env[key]);
++  Object.assign(process.env, {
++    FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: release,
++    FAKE_CLAUDE_ELICIT: JSON.stringify({ mcp_server_name: "github", message: "Allow access?", mode: "form", requested_schema: { type: "object", properties: {} } }),
++  });
++  try {
++    linked = await launchLinkedServers(["pc", "sg"]);
++  } finally {
++    FAKE_KNOBS.forEach((key, index) => { if (before[index] === undefined) delete process.env[key]; else process.env[key] = before[index]; });
++  }
++  [pc, sg] = linked.servers as [LinkedServer, LinkedServer];
++  writer = await newBot(pc, "Writer", "Team");
++  scout = await newBot(sg, "Scout", "Team");
++  await newBot(sg, "Loner");
++  await vi.waitFor(async () => {
++    if (!await bot(pc, scout.id) || !await bot(sg, writer.id)) throw new Error("the two Devices do not list each other's bots yet");
++  }, POLL);
++}, 120_000);
++
++afterAll(async () => {
++  await linked?.close();
++  await removeTempDir(gates);
++}, 60_000);
++
++describe("one bot list across Devices", () => {
++  it("lists both Devices' bots in one list, each in its own section, with one Dusk", async () => {
++    await expect.poll(async () => (await listed(pc)).bots.map((one) => one.name).sort(), POLL)
++      .toEqual(["Loner", "Scout", "Writer", "dusk bot"]);
++    const fromPc = await listed(pc);
++    expect(fromPc.sections).toEqual(["Team"]);
++    expect(fromPc.bots.filter((one) => one.section === "Team").map((one) => one.name).sort()).toEqual(["Scout", "Writer"]);
++    expect(fromPc.bots.find((one) => one.name === "Loner")).toMatchObject({ deviceOffline: false });
++    expect(fromPc.bots.filter((one) => one.defaultBot)).toHaveLength(1);
++    await expect.poll(async () => (await bot(sg, writer.id))?.name, POLL).toBe("Writer");
++    const boot = await api(pc, "GET", `/api/boot?messages=20&selected=${scout.id}`);
++    expect(boot.chat.bots.map((one: ListedBot) => one.id)).toContain(scout.id);
++  });
++
++  it("opens a bot on the other Device, shows its card and its unread reply, and clears both from pc", async () => {
++    const live: SseRecorder = await openSse(`${pc.url}/api/events`);
++    try {
++      expect((await api(pc, "PATCH", `/api/bots/${scout.id}`, { approvalMode: "ask" })).status).toBe(200);
++      expect(await bot(sg, scout.id)).toMatchObject({ approvalMode: "ask" });
++      expect((await api(pc, "POST", `/api/bots/${scout.id}/messages`, { text: "Check the repos", threadId: scout.threadId })).status).toBeLessThan(300);
++      await expect.poll(async () => (await messages(sg, scout.threadId)).some((message) => message.role === "user" && message.text === "Check the repos"), POLL).toBe(true);
++
++      const card = await live.until((frame) => frame.kind === "message" && frame.threadId === scout.threadId && frame.message?.card?.requestId);
++      await expect.poll(async () => (await bot(pc, scout.id))?.tasks?.find((task) => task.threadId === scout.threadId)?.activity, POLL).toBe("waiting-on-you");
++      const shown = (await messages(pc, scout.threadId)).find((message) => message.card?.requestId === card.message.card.requestId);
++      expect(shown.card.answered).toBeFalsy();
++
++      expect((await api(pc, "POST", `/api/threads/${scout.threadId}/respond`, { requestId: card.message.card.requestId, behavior: "allow" })).status).toBe(200);
++      await expect.poll(async () => (await messages(sg, scout.threadId)).find((message) => message.card?.requestId === card.message.card.requestId)?.card.answered, POLL).toBeTruthy();
++      writeFileSync(release, "");
++
++      const reply = await live.until((frame) => frame.kind === "message" && frame.threadId === scout.threadId && frame.message?.role === "bot" && frame.message.kind === "text");
++      expect((await messages(pc, scout.threadId)).map((message) => message.id)).toContain(reply.message.id);
++      await expect.poll(async () => (await bot(pc, scout.id))?.unread, POLL).toBe(true);
++      await expect.poll(async () => (await bot(pc, scout.id))?.tasks?.find((task) => task.threadId === scout.threadId)?.activity, POLL).not.toBe("waiting-on-you");
++
++      expect((await api(pc, "POST", `/api/bots/${scout.id}/read`, { threadId: scout.threadId })).status).toBeLessThan(300);
++      expect((await bot(sg, scout.id))?.unread).toBe(false);
++      await live.until((frame) => frame.kind === "bot" && frame.bot?.id === scout.id && frame.bot.unread === false);
++      expect((await bot(pc, scout.id))?.unread).toBe(false);
++    } finally {
++      live.close();
++    }
++  }, 90_000);
++
++  it("keeps a stopped Device's bots listed as offline, across a restart of pc, and brings them back", async () => {
++    const live = await openSse(`${pc.url}/api/events`);
++    await sg.stop();
++    try {
++      await live.until((frame) => frame.kind === "bot" && frame.bot?.id === scout.id && frame.bot.deviceOffline === true, 20_000);
++    } finally {
++      live.close();
++    }
++    expect(await bot(pc, scout.id)).toMatchObject({ name: "Scout", section: "Team", deviceOffline: true });
++    expect((await api(pc, "GET", `/api/threads/${scout.threadId}/messages`)).status).toBe(502);
++
++    await pc.stop();
++    await pc.start();
++    expect(await bot(pc, scout.id)).toMatchObject({ name: "Scout", deviceOffline: true });
++
++    await sg.start();
++    await expect.poll(async () => (await bot(pc, scout.id))?.deviceOffline, POLL).toBe(false);
++    expect((await messages(pc, scout.threadId)).some((message) => message.text === "Check the repos")).toBe(true);
++  }, 120_000);
++});
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..427ff96d2877972f5ae63dc59fde221638417240
+--- /dev/null
++++ b/server/device-bots/routes.ts
+@@ -0,0 +1,245 @@
++import type { IncomingMessage } from "node:http";
++import { readFileSync } from "node:fs";
++import { join } from "node:path";
++
++import { writeFileAtomicIfChanged } from "../atomic.ts";
++import { onJsonBody } from "../harness/http.ts";
++import { ownerOrAdmin } from "../request-auth.ts";
++import { PASS, type RouteContext, type RouteHandler } from "../routes/table.ts";
++import type { DeviceLink } from "../device-link/link.ts";
++import { appEvents, appRequest, OWN_ONLY_HEADER, RELAYED_FIELD } from "./serve.ts";
++
++type Wire = Record<string, unknown> & { id: string };
++interface Chat { bots?: Wire[]; groups?: Wire[]; sections?: string[]; botQueuedMessages?: Record<string, unknown>; computerControl?: Record<string, unknown>; loadedThreads?: string[] }
++interface Held { bots: Wire[]; groups: Wire[] }
++
++const RELAYED_KINDS = new Set(["message", "message.patch", "thread", "runtime", "bot", "bot.deleted", "group", "group.deleted", "computer-control"]);
++const SNAPSHOT_MS = 4_000;
++const POLL_WAIT_MS = 15_000;
++const RETRY_MS = 2_000;
++const MAX_FORWARD_BYTES = 700_000;
++
++const threadIds = (owner: Wire): string[] => [owner.threadId, owner.mainThreadId, ...(Array.isArray(owner.tasks) ? owner.tasks.map((task: { threadId?: unknown }) => task.threadId) : [])]
++  .filter((id): id is string => typeof id === "string");
++
++function asOtherDeviceBot(bot: Wire): Wire | null {
++  if (bot.defaultBot) return null;
++  const { messages: _messages, previewMessages: _preview, hasMore: _hasMore, chiefOfStaff: _chief, ...kept } = bot;
++  return kept as Wire;
++}
++
++function rawBody(req: IncomingMessage): Promise<Buffer> {
++  return new Promise((resolve, reject) => {
++    const chunks: Buffer[] = [];
++    let bytes = 0;
++    req.on("data", (chunk: Buffer) => {
++      bytes += chunk.length;
++      if (bytes > MAX_FORWARD_BYTES) reject(Object.assign(new Error("too large to send to another device"), { status: 413 }));
++      else chunks.push(chunk);
++    });
++    req.on("end", () => resolve(Buffer.concat(chunks)));
++    req.on("error", reject);
++  });
++}
++
++export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string; broadcast: (payload: Record<string, unknown>) => void }): RouteHandler {
++  const { link, broadcast } = deps;
++  const file = join(deps.dataDir, "device-bots.json");
++  const held = new Map<string, Held>(Object.entries(((): Record<string, Held> => {
++    try { return JSON.parse(readFileSync(file, "utf8")) as Record<string, Held>; } catch { return {}; }
++  })()));
++  const online = new Set<string>();
++  const following = new Set<string>();
++  const owners = { bots: new Map<string, string>(), groups: new Map<string, string>(), threads: new Map<string, string>() };
++
++  const index = () => {
++    for (const map of Object.values(owners)) map.clear();
++    for (const [deviceId, { bots, groups }] of held) {
++      for (const bot of bots) { owners.bots.set(bot.id, deviceId); for (const id of threadIds(bot)) owners.threads.set(id, deviceId); }
++      for (const group of groups) { owners.groups.set(group.id, deviceId); for (const id of threadIds(group)) owners.threads.set(id, deviceId); }
++    }
++  };
++  const save = () => { index(); writeFileAtomicIfChanged(file, `${JSON.stringify(Object.fromEntries(held))}\n`); };
++  index();
++
++  const shown = (bot: Wire, deviceId: string) => ({ ...bot, deviceOffline: !online.has(deviceId) });
++  const upsert = (deviceId: string, kind: keyof Held, entry: Wire) => {
++    const holding = held.get(deviceId) ?? { bots: [], groups: [] };
++    holding[kind] = [...holding[kind].filter((one) => one.id !== entry.id), entry];
++    held.set(deviceId, holding);
++    save();
++  };
++  const remove = (deviceId: string, kind: keyof Held, id: string) => {
++    const holding = held.get(deviceId);
++    if (!holding) return;
++    holding[kind] = holding[kind].filter((one) => one.id !== id);
++    save();
++  };
++
++  async function ask(deviceId: string, method: string, path: string, options: { body?: Buffer; type?: string; timeoutMs?: number } = {}) {
++    const answer = await link.call(deviceId, appRequest, { method, path, ...(options.type ? { type: options.type } : {}), ...(options.body?.length ? { body: options.body.toString("base64") } : {}) },
++      { timeoutMs: options.timeoutMs ?? 30_000 });
++    return { ...answer, bytes: Buffer.from(answer.body, "base64") };
++  }
++  async function askJson<T>(deviceId: string, path: string, timeoutMs = SNAPSHOT_MS): Promise<T> {
++    const answer = await ask(deviceId, "GET", path, { timeoutMs });
++    if (answer.status !== 200) throw new Error(`${path} answered ${answer.status}`);
++    return JSON.parse(answer.bytes.toString("utf8")) as T;
++  }
++
++  const announce = (deviceId: string) => {
++    for (const bot of held.get(deviceId)?.bots ?? []) broadcast({ kind: "bot", bot: shown(bot, deviceId), [RELAYED_FIELD]: deviceId });
++  };
++  const wentOffline = (deviceId: string) => {
++    if (online.delete(deviceId)) announce(deviceId);
++  };
++
++  async function reread(deviceId: string): Promise<void> {
++    const chat = await askJson<Chat>(deviceId, "/api/bots?messages=0");
++    const before = held.get(deviceId)?.bots ?? [];
++    const bots = (chat.bots ?? []).flatMap((bot) => asOtherDeviceBot(bot) ?? []);
++    held.set(deviceId, { bots, groups: (chat.groups ?? []).flatMap((group) => asOtherDeviceBot(group) ?? []) });
++    save();
++    online.add(deviceId);
++    for (const gone of before.filter((bot) => !bots.some((now) => now.id === bot.id))) broadcast({ kind: "bot.deleted", botId: gone.id, [RELAYED_FIELD]: deviceId });
++    announce(deviceId);
++  }
++
++  function relay(deviceId: string, payload: Record<string, unknown>): void {
++    const kind = String(payload.kind);
++    if (!RELAYED_KINDS.has(kind)) return;
++    if (kind === "bot") {
++      const bot = asOtherDeviceBot(payload.bot as Wire);
++      if (!bot) return;
++      upsert(deviceId, "bots", bot);
++      broadcast({ ...payload, bot: { ...(payload.bot as Wire), chiefOfStaff: undefined, deviceOffline: false }, [RELAYED_FIELD]: deviceId });
++      return;
++    }
++    if (kind === "group") {
++      const group = asOtherDeviceBot(payload.group as Wire);
++      if (!group) return;
++      upsert(deviceId, "groups", { ...held.get(deviceId)?.groups.find((one) => one.id === group.id), ...group });
++    }
++    if (kind === "bot.deleted") remove(deviceId, "bots", String(payload.botId));
++    if (kind === "group.deleted") remove(deviceId, "groups", String(payload.groupId));
++    if (typeof payload.threadId === "string") owners.threads.set(payload.threadId, deviceId);
++    broadcast({ ...payload, [RELAYED_FIELD]: deviceId });
++  }
++
++  async function follow(deviceId: string): Promise<void> {
++    let stream: string | null = null;
++    let after = 0;
++    for (;;) {
++      try {
++        const answer: { stream: string; reset: boolean; last: number; frames: Array<{ payload: Record<string, unknown> }> } =
++          await link.call(deviceId, appEvents, { stream, after, waitMs: POLL_WAIT_MS }, { timeoutMs: POLL_WAIT_MS + 5_000 });
++        stream = answer.stream;
++        after = answer.last;
++        if (answer.reset) await reread(deviceId);
++        for (const frame of answer.frames) relay(deviceId, frame.payload);
++      } catch {
++        stream = null;
++        wentOffline(deviceId);
++        await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
++      }
++    }
++  }
++
++  const followAll = () => {
++    const linked = link.devices().filter((device) => !device.self).map((device) => device.id);
++    for (const deviceId of new Set([...held.keys(), ...linked])) {
++      if (following.has(deviceId)) continue;
++      following.add(deviceId);
++      void follow(deviceId);
++    }
++  };
++  setInterval(followAll, RETRY_MS).unref();
++  followAll();
++
++  async function forward(deviceId: string, { req, res, url, method }: RouteContext): Promise<void> {
++    try {
++      const body = method === "GET" || method === "HEAD" ? undefined : await rawBody(req);
++      const answer = await ask(deviceId, method, `${url.pathname}${url.search}`, { body, type: req.headers["content-type"] });
++      res.writeHead(answer.status, { "content-type": answer.type });
++      res.end(answer.bytes);
++    } catch (error) {
++      const status = Number(Reflect.get(Object(error), "status")) || 502;
++      if (status >= 502) wentOffline(deviceId);
++      res.writeHead(status === 413 ? 413 : 502, { "content-type": "application/json" });
++      res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
++    }
++  }
++
++  async function fromOthers<T>(path: string): Promise<Map<string, T>> {
++    const read = await Promise.all([...held.keys()].filter((deviceId) => online.has(deviceId))
++      .map(async (deviceId) => [deviceId, await askJson<T>(deviceId, path).catch(() => null)] as const));
++    return new Map(read.filter((entry): entry is readonly [string, Awaited<T>] => entry[1] !== null));
++  }
++
++  async function mergedChat({ url, res }: RouteContext): Promise<typeof PASS> {
++    const answers = await fromOthers<Chat>(`/api/bots${url.search}`);
++    onJsonBody(res, (body) => {
++      const chat = body as Chat;
++      if (!Array.isArray(chat?.bots)) return body;
++      const bots = [...held].flatMap(([deviceId, holding]): Wire[] => {
++        const answer = answers.get(deviceId);
++        if (!answer) return holding.bots.map((bot) => ({ ...shown(bot, deviceId), messages: [], hasMore: false, activeLeafId: null }));
++        return (answer.bots ?? []).flatMap((bot) => asOtherDeviceBot(bot) ? [{ ...bot, chiefOfStaff: undefined, deviceOffline: false }] : []);
++      });
++      const fromAnswers = [...answers.values()];
++      return {
++        ...chat,
++        bots: [...chat.bots, ...bots],
++        groups: [...(chat.groups ?? []), ...fromAnswers.flatMap((answer) => (answer.groups ?? []).filter((group) => asOtherDeviceBot(group)))],
++        sections: [...new Set([...(chat.sections ?? []), ...fromAnswers.flatMap((answer) => answer.sections ?? [])])],
++        botQueuedMessages: Object.assign({}, chat.botQueuedMessages, ...fromAnswers.map((answer) => answer.botQueuedMessages)),
++        computerControl: Object.assign({}, chat.computerControl, ...fromAnswers.map((answer) => answer.computerControl)),
++        ...(chat.loadedThreads ? { loadedThreads: [...chat.loadedThreads, ...fromAnswers.flatMap((answer) => answer.loadedThreads ?? [])] } : {}),
++      };
++    });
++    return PASS;
++  }
++
++  async function transcripts(ctx: RouteContext): Promise<typeof PASS | void> {
++    const wanted = (ctx.url.searchParams.get("threads") ?? "").split(",").filter(Boolean);
++    const byDevice = new Map<string, string[]>();
++    for (const id of wanted) {
++      const deviceId = owners.threads.get(id);
++      if (deviceId) byDevice.set(deviceId, [...byDevice.get(deviceId) ?? [], id]);
++    }
++    if (!byDevice.size) return PASS;
++    const limit = ctx.url.searchParams.get("limit");
++    const remote = (await Promise.all([...byDevice].map(([deviceId, ids]) =>
++      askJson<{ threads: unknown[] }>(deviceId, `/api/transcripts?${limit ? `limit=${limit}&` : ""}threads=${ids.join(",")}`).then((answer) => answer.threads, () => [])))).flat();
++    const local = wanted.filter((id) => !owners.threads.has(id));
++    if (!local.length) return ctx.json(ctx.res, 200, { threads: remote });
++    ctx.url.searchParams.set("threads", local.join(","));
++    onJsonBody(ctx.res, (body) => ({ ...(body as object), threads: [...((body as { threads?: unknown[] }).threads ?? []), ...remote] }));
++    return PASS;
++  }
++
++  async function needsYou({ url, res }: RouteContext): Promise<typeof PASS> {
++    const items = [...(await fromOthers<{ items?: unknown[]; needsYou?: unknown[] }>(`${url.pathname}${url.search}`)).values()]
++      .flatMap((answer) => answer.items ?? answer.needsYou ?? []);
++    onJsonBody(res, (body) => {
++      const answer = body as { items?: unknown[]; needsYou?: unknown[] };
++      if (Array.isArray(answer.items)) return { ...answer, items: [...answer.items, ...items] };
++      if (Array.isArray(answer.needsYou)) return { ...answer, needsYou: [...answer.needsYou, ...items] };
++      return body;
++    });
++    return PASS;
++  }
++
++  return async (ctx) => {
++    const { req, path, method, auth } = ctx;
++    if (!path.startsWith("/api/") || req.headers[OWN_ONLY_HEADER] || !ownerOrAdmin(auth)) return PASS;
++    const owned = /^\/api\/(bots|groups|threads)\/([^/]+)/.exec(path);
++    const deviceId = owned ? owners[owned[1] as keyof typeof owners].get(decodeURIComponent(owned[2]!)) : undefined;
++    if (deviceId) return forward(deviceId, ctx);
++    if (method !== "GET") return PASS;
++    if (path === "/api/bots") return mergedChat(ctx);
++    if (path === "/api/transcripts") return transcripts(ctx);
++    if (path === "/api/needs-you" || path === "/api/today") return needsYou(ctx);
++    return PASS;
++  };
++}
+diff --git a/server/device-bots/serve.ts b/server/device-bots/serve.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..f7950400cca2d24c81a6f8d90963e45af1c7d85b
+--- /dev/null
++++ b/server/device-bots/serve.ts
+@@ -0,0 +1,108 @@
++import { request } from "node:http";
++import { randomUUID } from "node:crypto";
++import { z } from "zod";
++
++import type { DeviceLink } from "../device-link/link.ts";
++import { linkRoute } from "../device-link/route.ts";
++
++export const OWN_ONLY_HEADER = "x-dusk-own-only";
++export const RELAYED_FIELD = "relayedFrom";
++
++export const appRequest = linkRoute("app-request",
++  z.object({ method: z.string().regex(/^[A-Z]+$/), path: z.string().regex(/^\/api\//), type: z.string().optional(), body: z.string().optional() }),
++  z.object({ status: z.number().int(), type: z.string(), body: z.string() }));
++
++const frame = z.object({ n: z.number().int(), payload: z.record(z.string(), z.unknown()) });
++export const appEvents = linkRoute("app-events",
++  z.object({ stream: z.string().nullable(), after: z.number().int(), waitMs: z.number().int().min(0).max(20_000) }),
++  z.object({ stream: z.string(), reset: z.boolean(), last: z.number().int(), frames: z.array(frame) }));
++
++const KEPT_FRAMES = 2_000;
++const IDLE_CLOSE_MS = 60_000;
++
++interface Loopback {
++  port: number;
++  ownerToken: () => string | undefined;
++}
++
++function headersFor(own: Loopback, type?: string): Record<string, string> {
++  const token = own.ownerToken();
++  return { host: `127.0.0.1:${own.port}`, [OWN_ONLY_HEADER]: "1", ...(type ? { "content-type": type } : {}), ...(token ? { "x-dusk-desktop-owner": token } : {}) };
++}
++
++function ownRequest(own: Loopback, input: z.output<typeof appRequest.input>): Promise<z.input<typeof appRequest.output>> {
++  const body = input.body === undefined ? undefined : Buffer.from(input.body, "base64");
++  return new Promise((resolve, reject) => {
++    const req = request({ host: "127.0.0.1", port: own.port, path: input.path, method: input.method, headers: headersFor(own, input.type) }, (res) => {
++      const chunks: Buffer[] = [];
++      res.on("data", (chunk: Buffer) => chunks.push(chunk));
++      res.on("error", reject);
++      res.on("end", () => resolve({ status: res.statusCode ?? 502, type: String(res.headers["content-type"] ?? "application/json"), body: Buffer.concat(chunks).toString("base64") }));
++    });
++    req.on("error", reject);
++    req.end(body);
++  });
++}
++
++function ownFrames(own: Loopback) {
++  const stream = randomUUID();
++  const frames: z.output<typeof frame>[] = [];
++  const waiting = new Set<() => void>();
++  let next = 0;
++  let lastPoll = 0;
++  let open: ReturnType<typeof request> | null = null;
++
++  const add = (payload: Record<string, unknown>) => {
++    if (payload.kind === "hello" || payload.kind === "ping" || payload[RELAYED_FIELD]) return;
++    frames.push({ n: ++next, payload });
++    if (frames.length > KEPT_FRAMES) frames.shift();
++    for (const wake of waiting) wake();
++  };
++
++  const connect = () => {
++    let buffered = "";
++    const req = request({ host: "127.0.0.1", port: own.port, path: "/api/events?screens=off", headers: headersFor(own) }, (res) => {
++      res.setEncoding("utf8");
++      res.on("data", (chunk: string) => {
++        buffered += chunk;
++        let end: number;
++        while ((end = buffered.indexOf("\n\n")) >= 0) {
++          const data = buffered.slice(0, end).split("\n").filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("\n");
++          buffered = buffered.slice(end + 2);
++          try { if (data) add(JSON.parse(data) as Record<string, unknown>); } catch {}
++        }
++      });
++      res.on("close", () => { if (open === req) open = null; });
++    });
++    req.on("error", () => { if (open === req) open = null; });
++    req.end();
++    open = req;
++  };
++
++  setInterval(() => {
++    if (open && Date.now() - lastPoll > IDLE_CLOSE_MS) {
++      open.destroy();
++      open = null;
++    }
++  }, IDLE_CLOSE_MS).unref();
++
++  return async ({ stream: theirs, after, waitMs }: z.output<typeof appEvents.input>): Promise<z.input<typeof appEvents.output>> => {
++    lastPoll = Date.now();
++    const reset = theirs !== stream || !open || (frames.length > 0 && frames[0]!.n > after + 1);
++    if (!open) connect();
++    if (reset) return { stream, reset: true, last: next, frames: [] };
++    if (next <= after) {
++      await new Promise<void>((resolve) => {
++        const wake = () => { waiting.delete(wake); clearTimeout(timer); resolve(); };
++        const timer = setTimeout(wake, waitMs);
++        waiting.add(wake);
++      });
++    }
++    return { stream, reset: false, last: next, frames: frames.filter((entry) => entry.n > after) };
++  };
++}
++
++export function serveOwnApp(link: DeviceLink, own: Loopback): void {
++  link.handle(appRequest, (input) => ownRequest(own, input));
++  link.handle(appEvents, ownFrames(own));
++}
+diff --git a/server/device-bots/start.ts b/server/device-bots/start.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6ee549544800084818309ded0d062d55f2abfaae
+--- /dev/null
++++ b/server/device-bots/start.ts
+@@ -0,0 +1,10 @@
++import type { DeviceLink } from "../device-link/link.ts";
++import type { RouteHandler } from "../routes/table.ts";
++import { createDeviceBotRoutes } from "./routes.ts";
++import { serveOwnApp } from "./serve.ts";
++
++export function startDeviceBots(deps: { link: DeviceLink; routes: RouteHandler[]; dataDir: string; port: number; ownerToken: () => string | undefined;
++  broadcast: (payload: Record<string, unknown>) => void }): void {
++  serveOwnApp(deps.link, { port: deps.port, ownerToken: deps.ownerToken });
++  deps.routes.unshift(createDeviceBotRoutes({ link: deps.link, dataDir: deps.dataDir, broadcast: deps.broadcast }));
++}
+diff --git a/server/index.ts b/server/index.ts
+index 8b04e231377f66d1d83af94905e77cf490516a12..6327dec3f8fa46ab23fd7e3bb61e00efceead7e0 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -674,7 +674,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
+ import { createWebhookRoutes } from "./routes/webhooks.ts";
+ import { withBrowserFallback, withScopeHint } from "./connector-scope-hint.ts";
+ import { connectorRequestItems } from "./connector-request-items.ts";
+-import { startDeviceLink } from "./device-link/link.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts";
++import { startDeviceLink } from "./device-link/link.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts"; import { startDeviceBots } from "./device-bots/start.ts";
+ import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
+ 
+ let recheckRemoteViewers = () => {};
+@@ -13298,7 +13298,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+ ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
+ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
+-const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes);
++const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes); startDeviceBots({ link: deviceLink, routes: ROUTES, dataDir: DATA_DIR, port: PORT, ownerToken: () => desktopMutationToken, broadcast });
+ // `routines` is assigned at boot, so it is read per request.
+ const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
+   store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,

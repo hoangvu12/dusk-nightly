@@ -1,0 +1,94 @@
+From d7dfc38993f707d47197b28f21768472caea969c Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 23:13:24 +0000
+Subject: [PATCH] Desktop: download the pinned cloudflared on first use when
+ the package has none
+
+The phone's secure access fetches cloudflared with the server's own downloader (pinned version and SHA-256) into the app's data folder, the way duskbot serve --tunnel already does.
+---
+ electron/cloudflared-on-demand.mjs | 32 ++++++++++++++++++++++++++++++
+ electron/main.mjs                  | 15 ++++++--------
+ 2 files changed, 38 insertions(+), 9 deletions(-)
+ create mode 100644 electron/cloudflared-on-demand.mjs
+
+diff --git a/electron/cloudflared-on-demand.mjs b/electron/cloudflared-on-demand.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3cff273171abe4f8f0206cb8133a1381c865b948
+--- /dev/null
++++ b/electron/cloudflared-on-demand.mjs
+@@ -0,0 +1,32 @@
++import { spawn } from "node:child_process";
++import path from "node:path";
++
++import { resolveCloudflaredBinary } from "./managed-companion-tunnel.mjs";
++
++let download = null;
++
++export function bundledOrDownloadedCloudflared({ isPackaged, resourcesPath, appPath, userData, log }) {
++  const found = resolveCloudflaredBinary({ isPackaged, resourcesPath, appPath });
++  if (found || !isPackaged) return Promise.resolve(found);
++  const downloaded = () => resolveCloudflaredBinary({ isPackaged: false, appPath: userData, environment: {} });
++  if (downloaded()) return Promise.resolve(downloaded());
++  download ??= new Promise((resolve) => {
++    log("downloading cloudflared for the phone's secure access");
++    const child = spawn(process.execPath, [path.join(resourcesPath, "server", "prepare-cloudflared.js"), "--current", "--root", userData], {
++      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
++      stdio: ["ignore", "ignore", "pipe"],
++      windowsHide: true,
++    });
++    let output = "";
++    child.stderr.on("data", (chunk) => { output = `${output}${chunk}`.slice(-2_000); });
++    child.on("error", (error) => {
++      log(`cloudflared download failed: ${error.message}`);
++      resolve(null);
++    });
++    child.on("exit", (code) => {
++      if (code !== 0) log(`cloudflared download failed (exit ${code}): ${output.trim()}`);
++      resolve(downloaded());
++    });
++  }).finally(() => { download = null; });
++  return download;
++}
+diff --git a/electron/main.mjs b/electron/main.mjs
+index 8ecfe0850bff59e74b525acdbe5f7fdc5c08648a..8932adbfe483838c5e4669f9e9ebe8a96714ad0f 100644
+--- a/electron/main.mjs
++++ b/electron/main.mjs
+@@ -64,9 +64,9 @@ import {
+ import {
+   createManagedCompanionTunnel,
+   managedCompanionTunnelAccess,
+-  resolveCloudflaredBinary,
+   resolveManagedCompanionGuardian,
+ } from "./managed-companion-tunnel.mjs";
++import { bundledOrDownloadedCloudflared } from "./cloudflared-on-demand.mjs";
+ import { createSecureCredentialState } from "./secure-credential-state.mjs";
+ import {
+   createPhoneSecretSaveCoordinator,
+@@ -692,14 +692,11 @@ function companionLaunchOptions(hostedUrl = null) {
+   };
+ }
+ 
+-function ensureManagedCompanionConnector() {
++async function ensureManagedCompanionConnector() {
+   if (managedCompanionConnector) return managedCompanionConnector;
+-  managedCompanionConnector = createManagedCompanionTunnel({
+-    binaryPath: resolveCloudflaredBinary({
+-      isPackaged: app.isPackaged,
+-      resourcesPath: process.resourcesPath,
+-      appPath: app.getAppPath(),
+-    }),
++  const binaryPath = await bundledOrDownloadedCloudflared({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath(), userData: app.getPath("userData"), log: slog });
++  managedCompanionConnector ??= createManagedCompanionTunnel({
++    binaryPath,
+     guardianEntry: resolveManagedCompanionGuardian({ appPath: app.getAppPath() }),
+     runtimeExecutable: process.execPath,
+     runtimeRoot: path.join(app.getPath("userData"), "managed-companion-tunnel"),
+@@ -745,7 +742,7 @@ async function startManagedCompanionConnection({ waitForVerification = true } =
+   if (!access) return publicManagedCompanionState();
+   const target = companionOriginTarget();
+   if (!target) return publicManagedCompanionState();
+-  const operation = ensureManagedCompanionConnector().start({ ...access, originTarget: target });
++  const operation = ensureManagedCompanionConnector().then((connector) => companionDesiredThisLaunch ? connector.start({ ...access, originTarget: target }) : connector.getStatus());
+   if (!waitForVerification) {
+     void operation.catch(() => {});
+     return publicManagedCompanionState();

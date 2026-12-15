@@ -1,0 +1,133 @@
+From fedc2ddfbd1eb48533c5dbe7f1faba235b36a27d Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 23:13:24 +0000
+Subject: [PATCH] Windows package: leave out cloudflared, adb and the built-in
+ voice runtime
+
+afterPack removes resources/cloudflared (53 MB, downloaded on first use instead), resources/android-platform-tools (17 MB) and the ONNX Runtime in resources/duckdb (31 MB), and fails the build if tsc output comes back beside the server bundles.
+---
+ scripts/after-pack.mjs                |  4 +-
+ scripts/windows-package-trim.mjs      | 23 ++++++++++
+ scripts/windows-package-trim.test.mjs | 61 +++++++++++++++++++++++++++
+ 3 files changed, 87 insertions(+), 1 deletion(-)
+ create mode 100644 scripts/windows-package-trim.mjs
+ create mode 100644 scripts/windows-package-trim.test.mjs
+
+diff --git a/scripts/after-pack.mjs b/scripts/after-pack.mjs
+index 2e59845fa61d638249de2fae9b182b60b4cfcc9b..28ff28a49b28d8ae15756a5f9d8384cd548e610d 100644
+--- a/scripts/after-pack.mjs
++++ b/scripts/after-pack.mjs
+@@ -10,6 +10,7 @@ import { verifyBrowserBundle } from "./prepare-browser.mjs";
+ import { parsePartsManifest } from "../server/app-parts.ts";
+ import { pinnedDuckdbVersion, pinnedOnePasswordVersion, pinnedResvgVersion, verifyDuckdbTree } from "./prepare-duckdb.mjs";
+ import { LIPO_ARCH, isMachO, writeThinMachO } from "./mac-thin.mjs";
++import { trimWindowsPackage } from "./windows-package-trim.mjs";
+ 
+ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+ 
+@@ -128,7 +129,8 @@ export default async function afterPack(context) {
+       ? path.join(context.appOutDir, "Dusk Bot.app", "Contents", "Resources")
+       : path.join(context.appOutDir, "resources")
+   );
+-  await validateCloudflared(resources, context.electronPlatformName, Boolean(context.packager));
++  if (context.electronPlatformName === "win32") await trimWindowsPackage(resources, Boolean(context.packager));
++  else await validateCloudflared(resources, context.electronPlatformName, Boolean(context.packager));
+   const browserRoot = path.join(resources, "browser-engine");
+   const hasBrowser = await lstat(browserRoot).then(() => true, (error) => {
+     if (error?.code === "ENOENT") return false;
+diff --git a/scripts/windows-package-trim.mjs b/scripts/windows-package-trim.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3926a30900ecfb464d65c65f4a246a9c43b7d782
+--- /dev/null
++++ b/scripts/windows-package-trim.mjs
+@@ -0,0 +1,23 @@
++import { readdir, rm } from "node:fs/promises";
++import path from "node:path";
++
++export const WINDOWS_LEFT_OUT = [
++  "android-platform-tools",
++  "cloudflared",
++  "duckdb/node_modules/onnxruntime-common",
++  "duckdb/node_modules/onnxruntime-node",
++];
++
++const COMPILER_OUTPUT = ["apps", "scripts", "server", "shared", "src"];
++
++export async function trimWindowsPackage(resources, required) {
++  for (const entry of WINDOWS_LEFT_OUT) await rm(path.join(resources, entry), { recursive: true, force: true });
++  let server = [];
++  try {
++    server = await readdir(path.join(resources, "server"));
++  } catch (error) {
++    if (error?.code !== "ENOENT" || required) throw error;
++  }
++  const compiled = COMPILER_OUTPUT.filter((name) => server.includes(name));
++  if (compiled.length) throw new Error(`The packaged server carries tsc output beside its bundles: ${compiled.join(", ")}`);
++}
+diff --git a/scripts/windows-package-trim.test.mjs b/scripts/windows-package-trim.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ffb252c898ed9042c39212135579dfd2c7363d76
+--- /dev/null
++++ b/scripts/windows-package-trim.test.mjs
+@@ -0,0 +1,61 @@
++import fs from "node:fs";
++import os from "node:os";
++import path from "node:path";
++import { afterEach, describe, expect, it } from "vitest";
++import afterPack from "./after-pack.mjs";
++import { trimWindowsPackage } from "./windows-package-trim.mjs";
++
++const temporaryDirectories = [];
++afterEach(() => {
++  for (const directory of temporaryDirectories.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
++});
++
++function windowsApp() {
++  const appOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "dusk-after-pack-win-"));
++  temporaryDirectories.push(appOutDir);
++  const resources = path.join(appOutDir, "resources");
++  const files = [
++    "cloudflared/cloudflared.exe",
++    "android-platform-tools/win32/adb.exe",
++    "duckdb/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime.dll",
++    "duckdb/node_modules/onnxruntime-common/package.json",
++    "duckdb/node_modules/@duckdb/node-api/package.json",
++    "server/index.js",
++    "server/drivers/phone-proxy.js",
++  ];
++  for (const file of files) {
++    fs.mkdirSync(path.dirname(path.join(resources, file)), { recursive: true });
++    fs.writeFileSync(path.join(resources, file), "fixture");
++  }
++  return { appOutDir, resources };
++}
++
++const tree = (directory) => fs.readdirSync(directory, { recursive: true, withFileTypes: true })
++  .filter((entry) => entry.isFile())
++  .map((entry) => path.relative(directory, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"))
++  .sort();
++
++describe("Windows package trim", () => {
++  it("leaves out adb, cloudflared and the voice runtime", async () => {
++    const { resources } = windowsApp();
++    await trimWindowsPackage(resources, true);
++    expect(tree(resources)).toEqual([
++      "duckdb/node_modules/@duckdb/node-api/package.json",
++      "server/drivers/phone-proxy.js",
++      "server/index.js",
++    ]);
++  });
++
++  it("runs as the Windows afterPack step", async () => {
++    const { appOutDir, resources } = windowsApp();
++    fs.rmSync(path.join(resources, "duckdb"), { recursive: true });
++    await afterPack({ electronPlatformName: "win32", arch: 1, appOutDir });
++    expect(tree(resources)).toEqual(["server/drivers/phone-proxy.js", "server/index.js"]);
++  });
++
++  it("refuses a server that carries tsc output beside its bundles", async () => {
++    const { resources } = windowsApp();
++    fs.mkdirSync(path.join(resources, "server", "shared"));
++    await expect(trimWindowsPackage(resources, true)).rejects.toThrow(/tsc output beside its bundles: shared/);
++  });
++});
