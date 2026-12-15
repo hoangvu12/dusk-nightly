@@ -1,6 +1,7 @@
 import { AlarmClock } from "../icons";
 import type { AsleepWork } from "@/lib/asleep-work";
 import { useUpsellShown } from "@/lib/cloud-upsell";
+import { sellsDuskCloud } from "@/lib/cloud-sales";
 import { activeLocale, t } from "@/lib/i18n";
 import type { LateRoutineRun } from "@/lib/late-routine";
 import { routineDateTime } from "@/lib/routine-display";
@@ -60,7 +61,7 @@ export function RoutineSleepCard({ sleep, onCloud, onKeepAwake, onDismiss }: { s
       {sleep.reason === "missed" ? t("routines.sleep.bodyMissed", { count: sleep.count }) : t("routines.sleep.bodySlept")}
     </p>
     <div className="mt-3 flex flex-col items-stretch gap-2">
-      <button type="button" data-routine-sleep-cloud="" className={PRIMARY_BUTTON} onClick={onCloud}>{t("routines.sleep.cloud")}</button>
+      {sellsDuskCloud() && <button type="button" data-routine-sleep-cloud="" className={PRIMARY_BUTTON} onClick={onCloud}>{t("routines.sleep.cloud")}</button>}
       <button type="button" data-routine-sleep-awake="" className="ui-button min-h-9 px-3 py-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" onClick={onKeepAwake}>{t("routines.sleep.awake", { device })}</button>
     </div>
   </NoticeCard>;

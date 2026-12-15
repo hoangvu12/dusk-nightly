@@ -69,28 +69,11 @@ afterEach(() => {
 });
 
 describe("move to cloud desktop", () => {
-  it("without a Cloud: says what the person gets and its price, then checkout from this source, with the move to follow", async () => {
-    const bridges = desktop({ account: { status: "connected", clouds: [] } as CloudAccountState });
+  it.each([["signed in", { status: "connected", clouds: [] }], ["signed out", { status: "signed-out" }]])("without a Cloud, %s, offers nothing to buy", async (_, account) => {
+    desktop({ account: account as CloudAccountState });
     await render();
-    expect(stage()).toBe("buy");
-    const text = document.body.textContent ?? "";
-    expect(text).toContain("All 3 bots move together, with their chats, memory, files and routines.");
-    expect(text).toContain("Keeps working while your computer sleeps or is closed");
-    expect(text).toContain("From $19/month + tax where applicable.");
-    expect(text).toContain("After you pay, your bots move by themselves.");
-    button("Get cloud desktop")!.click();
-    await settle();
-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_computer_move" });
-    expect(onClose).toHaveBeenCalled();
-    expect(Number(localStorage.getItem(MOVE_INTENT_KEY))).toBeGreaterThan(0);
-    expect(bridges.cloudSendPage.setKeepHere).not.toHaveBeenCalled();
-  });
-
-  it("signed out: the same checkout begins with the sign-in", async () => {
-    desktop({ account: { status: "signed-out" } as CloudAccountState });
-    await render();
-    button("Get cloud desktop")!.click();
-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_computer_move", signIn: true });
+    expect(stage()).toBeUndefined();
+    expect(button("Get cloud desktop")).toBeUndefined();
   });
 
   it("with a Cloud the bots were kept away from: one tap moves all of them", async () => {

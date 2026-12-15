@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
 import { useStore } from "@/state/store";
 import { openPlaceSetup } from "@/lib/place-setup";
+import { sellsDuskCloud } from "@/lib/cloud-sales";
 import { formatBytes, useVpsLink, type VpsBackup, type VpsMoveBack, type VpsWhere } from "@/lib/vps-link";
 import { Card, CopyRow, ItemRow, NavRow, NoteRow } from "../ListRows";
 import { askConfirm, type ConfirmRequest } from "../ConfirmDialog";
@@ -66,7 +67,7 @@ export function TransferSettings() {
   const device = deviceWord();
   const { state, dispatch } = useStore();
   // dusk cloud is the way offered here; a server of one's own stays on the Connect from elsewhere page
-  const cloud = Boolean(window.duskDesktop?.cloudAccount) && window.duskDesktop?.remoteClient?.active !== true && !state.config?.cloudHome;
+  const cloud = sellsDuskCloud() && Boolean(window.duskDesktop?.cloudAccount) && window.duskDesktop?.remoteClient?.active !== true && !state.config?.cloudHome;
 
   const load = useCallback(() => {
     if (!bridge) return;

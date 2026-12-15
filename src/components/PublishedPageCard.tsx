@@ -3,6 +3,7 @@ import { storeApp } from "@/lib/store-app";
 import { ArrowUpRight, Check, Copy, Globe, Loader2, X } from "../icons";
 import type { PublishedPageCard as Card } from "../../shared/published-page";
 import { cloudPlanLabel } from "@/lib/cloud-plan";
+import { sellsDuskCloud } from "@/lib/cloud-sales";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { usePageOpener } from "@/lib/page-open";
@@ -15,7 +16,7 @@ const usageLine = (card: Card) => card.usage ? t("chat.page.usage", { pages: car
 function limitLine(card: Card): string {
   const limit = card.usage?.limit;
   if (limit === undefined) return card.message ?? "";
-  if (storeApp()) return t("chat.page.limitReached", { limit });
+  if (storeApp() || (card.plan === "free" && !sellsDuskCloud())) return t("chat.page.limitReached", { limit });
   return card.plan === "free" ? t("chat.page.freeLimit", { limit }) : t("chat.page.planLimit", { limit, plan: cloudPlanLabel(card.plan) });
 }
 
@@ -66,7 +67,7 @@ export function PublishedPageCard({ message }: { message: Message }) {
       {card.state === "unpublished" && <p className="mt-1 text-[13px] text-ink-secondary">{t("chat.page.unpublished")}</p>}
       {card.state === "limit" && <>
         <p dir="auto" className="mt-1 text-[13px] leading-snug text-ink-secondary">{limitLine(card)}</p>
-        {card.upgrade && bridge && <button type="button" className={cn(ASK_PRIMARY_BUTTON, "mt-2")}
+        {card.upgrade && bridge && sellsDuskCloud() && <button type="button" className={cn(ASK_PRIMARY_BUTTON, "mt-2")}
           onClick={() => dispatch({ type: "openCloudAdd", source: "app_pages" })}>{t("chat.page.morePages")}</button>}
       </>}
     </div>

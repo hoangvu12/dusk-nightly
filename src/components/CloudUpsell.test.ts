@@ -48,72 +48,13 @@ beforeEach(() => {
 });
 
 describe("the dusk cloud offer in the sidebar's spot", () => {
-  it("is the website sidebar's card: dusk cloud keeps your bots working, and Keep them working, with no nap in it", async () => {
-    const html = await launch();
-    expect(html).toContain('data-spot-card=""');
-    expect(html).toContain("dusk cloud keeps your bots working, even when your Mac is off.");
-    expect(html).toContain(">Keep them working<");
-    expect(html).not.toMatch(/\bnap/i);
-    expect(track).toHaveBeenCalledWith("upsell_shown", { source: "app_sidebar" });
-  });
-
-  it("switches to their own numbers once someone is invested, counted as app_invested, once per account", async () => {
-    f.state.bots = bots(3);
-    const html = await launch();
-    expect(html).toContain('data-spot-cta="cloud-invested"');
-    expect(html).toContain("good crew of bots");
-    expect(html).toContain("dusk cloud keeps them working, even when your Mac is off.");
-    expect(track).toHaveBeenCalledWith("upsell_shown", { source: "app_invested" });
-    expect(track).not.toHaveBeenCalledWith("upsell_shown", { source: "app_sidebar" });
-    expect(f.state.config.onboarding.hintsSeen).toContain("cloud-invested-v1");
-    expect(await settle(), "holds for the rest of the launch").toContain("good crew of bots");
-    today(1);
-    expect(await launch(), "the next launch is back to the plain card").toContain('data-spot-cta="cloud"');
-  });
-
-  it("quotes messages and routines too", async () => {
-    f.state.bots = [...bots(1, 25), ...bots(1, 25)];
-    expect(await launch()).toContain("heavy workload");
-    f.state.bots = bots(1); f.state.config.onboarding.hintsSeen = []; storage.clear(); today(); f.state.routines = [{ id: "a" }, { id: "b" }, { id: "c" }];
-    expect(await launch()).toContain("routines are doing real work");
-  });
-
-  it("Get dusk cloud opens Add a Cloud as app_invested, and that showing is over", async () => {
-    f.state.bots = bots(3);
-    await launch();
-    f.index = 0; f.ref = 0;
-    const element = (Card as () => unknown)() as any;
-    const buttons: any[] = [];
-    const walk = (node: any) => { if (!node || typeof node !== "object") return; if (node.type === "button") buttons.push(node); [node.props?.children].flat().forEach(walk); };
-    walk(element.type(element.props));
-    buttons.find(button => button.props["data-spot-cta-start"] === "").props.onClick();
-    expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_invested", signIn: true });
-    expect(track).toHaveBeenCalledWith("upsell_click", { source: "app_invested", ms: expect.any(Number) });
-    expect(await settle(), "clicked: this showing is over").toBe("");
-  });
-
-  it("the x ends the showing for this launch and is counted as a dismiss", async () => {
-    await launch();
-    f.index = 0; f.ref = 0;
-    const element = (Card as () => unknown)() as any;
-    const buttons: any[] = [];
-    const walk = (node: any) => { if (!node || typeof node !== "object") return; if (node.type === "button") buttons.push(node); [node.props?.children].flat().forEach(walk); };
-    walk(typeof element.type === "function" ? element.type(element.props) : element);
-    buttons.find(button => button.props["aria-label"] === "Hide").props.onClick();
-    expect(track).toHaveBeenCalledWith("upsell_dismiss", { source: "app_sidebar", ms: expect.any(Number) });
-    expect(await settle()).toBe("");
-    expect(storage.has("dusk-cloud-sidebar-card-until")).toBe(false);
-  });
-
-  it("twice a day at most while the app is in use, never again within three hours", async () => {
-    today(0);
-    expect(await launch(), "the app in use today").toContain("data-spot-cta");
-    today(0, { shown: 1, lastShownAt: Date.now() - 3600_000 });
-    expect(await launch()).toBe("");
-    today(0, { shown: 1, lastShownAt: Date.now() - 3 * 3600_000 - 1 });
-    expect(await launch(), "the second, three hours on").toContain("data-spot-cta");
-    today(30, { shown: 2, lastShownAt: Date.now() - 5 * 3600_000 });
-    expect(await launch(), "two at most, however busy the day").toBe("");
+  it("never shows: not the plain card, not someone's own numbers, at no time of day", async () => {
+    for (const crew of [bots(1), bots(3), [...bots(1, 25), ...bots(1, 25)]]) {
+      f.state.bots = crew;
+      for (const day of [() => today(0), () => today(1), () => today(30)]) { day(); expect(await launch()).toBe(""); }
+    }
+    expect(track).not.toHaveBeenCalledWith("upsell_shown", expect.anything());
+    expect(f.state.config.onboarding.hintsSeen).not.toContain("cloud-invested-v1");
   });
 
   it("never in a store build, nor before the first reply", async () => {

@@ -3,6 +3,7 @@ import type { CloudOffer, CloudOfferPlan, CloudPlanAllowances, CloudSetupStep, C
 import { planTeam, teamPlan } from "../../electron/cloud-team-plan.mjs";
 import { activeLocale, t } from "@/lib/i18n";
 import { phoneAppEnabled } from "@/lib/feature-flags";
+import { sellsDuskCloud } from "@/lib/cloud-sales";
 import type { LocaleKey } from "@/locales";
 
 const PLAN_LABEL: Record<string, string> = { starter: "Plus", personal: "Personal", pro: "Pro", max: "Max" };
@@ -47,7 +48,7 @@ export function cloudPlanView(account: CloudAccountState | null | undefined): Cl
 }
 
 export function buyOfferAllowed(view: CloudPlanView): boolean {
-  return view.kind === "signed-out" || view.kind === "free";
+  return sellsDuskCloud() && (view.kind === "signed-out" || view.kind === "free");
 }
 
 /** What the X research card offers someone whose server has no plan credential yet: a paying desktop is still connecting

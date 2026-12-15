@@ -703,6 +703,20 @@ describe("the sheet", () => {
     expect(bridge.signInStart).toHaveBeenCalledExactlyOnceWith(EMAIL);
   });
 
+  it("signed in here to an account without a plan: Settings' dusk cloud page, never the plans", async () => {
+    f.state = { cloudAdd: { source: "app_settings", signIn: true }, config: {} };
+    expect(await settle()).toContain("Sign in to dusk cloud");
+    tree().find(node => node.props.id === "cloud-add-email")!.props.onChange({ target: { value: EMAIL } }); await settle();
+    tree().find(node => node.type === "form")!.props.onSubmit({ preventDefault() {} }); await flush(); await settle();
+    tree().filter(node => node.type === "input")[0]!.props.onChange({ target: { value: "48201937" }, currentTarget: { parentElement: { querySelectorAll: () => [] } } });
+    await flush(); await flush();
+    account = { ...free, offer: TRIAL };
+    expect(await settle()).toBe("");
+    expect(f.dispatch).toHaveBeenCalledWith({ type: "closeCloudAdd" });
+    expect(f.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "cloudAccount" });
+    expect(bridge.checkout).not.toHaveBeenCalled();
+  });
+
   it("a refused checkout says why and changes nothing; a conflict shows what the account is now", async () => {
     account = free;
     await settle();

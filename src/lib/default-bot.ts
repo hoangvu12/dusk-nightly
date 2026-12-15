@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { api } from "@/state/api";
+import { sellsDuskCloud } from "@/lib/cloud-sales";
 import { chiefScope, type OwnedBot } from "../../shared/bot-owner";
 import { defaultBotPerson, viewersDefaultBot, type DefaultBotFields } from "../../shared/default-bot";
 
@@ -110,7 +111,7 @@ export function introChips(input: IntroFacts): IntroChip[] {
     ...(fresh && !input.appsConnected ? ["apps" as const] : []),
     ...(fresh && input.importFound ? ["import" as const] : []),
     ...(fresh && input.phoneApp && !input.phonePaired ? ["phone" as const] : []),
-    ...(fresh && !input.onCloud && !input.remote ? ["cloud" as const] : []),
+    ...(fresh && sellsDuskCloud() && !input.onCloud && !input.remote ? ["cloud" as const] : []),
   ];
 }
 

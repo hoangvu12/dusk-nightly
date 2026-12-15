@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { t } from "@/lib/i18n";
 import { buyOfferAllowed, usd } from "@/lib/cloud-plan";
+import { sellsDuskCloud } from "@/lib/cloud-sales";
 import { usePlaces } from "@/lib/places";
 import { useCloudOffer } from "@/lib/use-cloud-offer";
 import { useStore } from "@/state/store";
@@ -51,7 +52,7 @@ function CloudWay() {
   const [error, setError] = useState("");
   const remote = window.duskDesktop?.remoteClient?.active === true;
   const mine = rail.places.find((place) => place.kind === "cloud");
-  const canBuy = Boolean(window.duskDesktop?.cloudAccount) && !remote;
+  const canBuy = sellsDuskCloud() && Boolean(window.duskDesktop?.cloudAccount) && !remote;
   if (!mine && !canBuy) return null;
   const cheapest = offer?.plans.length ? Math.min(...offer.plans.map((entry) => entry.amount)) : null;
   const open = () => {

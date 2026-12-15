@@ -49,10 +49,8 @@ it("signed out, sign in continues in the browser for its context (the account co
   click("Sign in to your cloud plan"); await flush();
   expect(signIn.open).toHaveBeenCalledTimes(1); expect(bridge.begin).not.toHaveBeenCalled();
 });
-it("a free account starts in the Add a Cloud dialog, but only a verified native update displays Pro; unavailable/revoked states remove it", async () => {
-  const onAddCloud = vi.fn();
-  await ready(free); render({ onAddCloud }).nodes.find(node => node.type === "button" && node.props.children === "Add a cloud")!.props.onClick!();
-  expect(onAddCloud).toHaveBeenCalledOnce(); expect(bridge.openDashboard).not.toHaveBeenCalled();
+it("a free account is offered no Cloud, and only a verified native update displays Pro; unavailable/revoked states remove it", async () => {
+  await ready(free); expect(render({ onAddCloud: vi.fn() }).html).not.toContain("Add a cloud");
   expect(render().html).not.toContain("Pro active");
   push({ ...free, entitlement: { plan: "pro", status: "active", expiresAt: null, version: 1 } }); expect(render().html).toContain("Pro active");
   push({ status: "unavailable" }); expect(render().html).not.toContain("Pro active");
@@ -169,10 +167,10 @@ it("where this app can keep another account beside this one, the other email is 
   all(render({ onAddCloud: vi.fn() }).html, ["data-accounts-sheet", "cloud-add-email"]);
   expect(bridge.signOut).not.toHaveBeenCalled();
 });
-it("a free account may add a Cloud, and is told what to do if it bought with another email", async () => {
+it("a free account is offered no Cloud, and is told what to do if it bought with another email", async () => {
   await ready(free);
-  all(render({ onAddCloud: vi.fn() }).html, ["No plan yet", ">Add a cloud<", "Bought a plan with a different email?"]);
-  none(render({ onAddCloud: vi.fn() }).html, ["Choose a Cloud plan", "Free account", "a checkout return alone"]);
+  all(render({ onAddCloud: vi.fn() }).html, ["No plan yet", "Bought a plan with a different email?"]);
+  none(render({ onAddCloud: vi.fn() }).html, ["Add a cloud", "Choose a Cloud plan", "Free account", "a checkout return alone"]);
   button("Sign out and use that email")!.props.onClick!();
   expect((render().nodes.find(node => node.type === CloudSignOutConfirm)!.props as { open?: boolean }).open).toBe(true); expect(bridge.signOut).not.toHaveBeenCalled();
 });
@@ -520,24 +518,16 @@ it("an ended trial is one message: what happens to the files, and Subscribe to k
   none(html, ["Subscribe again on your plan page", "Your plan is not active right now", ...BUY]);
   expect(button("Subscribe to keep it")).toBeTruthy();
 });
-it("signed out or with no plan, the Add a Cloud button names the trial only when the Admin offers one, with its money-back", async () => {
-  const onAddCloud = vi.fn();
+it("signed out or with no plan, nothing is offered to buy and the Admin's offer is never asked for", async () => {
   const offer = vi.fn().mockResolvedValue({ plans: [{ tier: "pro", amount: 4900, trialDays: 7 }], recommended: "pro", refundDays: 14 });
   (bridge as CloudAccountBridge).offer = offer;
   await ready({ status: "signed-out" });
-  render({ onAddCloud }); f.effects.at(-1)!(); await flush();
-  expect(offer).toHaveBeenCalledExactlyOnceWith();
-  let html = render({ onAddCloud }).html;
-  all(html, [">Start free trial<", "14-day money-back on every plan.", "Sign in to your cloud plan"]);
-  expect(html.indexOf("Start free trial")).toBeLessThan(html.indexOf("Sign in to your cloud plan"));
-  render({ onAddCloud }).nodes.find(node => node.type === "button" && node.props.children === "Start free trial")!.props.onClick!();
-  expect(onAddCloud).toHaveBeenCalledOnce();
-  offer.mockResolvedValue({ plans: [{ tier: "pro", amount: 4900 }], recommended: "pro" });
-  push(free); render({ onAddCloud }); f.effects.at(-1)!(); await flush();
-  html = render({ onAddCloud }).html;
-  expect(html).toContain(">Add a cloud<"); none(html, ["free trial", "money-back"]);
-  offer.mockClear(); push(pro); render({ onAddCloud }); f.effects.at(-1)!(); await flush();
-  expect(offer).not.toHaveBeenCalled(); none(render({ onAddCloud }).html, BUY);
+  render({ onAddCloud: vi.fn() }); f.effects.at(-1)!(); await flush();
+  const html = render({ onAddCloud: vi.fn() }).html;
+  expect(html).toContain("Sign in to your cloud plan"); none(html, [...BUY, "money-back"]);
+  push(free); render({ onAddCloud: vi.fn() }); f.effects.at(-1)!(); await flush();
+  none(render({ onAddCloud: vi.fn() }).html, ["Start free trial", "Add a cloud", "money-back"]);
+  expect(offer).not.toHaveBeenCalled();
 });
 it("on My Cloud, Settings shows the trial, and its button names the trial's next step", async () => {
   const plan = { state: vi.fn().mockResolvedValue({ status: "paid", tier: "pro", trial: onTrial("active", { chargeAt: ENDS }) }),

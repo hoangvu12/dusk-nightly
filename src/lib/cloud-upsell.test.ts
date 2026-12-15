@@ -42,9 +42,9 @@ it("says 24/7 once per cooldown, shared by the inline note and the new-routine d
   expect(alwaysOnCooling(NOW + ALWAYS_ON_COOLDOWN + 1)).toBe(false);
 });
 
-it("is hidden with a cloud, an organization, off this computer's page, and waits while loading", () => {
-  expect(cloudUpsellAllowed({ here: true, view: { kind: "signed-out" }, managed: false })).toBe(true);
-  expect(cloudUpsellAllowed({ here: true, view: { kind: "free" }, managed: false })).toBe(true);
+it("is hidden for everyone, with a cloud or without, and waits while loading", () => {
+  expect(cloudUpsellAllowed({ here: true, view: { kind: "signed-out" }, managed: false })).toBe(false);
+  expect(cloudUpsellAllowed({ here: true, view: { kind: "free" }, managed: false })).toBe(false);
   expect(cloudUpsellAllowed({ here: true, view: { kind: "paid", label: "Pro", checking: false }, managed: false })).toBe(false);
   expect(cloudUpsellAllowed({ here: true, view: { kind: "attention", label: null }, managed: false })).toBe(false);
   expect(cloudUpsellAllowed({ here: true, view: { kind: "free" }, managed: true })).toBe(false);

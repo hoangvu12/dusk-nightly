@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Building2, ChevronRight, Loader2, UserRound } from "../icons";
 import type { RailAddChoices } from "../../electron/cloud-rail.mjs";
 import { track } from "@/lib/analytics";
+import { sellsDuskCloud } from "@/lib/cloud-sales";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
@@ -64,7 +65,7 @@ export function PlaceSetup({ onClose, start, choices, onAccount, onBuy, onServer
   onClose: () => void; start?: PlaceSetupView; choices?: RailAddChoices; onAccount?: () => void; onBuy?: () => void; onServer?: () => void; connect?: string;
 }) {
   const rail = usePlaces();
-  const canBuy = (choices ? choices.cloud : Boolean(window.duskDesktop?.cloudAccount)) && window.duskDesktop?.remoteClient?.active !== true;
+  const canBuy = sellsDuskCloud() && (choices ? choices.cloud : Boolean(window.duskDesktop?.cloudAccount)) && window.duskDesktop?.remoteClient?.active !== true;
   const organization = choices?.organization === true;
   const account = choices?.account === true && Boolean(onAccount);
   const server = choices ? choices.link || choices.address === true : true;

@@ -10,6 +10,7 @@ import { useGroupYou } from "@/components/GroupAvatar";
 import { UserAvatarArt, UserFace } from "@/components/UserAvatar";
 import { newAvatarSeed, parseAccountAvatarUrl, parseUserAvatarChoice, plainAvatarChoice, type SyncedAccountFace, type UserAvatarChoice } from "../../../shared/user-avatar";
 import { trackUpsell, watchUpsell } from "@/lib/cloud-upsell";
+import { sellsDuskCloud } from "@/lib/cloud-sales";
 import { activeLocale, t } from "@/lib/i18n";
 import { effectiveLanguage, setLanguageChoice, useLanguageChoice, usePageLanguage } from "@/lib/language-preference";
 import { applySkinChoice, readSkinChoice, subscribeSkin, THEME_SKINS } from "@/lib/skins";
@@ -515,7 +516,7 @@ function SettingsList({ onClose, push, placesState }: { onClose: () => void; pus
           {rows.signOut && <SettingsRow icon={<LogOut />} label={t("accountGate.signOut")} chevron={false} onClick={confirmSignOut} />}
         </SettingsSection>
       )}
-      {rows.dashboard && !state.config?.cloudHome && <CloudCard onOpen={() => void accountDashboardUrl().then((url) => platform.openExternal(url))} />}
+      {rows.dashboard && sellsDuskCloud() && !state.config?.cloudHome && <CloudCard onOpen={() => void accountDashboardUrl().then((url) => platform.openExternal(url))} />}
       {rows.deleteAccount && (
         <button type="button" data-settings-delete-account onClick={() => { haptic("tap"); push("delete"); }} className="mx-auto mt-4 block min-h-11 px-4 text-center text-[13px] text-danger">
           {t("mobile.settings.deleteAccount")}

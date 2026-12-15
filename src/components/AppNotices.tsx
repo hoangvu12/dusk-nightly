@@ -147,7 +147,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
     [WHATS_NEW_NOTICE]: false,
     [BRING_NOTICE]: bring.fact,
     [TWO_PLACES_NOTICE]: twoFact,
-    [ROUTINE_SLEEP_NOTICE]: moving ? false : moving === null || sleep === undefined ? null : cloudCardDue(sleep),
+    [ROUTINE_SLEEP_NOTICE]: moving ? false : moving === null || sleep === undefined ? null : Boolean(sleep),
     [LATE_ROUTINE_NOTICE]: moving ? false : moving === null ? null : cloudCardDue(late),
     [ASLEEP_NOTICE]: moving ? false : moving === null ? null : cloudCardDue(slept),
     [CLOUD_INTRO]: moving ? false : moving === null ? null : introDue(),

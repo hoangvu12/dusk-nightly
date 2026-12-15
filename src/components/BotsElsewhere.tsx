@@ -7,6 +7,7 @@ import { WindowDragStrip } from "@/components/DesktopCapabilities";
 import { productName } from "@/lib/brand";
 import { cn } from "@/lib/cn";
 import { useCloudMoveOpen } from "@/lib/cloud-move";
+import { sellsDuskCloud } from "@/lib/cloud-sales";
 import { t } from "@/lib/i18n";
 import { usePlaces } from "@/lib/places";
 import { openPlaceSetup } from "@/lib/place-setup";
@@ -122,7 +123,7 @@ export function BotsElsewhere() {
 
   const places = listed(rail.places, [screen.place, ...screen.others]);
   const hasCloud = places.some((place) => place.kind === "cloud" || place.kind === "team");
-  const canBuy = Boolean(window.duskDesktop?.cloudAccount) && window.duskDesktop?.remoteClient?.active !== true;
+  const canBuy = sellsDuskCloud() && Boolean(window.duskDesktop?.cloudAccount) && window.duskDesktop?.remoteClient?.active !== true;
   const ownHere = state.bots.filter((bot) => !bot.defaultBot && !bot.hidden).length;
   return (
     <PlacesHub

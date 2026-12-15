@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Copy, Crosshair, Globe, Loader2, Maximize2, Share2, Trash2, X } from "../../icons";
 import { useStore } from "@/state/store";
 import { openExternalLink } from "@/lib/app-links";
+import { sellsDuskCloud } from "@/lib/cloud-sales";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
@@ -194,7 +195,7 @@ export function PageNotes({ version, point, share, className }: Pick<PageToolsPr
     rows.push(
       <div key="refused" role="alert" className="flex items-center gap-2 px-1 text-[13px] text-ink-secondary">
         <span dir="auto" className="min-w-0 flex-1">{state.text}</span>
-        {state.card?.upgrade && window.duskDesktop?.cloudAccount && !window.duskDesktop.remoteClient?.active && (
+        {state.card?.upgrade && sellsDuskCloud() && window.duskDesktop?.cloudAccount && !window.duskDesktop.remoteClient?.active && (
           <button type="button" className={ASK_PRIMARY_BUTTON} onClick={() => dispatch({ type: "openCloudAdd", source: "app_pages" })}>{t("chat.page.morePages")}</button>
         )}
       </div>,

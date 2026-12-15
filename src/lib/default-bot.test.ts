@@ -47,13 +47,13 @@ describe("what Dusk offers to set up", () => {
   const fresh = { aiReady: false, ownBots: 0, onCloud: false, team: false, remote: false, phoneApp: true };
 
   it("never offers the phone while the phone app is hidden", () => {
-    expect(introChips({ ...fresh, phoneApp: false })).toEqual(["ai", "apps", "cloud"]);
+    expect(introChips({ ...fresh, phoneApp: false })).toEqual(["ai", "apps"]);
   });
 
-  it("chips for only what its look around found missing, in order: AI, apps, skills, phone, Cloud", () => {
-    expect(introChips(fresh)).toEqual(["ai", "apps", "phone", "cloud"]);
-    expect(introChips({ ...fresh, aiReady: true, importFound: true })).toEqual(["apps", "import", "phone", "cloud"]);
-    expect(introChips({ ...fresh, aiReady: true, appsConnected: true, phonePaired: true })).toEqual(["cloud"]);
+  it("chips for only what its look around found missing, in order: AI, apps, skills, phone, and never Cloud", () => {
+    expect(introChips(fresh)).toEqual(["ai", "apps", "phone"]);
+    expect(introChips({ ...fresh, aiReady: true, importFound: true })).toEqual(["apps", "import", "phone"]);
+    expect(introChips({ ...fresh, aiReady: true, appsConnected: true, phonePaired: true })).toEqual([]);
     expect(introChips({ ...fresh, aiReady: true, remote: true })).toEqual(["apps", "phone"]);
     expect(introChips({ ...fresh, aiReady: true, onCloud: true, importFound: false })).toEqual(["apps", "phone"]);
     expect(INTRO_CHIPS).toBe(3);

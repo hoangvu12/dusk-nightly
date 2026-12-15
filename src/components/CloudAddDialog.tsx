@@ -16,6 +16,7 @@ import { t } from "@/lib/i18n";
 import { welcomeOnScreen } from "@/lib/onboarding";
 import { useStore } from "@/state/store";
 import { openCloudMove } from "@/lib/cloud-move";
+import { withoutOfferAfterSignIn } from "@/lib/cloud-sales";
 import { AddCloudFlow } from "./cloud-buy/AddCloudFlow";
 import { ChooseScreen } from "./cloud-buy/ChooseScreen";
 import { OneCloudScreen, StatusScreen } from "./cloud-buy/OneCloudScreen";
@@ -154,7 +155,7 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
     void bridge.state().then(next => { if (active && !updated) setAccount(next); }).catch(() => {});
     return () => { active = false; unsubscribe(); };
   }, [open, bridge]);
-  const view = open ? cloudAddView(account, offer, { now: now(), error, choosing, conflict, signIn, arrived, terms, following }) : null;
+  const view = open ? withoutOfferAfterSignIn(cloudAddView(account, offer, { now: now(), error, choosing, conflict, signIn, arrived, terms, following }), request?.signIn === true) : null;
   const offerKey = open && view && OFFER_VIEWS.includes(view.kind) && account ? `${account.status}:${JSON.stringify(account.offer ?? null)}:${asked}` : null;
   useEffect(() => {
     if (!offerKey || !bridge?.offer) return;

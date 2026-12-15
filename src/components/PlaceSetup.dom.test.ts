@@ -63,8 +63,7 @@ it("adding a server by one line shows the line, then each step live, then opens 
   const onClose = vi.fn();
   await act(async () => { root.render(createElement(PlaceSetup, { onClose })); });
   await settle();
-  expect(q("[data-place-setup=choose]")).toBeTruthy();
-  await click(q("[data-place-add-choice=server]"));
+  expect(q("[data-place-setup=server]"), "with no cloud to offer, the sheet opens on adding a server").toBeTruthy();
   expect(q("[data-setup-method=relay]")?.textContent).not.toContain("Recommended");
   expect(q("[data-setup-method=cloudflare]")?.textContent).toContain("Recommended");
   await click(q("[data-setup-method=relay]"));
@@ -297,11 +296,11 @@ it("a dusk bot already running is connected by its address and code, and what wa
   expect(onClose).toHaveBeenCalled();
 });
 
-it("from the rail it offers a new organization and another account under the two choices", async () => {
+it("from the rail it offers a new organization and another account under the server choice, and no dusk cloud", async () => {
   const onAccount = vi.fn();
   vi.stubGlobal("duskDesktop", { cloudAccount: {}, workspaces: { add: vi.fn() } });
   await act(async () => { root.render(createElement(PlaceSetup, { onClose: vi.fn(), onAccount, choices: { cloud: true, link: true, address: true, organization: true, account: true } })); });
-  expect(q("[data-place-add-choice=cloud]")).toBeTruthy();
+  expect(q("[data-place-add-choice=cloud]")).toBeNull();
   expect(q("[data-place-add-choice=server]")).toBeTruthy();
   await click(q("[data-place-add-choice=account]"));
   expect(onAccount).toHaveBeenCalled();
@@ -316,27 +315,27 @@ it("a server signed in to the account but not connected here goes straight to it
   expect(q("[data-place-setup-way=address]")).toBeTruthy();
 });
 
-it("choosing dusk cloud opens the buying sheet, never Settings", async () => {
+it("the app's sheet offers no dusk cloud to buy: it opens on adding a server", async () => {
   vi.stubGlobal("duskDesktop", { cloudAccount: {} });
   const { openPlaceSetup } = await import("@/lib/place-setup");
   const { PlaceSetupHost } = await import("./PlaceSetupHost");
   openPlaceSetup();
   await act(async () => { root.render(createElement(PlaceSetupHost)); });
-  await click(q("[data-place-add-choice=cloud]"));
-  expect(fixture.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_settings" });
-  expect(fixture.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "toggleAppSettings" }));
+  await settle();
+  expect(q("[data-place-setup=server]")).toBeTruthy();
+  expect(q("[data-place-add-choice=cloud]")).toBeNull();
+  expect(fixture.dispatch).not.toHaveBeenCalled();
 });
 
-it("the rail's sheet buys a first cloud and hands a server to the app window, each through main", async () => {
+it("the rail's sheet offers no cloud to buy, and hands a server to the app window through main", async () => {
   const onBuy = vi.fn(), onServer = vi.fn(), onClose = vi.fn();
   vi.stubGlobal("duskDesktop", { cloudAccount: {}, workspaces: { add: vi.fn() } });
-  await act(async () => { root.render(createElement(PlaceSetup, { onClose, onBuy, onServer, choices: { cloud: true, link: true, address: true } })); });
-  await click(q("[data-place-add-choice=cloud]"));
-  expect(onBuy).toHaveBeenCalledTimes(1);
-  await act(async () => { root.render(createElement(PlaceSetup, { key: "again", onClose, onBuy, onServer, choices: { cloud: true, link: true, address: true } })); });
+  await act(async () => { root.render(createElement(PlaceSetup, { onClose, onBuy, onServer, choices: { cloud: true, link: true, address: true, organization: true } })); });
+  expect(q("[data-place-add-choice=cloud]")).toBeNull();
   await click(q("[data-place-add-choice=server]"));
   expect(onServer).toHaveBeenCalledTimes(1);
-  expect(onClose).toHaveBeenCalledTimes(2);
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onBuy).not.toHaveBeenCalled();
 });
 
 it("this computer with no bots names the server they are on, switches there, or brings them back", async () => {

@@ -149,7 +149,7 @@ describe("in the chat (Simple mode)", () => {
     expect(host.querySelector("[data-helper-start]")?.textContent).toContain("What should we start with?");
     expect(asks()).toEqual(["Help me plan my week", "Watch a price for me", "Research something for me"]);
     expect(host.querySelector("[data-helper-start] textarea")?.getAttribute("aria-label"), "and the person's own words").toBe("Something else");
-    expect(chips()).toEqual(["apps", "phone", "cloud"]);
+    expect(chips()).toEqual(["apps", "phone"]);
     expect(f.followups, "no follow-up is asked for any more").toEqual([]);
   });
 
@@ -175,7 +175,7 @@ describe("in the chat (Simple mode)", () => {
   it("offers no phone while the phone app is hidden", async () => {
     vi.stubEnv("VITE_DUSK_PHONE_APP", "0");
     await show();
-    expect(chips()).toEqual(["apps", "cloud"]);
+    expect(chips()).toEqual(["apps"]);
   });
 
   it("with no AI says what is missing, with no card yet, and a User hears the team's owner connects it", async () => {
@@ -256,13 +256,6 @@ describe("in the chat (Simple mode)", () => {
     expect(f.detect).not.toHaveBeenCalled();
   });
 
-  it("counts Try Cloud as the first run's Cloud moment, then opens Add a Cloud", async () => {
-    await show();
-    await act(async () => { host.querySelector<HTMLElement>('[data-helper-step="cloud"]')!.click(); });
-    expect(analytics.track).toHaveBeenCalledWith("onboarding_cloud", { action: "start_trial" });
-    expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_onboarding" });
-  });
-
   it("opens the app's own flow for each chip", () => {
     expect(chipAction("apps")).toEqual({ type: "togglePlugins", open: true, surface: "apps" });
     expect(chipAction("phone")).toMatchObject({ type: "toggleAppSettings", section: "companion", phonePairing: true });
@@ -287,7 +280,7 @@ describe("as a first run lands in the chat", () => {
     expect(host.querySelector("[data-helper-start]")).toBeNull();
     await tick(INTRO_TIMING.card);
     expect(asks()).toHaveLength(3);
-    expect(chips()).toEqual(["apps", "phone", "cloud"]);
+    expect(chips()).toEqual(["apps", "phone"]);
   });
 
   it("shows everything at once with reduced motion", async () => {

@@ -4,6 +4,7 @@ import { phoneApp, storeApp } from "@/lib/store-app";
 
 import { cloudMoveStage, openCloudMove, runsOnHost, type CloudMoveStage, type RunsOnHost } from "@/lib/cloud-move";
 import { cloudPlanView } from "@/lib/cloud-plan";
+import { sellsDuskCloud } from "@/lib/cloud-sales";
 import { cn } from "@/lib/cn";
 import { builtInBrowserEnabled } from "@/lib/feature-flags";
 import { writeComputerPanelView, type ComputerPanelView } from "@/lib/computer-panel-view";
@@ -289,7 +290,7 @@ export function ComputerTab({ bot, derived, cloudFor }: {
   const cloudBots = (cloudFor ?? [bot]).filter((one) => one.yourAccess !== "view");
   const local = isLocalHost(host);
   // a bot on a server moves to cloud desktop; one on dusk cloud that came from this computer can go back
-  const toCloud = cloudBots.length > 0 && !local && host.kind !== "cloud" && stage !== null;
+  const toCloud = sellsDuskCloud() && cloudBots.length > 0 && !local && host.kind !== "cloud" && stage !== null;
   const cloudLabel = stage === "preparing" || stage === "moving" ? t("runsOn.movingCloud")
     : stage === "moved" || stage === "open" ? t("runsOn.openCloud")
     : stage === "coming-back" ? t("runsOn.movingBack") : t("runsOn.moveDuskCloud");
@@ -298,7 +299,7 @@ export function ComputerTab({ bot, derived, cloudFor }: {
   // only dusk cloud offers to add a computer; anywhere else a bot with none shows its browser and the cloud card
   const addComputer = host.kind === "cloud";
   // a bot leads with its browser on this computer, and on a server when its computer is that browser; the dusk cloud card follows it
-  const cloudOffer = local && cloudBots.length > 0 && !storeApp() && <CloudCtaCard bot={cloudBots[0]!} group={cloudBots} stage={stage} cloudDesktop={cloudDesktop} />;
+  const cloudOffer = sellsDuskCloud() && local && cloudBots.length > 0 && !storeApp() && <CloudCtaCard bot={cloudBots[0]!} group={cloudBots} stage={stage} cloudDesktop={cloudDesktop} />;
   const ownScreen = current === "vm" || liveSurface === "vm" || ownsCloudDesktop(bot, state.config) || (!local && current !== "browser");
   const signInBrowser = state.signInFocus?.botId === bot.id && !state.signInFocus.consumed && state.signInFocus.place === "browser";
   const helpBrowser = state.computerControl[bot.id]?.help?.place === "browser";

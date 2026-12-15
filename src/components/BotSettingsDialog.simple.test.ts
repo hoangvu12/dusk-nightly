@@ -752,32 +752,26 @@ describe("the Computer tab", () => {
     expect(rendered.nodes.some((node) => node.props.inline === true)).toBe(true);
   });
 
-  it("on a server leads with the screen, then the move to dusk cloud, with no screen picker, Advanced fold or move back", () => {
+  it("on a server leads with the screen, with no move to dusk cloud, screen picker, Advanced fold or move back", () => {
     const rendered = computer(cloudBot());
-    const screen = rendered.html.indexOf('data-panel-screen=""'), card = rendered.html.indexOf('data-panel-card="cloud-desktop"');
-    expect(screen).toBeGreaterThan(-1);
-    expect(card).toBeGreaterThan(screen);
+    expect(rendered.html.indexOf('data-panel-screen=""')).toBeGreaterThan(-1);
     expect(rendered.html).toContain(">Scout&#x27;s screen<");
     expect(rendered.html, "no server name under the screen").not.toContain("Studio VPS");
-    expect(rendered.html).toContain(">Move to dusk cloud<");
-    expect(rendered.html).toContain(">Keep Scout working<");
-    expect(rendered.html, "a server is always on: no sleep pitch").not.toMatch(/never sleeps|asleep or off/);
-    for (const gone of ['data-panel-card="runs-on"', 'data-panel-select="place"', 'data-panel-advanced="computer"', 'data-panel-action="move-home"', 'data-panel-action="move-vps"']) {
+    for (const gone of ['data-panel-card="cloud-desktop"', ">Move to dusk cloud<", ">Keep Scout working<", 'data-panel-card="runs-on"', 'data-panel-select="place"', 'data-panel-advanced="computer"', 'data-panel-action="move-home"', 'data-panel-action="move-vps"']) {
       expect(rendered.html, gone).not.toContain(gone);
     }
   });
 
-  it("on a server shows a browser bot its browser there, not a screen with nothing on it, and keeps the move to dusk cloud", () => {
+  it("on a server shows a browser bot its browser there, not a screen with nothing on it, and no move to dusk cloud", () => {
     const rendered = computer(makeBot({ computer: "browser" }));
     const section = rendered.nodes.find((node) => node.type === LocalBrowserSection);
     expect(section?.props.bot).toMatchObject({ id: "scout" });
     expect(rendered.nodes.some((node) => node.props.inline === true)).toBe(false);
     expect(rendered.html).not.toContain('data-panel-screen-of=""');
-    const after = capture(() => section!.props.after as Node);
-    expect(after.html).toContain('data-panel-card="cloud-desktop"');
+    expect(section!.props.after).toBe(false);
   });
 
-  it("on a server a bot with no computer shows its browser and the move to dusk cloud, never an add-a-computer screen", () => {
+  it("on a server a bot with no computer shows its browser, never an add-a-computer screen or the move to dusk cloud", () => {
     const first = computer(makeBot());
     const panel = first.nodes.find((node) => node.props.inline === true);
     expect(panel?.props.addComputer, "only dusk cloud offers to add one").toBe(false);
@@ -788,9 +782,8 @@ describe("the Computer tab", () => {
     expect(rendered.nodes.some((node) => node.props.onlyWhileOpen === true)).toBe(false);
     expect(rendered.nodes.find((node) => node.props.inline === true), "kept mounted for a computer it gets later").toBeDefined();
     expect(rendered.html).not.toContain('data-panel-screen-of=""');
-    const after = capture(() => section!.props.after as Node);
-    expect(after.html).toContain('data-panel-card="cloud-desktop"');
-    expect(rendered.html.match(/data-panel-card="cloud-desktop"/g) ?? [], "the card waits for the browser section, never drawn twice").toHaveLength(0);
+    expect(section!.props.after).toBe(false);
+    expect(rendered.html).not.toContain('data-panel-card="cloud-desktop"');
   });
 
   it("on dusk cloud a bot with no computer keeps the screen that adds one", () => {
@@ -813,24 +806,15 @@ describe("the Computer tab", () => {
     expect(own.nodes.some((node) => node.props.inline === true)).toBe(true);
   });
 
-  it("on this computer drops the screen choice and preview, and offers dusk cloud through checkout", () => {
+  it("on this computer drops the screen choice and preview, and offers no dusk cloud", () => {
     fixture.otherServer = null;
     const rendered = computer(cloudBot());
     expect(rendered.html).not.toContain('data-asleep-mascot=""');
     expect(rendered.html).not.toContain('data-panel-screen-of=""');
     expect(rendered.nodes.some((node) => node.props.inline === true)).toBe(false);
-    // the card follows the bot's browser section once its first answer is in (5f1035a31), so it is handed over, not drawn yet
-    const after = rendered.nodes.map((node) => node.props.after).find(isValidElement) as Node | undefined;
-    expect(after?.type).toBe(CloudCtaCard);
+    expect(rendered.nodes.find((node) => node.type === LocalBrowserSection)?.props.after).toBe(false);
     expect(rendered.html).not.toContain('data-panel-card="runs-on"');
-    const card = cta(cloudBot(), null);
-    expect(card.html).toContain('data-panel-card="dusk-cloud"');
-    expect(card.html).toContain('data-cloud-cta="get"');
-    expect(card.html).toContain('data-cloud-hop="laptop"');
-    expect(card.html).toContain(">Keep Scout working<");
-    expect(card.html).toContain(">Get dusk cloud<");
-    click(find(card, "data-panel-action", "move-cloud"));
-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_bot_panel" });
+    expect(rendered.html).not.toContain('data-panel-card="dusk-cloud"');
   });
 
   it("in the store phone app shows this computer's bot its browser, never a blank tab or the dusk cloud offer", () => {
@@ -848,14 +832,13 @@ describe("the Computer tab", () => {
     }
   });
 
-  it("on this computer still shows a Private desktop bot's own screen, with the dusk cloud offer under it", () => {
+  it("on this computer still shows a Private desktop bot's own screen, with no dusk cloud offer under it", () => {
     fixture.otherServer = null;
     const rendered = computer(makeBot({ computer: "vm" }));
     expect(rendered.nodes.find((node) => node.props.inline === true)?.props.bot).toMatchObject({ id: "scout" });
     expect(rendered.html).toContain('data-computer-waking=""');
     expect(rendered.html).toContain(">Scout&#x27;s screen<");
-    const screen = rendered.html.indexOf('data-panel-screen=""'), card = rendered.html.indexOf('data-panel-card="dusk-cloud"');
-    expect(card).toBeGreaterThan(screen);
+    expect(rendered.html).not.toContain('data-panel-card="dusk-cloud"');
     expect(has(rendered, "data-local-browser-first")).toBe(false);
   });
 
@@ -930,8 +913,8 @@ describe("the Computer tab with a dusk cloud already", () => {
     shell.duskDesktop = { platform: "darwin", macPermissions };
     try {
       const rendered = computer(bot);
-      const section = rendered.nodes.find((node) => isValidElement(node.props.after));
-      return { rendered, section, after: section?.props.after as { type: unknown } | undefined };
+      const section = rendered.nodes.find((node) => node.type === LocalBrowserSection);
+      return { rendered, section, after: section?.props.after };
     } finally {
       fixture.cloudDesktop = undefined;
       fixture.capabilities = undefined;
@@ -939,13 +922,13 @@ describe("the Computer tab with a dusk cloud already", () => {
     }
   };
 
-  it("leads with the browser on This Mac without screen permission, with no screen or permission words, then the dusk cloud card", () => {
+  it("leads with the browser on This Mac without screen permission, with no screen or permission words, and no dusk cloud card", () => {
     const { rendered, section, after } = tab(makeBot({ computer: "local" }));
     expect(rendered.nodes.some((node) => node.props.inline === true), "never this Mac's screen").toBe(false);
     for (const gone of ['data-asleep-mascot=""', "Bots can&#x27;t use this Mac yet", "Your dusk cloud has its own computer", "Screen control", 'data-panel-screen-off']) {
       expect(rendered.html, gone).not.toContain(gone);
     }
-    expect(after?.type).toBe(CloudCtaCard);
+    expect(after).toBe(false);
     expect(section?.type).toBe(LocalBrowserSection);
   });
 

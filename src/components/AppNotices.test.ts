@@ -34,9 +34,8 @@ vi.mock("@/components/EngineLibrary", () => ({ engineReady: (instance: { snapsho
 const sleep = vi.hoisted(() => ({ found: null as null | { botId: string; name: string; wokeAt: number } }));
 vi.mock("@/lib/asleep-work", async original => ({ ...await original<typeof import("@/lib/asleep-work")>(), useAsleepWork: () => sleep.found }));
 import { AppNotices } from "./AppNotices";
-import { setLateCloudOnScreen } from "./onboarding/late-cloud";
 import { TwoPlacesCard } from "./TwoPlacesCard";
-import { ASLEEP_NOTICE, CLOUD_INTRO, GROK_MOVE_NOTICE, localDay, WHATS_NEW_NOTICE } from "@/lib/notices";
+import { CLOUD_INTRO, GROK_MOVE_NOTICE, WHATS_NEW_NOTICE } from "@/lib/notices";
 import { track } from "@/lib/analytics";
 import { api } from "@/state/store";
 
@@ -131,7 +130,6 @@ let session: Map<string, string>;
 // used before this launch, and invested (shared/cloud-upsell.ts INVESTED: 50 messages)
 const returning = () => { f.state.bots = [{ tasks: [{ threadId: "t", createdAt: 1, usage: { turns: 50 } }] }]; };
 const launchCardsSeen = () => { desk.saved = { seen: [WHATS_NEW_NOTICE] }; storage.set(GROK_MOVE_NOTICE, "1"); };
-const hints = () => f.state.config.onboarding.hintsSeen as string[];
 
 beforeEach(() => {
   vi.clearAllMocks(); vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -161,50 +159,28 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); setLocale("en"); });
 
 describe("the card after the update", () => {
-  it("offers the free trial to someone signed out who has used the app before, in the Admin's numbers, with Start free trial and Show me how", async () => {
-    vi.stubEnv("VITE_DUSK_PHONE_APP", "0");
+  it("offers no dusk cloud to anyone the card was for: signed out or free, invested, with a trial, or with a bot that worked while this computer slept", async () => {
     returning();
+    sleep.found = { botId: "q", name: "Quill", wokeAt: NOW };
+    for (const state of [signedOut, free]) {
+      account = state;
+      const html = await relaunch();
+      for (const gone of [INTRO, "Start free trial", "Get dusk cloud", "Quill paused while this Mac slept"]) expect(html, `${state.status}: ${gone}`).not.toContain(gone);
+    }
+    expect(bridges.cloud.offer).not.toHaveBeenCalled();
+    expect(track).not.toHaveBeenCalledWith("cloud_card_shown", expect.anything());
+    sleep.found = null;
+  });
+
+  it("a routine that stops while this computer sleeps gets keeping it awake, never dusk cloud", async () => {
+    returning(); f.state.routines = [{ id: "r", enabled: true, runOn: "maus" }];
+    const keepAwakePluggedIn = vi.fn(async () => {});
+    (window.duskDesktop as Record<string, unknown>).routines = { wakeState: async () => ({ pluggedIn: false, sleptAt: NOW }), keepAwakePluggedIn };
     const html = await launch();
-    const words = [INTRO, "Free for 7 days", "dusk cloud runs your bots for you in the cloud, always available.", "Routines run on time, day and night",
-      "Then from $15/month + tax where applicable. Cancel any time.",
-      "14-day money-back on every plan.", "Start free trial", "Show me how", "Sign in to your cloud plan", "Not now"];
-    for (const text of words) expect(html).toContain(text);
-    for (let i = 1; i < words.length; i++) expect(html.indexOf(words[i - 1]!), words[i]).toBeLessThan(html.indexOf(words[i]!));
-    for (const gone of ["launch price", "first 100", "$89", "New features first", "Get Pro", STAR]) expect(html).not.toContain(gone);
-    // the phone app is off until it ships (phoneAppEnabled), so its line stays off the card
-    expect(html).not.toContain("Reach your bots from your phone");
-    expect(html).not.toContain('aria-modal="true"');
-    expect(bridges.cloud.offer).toHaveBeenCalled();
-    expect(track).toHaveBeenCalledWith("cloud_card_shown", { variant: "signed_out" });
-    expect(JSON.parse(storage.get(`${CLOUD_INTRO}:days`)!)).toEqual([localDay(NOW)]);
-    expect(hints()).toContain(`${CLOUD_INTRO}:day-1`);
-    expect(await settle()).toContain(INTRO);
-    expect(await launch()).toBe("");
-    now = NOW + 3 * 3600_000; expect(await launch()).toBe("");
-    now = NOW + DAY; expect(await launch(), "an ignored card rests the next day").toBe("");
-    now = NOW + 2 * DAY; account = free;
-    const again = await launch();
-    expect(again).toContain(INTRO); expect(again).not.toContain("Sign in to your cloud plan");
-    expect(track).toHaveBeenCalledWith("cloud_card_shown", { variant: "free" });
-  });
-
-  it("waits until someone is invested: a returning person with a few chats gets no corner cloud card", async () => {
-    f.state.bots = [{ tasks: [{ threadId: "t", createdAt: 1, usage: { turns: 2 } }] }];
-    expect(await launch()).not.toContain(INTRO);
-    f.state.routines = [{ id: "a" }, { id: "b" }, { id: "c" }];
-    expect(await relaunch()).toContain(INTRO);
-  });
-
-  it("needs a trial: without one it stays quiet, and without money-back from the Admin it says none", async () => {
-    returning(); offer = { ...PLAIN_OFFER };
-    let html = await launch();
-    expect(html).not.toContain(INTRO); expect(html).not.toContain(STAR);
-    expect(storage.get(`${CLOUD_INTRO}:days`)).toBeUndefined();
-    offer = null; expect(await relaunch()).not.toContain(INTRO);
-    offer = { ...TRIAL_OFFER, refundDays: undefined };
-    html = await relaunch();
-    expect(html).toContain(INTRO); expect(html).toContain("dusk cloud runs your bots for you in the cloud, always available.");
-    expect(html).not.toContain("money-back"); expect(html).not.toContain("Claude credit");
+    expect(html).toContain("Your routines won&#x27;t run while this Mac sleeps");
+    expect(html).not.toContain("Keep running in the cloud");
+    press("Keep Mac awake while plugged in");
+    expect(keepAwakePluggedIn).toHaveBeenCalledWith(true);
   });
 
   it("never to someone new this launch, who pays or may pay, or a desktop signed in with an organization", async () => {
@@ -219,68 +195,6 @@ describe("the card after the update", () => {
     (window.duskDesktop as Record<string, unknown>).organization = { state: async () => ({ status: "connected", organization: { id: "o", name: "Acme" } }), onState: () => () => {} };
     const org = await launch();
     expect(org).not.toContain(INTRO); expect(org).not.toContain(STAR);
-  });
-
-  it("a bot working when this computer slept: dusk cloud offered once, counted as its own upsell", async () => {
-    sleep.found = { botId: "q", name: "Quill", wokeAt: NOW };
-    launchCardsSeen();
-    expect(await launch()).toContain("Quill paused while this Mac slept");
-    expect(track).toHaveBeenCalledWith("upsell_shown", { source: "app_asleep" });
-    press("Get dusk cloud"); await flush();
-    expect(f.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "openCloudAdd", source: "app_asleep" }));
-    expect(track).toHaveBeenCalledWith("upsell_click", expect.objectContaining({ source: "app_asleep" }));
-    expect(hints()).toContain(ASLEEP_NOTICE);
-    sleep.found = null;
-  });
-
-  it("Start free trial opens the Add a Cloud dialog from the card, and the card is done for good", async () => {
-    returning(); await launch();
-    press("Start free trial"); await flush();
-    expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_card" });
-    expect(track).toHaveBeenCalledWith("cloud_card_action", { action: "start", ms: expect.any(Number) });
-    expect(storage.get(CLOUD_INTRO)).toBe("1"); expect(hints()).toContain(CLOUD_INTRO);
-    expect(render()).toBe("");
-    now = NOW + 5 * DAY; storage.clear(); launchCardsSeen(); expect(await launch()).not.toContain(INTRO);
-  });
-
-  it("Show me how starts the one-step tip; Not now, the X and Escape end it for good, then say where Add a Cloud lives", async () => {
-    returning(); await launch();
-    press("Show me how");
-    expect(f.dispatch).toHaveBeenCalledWith({ type: "cloudHowTo", open: true });
-    expect(track).toHaveBeenCalledWith("cloud_card_action", { action: "howto", ms: expect.any(Number) });
-    expect(storage.get(CLOUD_INTRO)).toBe("1");
-    for (const close of ["Not now", "Dismiss for good", "Escape"]) {
-      storage.clear(); launchCardsSeen(); f.state.config.onboarding.hintsSeen = []; now += DAY;
-      expect(await launch(), close).toContain(INTRO);
-      if (close === "Escape") {
-        const card = tree().find(node => node.type === "aside")!;
-        const event = { key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn() };
-        card.props.onKeyDown(event); expect(event.preventDefault).toHaveBeenCalled();
-      } else press(close);
-      expect(storage.get(CLOUD_INTRO), close).toBe("1"); expect(hints()).toContain(CLOUD_INTRO);
-      expect(render()).toContain("You can add a cloud any time from the menu on the left of the app.");
-    }
-    expect(track).toHaveBeenCalledWith("cloud_card_action", { action: "not_now", ms: expect.any(Number) });
-    expect(track).toHaveBeenCalledWith("cloud_card_action", { action: "close", ms: expect.any(Number) });
-  });
-
-  it("sign in to your Cloud plan opens the sheet at its own sign-in and only hides the card for now", async () => {
-    returning(); await launch();
-    press("Sign in to your cloud plan");
-    expect(f.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_card", signIn: true });
-    expect(storage.get(CLOUD_INTRO)).toBeUndefined(); expect(render()).toBe("");
-    now = NOW + 2 * DAY; expect(await launch()).toContain(INTRO);
-  });
-
-  it("shows on at most three days, or one for someone who closed the earlier Pro card", async () => {
-    returning();
-    for (let day = 0; day < 3; day++) { now = NOW + day * 2 * DAY; expect(await relaunch(), `day ${day}`).toContain(INTRO); }
-    now = NOW + 6 * DAY;
-    const after = await relaunch();
-    expect(after).not.toContain(INTRO); expect(after).not.toContain(STAR);
-    storage.clear(); launchCardsSeen(); f.state.config.onboarding.hintsSeen = ["pro-introduction-dismissed-v3"];
-    now = NOW + 10 * DAY; expect(await relaunch()).toContain(INTRO);
-    now = NOW + 11 * DAY; expect(await relaunch()).not.toContain(INTRO);
   });
 
   it("never after the welcome's Cloud step, which was this desktop's Cloud offer however it was answered", async () => {
@@ -298,28 +212,6 @@ describe("the card after the update", () => {
     expect(bridges.cloud.offer, "nothing to load the offer for").not.toHaveBeenCalled();
   });
 
-  it("never over setup, a dialog, the Add a Cloud dialog or its tip, busy work, or an update being offered", async () => {
-    returning();
-    const waits: Array<() => void> = [
-      () => { f.state.welcomeOpen = true; }, () => { f.state.appSettingsOpen = true; },
-      () => { f.state.cloudAdd = { source: "app_menu" }; }, () => { f.state.cloudHowTo = true; },
-      () => { f.state.bots = [{ busy: true, tasks: [{ threadId: "t", createdAt: 1, usage: { turns: 2 } }] }]; }, () => { f.state.connected = false; },
-    ];
-    for (const wait of waits) {
-      const saved = structuredClone(f.state); wait();
-      expect(await launch(), wait.toString()).toBe("");
-      f.state = saved;
-    }
-    expect(storage.get(`${CLOUD_INTRO}:days`)).toBeUndefined();
-    expect(await launch()).toContain(INTRO);
-  });
-
-  it("never over the late plan's making screen: the card waits until it closes", async () => {
-    returning();
-    setLateCloudOnScreen(true);
-    try { expect(await launch()).toBe(""); } finally { setLateCloudOnScreen(false); }
-    expect(await launch()).toContain(INTRO);
-  });
 });
 
 describe("the free trial's notice, here and on My Cloud", () => {

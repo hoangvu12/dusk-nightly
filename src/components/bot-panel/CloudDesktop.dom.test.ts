@@ -63,13 +63,12 @@ describe("the cloud desktop row", () => {
     expect(host.querySelector("[data-none]")).not.toBeNull();
   });
 
-  it("offers Add a Cloud to an account without one", async () => {
-    const bridges = desktop({ account: { status: "connected", clouds: [] } });
-    await render();
-    expect(row()?.textContent).toContain("Get one");
-    row()!.click();
-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "openCloudAdd", source: "app_menu" });
-    expect(bridges.cloudSendPage.setKeepHere).not.toHaveBeenCalled();
+  it("is not there for an account without a Cloud, signed out or with a stale checkout", async () => {
+    for (const account of [{ status: "connected", clouds: [] }, { status: "signed-out" }, { status: "connected", clouds: [{ ...HOME, status: "checkout" }] }] as CloudAccountState[]) {
+      desktop({ account });
+      await render();
+      expect(host.querySelector("[data-none]"), account.status).not.toBeNull();
+    }
   });
 
   it("says a Cloud being set up is on its way, and does nothing yet", async () => {

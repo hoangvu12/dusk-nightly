@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { CloudAccountState, CloudPlanSnapshot } from "../../../electron/cloud-account.mjs";
 import type { KeepHereState } from "../../../electron/cloud-send.mjs";
 import { cloudDesktopHint, cloudDesktopOnCloud, cloudDesktopOnComputer, type CloudDesktopView } from "@/lib/cloud-desktop";
+import { withoutCloudPurchase } from "@/lib/cloud-sales";
 import { ipcErrorText } from "@/lib/cloud-send";
 import { t } from "@/lib/i18n";
 import { useStore } from "@/state/store";
@@ -59,7 +60,7 @@ export function useCloudDesktop() {
   }, [send, notice, account]);
 
   const view: CloudDesktopView | null = !bridge ? null
-    : cloudPage ? cloudDesktopOnCloud(plan, keep) : cloudDesktopOnComputer(account, keep, notice?.move ?? null);
+    : cloudPage ? cloudDesktopOnCloud(plan, keep) : withoutCloudPurchase(cloudDesktopOnComputer(account, keep, notice?.move ?? null));
 
   const run = (work: () => Promise<unknown>, after?: () => void) => {
     if (busy) return;
