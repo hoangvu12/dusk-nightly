@@ -1885,6 +1885,7 @@
   "sidebar.grok.unassigned": "Unassigned",
   "sidebar.grok.moveTo": "Move to",
   "sidebar.grok.moveToNewSection": "Move to new section",
+  "sidebar.grok.moveToDevice": "Move to device",
   "sidebar.grok.createSection": "Create section",
   "sidebar.grok.newSection": "New section",
   "sidebar.grok.renameSection": "Rename section",

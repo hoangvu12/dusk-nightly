@@ -19,8 +19,10 @@ import { attachSubmenuAim, submenuBridgeBox, submenuIntent, type Point, type Sub
 import { openBotSettingsPage } from "./bot-panel/panel-link";
 import type { MenuState } from "./Sidebar";
 import { departmentNames, moveBotsToSection, useMayMoveBots } from "./bot-sections";
+import { moveBotToDevice, useOtherOnlineDevices } from "./BotDeviceMove";
+import { friendlyError } from "../lib/plain-error";
 
-type Flyout = "more" | "move";
+type Flyout = "more" | "move" | "device";
 
 export function GrokMenuIcon({ name, danger = false }: { name: IconName; danger?: boolean }) {
   return (
@@ -50,6 +52,7 @@ export function BotContextMenu({
   const menuRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const moveRef = useRef<HTMLButtonElement>(null);
+  const deviceRef = useRef<HTMLButtonElement>(null);
   const flyoutRef = useRef<HTMLDivElement>(null);
   const bridgeRef = useRef<HTMLDivElement>(null);
   const hoveredRow = useRef<Element | null>(null);
@@ -66,8 +69,8 @@ export function BotContextMenu({
       bridge: () => bridgeRef.current,
     }),
   });
-  const flyoutRow = (key: Flyout | null) => (key === "more" ? moreRef.current : key === "move" ? moveRef.current : null);
-  const rowFlyout = (row: Element | null): Flyout | null => (row && row === moreRef.current ? "more" : row && row === moveRef.current ? "move" : null);
+  const flyoutRow = (key: Flyout | null) => (key === "more" ? moreRef.current : key === "move" ? moveRef.current : key === "device" ? deviceRef.current : null);
+  const rowFlyout = (row: Element | null): Flyout | null => (!row ? null : row === moreRef.current ? "more" : row === moveRef.current ? "move" : row === deviceRef.current ? "device" : null);
   const more = moreIntent.current;
   const shown = motion.value;
   const { state, dispatch } = useStore();
@@ -75,6 +78,7 @@ export function BotContextMenu({
   const admin = useOwnerOrAdmin();
   const member = admin === false;
   const mayMove = useMayMoveBots();
+  const devices = useOtherOnlineDevices(Boolean(menu) && mayMove);
   const remoteClient = window.duskDesktop?.remoteClient?.active === true;
   const bot = shown ? state.bots.find((b) => b.id === shown.botId) : undefined;
   const latestMenu = useRef(menu);
@@ -250,6 +254,10 @@ export function BotContextMenu({
   const moveTo = !mayMove ? null : departments.length || current
     ? flyoutButton("move", moveRef, "folder", t("sidebar.grok.moveTo"))
     : onNewSection ? grokItem("folder-plus", t("sidebar.grok.moveToNewSection"), () => onNewSection(bot.id)) : null;
+  const deviceItems = devices.map((device) => grokItem("device-desktop", device.name, () => {
+    void moveBotToDevice(bot.id, device.id).then(onClose, (error: unknown) => setReadError({ botId: bot.id, message: friendlyError(error) }));
+  }, { keepOpen: true }));
+  const moveToDevice = mayMove && deviceItems.length && !bot.movedTo && !bot.defaultBot && bot.deviceOffline === undefined ? flyoutButton("device", deviceRef, "device-desktop", t("sidebar.grok.moveToDevice")) : null;
   const rename = onRename && grokItem("pencil-square", t("sidebar.grok.renameBot"), () => onRename(bot.id));
   const copyId = grokItem("copy", t("sidebar.copyConversationId"), () => { void copyText(bot.threadId); });
   const settings = grokItem("gear", t("sidebar.grok.botSettings"), () => openBotSettingsPage(dispatch, bot.id));
@@ -261,7 +269,7 @@ export function BotContextMenu({
     : member ? null : grokItem("eye-slash", t("sidebar.grok.hide"), () => onArchive(bot), { disabled: archiveBlocked, hint: archiveHint });
   const remove = member ? null : <BotDeleteMenuItem key="delete" deleting={deleting} className={cn(GROK_MENU_ITEM, GROK_ROW_FILL, "text-ink hover:bg-transparent")} labelClassName={cn(GROK_LABEL, GROK_DANGER)} icon={deleting ? undefined : <GrokMenuIcon name="trash" danger />} label={t("sidebar.grok.delete")} onClick={() => { onClose(); onDelete(bot); }} />;
   const groups = [
-    [remoteClient ? null : grokItem(bot.pinned ? "pin-slash" : "pin", bot.pinned ? t("sidebar.bot.unpin") : t("sidebar.bot.pin"), () => dispatch({ type: "updateBot", botId: bot.id, patch: { pinned: !bot.pinned } })), moveTo, readState],
+    [remoteClient ? null : grokItem(bot.pinned ? "pin-slash" : "pin", bot.pinned ? t("sidebar.bot.unpin") : t("sidebar.bot.pin"), () => dispatch({ type: "updateBot", botId: bot.id, patch: { pinned: !bot.pinned } })), moveTo, moveToDevice, readState],
     [rename, newOnDevice && !member ? grokItem("pencil-square", t("deviceMenu.newThread"), () => newOnDevice(bot.id)) : null],
     [copyId],
     [settings],
@@ -301,7 +309,7 @@ export function BotContextMenu({
       {readError?.botId === bot.id && <p role="alert" className="px-2 py-1.5 text-[12px] text-danger">{readError.message}</p>}
     </div>,
     document.body,
-  )}{flyout === "move" && createPortal(
+  )}{(flyout === "move" || flyout === "device") && createPortal(
     <>
       <div
         ref={bridgeRef}
@@ -321,7 +329,7 @@ export function BotContextMenu({
         data-bot-menu-flyout={flyout}
         data-sidebar
         role="menu"
-        aria-label={t("sidebar.grok.moveTo")}
+        aria-label={t(flyout === "move" ? "sidebar.grok.moveTo" : "sidebar.grok.moveToDevice")}
         onPointerEnter={() => { more.enterSubmenu(); setMoreEngaged(true); }}
         onPointerLeave={() => setMoreEngaged(false)}
         onFocus={() => setMoreEngaged(true)}
@@ -340,7 +348,7 @@ export function BotContextMenu({
         style={{ top: shown.y, left: shown.x }}
         className={cn("fixed z-40 max-h-[calc(100dvh-16px)] w-max min-w-[180px] max-w-[min(320px,calc(100vw-16px))] overflow-y-auto overscroll-contain", MENU_SHEET)}
       >
-        {moveItems}
+        {flyout === "move" ? moveItems : deviceItems}
       </div>
     </>,
     document.body,
