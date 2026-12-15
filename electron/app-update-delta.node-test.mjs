@@ -243,7 +243,6 @@ test("the base is the newest other version of the asset in the folder, else a fi
   assert.equal(deltaBase(dir, "DuskBot-0.2.12-x86_64.AppImage", "0.2.12", ["/nowhere", join(dir, "running.AppImage")]), join(dir, "running.AppImage"));
   assert.equal(deltaBase(join(dir, "missing"), "DuskBot-0.2.12-setup.exe", "0.2.12"), null);
   assert.deepEqual(blocksSources("0.2.12", "DuskBot-0.2.12-setup.exe.blocks"), [
-    "https://dusk.bot/releases/0.2.12/DuskBot-0.2.12-setup.exe.blocks",
-    "https://github.com/DuskBotAI/duskbot-releases/releases/download/v0.2.12/DuskBot-0.2.12-setup.exe.blocks",
+    "https://github.com/hoangvu12/dusk-nightly/releases/download/v0.2.12/DuskBot-0.2.12-setup.exe.blocks",
   ]);
 });

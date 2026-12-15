@@ -27,19 +27,19 @@ function policyDoc(policy) {
 }
 
 test("a newer release is told once, and clicking opens the download page", async () => {
-  const { notice, notes, opened } = setup({ current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://dusk.bot/download" });
+  const { notice, notes, opened } = setup({ current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://github.com/hoangvu12/dusk-nightly/releases" });
   assert.equal(await notice.check(), "0.1.150");
   assert.equal(await notice.check(), null);
   assert.equal(notes.length, 1);
   assert.equal(notes[0].title, "dusk bot 0.1.150 is available");
   notes[0].click();
-  assert.deepEqual(opened, ["https://dusk.bot/download"]);
+  assert.deepEqual(opened, ["https://github.com/hoangvu12/dusk-nightly/releases"]);
 });
 
-test("nothing is told for an up-to-date app, another install kind or a link off dusk.bot", async () => {
+test("nothing is told for an up-to-date app, another install kind or a link off the fork's releases", async () => {
   for (const answer of [
     { install: "desktop", available: false },
-    { install: "docker", available: true, latest: "0.1.150", releaseUrl: "https://dusk.bot/download" },
+    { install: "docker", available: true, latest: "0.1.150", releaseUrl: "https://github.com/hoangvu12/dusk-nightly/releases" },
     { install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://evil.example/download" },
   ]) {
     const { notice, notes } = setup(answer);
@@ -56,9 +56,9 @@ test("a failing server is logged, never thrown", async () => {
 });
 
 test("a release the signed policy holds back from this install is not told, and is told once the rollout reaches it", async () => {
-  const routes = new Map([[POLICY_SOURCES[1], policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "0.1.150": 20 } })]]);
+  const routes = new Map([[POLICY_SOURCES[0], policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "0.1.150": 20 } })]]);
   const fetchImpl = async url => routes.has(url) ? new Response(routes.get(url), { status: 200 }) : new Response("no", { status: 404 });
-  const answer = { current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://dusk.bot/download" };
+  const answer = { current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://github.com/hoangvu12/dusk-nightly/releases" };
   const lines = [];
   const outside = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, bucket: () => 80 }).held, log: line => lines.push(line) });
   assert.equal(await outside.notice.check(), null);
@@ -68,13 +68,13 @@ test("a release the signed policy holds back from this install is not told, and 
   assert.deepEqual(lines, ["update notice: 0.1.150 is held back (rollout)"]);
   const inside = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, bucket: () => 5 }).held });
   assert.equal(await inside.notice.check(), "0.1.150");
-  routes.set(POLICY_SOURCES[1], policyDoc({ serial: 2, floor: null, blocked: [] }));
+  routes.set(POLICY_SOURCES[0], policyDoc({ serial: 2, floor: null, blocked: [] }));
   assert.equal(await outside.notice.check(), "0.1.150");
   assert.equal(outside.notes.length, 1);
 });
 
 test("a paused or blocked release is not told, and a policy no source gives holds nothing back", async () => {
-  const answer = { current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://dusk.bot/download" };
+  const answer = { current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://github.com/hoangvu12/dusk-nightly/releases" };
   for (const policy of [{ serial: 3, floor: null, blocked: [], paused: true }, { serial: 3, floor: null, blocked: ["0.1.150"] }]) {
     const fetchImpl = async url => url === POLICY_SOURCES[0] ? new Response(policyDoc(policy), { status: 200 }) : new Response("no", { status: 404 });
     const { notice, notes } = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, bucket: () => 0 }).held });

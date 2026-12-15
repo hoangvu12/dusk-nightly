@@ -6,13 +6,14 @@
 import { runOutcome, type RunFailure, type UsageReason } from "./usage-signals.ts";
 
 export const SEMVER = /^\d+\.\d+\.\d+$/;
+export const RELEASE_VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-nightly\.(\d+))?$/;
+const AFTER_EVERY_NIGHTLY = Infinity;
 
-/** a.b.c compared as numbers; anything else sorts below every version */
 export function compareVersions(a: string | null | undefined, b: string | null | undefined): number {
-  const parts = (value: string | null | undefined) => (value && SEMVER.test(value) ? value.split(".").map(Number) : null);
+  const parts = (value: string | null | undefined) => (value ? RELEASE_VERSION.exec(value)?.slice(1).map(part => (part === undefined ? AFTER_EVERY_NIGHTLY : Number(part))) ?? null : null);
   const left = parts(a), right = parts(b);
   if (!left || !right) return left ? 1 : right ? -1 : 0;
-  for (let at = 0; at < 3; at += 1) if (left[at] !== right[at]) return left[at]! < right[at]! ? -1 : 1;
+  for (let at = 0; at < 4; at += 1) if (left[at] !== right[at]) return left[at]! < right[at]! ? -1 : 1;
   return 0;
 }
 

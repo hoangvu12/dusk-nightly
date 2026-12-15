@@ -21,14 +21,12 @@ import { blocksName } from "./app-update-blocks.mjs";
 import { updateDownload } from "./app-update-delta.mjs";
 import { failReason, UpdateError } from "./app-update-download.mjs";
 
-export const DESKTOP_MANIFEST_URL = "https://dusk.bot/releases/latest.json";
-export const sumsUrl = (version) => `https://dusk.bot/releases/${version}/SHA256SUMS`;
-export const zipUrl = (version, name) => `https://github.com/DuskBotAI/duskbot-releases/releases/download/v${version}/${name}`;
-/** where a signed latest.json can come from: dusk.bot, and the downloads repo's latest release
- * (scripts/publish-downloads.sh uploads the same signed file there). the newer one a pinned key signed is used */
-export const MANIFEST_SOURCES = Object.freeze([DESKTOP_MANIFEST_URL, "https://github.com/DuskBotAI/duskbot-releases/releases/latest/download/latest.json"]);
-/** where a release's SHA256SUMS can come from; either copy must hash to the signed manifest's sha256 */
-export const sumsSources = (version) => [sumsUrl(version), zipUrl(version, "SHA256SUMS")];
+const RELEASES = "https://github.com/hoangvu12/dusk-nightly/releases";
+export const DESKTOP_MANIFEST_URL = `${RELEASES}/download/feed/latest.json`;
+export const zipUrl = (version, name) => `${RELEASES}/download/v${version}/${name}`;
+export const sumsUrl = (version) => zipUrl(version, "SHA256SUMS");
+export const MANIFEST_SOURCES = Object.freeze([DESKTOP_MANIFEST_URL]);
+export const sumsSources = (version) => [sumsUrl(version)];
 /** a lookup tries every source once per round, waiting this long before each next round */
 export const LOOKUP_BACKOFF_MS = Object.freeze([3_000, 15_000]);
 // failure codes that mean this computer reached no server at all (offline, DNS down, a dropped wifi)
@@ -41,13 +39,14 @@ export const OFFLINE_CHECKS_BEFORE_FAILED = 6;
 export const SLOW_UNPACKS_BEFORE_FAILED = 3;
 const slowUnpack = (error) => error instanceof UpdateError && error.stage === "install" && /did not unpack in time|squirrel never asked for the update in time|squirrel stopped taking the update in time/.test(error.message);
 /** CI's release keys (apps/cloud-service/src/release-signing.ts pins the same ones; a test keeps them equal) */
-export const RELEASE_KEYS = Object.freeze([{ kid: "rel-2026-11", x: "wtwZypDwVPBXZ25XsZOVpd0PZPBbVMhugheUj5_NLIM" }]);
+export const RELEASE_KEYS = Object.freeze([{ kid: "nightly-2026-12", x: "YoWj-lmUhEIsImxR8izZQK3mQ2mMr6HvuloIYwmMprQ" }]);
 const CHECK_EVERY_MS = 30 * 60_000;
 /** each check lands somewhere in this much more, so every app does not ask dusk.bot in the same minute */
 const JITTER_MS = 10 * 60_000;
-/** the signed update policy (shared/update-guard.ts), first answer that verifies wins: the account service, then dusk.bot's copy */
-export const POLICY_SOURCES = Object.freeze(["https://dusk.bot/v1/updates/policy", "https://dusk.bot/releases/update-policy.json"]);
+export const POLICY_SOURCES = Object.freeze([`${RELEASES}/download/feed/update-policy.json`]);
 const SEMVER = /^\d+\.\d+\.\d+$/;
+const RELEASE_VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-nightly\.(\d+))?$/;
+const AFTER_EVERY_NIGHTLY = Infinity;
 
 /** `{ serial, floor, blocked, paused, rollout }` from a `{ body, signature }` policy a pinned key signed, or null */
 export function verifiedPolicy(doc, keys = RELEASE_KEYS) {
@@ -124,19 +123,18 @@ export function verifiedRelease(body, keys = RELEASE_KEYS) {
     const publicKey = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key.x }, format: "jwk" });
     if (!verify(null, Buffer.from(parts.slice(0, 3).join(".")), publicKey, Buffer.from(parts[3], "base64url"))) return null;
     const m = JSON.parse(Buffer.from(parts[2], "base64url").toString("utf8"));
-    if (m.v !== 1 || m.kind !== "desktop" || !/^\d+\.\d+\.\d+$/.test(m.version ?? "") || !/^[0-9a-f]{64}$/.test(m.sha256 ?? "")) return null;
+    if (m.v !== 1 || m.kind !== "desktop" || !RELEASE_VERSION.test(m.version ?? "") || !/^[0-9a-f]{64}$/.test(m.sha256 ?? "")) return null;
     return { version: m.version, sums: m.sha256 };
   } catch {
     return null;
   }
 }
 
-/** a > b for plain x.y.z versions */
 export function newer(a, b) {
-  const parse = (value) => /^(\d+)\.(\d+)\.(\d+)$/.exec(String(value))?.slice(1).map(Number);
+  const parse = (value) => RELEASE_VERSION.exec(String(value))?.slice(1).map((part) => (part === undefined ? AFTER_EVERY_NIGHTLY : Number(part)));
   const left = parse(a), right = parse(b);
   if (!left || !right) return false;
-  for (let i = 0; i < 3; i += 1) if (left[i] !== right[i]) return left[i] > right[i];
+  for (let i = 0; i < 4; i += 1) if (left[i] !== right[i]) return left[i] > right[i];
   return false;
 }
 
@@ -299,13 +297,11 @@ export function justUpdated(memory, current, installedHere = () => false) {
   return typeof before === "string" ? newer(current, before) : installedHere();
 }
 
-export const DOWNLOAD_PAGE = "https://dusk.bot/download";
-/** dusk.bot's own copy of a release file, next to its SHA256SUMS (scripts/mirror-release.sh puts it there) */
-export const mirrorUrl = (version, name) => `https://dusk.bot/releases/${version}/${name}`;
+export const DOWNLOAD_PAGE = RELEASES;
+export const mirrorUrl = zipUrl;
 /** where a release's update zip can come from, in the order they are tried */
-export const zipSources = (version, name) => [zipUrl(version, name), mirrorUrl(version, name)];
-/** where a release file's block map can come from: dusk.bot's copy, then the downloads repo's */
-export const blocksSources = (version, name) => [mirrorUrl(version, name), zipUrl(version, name)];
+export const zipSources = (version, name) => [zipUrl(version, name)];
+export const blocksSources = (version, name) => [zipUrl(version, name)];
 
 /**
  * the file a delta update of `name` (`version`'s asset) starts from: the newest other version of the same asset left in
@@ -328,9 +324,7 @@ export function deltaBase(dir, name, version, others = [], list = readdirSync) {
 }
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** where a release's windows installer can come from: dusk.bot's copy, then the downloads repo's stable name (the same
- * bytes, checked against the same sha256) */
-export const setupSources = (version, name) => [mirrorUrl(version, name), zipUrl(version, "DuskBot-setup.exe")];
+export const setupSources = (version, name) => [zipUrl(version, name)];
 
 // the downloads repo keeps the installers under the stable names dusk.bot/download links to
 const STABLE = { "setup.exe": "DuskBot-setup.exe", "x86_64.AppImage": "DuskBot.AppImage", "amd64.deb": "DuskBot-amd64.deb" };

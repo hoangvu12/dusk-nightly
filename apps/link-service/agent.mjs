@@ -1676,7 +1676,7 @@ export function createUpdater({ base, dir = releasesDir(), current = AGENT_VERSI
  * CI's release keys for the server build (apps/cloud-service/src/release-signing.ts PINNED_RELEASE_KEYS, as kid:x), the
  * same install.sh pins. this check only saves a wasted download: root's updater checks everything again
  */
-export const SERVER_RELEASE_KEYS = Object.freeze(["rel-2026-11:wtwZypDwVPBXZ25XsZOVpd0PZPBbVMhugheUj5_NLIM"]);
+export const SERVER_RELEASE_KEYS = Object.freeze(["nightly-2026-12:YoWj-lmUhEIsImxR8izZQK3mQ2mMr6HvuloIYwmMprQ"]);
 const SERVER_UPDATE_EVERY_MS = 10 * 60_000;
 const SERVER_UPDATE_FIRST_MS = 2 * 60_000;
 /** each check lands somewhere in this much more, so servers that started together do not ask the link service together */

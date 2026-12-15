@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { blocksSources, createAppUpdater, DESKTOP_MANIFEST_URL, DOWNLOAD_PAGE, installerIn, installerUrl, justUpdated, LOOKUP_BACKOFF_MS, MANIFEST_SOURCES, mirrorUrl, OFFLINE_CHECKS_BEFORE_FAILED, POLICY_SOURCES, SLOW_UNPACKS_BEFORE_FAILED, quietNow, RELEASE_KEYS, SKEWED_IDLE_MS, storedBucket, sumsUrl, updatePlace, verifiedRelease, zipIn, zipUrl } from "./app-update.mjs";
+import { blocksSources, createAppUpdater, DESKTOP_MANIFEST_URL, DOWNLOAD_PAGE, installerIn, installerUrl, justUpdated, LOOKUP_BACKOFF_MS, mirrorUrl, OFFLINE_CHECKS_BEFORE_FAILED, POLICY_SOURCES, SLOW_UNPACKS_BEFORE_FAILED, quietNow, RELEASE_KEYS, SKEWED_IDLE_MS, storedBucket, sumsUrl, updatePlace, verifiedRelease, zipIn, zipUrl } from "./app-update.mjs";
 import { blockMap } from "./app-update-blocks.mjs";
 import { failReason, resumableDownload, UpdateError } from "./app-update-download.mjs";
 import { updateFailStage } from "./experience-relay.mjs";
@@ -99,19 +99,17 @@ test("the signed update policy holds a paused, blocked or staged version back, a
   assert.equal(await paused.updater.check(), "1.1.0");
   done(paused);
 
-  const forged = world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }, generateKeyPairSync("ed25519").privateKey),
-    [POLICY_SOURCES[1]]: policyDoc({ serial: 1, floor: null, blocked: ["1.1.0"] }) } });
-  assert.equal(await forged.updater.check(), null);
-  assert.equal(forged.prepared.length, 0);
+  const forged = world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }, generateKeyPairSync("ed25519").privateKey) } });
+  assert.equal(await forged.updater.check(), "1.1.0", "a policy no pinned key signed holds nothing back");
   done(forged);
 
-  const staged = (bucket) => world({ extra: { [POLICY_SOURCES[1]]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => bucket } });
+  const staged = (bucket) => world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => bucket } });
   const inside = staged(19), outside = staged(20);
   assert.equal(await inside.updater.check(), "1.1.0");
   assert.equal(await outside.updater.check(), null);
   done(inside); done(outside);
 
-  const linked = (server) => world({ extra: { [POLICY_SOURCES[1]]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => 80, serverRuns: () => server } });
+  const linked = (server) => world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => 80, serverRuns: () => server } });
   const runsIt = linked("1.1.0"), runsNewer = linked("1.2.0"), runsOlder = linked("1.0.0"), none = linked(null);
   assert.equal(await runsIt.updater.check(), "1.1.0", "the own server already runs it");
   assert.equal(await runsNewer.updater.check(), "1.1.0");
@@ -159,11 +157,11 @@ test("it restarts into the update only at a quiet moment, or when the person ask
   done(asked);
 });
 
-test("an unsigned build downloads nothing: it names the version and dusk.bot, and tells the person", async () => {
+test("an unsigned build downloads nothing: it names the version and the releases page, and tells the person", async () => {
   const w = world({ signed: false });
   assert.equal(await w.updater.check(), null);
   assert.equal(w.told, 1);
-  assert.deepEqual(w.fetched, [DESKTOP_MANIFEST_URL, MANIFEST_SOURCES[1], sumsUrl("1.1.0")]);
+  assert.deepEqual(w.fetched, [DESKTOP_MANIFEST_URL, sumsUrl("1.1.0")]);
   assert.deepEqual(w.updater.state(), { ...IDLE, available: "1.1.0", manual: { version: "1.1.0", url: DOWNLOAD_PAGE } });
   done(w);
 });
@@ -229,70 +227,15 @@ test("a dropped download resumes from its .part with a Range request instead of 
   const asked = [];
   let tries = 0;
   const w = world({ zip, extra: { [url]: (init) => { asked.push(init?.headers?.range ?? null); tries += 1; return tries === 1 ? breaks(zip.subarray(0, 20_000), "drop", zip.length) : served(zip, init); } } });
-  w.routes.set(mirrorUrl("1.1.0", "DuskBot-1.1.0-arm64.zip"), (init) => { asked.push(`mirror ${init?.headers?.range ?? null}`); return served(zip, init); });
   assert.equal(await w.updater.check(), "1.1.0");
-  assert.deepEqual(asked, [null, "mirror bytes=20000-"], "the second try asks the other source for the rest only");
+  assert.deepEqual(asked, [null, "bytes=20000-"], "the second try asks for the rest only");
   assert.equal(w.prepared[0].bytes.equals(zip), true);
   assert.ok(w.states.some((s) => s.retrying && s.progress !== null), "the window hears the download paused, with how far it got");
   assert.equal(w.states.at(-1).retrying, false);
   done(w);
 });
 
-test("GitHub failing (an error answer or no answer at all) falls back to dusk.bot's copy", async () => {
-  const zip = Buffer.from("the real zip");
-  const name = "DuskBot-1.1.0-arm64.zip";
-  for (const github of [() => new Response("rate limited", { status: 403 }), () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" }) }); }]) {
-    const w = world({ zip, extra: { [zipUrl("1.1.0", name)]: github, [mirrorUrl("1.1.0", name)]: zip } });
-    assert.equal(await w.updater.check(), "1.1.0");
-    assert.deepEqual(w.fetched.filter((u) => u.endsWith(".zip")), [zipUrl("1.1.0", name), mirrorUrl("1.1.0", name)]);
-    done(w);
-  }
-});
-
-const dnsMiss = () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo ENOTFOUND dusk.bot"), { code: "ENOTFOUND" }) }); };
-
-test("dusk.bot unreachable (DNS, a proxy) takes the signed manifest and its sums from the downloads repo", async () => {
-  const probe = world();
-  const manifestCopy = probe.routes.get(DESKTOP_MANIFEST_URL), sumsCopy = probe.routes.get(sumsUrl("1.1.0"));
-  done(probe);
-  const w = world({ extra: { [DESKTOP_MANIFEST_URL]: dnsMiss, [sumsUrl("1.1.0")]: dnsMiss, [MANIFEST_SOURCES[1]]: manifestCopy, [zipUrl("1.1.0", "SHA256SUMS")]: sumsCopy } });
-  assert.equal(await w.updater.check(), "1.1.0");
-  assert.deepEqual(w.fetched.slice(0, 4), [DESKTOP_MANIFEST_URL, MANIFEST_SOURCES[1], sumsUrl("1.1.0"), zipUrl("1.1.0", "SHA256SUMS")]);
-  assert.deepEqual(w.failures, []);
-  done(w);
-  const forged = world({ extra: { [DESKTOP_MANIFEST_URL]: dnsMiss, [MANIFEST_SOURCES[1]]: JSON.stringify(manifest("1.1.0", "other sums", "test-desk", generateKeyPairSync("ed25519").privateKey)) } });
-  assert.equal(await forged.updater.check(), null);
-  assert.deepEqual(forged.failures.map((f) => [f.stage, f.reason]), [["manifest", "not_signed"]]);
-  assert.equal(forged.prepared.length, 0);
-  done(forged);
-});
-
-test("the newer verified manifest is kept when one source is older, down, or not signed", async () => {
-  const fresh = world({ version: "1.2.0", current: "1.1.0" });
-  const release = fresh.routes.get(DESKTOP_MANIFEST_URL);
-  const sums = fresh.routes.get(sumsUrl("1.2.0"));
-  const zip = fresh.routes.get(zipUrl("1.2.0", "DuskBot-1.2.0-arm64.zip"));
-  done(fresh);
-  const ahead = { [sumsUrl("1.2.0")]: sums, [zipUrl("1.2.0", "DuskBot-1.2.0-arm64.zip")]: zip };
-
-  const stale = world({ current: "1.1.0", extra: { [DESKTOP_MANIFEST_URL]: JSON.stringify(manifest("1.0.0", "stale sums")), [MANIFEST_SOURCES[1]]: release, ...ahead } });
-  assert.equal(await stale.updater.check(), "1.2.0");
-  assert.equal(stale.prepared[0].v, "1.2.0");
-  done(stale);
-
-  const keepsFirst = world({ version: "1.3.0", current: "1.1.0", extra: { [MANIFEST_SOURCES[1]]: release, ...ahead } });
-  assert.equal(await keepsFirst.updater.check(), "1.3.0");
-  done(keepsFirst);
-
-  const down = world({ version: "1.2.0", current: "1.1.0", extra: { [DESKTOP_MANIFEST_URL]: dnsMiss, [MANIFEST_SOURCES[1]]: release } });
-  assert.equal(await down.updater.check(), "1.2.0");
-  done(down);
-
-  const unsigned = world({ version: "1.2.0", current: "1.1.0", extra: { [MANIFEST_SOURCES[1]]: JSON.stringify(manifest("9.9.9", "forged", "test-desk", generateKeyPairSync("ed25519").privateKey)) } });
-  assert.equal(await unsigned.updater.check(), "1.2.0");
-  assert.equal(unsigned.prepared[0].v, "1.2.0");
-  done(unsigned);
-});
+const dnsMiss = () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo ENOTFOUND github.com"), { code: "ENOTFOUND" }) }); };
 
 test("a network blip is waited out and tried again; an offline computer is not a failure until it lasts or the person asks", async () => {
   const probe = world();
@@ -300,12 +243,12 @@ test("a network blip is waited out and tried again; an offline computer is not a
   done(probe);
   let hiccups = 2;
   const waits = [];
-  const blip = world({ download: { wait: async (ms) => { waits.push(ms); } }, extra: { [DESKTOP_MANIFEST_URL]: (init) => (hiccups-- > 0 ? new Response("busy", { status: 503 }) : served(manifestText, init)), [MANIFEST_SOURCES[1]]: dnsMiss } });
+  const blip = world({ download: { wait: async (ms) => { waits.push(ms); } }, extra: { [DESKTOP_MANIFEST_URL]: (init) => (hiccups-- > 0 ? new Response("busy", { status: 503 }) : served(manifestText, init)) } });
   assert.equal(await blip.updater.check(), "1.1.0");
   assert.deepEqual(waits, LOOKUP_BACKOFF_MS);
   done(blip);
 
-  const off = world({ extra: { [DESKTOP_MANIFEST_URL]: dnsMiss, [MANIFEST_SOURCES[1]]: () => { throw Object.assign(new Error("timed out"), { name: "TimeoutError" }); } } });
+  const off = world({ extra: { [DESKTOP_MANIFEST_URL]: dnsMiss } });
   for (let i = 1; i < OFFLINE_CHECKS_BEFORE_FAILED; i += 1) {
     assert.equal(await off.updater.check(), null);
     assert.equal(off.updater.state().failed, false);

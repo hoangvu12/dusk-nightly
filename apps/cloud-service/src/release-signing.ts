@@ -11,7 +11,7 @@ export interface ReleaseManifest { v: 1; kind: ReleaseKind; name: string; versio
 
 /** CI's release keys, newest first; ship the next one here before CI signs with it */
 export const PINNED_RELEASE_KEYS: readonly ReleaseKey[] = [
-  { kid: "rel-2026-11", x: "wtwZypDwVPBXZ25XsZOVpd0PZPBbVMhugheUj5_NLIM" },
+  { kid: "nightly-2026-12", x: "YoWj-lmUhEIsImxR8izZQK3mQ2mMr6HvuloIYwmMprQ" },
 ];
 
 const KID = /^[a-z0-9][a-z0-9-]{0,31}$/, B64URL = /^[A-Za-z0-9_-]+$/;

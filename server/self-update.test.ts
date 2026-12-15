@@ -18,11 +18,11 @@ const sha = (data: string | Buffer) => createHash("sha256").update(data).digest(
 const tgz = Buffer.from("the 0.2.47 package");
 const sums = `${sha(tgz)}  duskbot-0.2.47.tgz\n`;
 const files: Record<string, string | Buffer> = {
-  [`${FEED}/latest.json`]: JSON.stringify({ v: 1, version: "0.2.47", sha256sums: sha(sums),
+  [`${FEED}/feed/latest.json`]: JSON.stringify({ v: 1, version: "0.2.47", sha256sums: sha(sums),
     signature: signRelease({ kind: "desktop", name: "dusk bot", version: "0.2.47", sha256: sha(sums), signedAt: 1 }, signingKey),
-    cli: { version: "0.2.47", url: `${FEED}/0.2.47/duskbot-0.2.47.tgz`, sha256: sha(tgz) } }),
-  [`${FEED}/0.2.47/SHA256SUMS`]: sums,
-  [`${FEED}/0.2.47/duskbot-0.2.47.tgz`]: tgz,
+    cli: { version: "0.2.47", url: `${FEED}/v0.2.47/duskbot-0.2.47.tgz`, sha256: sha(tgz) } }),
+  [`${FEED}/v0.2.47/SHA256SUMS`]: sums,
+  [`${FEED}/v0.2.47/duskbot-0.2.47.tgz`]: tgz,
 };
 
 const dirs: string[] = [];

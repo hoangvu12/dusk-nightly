@@ -5,7 +5,7 @@ import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { signRelease } from "../apps/cloud-service/src/release-signing.ts";
-import { detectInstall, EXIT_UPDATE_AVAILABLE, npmInstallOf, parseUpdateArgs, progressText, rollbackNpm, runUpdate, serverChanges, type UpdateArgs, type UpdateProbes } from "./cli-update.ts";
+import { detectInstall, EXIT_UPDATE_AVAILABLE, npmInstallOf, parseUpdateArgs, progressText, RELEASE_FEED, rollbackNpm, runUpdate, serverChanges, type UpdateArgs, type UpdateProbes } from "./cli-update.ts";
 import { readSelfUpdate } from "./self-update-state.ts";
 
 const pair = generateKeyPairSync("ed25519");
@@ -36,14 +36,13 @@ function feed(opts: { sums?: string; cli?: object | null; tamperSums?: boolean; 
   const manifest = {
     v: 1, version: "0.2.33", sha256sums: sha(sums),
     signature: signRelease({ kind: "desktop", name: "dusk bot", version: "0.2.33", sha256: sha(sums), signedAt: 1 }, key),
-    ...(opts.cli === null ? {} : { cli: opts.cli ?? { version: "0.2.33", url: `${FEED}/0.2.33/duskbot-0.2.33.tgz`, sha256: sha(tgz) } }),
+    ...(opts.cli === null ? {} : { cli: opts.cli ?? { version: "0.2.33", url: `${FEED}/v0.2.33/duskbot-0.2.33.tgz`, sha256: sha(tgz) } }),
   };
   const files: Record<string, string | Buffer> = {
-    [`${FEED}/latest.json`]: JSON.stringify(manifest),
-    [`${FEED}/changelog.json`]: JSON.stringify(opts.changelog ?? changelog),
-    [`${FEED}/0.2.33/SHA256SUMS`]: opts.tamperSums ? `${sums}${"c".repeat(64)}  duskbot-evil.tgz\n` : sums,
-    [`${FEED}/0.2.33/duskbot-0.2.33.tgz`]: opts.served ?? tgz,
-    "https://github.com/DuskBotAI/duskbot-releases/releases/download/v0.2.33/duskbot-0.2.33.tgz": opts.served ?? tgz,
+    [`${FEED}/feed/latest.json`]: JSON.stringify(manifest),
+    [`${FEED}/feed/changelog.json`]: JSON.stringify(opts.changelog ?? changelog),
+    [`${FEED}/v0.2.33/SHA256SUMS`]: opts.tamperSums ? `${sums}${"c".repeat(64)}  duskbot-evil.tgz\n` : sums,
+    [`${FEED}/v0.2.33/duskbot-0.2.33.tgz`]: opts.served ?? tgz,
   };
   return vi.fn(async (url: string | URL | Request) => {
     const body = files[String(url)];
@@ -159,7 +158,7 @@ describe("duskbot update for each install", () => {
       `duskbot update downloads 0.2.33, checks it against the signed release and installs it into ${root.prefix}. Automatic updates are on: a server started with duskbot serve (or its service) installs new versions itself while no bot is working. duskbot update --no-auto turns them off.`,
     ].join("\n"));
     expect(p.run).not.toHaveBeenCalled();
-    expect((p.value.fetch as ReturnType<typeof vi.fn>).mock.calls.map(call => String(call[0]))).toEqual([`${FEED}/latest.json`, `${FEED}/changelog.json`]);
+    expect((p.value.fetch as ReturnType<typeof vi.fn>).mock.calls.map(call => String(call[0]))).toEqual([`${FEED}/feed/latest.json`, `${FEED}/feed/changelog.json`]);
   });
 
   it("npm --yes: downloads, checks, installs beside the live copy, test-starts it and swaps it in", async () => {
@@ -261,17 +260,17 @@ describe("duskbot update for each install", () => {
     const tampered = probes({ serverRoot: root.serverRoot, fetch: feed({ tamperSums: true }) as unknown as typeof fetch });
     expect(await runUpdate(args({ yes: true }), tampered.value)).toBe(1);
     expect(tampered.err).toEqual(["The release checksums don't match the signed release, so nothing was installed."]);
-    const listed = probes({ serverRoot: root.serverRoot, fetch: feed({ cli: { version: "0.2.33", url: `${FEED}/0.2.33/duskbot-0.2.33.tgz`, sha256: "b".repeat(64) } }) as unknown as typeof fetch });
+    const listed = probes({ serverRoot: root.serverRoot, fetch: feed({ cli: { version: "0.2.33", url: `${FEED}/v0.2.33/duskbot-0.2.33.tgz`, sha256: "b".repeat(64) } }) as unknown as typeof fetch });
     expect(await runUpdate(args({ yes: true }), listed.value)).toBe(1);
     expect(listed.err).toEqual(["The release names a server package that doesn't match its checksums, so nothing was installed."]);
     for (const p of [tampered, listed]) expect(p.run).not.toHaveBeenCalled();
   });
 
-  it("npm: an older release without a cli entry uses the versioned GitHub file, and says plainly when there is none", async () => {
+  it("npm: an older release without a cli entry uses the versioned file in the feed, and says plainly when there is none", async () => {
     const root = npmRoot();
     const fallback = probes({ serverRoot: root.serverRoot, fetch: feed({ cli: null }) as unknown as typeof fetch });
     expect(await runUpdate(args({ yes: true }), fallback.value)).toBe(0);
-    expect((fallback.value.fetch as ReturnType<typeof vi.fn>).mock.calls.map(call => String(call[0]))).toContain("https://github.com/DuskBotAI/duskbot-releases/releases/download/v0.2.33/duskbot-0.2.33.tgz");
+    expect((fallback.value.fetch as ReturnType<typeof vi.fn>).mock.calls.map(call => String(call[0]))).toContain(`${FEED}/v0.2.33/duskbot-0.2.33.tgz`);
     const missing = probes({ serverRoot: npmRoot().serverRoot, fetch: feed({ cli: null, sums: `${sha("dmg")}  DuskBot-0.2.33-arm64.dmg\n` }) as unknown as typeof fetch });
     expect(await runUpdate(args({ yes: true }), missing.value)).toBe(1);
     expect(missing.err).toEqual(["The server package for 0.2.33 isn't published, so nothing was installed. See https://dusk.bot/docs/your-own-server"]);
@@ -291,7 +290,7 @@ describe("duskbot update for each install", () => {
   });
 
   it("trusts extra keys only with a feed of its own", async () => {
-    const p = probes({ env: { DUSK_RELEASE_PUBLIC_KEYS: `${kid}:${x}` }, fetch: vi.fn(async (url: string | URL | Request) => feed()(String(url).replace("https://dusk.bot/releases", FEED))) as unknown as typeof fetch });
+    const p = probes({ env: { DUSK_RELEASE_PUBLIC_KEYS: `${kid}:${x}` }, fetch: vi.fn(async (url: string | URL | Request) => feed()(String(url).replace(RELEASE_FEED, FEED))) as unknown as typeof fetch });
     expect(await runUpdate(args({ check: true }), p.value)).toBe(1);
     expect(p.err[0]).toMatch(/signature check/);
   });
@@ -316,10 +315,10 @@ describe("duskbot update for each install", () => {
     ["docker", ["/.dockerenv"], {}, "This server runs in a container and is updated from the host. In the folder with its compose file, run: docker compose pull dusk && docker compose up -d"],
     ["docker", ["/.dockerenv"], { DUSK_COMPOSE_IMAGE: "ghcr.io/duskbotai/duskbot:v0.2.31" }, "This server runs in a container pinned to ghcr.io/duskbotai/duskbot:v0.2.31. On the host, set DUSK_IMAGE to ghcr.io/duskbotai/duskbot:v0.2.33, then run: docker compose up -d"],
     ["podman", ["/run/.containerenv"], {}, "This server runs in a container and is updated from the host. In the folder with its compose file, run: podman compose pull dusk && podman compose up -d"],
-    ["desktop", [], { DUSK_DESKTOP_PARENT: "1" }, "The dusk bot app runs this server and updates it. Update the app, or get it from https://dusk.bot/download"],
+    ["desktop", [], { DUSK_DESKTOP_PARENT: "1" }, "The dusk bot app runs this server and updates it. Update the app, or get it from https://github.com/hoangvu12/dusk-nightly/releases"],
     ["managed", [], { DUSK_CLOUD_ROLE: "home" }, "dusk cloud keeps this server up to date for you. Nothing to do."],
     ["git", [join(["", "srv", "duskbot", "dist-server"].join(sep), "..", ".git")], {}, `This server runs from a git checkout. In ${["", "srv", "duskbot"].join(sep)}, run: git pull && pnpm install && pnpm build:server, then restart the server.`],
-    ["unknown", [], {}, "Get the server package from https://github.com/DuskBotAI/duskbot/releases/tag/v0.2.33 and follow https://dusk.bot/docs/your-own-server"],
+    ["unknown", [], {}, "Get the server package from https://github.com/hoangvu12/dusk-nightly/releases/tag/v0.2.33 and follow https://dusk.bot/docs/your-own-server"],
   ] as const)("%s: shows the news and the one step that updates it, and changes nothing", async (kind, markers, env, step) => {
     const p = probes({ markers: [...markers], env: { DUSK_RELEASE_FEED: FEED, DUSK_RELEASE_PUBLIC_KEYS: `${kid}:${x}`, ...env } });
     expect(detectInstall(p.value)).toBe(kind);

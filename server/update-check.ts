@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join, sep } from "node:path";
 
 import { CHANGELOG_URL, parseChangelog, type Release } from "../shared/release-notes.ts";
+import { compareVersions, RELEASE_VERSION } from "../shared/update-guard.ts";
 import type { InstallKind, UpdateCheck } from "../shared/server-update.ts";
 export type { InstallKind, UpdateCheck } from "../shared/server-update.ts";
 
@@ -32,13 +33,14 @@ export function installKind(input: {
   return "unknown";
 }
 
+export const RELEASES_PAGE = "https://github.com/hoangvu12/dusk-nightly/releases";
 /** the signed desktop release manifest: `{ v: 1, signature: "r1.<kid>.<manifest>.<sig>" }`, written by scripts/release-manifest.ts */
-export const DESKTOP_MANIFEST_URL = "https://dusk.bot/releases/latest.json";
-export const DESKTOP_DOWNLOAD_URL = "https://dusk.bot/download";
+export const DESKTOP_MANIFEST_URL = `${RELEASES_PAGE}/download/feed/latest.json`;
+export const DESKTOP_DOWNLOAD_URL = RELEASES_PAGE;
 
 /** CI's release keys (apps/cloud-service/src/release-signing.ts pins the same ones; a test keeps them equal) */
 export const DESKTOP_RELEASE_KEYS: readonly { kid: string; x: string }[] = [
-  { kid: "rel-2026-11", x: "wtwZypDwVPBXZ25XsZOVpd0PZPBbVMhugheUj5_NLIM" },
+  { kid: "nightly-2026-12", x: "YoWj-lmUhEIsImxR8izZQK3mQ2mMr6HvuloIYwmMprQ" },
 ];
 
 /** the version a manifest vouches for and the sha256 of that release's SHA256SUMS, or null when it is not a desktop release signed by a pinned key */
@@ -53,7 +55,7 @@ export function verifiedDesktopRelease(body: unknown, keys: readonly { kid: stri
     const publicKey = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key.x }, format: "jwk" });
     if (!verify(null, Buffer.from(parts.slice(0, 3).join(".")), publicKey, Buffer.from(parts[3]!, "base64url"))) return null;
     const manifest = JSON.parse(Buffer.from(parts[2]!, "base64url").toString("utf8")) as { v?: unknown; kind?: unknown; version?: unknown; sha256?: unknown };
-    return manifest.v === 1 && manifest.kind === "desktop" && typeof manifest.version === "string" && /^\d+\.\d+\.\d+$/.test(manifest.version)
+    return manifest.v === 1 && manifest.kind === "desktop" && typeof manifest.version === "string" && RELEASE_VERSION.test(manifest.version)
       && typeof manifest.sha256 === "string" && /^[a-f0-9]{64}$/.test(manifest.sha256) ? { version: manifest.version, sha256: manifest.sha256 } : null;
   } catch {
     return null;
@@ -65,13 +67,8 @@ export function verifiedDesktopVersion(body: unknown, keys: readonly { kid: stri
   return verifiedDesktopRelease(body, keys)?.version ?? null;
 }
 
-/** a > b for plain x.y.z versions; anything else is never newer */
 export function newerVersion(a: string, b: string): boolean {
-  const parse = (value: string) => /^(\d+)\.(\d+)\.(\d+)$/.exec(value)?.slice(1).map(Number);
-  const left = parse(a), right = parse(b);
-  if (!left || !right) return false;
-  for (let i = 0; i < 3; i++) if (left[i] !== right[i]) return left[i]! > right[i]!;
-  return false;
+  return RELEASE_VERSION.test(a) && RELEASE_VERSION.test(b) && compareVersions(a, b) > 0;
 }
 
 const RELEASE_CHECK_TTL_MS = 60 * 60_000;
@@ -120,7 +117,7 @@ export function createUpdateChecker(options: {
     }
     if (options.install !== "desktop" && options.install !== "npm") return base;
     if (!desktopCache || now() - desktopCache.at >= RELEASE_CHECK_TTL_MS) {
-      const response = await (options.fetch ?? fetch)(options.manifestUrl ?? DESKTOP_MANIFEST_URL, { redirect: "error", signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } });
+      const response = await (options.fetch ?? fetch)(options.manifestUrl ?? DESKTOP_MANIFEST_URL, { redirect: "follow", signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } });
       if (response.status === 404) desktopCache = { at: now(), latest: null };
       else if (!response.ok) throw new Error(`the release manifest answered ${response.status}`);
       else desktopCache = { at: now(), latest: verifiedDesktopVersion(await response.json().catch(() => null), options.keys) };
@@ -130,7 +127,7 @@ export function createUpdateChecker(options: {
     if (options.install === "npm") {
       if (!latest) return base;
       return newerVersion(latest, options.current)
-        ? { ...base, latest, available: true, releaseUrl: `https://github.com/DuskBotAI/duskbot/releases/tag/v${latest}`, command: "duskbot update", restart: !options.linked }
+        ? { ...base, latest, available: true, releaseUrl: `${RELEASES_PAGE}/tag/v${latest}`, command: "duskbot update", restart: !options.linked }
         : { ...base, latest };
     }
     return latest && newerVersion(latest, options.current) ? { ...base, latest, available: true, releaseUrl: DESKTOP_DOWNLOAD_URL } : base;

@@ -13,7 +13,7 @@ export function createUpdateNotice({ request, notify, open, memory, held = async
       if (!response.ok) return null;
       const answer = await response.json();
       if (answer?.install !== "desktop" || answer.available !== true || typeof answer.latest !== "string" || typeof answer.releaseUrl !== "string") return null;
-      if (!answer.releaseUrl.startsWith("https://dusk.bot/")) return null;
+      if (!answer.releaseUrl.startsWith("https://github.com/hoangvu12/dusk-nightly/")) return null;
       let told = null;
       try { told = memory.read()?.told ?? null; } catch {}
       if (told === answer.latest) return null;
@@ -23,7 +23,7 @@ export function createUpdateNotice({ request, notify, open, memory, held = async
         return null;
       }
       memory.write({ told: answer.latest });
-      notify({ title: `dusk bot ${answer.latest} is available`, body: "Click to download it from dusk.bot.", click: () => open(answer.releaseUrl) });
+      notify({ title: `dusk bot ${answer.latest} is available`, body: "Click to download it.", click: () => open(answer.releaseUrl) });
       return answer.latest;
     } catch (error) {
       log(`update notice: check failed (${error instanceof Error ? error.message : String(error)})`);

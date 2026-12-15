@@ -1024,7 +1024,7 @@ verified_download() { # url file sha256 size timeout label
 # key (required once this server has taken one signed build), newer than the one here, at or above the signed floor and
 # not on the signed block list; the build it replaces stays cached, and if the new one does not answer or fails its own
 # self-test (server/update-state.ts) the one before is put back. the keys match apps/cloud-service/src/release-signing.ts.
-RELEASE_KEYS="rel-2026-11:wtwZypDwVPBXZ25XsZOVpd0PZPBbVMhugheUj5_NLIM${DUSK_RELEASE_PUBLIC_KEYS:+,$DUSK_RELEASE_PUBLIC_KEYS}"
+RELEASE_KEYS="nightly-2026-12:YoWj-lmUhEIsImxR8izZQK3mQ2mMr6HvuloIYwmMprQ${DUSK_RELEASE_PUBLIC_KEYS:+,$DUSK_RELEASE_PUBLIC_KEYS}"
 NODE_BIN=${NODE_BIN:-/usr/bin/node}
 PKG_SIG="" POLICY_BODY="" POLICY_SIG=""
 update_check() { # file sha256 -> "ok <version> signed|unsigned" or "refuse <reason> [version]"

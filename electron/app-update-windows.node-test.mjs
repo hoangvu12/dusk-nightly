@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createAppUpdater, DESKTOP_MANIFEST_URL, mirrorUrl, setupIn, setupSources, sumsUrl, zipUrl } from "./app-update.mjs";
+import { createAppUpdater, DESKTOP_MANIFEST_URL, mirrorUrl, setupIn, setupSources, sumsUrl } from "./app-update.mjs";
 import { isPidAlive, nsisInstaller, packagedResourcesReady, setupArgs, startAfterWindowsInstall, TRIED, waitForWindowsInstall, windowsPlace } from "./app-update-windows.mjs";
 
 const { privateKey } = generateKeyPairSync("ed25519");
@@ -43,7 +43,7 @@ function world({ exe = Buffer.from("setup bytes"), routes: extra = {}, installer
 }
 const done = (w) => rmSync(w.dir, { recursive: true, force: true });
 
-test("windows downloads the release's installer from dusk.bot, checked against the signed sums", async () => {
+test("windows downloads the release's installer from the fork's releases, checked against the signed sums", async () => {
   const w = world();
   assert.equal(await w.updater.check(), "1.1.0");
   assert.equal(w.prepared.length, 1);
@@ -54,14 +54,8 @@ test("windows downloads the release's installer from dusk.bot, checked against t
   done(w);
 });
 
-test("without dusk.bot's copy it takes the downloads repo's stable installer, and a changed one installs nothing", async () => {
-  const repo = world({ exe: undefined, routes: { [zipUrl("1.1.0", "DuskBot-setup.exe")]: Buffer.from("setup bytes") } });
-  assert.deepEqual(setupSources("1.1.0", SETUP), [mirrorUrl("1.1.0", SETUP), zipUrl("1.1.0", "DuskBot-setup.exe")]);
-  assert.equal(await repo.updater.check(), "1.1.0");
-  assert.equal(repo.prepared[0].bytes, "setup bytes");
-  done(repo);
-
-  const tampered = world({ exe: Buffer.from("evil bytes"), routes: { [zipUrl("1.1.0", "DuskBot-setup.exe")]: Buffer.from("evil bytes") } });
+test("a changed installer installs nothing", async () => {
+  const tampered = world({ exe: Buffer.from("evil bytes") });
   assert.equal(await tampered.updater.check(), null);
   assert.equal(tampered.prepared.length, 0);
   assert.equal(tampered.failures.at(-1).stage, "checksum");
