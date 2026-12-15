@@ -24,6 +24,7 @@ export const HOST_E2E: Readonly<Record<string, string>> = {
   "server/surface-pins.e2e.test.ts": "the desktop's own computer connection, validated per OS and absent on Linux",
   "server/vps-concurrency.e2e.test.ts": "native Mac Auto routing and explicit cloud refusal with an available host connection",
   "server/voice-notes.e2e.test.ts": "the built-in Mac voices",
+  "server/winuse.e2e.test.ts": "winuse on This PC, which only Windows has",
   "scripts/testing/local-browser.e2e.test.ts": "native Mac browsing without a VPS or container commands, with opt-in headless binaries",
 };
 

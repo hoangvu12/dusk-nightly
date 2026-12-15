@@ -1,0 +1,9 @@
+{
+  "id": "winuse",
+  "name": "winuse",
+  "version": "1.0.0",
+  "description": "Work on the person's own Windows desktop and browser through winuse.",
+  "defaultEnabled": true,
+  "triggerTerms": ["browser", "website", "web page", "webpage", "http", "www.", ".com", "open", "click", "tab", "window", "screen", "desktop", "app", "sign in", "log in", "fill in", "chrome", "edge", "winuse"],
+  "requiredCapabilities": ["winuse"]
+}

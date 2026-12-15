@@ -146,7 +146,7 @@ describe("this computer belongs to the desktop app's own server", () => {
     await idle(bot.id, task.threadId);
   });
 
-  it("a server the app did not launch refuses this computer even when the person picks it, in plain words", async () => {
+  it.skipIf(process.platform === "win32")("a server the app did not launch refuses this computer even when the person picks it, in plain words", async () => {
     await start(false);
     const { bot } = await apiOk("POST", "/api/bots", { name: "Second Server Pin Bot" });
     const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, {});
