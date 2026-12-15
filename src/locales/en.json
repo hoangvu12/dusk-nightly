@@ -1930,6 +1930,7 @@
   "sidebar.newChannel.more": "{count} more",
   "sidebar.bot.pin": "Pin",
   "sidebar.bot.unpin": "Unpin",
+  "sidebar.bot.offline": "Offline",
   "sidebar.bot.makeChief": "Make chief of staff",
   "sidebar.bot.removeChief": "Remove chief of staff",
   "sidebar.bot.chiefNeedsEngine": "Choose Claude or an ACP model provider first",

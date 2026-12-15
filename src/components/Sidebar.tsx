@@ -70,7 +70,7 @@ import { SidebarNoBots, SidebarTileGrid } from "./SidebarTiles";
 import { BotContextMenu, GROK_LABEL, GROK_MENU_ITEM, GROK_ROW_FILL, GrokMenuIcon } from "./SidebarBotMenu";
 import { GROK_DANGER } from "./menu-recipe";
 export { BotContextMenu };
-import { AvatarActivityDot, RowDot, RowStatusText, rowSurface } from "./SidebarRowMarkers";
+import { AvatarActivityDot, OfflineAvatarMark, RowDot, RowStatusText, rowSurface } from "./SidebarRowMarkers";
 import { ShortcutBadge, useShortcutSlot } from "./SidebarShortcutHold";
 
 
@@ -568,7 +568,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
           animated={avatarAnimated}
         />}
         {/* Bottom-left, clear of the status dots on the right and of the row's hover actions. */}
-        {simpleRow && <AvatarActivityDot activity={rowActivity} />}
+        {simpleRow && <AvatarActivityDot activity={rowActivity} />}{bot.deviceOffline && <OfflineAvatarMark />}
         {!simpleRow && working && (
           <span
             data-testid="working-dot"
@@ -661,7 +661,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
               ) : working && !waiting && !teammateWait && !queued ? (
                 <SidebarWorkingWord bot={bot} last={last} />
               ) : (
-                <span dir="auto" className="truncate">{preview}</span>
+                <span dir="auto" className="truncate">{bot.deviceOffline ? t("sidebar.bot.offline") : preview}</span>
               )}
             </span>
           )}

@@ -46,3 +46,7 @@ export function RowStatusText({ working = false, unread }: { working?: boolean; 
   const text = [working ? t("chat.activity.working") : "", unread ? t("task.unread") : ""].filter(Boolean).join(", ");
   return text ? <span className="sr-only">{text}</span> : null;
 }
+
+export function OfflineAvatarMark() {
+  return <span data-testid="offline-mark" title={t("sidebar.bot.offline")} className="absolute inset-0 rounded-full bg-[var(--row,var(--color-panel))] opacity-60" />;
+}
