@@ -19,7 +19,7 @@ vi.mock("@/state/store", () => ({
     },
     dispatch: vi.fn(),
   }),
-  api: vi.fn(),
+  api: vi.fn(async () => ({ computers: [] })),
 }));
 vi.mock("../DesktopCapabilities", () => ({
   useDesktopCapabilities: () => ({ capabilities: { host: { platform: "linux" } } }),

@@ -6,6 +6,7 @@ import { cloudMoveStage, openCloudMove, runsOnHost, type CloudMoveStage, type Ru
 import { cloudPlanView } from "@/lib/cloud-plan";
 import { sellsDuskCloud } from "@/lib/cloud-sales";
 import { cn } from "@/lib/cn";
+import { useComputers } from "@/lib/computers";
 import { builtInBrowserEnabled } from "@/lib/feature-flags";
 import { writeComputerPanelView, type ComputerPanelView } from "@/lib/computer-panel-view";
 import { t } from "@/lib/i18n";
@@ -20,7 +21,8 @@ import type { BotPatch, useBotSettingsDerived } from "../bot-settings/useBotSett
 import { BotServerField } from "../bot-settings/AccessSection";
 import type { InlineReport } from "../ComputerPanel";
 import { deviceWord } from "../vps-link/parts";
-import { Card, NoteRow, RadioRow } from "./rows";
+import { Card, LinkRow, NoteRow, RadioRow } from "./rows";
+import { openBotSettings } from "./panel-link";
 import { CloudHopScene } from "../CloudMoveScene";
 import { mdPrimaryCls } from "../ui/GrokDialog";
 import { CloudDesktopListRow, useCloudDesktop, type CloudDesktopRow } from "./CloudDesktop";
@@ -34,7 +36,9 @@ import "./computer-tab.css";
 const ComputerPanel = lazy(() => import("../ComputerPanel").then((module) => ({ default: module.ComputerPanel })));
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
-export type PlaceChoice = "auto" | Place | "off";
+type ComputerChoice = `computer:${string}`;
+export type PlaceChoice = "auto" | Place | "off" | ComputerChoice;
+const isComputerChoice = (value: PlaceChoice): value is ComputerChoice => value.startsWith("computer:");
 
 interface PlaceOption {
   value: PlaceChoice;
@@ -58,7 +62,9 @@ export function usePlaceChoices(bot: Bot) {
   const { capabilities } = useDesktopCapabilities();
   const platform = capabilities.host?.platform ?? "other";
   const placeViews = usePlaceViews(bot);
-  const current: PlaceChoice = bot.computer ?? "auto";
+  const [computers] = useComputers();
+  const onComputer = bot.computer === "cloud" ? computers?.find((computer) => computer.alias === bot.vpsAlias) : undefined;
+  const current: PlaceChoice = onComputer ? `computer:${onComputer.id}` : bot.computer ?? "auto";
   const myChrome = state.config?.browserEngine?.myChrome === true
     && (state.config?.browserProfiles ?? []).some((profile) => profile.id === bot.browserProfile && profile.browser === "chrome");
   const placeLabel = (place: Place) => (place === "browser" && myChrome ? t("botPanel.ui.settingsProfilesMyChrome")
@@ -71,15 +77,16 @@ export function usePlaceChoices(bot: Bot) {
     { value: "auto", label: t("botPanel.ui.computerSimpleDestLetItChoose") },
     ...(placeViews.local.policy ? [choice("local")] : []),
     ...(placeViews.browser.policy || current === "browser" ? [choice("browser")] : []),
-    ...(placeViews.cloud.policy ? [choice("cloud")] : []),
+    ...(placeViews.cloud.policy && (!computers?.length || state.config?.vps?.configured || current === "cloud") ? [choice("cloud")] : []),
+    ...(placeViews.cloud.policy ? (computers ?? []).map((computer): PlaceOption => ({ value: `computer:${computer.id}`, label: computer.name, hint: computer.address })) : []),
     ...(placeViews.vm.policy || current === "vm" ? [choice("vm")] : []),
     ...(current === "off" ? [{ value: current, label: t("botPanel.place.off"), disabled: true }] : []),
   ];
   const liveSurface = bot.tasks?.find((task) => task.threadId === bot.threadId)?.surface;
   const usingNow = liveSurface && liveSurface !== current ? placeLabel(liveSurface) : null;
   const currentLabel = options.find((option) => option.value === current)?.label
-    ?? (current === "auto" || current === "off" ? undefined : placeLabel(current));
-  return { options, current, currentLabel, usingNow, liveSurface };
+    ?? onComputer?.name ?? (bot.computer && bot.computer !== "off" ? placeLabel(bot.computer) : undefined);
+  return { options, current, currentLabel, usingNow, liveSurface, computers };
 }
 
 /** Choosing where a bot works, as the panel and its dialog both do: a place it cannot use, or Off, is never chosen; this
@@ -88,12 +95,17 @@ export function usePlaceChoices(bot: Bot) {
 export function usePlacePicker(bot: Bot, derived: Derived) {
   const { dispatch } = useStore();
   const choices = usePlaceChoices(bot);
-  const { current } = choices;
+  const { current, computers } = choices;
   const [localAutoWarning, setLocalAutoWarning] = useState<{ botId: string; patch: BotPatch } | null>(null);
   const cloudDesktop = useCloudDesktop();
   const { patch, approvalMode } = derived;
   const choosePlace = (value: PlaceChoice) => {
     if (value === current || value === "off") return;
+    if (isComputerChoice(value)) {
+      const computer = computers?.find((one) => value === `computer:${one.id}`);
+      if (computer) patch({ computer: "cloud", vpsAlias: computer.alias });
+      return;
+    }
     if (value === "local" && approvalMode === "auto") {
       setLocalAutoWarning({ botId: bot.id, patch: { computer: "local", acknowledgeLocalAuto: true } });
       return;
@@ -275,10 +287,10 @@ export function ComputerTab({ bot, derived, cloudFor }: {
   /** the bots the cloud card speaks for: this bot alone by default, a group chat's bots on one member, none on the rest */
   cloudFor?: readonly Bot[];
 }) {
-  const { state } = useStore();
+  const { state, dispatch } = useStore();
   const { capabilities } = useDesktopCapabilities();
   const picker = usePlacePicker(bot, derived);
-  const { current, liveSurface, warning, cloudDesktop } = picker;
+  const { current, currentLabel, liveSurface, warning, cloudDesktop } = picker;
   const otherServer = useOtherServerName();
   const [screenBox, setScreenBox] = useState<HTMLElement | null>(null);
   const onScreen = useOnScreen(screenBox, phoneApp() ? PHONE_LEAVE_MS : 0);
@@ -348,6 +360,9 @@ export function ComputerTab({ bot, derived, cloudFor }: {
           {cloudOffer}
         </>}
       </>}
+      <Card><LinkRow data-panel-link="where" onClick={() => openBotSettings(dispatch, "access", { botId: bot.id, page: "where" })}>
+        {t("botPanel.ui.computerWhereLink", { name: bot.name, place: currentLabel ?? t("botPanel.ui.computerSimpleDestLetItChoose") })}
+      </LinkRow></Card>
       {cloudDesktop && stage === "manage" && <Card><CloudDesktopListRow cloudDesktop={cloudDesktop} /></Card>}
       {warning}
     </div>

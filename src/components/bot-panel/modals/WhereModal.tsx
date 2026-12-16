@@ -31,7 +31,7 @@ export function WhereModal({ bot, derived, onClose }: {
   const cloud = usePlaceViews(bot).cloud;
   const title = t("botPanel.ui.computerSimpleWhereWorks", { name: bot.name });
   const editable = bot.yourAccess !== "view";
-  const rows = options.filter((option) => option.value === "local" || option.value === "vm" || option.value === "cloud" || option.value === current);
+  const rows = options.filter((option) => option.value === "local" || option.value === "vm" || option.value === "cloud" || option.value.startsWith("computer:") || option.value === current);
   const setup = cloud.policy && (!cloud.reachable || placeHasIssue(cloud.view)) && cloud.view.action && !ON_CHOOSE.has(cloud.view.action.id)
     ? cloud.view.action : null;
 
