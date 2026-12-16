@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { WireDevice } from "../../shared/device-link.ts";
 import { viewersDefaultBot } from "../../shared/default-bot.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
+import { botMoveRefusal } from "../bot-moves.ts";
 import type { DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
 import { canReach } from "../peer-roster.ts";
@@ -129,6 +130,10 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
       await link.call(record.parentDeviceId, reportRemoteThread, { threadId: record.threadId, parentThreadId: record.parent.threadId, ok: reported.ok, result: reported.result });
     } catch (error) {
       if (!(error instanceof DeviceLinkError) || error.status >= 500) return;
+      if (error.status === 409 && record.reported === reported && !reported.delivered) {
+        const line = store.appendMessage(record.threadId, { role: "bot", kind: "activity", tool: { name: `Result not sent: ${error.message}`, ok: false } });
+        reported.messageId = line.id;
+      }
     }
     if (record.reported !== reported) return;
     reported.delivered = true;
@@ -193,9 +198,11 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
   link.handle(reportRemoteThread, async (input, caller) => {
     const record = saved.started.find((started) => started.threadId === input.threadId && started.deviceId === caller.id && started.parent.threadId === input.parentThreadId);
     if (!record) throw new DeviceLinkError(404, "No thread was started from here with that id.");
-    record.state = input.ok ? "done" : "failed";
-    save();
     const parent = store.bot(record.parent.botId);
+    const moved = botMoveRefusal(parent);
+    record.state = input.ok && !moved ? "done" : "failed";
+    save();
+    if (moved) throw new DeviceLinkError(409, moved);
     const room = store.groupByThread(record.parent.threadId);
     if (!parent || (!room?.memberIds.includes(parent.id) && !store.taskByThread(parent.id, record.parent.threadId) && parent.threadId !== record.parent.threadId)) return { delivered: true };
     const where = `#${record.title} on ${deviceName(record.deviceId)}`;

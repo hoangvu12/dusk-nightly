@@ -191,6 +191,17 @@ describe("a bot's thread on another device", () => {
     expect(await serverAResult("Forbidden note")).toContain('"ok":false');
   }, 90_000);
 
+  it("shows a refusal for late memory and results when the bot moved", async () => {
+    const { bot, threadId } = await startAs("Travelling", {}, [{ name: "Bash", input: { command: "true" }, hold: true }, { server: "agents", name: "memory_update", input: { action: "append", text: "Late garden note" } }]);
+    const route = `${desktopD.url}/api/device-moves/${bot.id}`;
+    expect((await fetch(route, { method: "POST", ...json({ deviceId: serverA.id }) })).status).toBe(202);
+    await expect.poll(async () => ((await (await fetch(route)).json()) as { move: { state: string } }).move.state, { timeout: 60_000 }).toBe("moved");
+    writeFileSync(files().release, "");
+    expect.soft(await serverAResult("Late garden note")).toContain("Travelling lives in server-a now");
+    await expect.poll(async () => (await rows(threadId)).map((line) => line.tool), { timeout: 15_000 }).toContainEqual({ name: expect.stringContaining("Travelling lives in server-a now"), ok: false });
+    rmSync(files().release, { force: true });
+  }, 120_000);
+
   it("with the bot's device offline, runs from its copy and reports its memory note as not saved", async () => {
     await desktopDTurn([startOnServerA("Tidy the shed", "away")]);
     expect(await dumpOf("Tidy the shed")).toContain(INSTRUCTION);

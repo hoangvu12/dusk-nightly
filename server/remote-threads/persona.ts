@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { writeFileAtomicIfChanged } from "../atomic.ts";
+import { botMoveRefusal } from "../bot-moves.ts";
 import type { DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
 import { botMemoryUpdate, type WriteTrust } from "../memory-forget.ts";
@@ -60,6 +61,8 @@ export function createPersonas({ dataDir, link, store, skills }: PersonasDeps) {
   link.handle(saveForPersona, async ({ botId, log, body, trust, source }, caller) => {
     const bot = store.bot(botId);
     if (!bot) throw new DeviceLinkError(404, "That bot is no longer on its device.");
+    const moved = botMoveRefusal(bot);
+    if (moved) throw new DeviceLinkError(409, moved);
     if (bot.memoryEnabled === false) throw new DeviceLinkError(403, "Memory is turned off for this bot.");
     const from = `${source} on ${deviceName(caller.id)}`;
     return log ? appendMemoryLog(bot.id, String(body.text ?? ""), { source: from }) : botMemoryUpdate(bot.id, body, { source: from, aboutMe: null, trust });
