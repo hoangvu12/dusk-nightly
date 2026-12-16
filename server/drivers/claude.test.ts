@@ -2007,7 +2007,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(upstream.env).not.toHaveProperty("DUSK_REMOTE_MCP_DIRECTORY");
   });
 
-  it("preserves only the selected account's auth settings in a private file", async () => {
+  it("signs turns and one-off calls in with the account's own settings.json gateway, kept out of files and argv", async () => {
     const account = join(scratch, "account");
     mkdirSync(account);
     const settings = { apiKeyHelper: "echo synthetic-helper-key", env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_AUTH_TOKEN: "synthetic-token", DUSK_TTS_KEY: "must-not-leak" }, hooks: { SessionStart: [{ command: "must-not-run" }] }, permissions: { defaultMode: "bypassPermissions" } };
@@ -2017,8 +2017,10 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await instance.adapter.sendTurn({ threadId: "t-auth-settings", text: "hi" });
     await recorder.until((e) => e.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.env).toMatchObject({ ANTHROPIC_BASE_URL: settings.env.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: "synthetic-token" });
+    expect(seen.env.DUSK_TTS_KEY).toBeUndefined();
     const { permissions: _ownReads, ...authOnly } = seen.settings;
-    expect(authOnly).toEqual({ claudeMdExcludes: [join(homedir(), ".claude", "CLAUDE.md")], apiKeyHelper: settings.apiKeyHelper, env: { ANTHROPIC_BASE_URL: settings.env.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: "synthetic-token", ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+    expect(authOnly).toEqual({ claudeMdExcludes: [join(homedir(), ".claude", "CLAUDE.md")], apiKeyHelper: settings.apiKeyHelper, env: { ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
     expect(seen.argv[seen.argv.indexOf("--setting-sources") + 1]).toBe("project");
     expect(JSON.stringify(seen.argv)).not.toContain("synthetic");
     const settingsPath = seen.argv[seen.argv.indexOf("--settings") + 1];
@@ -2026,8 +2028,25 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const log = readFileSync(join(NATIVE_DIR, "t-auth-settings.ndjson"), "utf8");
     expect(log).not.toContain("synthetic-token");
     expect(log).not.toContain(settings.apiKeyHelper);
+
+    await expect(instance.generateText!("summarize")).resolves.toBe("fake generated text");
+    const oneShot = JSON.parse(readFileSync(dump, "utf8"));
+    expect(oneShot.argv[oneShot.argv.indexOf("--setting-sources") + 1]).toBe("project");
+    expect(oneShot.env).toMatchObject({ ANTHROPIC_BASE_URL: settings.env.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: "synthetic-token" });
+    expect(JSON.stringify(oneShot.argv)).not.toContain("synthetic");
     await instance.dispose();
     expect(existsSync(settingsPath)).toBe(false);
+  });
+
+  it("checks the engine through the gateway that ~/.claude/settings.json names, past an expired claude.ai login", async () => {
+    mkdirSync(join(scratch, ".claude"));
+    writeFileSync(join(scratch, ".claude", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "expired", refreshToken: "retired", expiresAt: 1 } }));
+    writeFileSync(join(scratch, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_AUTH_TOKEN: "synthetic-gateway" } }));
+    const dump = join(scratch, "gateway-check.json");
+    await create(undefined, { HOME: scratch, FAKE_CLAUDE_DUMP: dump });
+    await expect(instance.generateText!("summarize")).resolves.toBe("fake generated text");
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.env).toMatchObject({ ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_AUTH_TOKEN: "synthetic-gateway" });
   });
 
   it("restarts a retained session when the selected account's auth changes", async () => {
@@ -2045,7 +2064,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
     const after = JSON.parse(readFileSync(dump, "utf8"));
     expect(after.pid).not.toBe(before.pid);
-    expect(after.settings.env.ANTHROPIC_API_KEY).toBe("synthetic-new");
+    expect(after.env.ANTHROPIC_API_KEY).toBe("synthetic-new");
   });
 
   it("loads third-party MCP tools on demand and keeps dusk bot's own servers loaded", async () => {

@@ -43,6 +43,12 @@ describe("codexBackgroundModel", () => {
     expect(codexBackgroundModel({ default: "", options: [] })).toBeNull();
   });
 
+  it("picks from the provider Codex's config sends turns through, never an official row it does not use", () => {
+    const routed = [row("gpt-6-astra"), row("gpt-6-luna"), row("cliproxy::gpt-6.3-astra", true)];
+    expect(codexBackgroundModel({ default: "cliproxy::gpt-6.3-astra", options: routed })).toBe("cliproxy::gpt-6.3-astra");
+    expect(codexBackgroundModel({ default: "cliproxy::gpt-6.3-astra", options: [...routed, row("cliproxy::gpt-6-luna", true)] })).toBe("cliproxy::gpt-6-luna");
+  });
+
   it("never picks a small model this instance refused before", () => {
     const catalog = { default: "gpt-6-astra", options: [row("gpt-6-astra"), row("gpt-6-luna"), row("gpt-5.6-luna"), row("gpt-5.4-mini")] };
     expect(codexBackgroundModel(catalog, new Set(["gpt-6-luna"]))).toBe("gpt-5.6-luna");
@@ -174,6 +180,25 @@ describe("Codex generateMemoryText (fake CLI)", () => {
     expect(call!.env.CODEX_HOME).toBe(join(scratch, ".codex"));
     expect(call!.env.OPENAI_API_KEY).toBeUndefined();
     expect(usage).toEqual([{ model: "gpt-6-luna", input: 120, output: 7, cachedInput: 20 }]);
+  });
+
+  it("goes through the person's own provider when their config routes Codex through one, its credentials kept off argv", async () => {
+    apiKeyLogin();
+    writeFileSync(join(scratch, ".codex", "config.toml"), [
+      'model = "gpt-6.3-astra"', 'model_provider = "cliproxy"', "[model_providers.cliproxy]", 'name = "CLIProxyAPI"',
+      'base_url = "http://127.0.0.1:9/v1" # the proxy', "requires_openai_auth = true # the key in auth.json", 'wire_api = "responses"',
+      'experimental_bearer_token = "synthetic-bearer"', 'http_headers = { "X-Key" = "synthetic-header" }', "",
+    ].join("\n"));
+    const codex = await create({ FAKE_CODEX_LUNA: "1" });
+    await codex.generateMemoryText!("hello");
+    const [call] = calls();
+    expect(call!.argv[call!.argv.indexOf("--model") + 1]).toBe("gpt-6.3-astra");
+    expect(call!.argv).toContain("--ignore-user-config");
+    expect(call!.argv.filter((_, index) => call!.argv[index - 1] === "-c")).toEqual(expect.arrayContaining([
+      'model_provider="cliproxy"', 'model_providers.cliproxy.name="CLIProxyAPI"', 'model_providers.cliproxy.base_url="http://127.0.0.1:9/v1"',
+      "model_providers.cliproxy.requires_openai_auth=true", 'model_providers.cliproxy.wire_api="responses"',
+    ]));
+    expect(call!.argv.join(" ")).not.toContain("synthetic");
   });
 
   it("falls back to the account's default model when no small one is listed", async () => {

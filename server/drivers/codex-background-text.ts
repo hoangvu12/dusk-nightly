@@ -23,10 +23,17 @@ export const CODEX_BACKGROUND_EFFORT = "low";
 const SMALL_MODEL = /(?:^|[-.])(?:luna|mini|nano)(?:$|[-.])/i;
 
 export function codexBackgroundModel(catalog: ModelCatalog, refused: ReadonlySet<string> = new Set()): string | null {
-  const official = catalog.options.filter((option) => !option.custom && !refused.has(option.id) &&
-    decodeCodexSelection(option.id).modelProvider === OFFICIAL_CODEX_PROVIDER);
-  for (const id of CODEX_BACKGROUND_MODELS) if (official.some((option) => option.id === id)) return id;
-  return official.find((option) => SMALL_MODEL.test(option.id))?.id ?? accountDefault(catalog);
+  const defaultProvider = decodeCodexSelection(catalog.default).modelProvider ?? OFFICIAL_CODEX_PROVIDER;
+  const onDefaultProvider = catalog.options.flatMap((option) => {
+    const { model, modelProvider } = decodeCodexSelection(option.id);
+    const listed = modelProvider === defaultProvider && (defaultProvider !== OFFICIAL_CODEX_PROVIDER || !option.custom);
+    return model && listed && !refused.has(option.id) ? [{ id: option.id, model }] : [];
+  });
+  for (const model of CODEX_BACKGROUND_MODELS) {
+    const found = onDefaultProvider.find((option) => option.model === model);
+    if (found) return found.id;
+  }
+  return onDefaultProvider.find((option) => SMALL_MODEL.test(option.model))?.id ?? accountDefault(catalog);
 }
 
 function accountDefault(catalog: ModelCatalog): string | null {

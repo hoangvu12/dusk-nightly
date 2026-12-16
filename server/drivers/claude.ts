@@ -119,8 +119,8 @@ export function claudeResultError(frame: { errors?: unknown; result?: unknown; s
   return `Claude ended the turn with an error (${String((frame.subtype !== "success" && frame.subtype) || frame.terminal_reason || "unknown")}).`;
 }
 
-/** The CLI environment shared by auth probes and turns, so a probe never reports an API-key login
- * that the turn would strip. */
+/** `--setting-sources project` leaves out the account's settings.json, so its sign-in env (a gateway's
+ * ANTHROPIC_BASE_URL and token) is copied in here. */
 function claudeEnvironment(
   model?: string | null,
   source: NodeJS.ProcessEnv = process.env,
@@ -142,10 +142,10 @@ function claudeEnvironment(
   delete env.CLAUDECODE;
   delete env.CLAUDE_CODE_ENTRYPOINT;
   stripWorkspaceCredentialEnv(env);
-  const applied = applyClaudeInject(env, model);
+  if (applyClaudeInject(env, model).injected) return env;
   // An inherited ANTHROPIC_API_KEY would flip a subscription login to pay-as-you-go.
-  if (!applied.injected && !instanceEnvironment.ANTHROPIC_API_KEY) delete env.ANTHROPIC_API_KEY;
-  return env;
+  if (!instanceEnvironment.ANTHROPIC_API_KEY) delete env.ANTHROPIC_API_KEY;
+  return { ...env, ...readClaudeAuthSettings(env, instanceEnvironment).env };
 }
 
 /** Escape hatch: the bot inherits this machine's Claude Code setup (MCP servers, connectors,
@@ -1114,8 +1114,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       }
 
       const env = environment(turnModel);
-      const authSettings = isolated && !injected.injected
-        ? readClaudeAuthSettings(env, input.environment) : {};
+      const apiKeyHelper = isolated && !injected.injected
+        ? readClaudeAuthSettings(env, input.environment).apiKeyHelper : undefined;
       // The hook helper reads its bearer from a per-thread file refreshed every turn, so a
       // long-lived CLI process never presents a stale token.
       const hooks = turn.integrations?.hooks;
@@ -1131,7 +1131,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const cwd = turn.cwd ?? homedir();
       // Every MCP server without alwaysLoad loads on demand behind ToolSearch (claude-tool-search.ts).
       const toolSearch = claudeToolSearchSetting(cwd, env);
-      const own: Record<string, unknown> = { ...authSettings, env: { ...authSettings.env, ENABLE_TOOL_SEARCH: toolSearch, ...(isolated ? CLAUDE_OWN_MEMORY_OFF : {}) } };
+      const own: Record<string, unknown> = { ...(apiKeyHelper ? { apiKeyHelper } : {}), env: { ENABLE_TOOL_SEARCH: toolSearch, ...(isolated ? CLAUDE_OWN_MEMORY_OFF : {}) } };
       // Project-only settings still find the personal memory via ancestors when the bot lives under HOME.
       if (isolated) own.claudeMdExcludes = [join(homedir(), ".claude", "CLAUDE.md")];
       if (hooks) own.hooks = claudeHookSettings(HOOK_HELPER_PATH);
@@ -1168,7 +1168,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         botSettings: createHash("sha256").update(JSON.stringify(botSettings)).digest("hex"),
         // Rotating an account's key/helper must not reuse the old process.
         auth: createHash("sha256").update(JSON.stringify({
-          settings: authSettings,
+          apiKeyHelper: apiKeyHelper ?? null,
           env: Object.fromEntries(CLAUDE_ACCOUNT_ENV_KEYS.map((key) => [key, env[key]])),
         })).digest("hex"),
       });

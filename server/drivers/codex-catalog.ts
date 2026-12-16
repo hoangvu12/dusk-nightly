@@ -202,11 +202,28 @@ function unquote(raw: string): string {
   return value;
 }
 
+const BARE_KEY = /^[A-Za-z0-9_-]+$/;
+
+function tomlValueWithoutComment(raw: string): string {
+  const value = raw.trim();
+  const quote = value[0];
+  if (quote === '"' || quote === "'") {
+    for (let index = 1; index < value.length; index++) {
+      if (quote === '"' && value[index] === "\\") index++;
+      else if (value[index] === quote) return value.slice(0, index + 1);
+    }
+    return value;
+  }
+  const hash = value.indexOf("#");
+  return (hash === -1 ? value : value.slice(0, hash)).trim();
+}
+
 interface CodexProvider {
   id: string;
   name?: string;
   baseUrl?: string;
   envKey?: string;
+  tomlEntries: Array<[key: string, tomlValue: string]>;
 }
 
 interface CodexToml {
@@ -223,7 +240,7 @@ function parseCodexToml(text: string): CodexToml {
   const providerFor = (id: string): CodexProvider => {
     let provider = byId.get(id);
     if (!provider) {
-      provider = { id };
+      provider = { id, tomlEntries: [] };
       byId.set(id, provider);
       result.providers.push(provider);
     }
@@ -256,6 +273,7 @@ function parseCodexToml(text: string): CodexToml {
       continue;
     }
     if (section === "other") continue;
+    if (BARE_KEY.test(key)) section.tomlEntries.push([key, tomlValueWithoutComment(stripped.slice(eq + 1))]);
     if (key === "name") section.name = value;
     if (key === "base_url") section.baseUrl = value;
     if (key === "env_key") section.envKey = value;
@@ -367,6 +385,17 @@ async function probeProviderModels(
   } finally {
     clearTimeout(timer);
   }
+}
+
+const PROVIDER_SETTINGS_KEPT_OFF_ARGV = new Set(["experimental_bearer_token", "http_headers"]);
+
+/** `--ignore-user-config` skips config.toml, so its `[model_providers]` table goes back in as `-c` overrides. */
+export function codexProviderArgs(env: Record<string, string | undefined>, provider: string | null): string[] {
+  const home = codexHome(env);
+  if (!provider || provider === OFFICIAL_CODEX_PROVIDER || !home) return [];
+  const table = parseCodexToml(readText(join(home, "config.toml")) ?? "").providers.find((one) => one.id === provider);
+  return (table?.tomlEntries ?? []).filter(([key]) => !PROVIDER_SETTINGS_KEPT_OFF_ARGV.has(key))
+    .flatMap(([key, value]) => ["-c", `model_providers.${provider}.${key}=${value}`]);
 }
 
 export async function readCodexModelCatalog(
