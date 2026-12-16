@@ -27,7 +27,7 @@ passphrase, and never runs an agent remotely.
 - **On the VPS:** a running Docker daemon (`dockerd`) on arm64 or x86_64 Linux. For a box the bot can fully use
   (sudo, installs, servers), also gVisor or user-namespace remapping and the network fence: see
   [the bot desktop's host setup](../deploy/bot-desktop/README.md#host-setup-the-box-expects-for-the-installer).
-  Without them the box still works, in its strict mode (read-only, no sudo, fenced from inside), picked automatically; the bot's chat says so once when its computer is created.
+  Without them the box still works, in its strict mode (read-only, no sudo, fenced from inside), picked automatically; when the box has neither gVisor nor user-namespace remapping, the bot's chat says so once when its computer is created.
 - **The SSH user** must be in the `docker` group on the VPS, so `docker info` works without sudo.
 
 Be clear-eyed about that last point: membership in the `docker` group is root-equivalent on that machine.

@@ -238,6 +238,7 @@ interface BotDesktopPreparation {
   mode: BotDesktopMode;
   runtime: HostIsolation["runtime"];
   hostAddresses: string[];
+  noKernelIsolation: boolean;
 }
 
 const pendingPreparations = new Map<string, Promise<BotDesktopPreparation>>();
@@ -373,11 +374,11 @@ async function prepareBotDesktop(run: DockerRun, imageId: string | null, onProgr
   ]);
   const isolation = hostIsolation(info.stdout);
   const mode = botDesktopMode(fenced, isolation);
-  if (mode === "strict") onProgress?.("strict");
+  const box = hostIsolation(info.stdout, {});
   const hostAddresses = mode === "strict"
     ? parseHostAddresses((await run(hostAddressProbeArgs(imageId), 30_000).catch(() => ({ stdout: "" }))).stdout)
     : [];
-  return { imageId, mode, runtime: isolation.runtime, hostAddresses };
+  return { imageId, mode, runtime: isolation.runtime, hostAddresses, noKernelIsolation: Boolean(info.stdout) && !box.runtime && !box.userns };
 }
 
 // Security: later starts recheck the host fence and isolation; sharing lasts only while preparation is in flight.
@@ -405,6 +406,7 @@ export async function provisionBotDesktop(run: DockerRun, input: {
   } finally {
     if (key && pendingPreparations.get(key) === preparation) pendingPreparations.delete(key);
   }
+  if (prepared.noKernelIsolation) input.onProgress?.("strict");
   const create = async (limits: VpsDesktopLimits) => {
     await input.beforeCreate?.();
     return run(botDesktopRunArgs({ ...input, limits, imageRef: prepared.imageId, mode: prepared.mode, runtime: prepared.runtime, blockedHostAddresses: prepared.hostAddresses }), 2 * 60_000);

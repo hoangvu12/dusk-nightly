@@ -289,6 +289,30 @@ describe("bot desktop provisioning", () => {
     expect(progress).toEqual(["pulling", "strict"]);
   });
 
+  it("says nothing about gVisor when the box has it and is strict for another reason", async () => {
+    const unfenced: string[] = [], forced: string[] = [];
+    expect(await provisionBotDesktop(host({ runsc: true, network: true }).run, { ...input, onProgress: step => unfenced.push(step) })).toBe("strict");
+    vi.stubEnv("DUSK_VPS_BOX", "strict");
+    try {
+      expect(await provisionBotDesktop(host({ runsc: true, network: true, fenced: true }).run, { ...input, onProgress: step => forced.push(step) })).toBe("strict");
+    } finally { vi.unstubAllEnvs(); }
+    expect([unfenced, forced]).toEqual([["pulling"], ["pulling"]]);
+  });
+
+  it("tells every bot that starts on a box without gVisor at the same time", async () => {
+    const fake = host({ network: true, fenced: true });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const run = async (args: string[]) => { if (args[0] === "pull") await gate; return fake.run(args); };
+    const told: Record<string, string[]> = { first: [], second: [] };
+    const first = provisionBotDesktop(run, { ...input, hostKey: "plain-vps", onProgress: step => told.first!.push(step) });
+    const second = provisionBotDesktop(run, { ...input, containerName: `${NAME}-other`, hostKey: "plain-vps", onProgress: step => told.second!.push(step) });
+    release();
+    expect(await Promise.all([first, second])).toEqual(["strict", "strict"]);
+    expect(told.first!.filter(step => step === "strict")).toHaveLength(1);
+    expect(told.second!.filter(step => step === "strict")).toHaveLength(1);
+  });
+
   it("builds the image on the docker host from the shipped kit when the registry refuses it, and reports the build", async () => {
     const fake = host({ pull: false, network: true });
     const progress: string[] = [];
