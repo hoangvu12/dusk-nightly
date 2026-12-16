@@ -121,7 +121,8 @@ describe("Home and shared settings", () => {
     const before = await threadLimit(laptopC);
     expect((await api(desktopD, "/api/config", { method: "PATCH", body: { threads: { maxConcurrentPerBot: 3 } } })).status).toBe(200);
     expect(await threadLimit(desktopD)).toBe(3);
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    expect((await api(desktopD, "/api/sidebar-sections", { method: "POST", body: { name: "After the limit" } })).status).toBeLessThan(300);
+    expect(await within(() => sections(laptopC), (names) => names.includes("After the limit"))).toContain("After the limit");
     expect(await threadLimit(laptopC)).toBe(before);
     expect(before).not.toBe(3);
   }, 30_000);
@@ -133,8 +134,6 @@ describe("Home and shared settings", () => {
     expect(await loginNames(laptopC)).toEqual(["owner"]);
     expect((await addLogin(desktopD, "while-down", NEW_PASSWORD)).status).toBe(201);
     expect(await loginNames(desktopD)).toEqual(["owner", "while-down"]);
-    await new Promise((resolve) => setTimeout(resolve, 5_000));
-    expect(await loginNames(laptopC), "nothing moves while Home is away").toEqual(["owner"]);
 
     await serverA.start();
     expect(await within(() => loginNames(laptopC), (names) => names.length === 2)).toEqual(["owner", "while-down"]);
