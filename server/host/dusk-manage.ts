@@ -2,6 +2,7 @@
 // change goes through the route the app's own Settings save with (the same validation and side effects), as the
 // machine's owner, and only on a turn owner-control.ts lets through.
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Readable } from "node:stream";
 import { z } from "zod";
 
 import { APP_SETTINGS_TITLE, DUSK_SETTINGS_CARD } from "../../shared/ask-first.ts";
@@ -11,6 +12,8 @@ import type { RequestAuth } from "../request-auth.ts";
 import type { BotRecord } from "../store.ts";
 import { dispatchRoutes, PASS, ROUTES } from "../routes/table.ts";
 import { DUSK_MANAGE_PATH } from "../drivers/agents-manage-tool.ts";
+import type { ListedRow } from "../home-index/rows.ts";
+import { ON_DEVICE_PARAM } from "../../shared/device-link.ts";
 
 /** Security: what the owner sees in a bot's settings, minus every permission, sharing, reach, send, computer and
  * credential field. A bot never widens what another bot (or itself) may do or reach this way. */
@@ -42,14 +45,18 @@ const bodySchema = z.discriminatedUnion("action", [
 export interface RouteAnswer { status: number; body: unknown }
 export interface Engine { instanceId: string; displayName: string; snapshot: { state: string }; models: unknown; capabilities?: { effortLevels?: readonly string[] } }
 
+type Method = "GET" | "PATCH";
+type Target = BotRecord | ListedRow & { name: string };
+
 export interface DuskManageDeps {
   bot(id: string): BotRecord | undefined;
   bots(): readonly BotRecord[];
+  botsElsewhere(): readonly ListedRow[];
   /** owner-control.ts's answer for this turn; `writesInstructions` for a change to a SOUL. */
   refusal(botId: string, threadId: string, writesInstructions?: boolean): string | null;
   /** A workspace move or restore holds every change. */
   frozen(): boolean;
-  route(path: string, method: "PATCH", body: Record<string, unknown>): Promise<RouteAnswer>;
+  route(path: string, method: Method, body?: Record<string, unknown>): Promise<RouteAnswer>;
   config(): Record<string, unknown>;
   engines(): Promise<readonly Engine[]>;
   decided(row: { threadId: string; botId: string; botName: string; tool: string; summary: string; asked?: Exclude<AskFirstOutcome, "deny"> }): void;
@@ -57,11 +64,14 @@ export interface DuskManageDeps {
 
 const OWNER: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
 
-/** One request through the app's own routes, as the machine's owner; the answer is captured, never sent anywhere. */
-export async function ownerRoute(path: string, method: "PATCH", body: Record<string, unknown>): Promise<RouteAnswer> {
+export async function answerAsOwner(path: string, method: Method, body?: Record<string, unknown>): Promise<RouteAnswer> {
   let answered: RouteAnswer | null = null;
-  const res = { headersSent: false, writableEnded: false, setHeader() {}, getHeader() { return undefined; } } as unknown as ServerResponse;
-  const req = { headers: {}, method, url: path } as unknown as IncomingMessage;
+  let status = 500;
+  const res = { headersSent: false, writableEnded: false, setHeader() {}, getHeader() { return undefined; },
+    writeHead(code: number) { status = code; return res; },
+    end(bytes?: Buffer) { answered = { status, body: JSON.parse(bytes?.length ? bytes.toString("utf8") : "null") }; } } as unknown as ServerResponse;
+  const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]),
+    { headers: { "content-type": "application/json" }, method, url: path }) as unknown as IncomingMessage;
   try {
     const handled = await dispatchRoutes(ROUTES, { req, res, url: new URL(`http://127.0.0.1${path}`), path, method, auth: OWNER,
       json: ((_res: unknown, status: number, sent: unknown) => { answered = { status, body: sent }; }) as never, readBody: (async () => body) as never });
@@ -94,20 +104,29 @@ function engineLines(engines: readonly Engine[]): string {
 }
 
 export function createDuskManage(deps: DuskManageDeps) {
-  const named = (from: BotRecord, raw: string | undefined): BotRecord | string => {
+  const named = (from: BotRecord, raw: string | undefined): Target | string => {
     const wanted = raw?.trim();
     if (!wanted || wanted === from.id) return from;
     // Security: a bot others can see is changed only by one they can see too, so no words cross between audiences.
-    const reachable = (bot: BotRecord) => bot.id === from.id || peerAllowed({ visibility: from.visibility }, bot);
-    const byId = deps.bot(wanted);
+    const reachable = (bot: Target) => bot.id === from.id || peerAllowed({ visibility: from.visibility }, bot);
+    const listed: Target[] = [...deps.bots(), ...deps.botsElsewhere().map((row) => ({ ...row, name: String(row.name ?? "") }))];
+    const byId = listed.find((bot) => bot.id === wanted);
     if (byId) return reachable(byId) ? byId : `@${byId.name} is seen by different people than you, so change it in its own settings.`;
-    const matches = deps.bots().filter((bot) => reachable(bot) && bot.name.trim().toLowerCase() === wanted.toLowerCase());
+    const matches = listed.filter((bot) => reachable(bot) && bot.name.trim().toLowerCase() === wanted.toLowerCase());
     if (matches.length === 1) return matches[0]!;
     return matches.length ? `${matches.length} bots are named "${wanted}": pass the id from list_bots.` : `No bot "${wanted}": pass an id from list_bots.`;
   };
 
-  async function describe(target: BotRecord): Promise<string> {
-    const record = target as unknown as Record<string, unknown>;
+  async function settingsOf(target: Target): Promise<{ record: Record<string, unknown> } | { refused: RouteAnswer }> {
+    const here = deps.bot(target.id);
+    if (here) return { record: here as unknown as Record<string, unknown> };
+    const answer = await deps.route(`/api/bots?messages=0&${ON_DEVICE_PARAM}=${encodeURIComponent(String((target as ListedRow).owner))}`, "GET");
+    const found = ((answer.body as { bots?: Array<Record<string, unknown>> } | null)?.bots ?? []).find((bot) => bot.id === target.id);
+    if (found) return { record: found };
+    return { refused: answer.status === 200 ? { status: 404, body: { error: `@${target.name} is no longer on its device.` } } : answer };
+  }
+
+  async function describe(target: Target, record: Record<string, unknown>): Promise<string> {
     const settings = MANAGED_BOT_FIELDS.filter((field) => field !== "keepThreadModels").map((field) => `${field}: ${shown(record[field])}`).join("\n");
     return `@${target.name} (id ${target.id}):\n${settings}\n\nEngines and models for modelSelection {instanceId, model, effort}:\n${engineLines(await deps.engines())}`;
   }
@@ -128,9 +147,11 @@ export function createDuskManage(deps: DuskManageDeps) {
       if (!from) return ctx.json(ctx.res, 403, { error: "unknown sender" });
       const body = parsed.data;
       if (body.action === "get") {
-        if (body.bot === undefined) return ctx.json(ctx.res, 200, { text: `${appListing()}\n\n${await describe(from)}` });
+        if (body.bot === undefined) return ctx.json(ctx.res, 200, { text: `${appListing()}\n\n${await describe(from, from as unknown as Record<string, unknown>)}` });
         const target = named(from, body.bot);
-        return typeof target === "string" ? ctx.json(ctx.res, 404, { error: target }) : ctx.json(ctx.res, 200, { text: await describe(target) });
+        if (typeof target === "string") return ctx.json(ctx.res, 404, { error: target });
+        const read = await settingsOf(target);
+        return "refused" in read ? ctx.json(ctx.res, read.refused.status, { error: errorOf(read.refused) }) : ctx.json(ctx.res, 200, { text: await describe(target, read.record) });
       }
       const keys = Object.keys(body.changes);
       const refused = deps.refusal(from.id, ctx.threadId, body.action === "set_bot" && keys.includes("soul"));
@@ -160,13 +181,16 @@ export function createDuskManage(deps: DuskManageDeps) {
       if (off.length) {
         return ctx.json(ctx.res, 403, { error: `Not changeable by a bot: ${off.join(", ")}. Permissions, sharing, who it talks to, what it sends, its computer and its keys stay with the person in its settings.` });
       }
+      const read = await settingsOf(target);
+      if ("refused" in read) return ctx.json(ctx.res, read.refused.status, { error: `${errorOf(read.refused)} Nothing was changed.` });
+      const { record } = read;
       const asked = Object.entries(body.changes).some(([key, value]) => widensBotReach(key, value))
-        ? await ctx.ask({ tool: DUSK_SETTINGS_CARD, subject: `@${target.name}`, change: oneLinePerSettingChange(target as unknown as Record<string, unknown>, body.changes) }) : undefined;
+        ? await ctx.ask({ tool: DUSK_SETTINGS_CARD, subject: `@${target.name}`, change: oneLinePerSettingChange(record, body.changes) }) : undefined;
       if (asked === "deny") return ctx.json(ctx.res, 403, { error: NOT_ALLOWED });
-      const before = snapshot(target as unknown as Record<string, unknown>, keys);
+      const before = snapshot(record, keys);
       const answer = await deps.route(`/api/bots/${encodeURIComponent(target.id)}`, "PATCH", body.changes);
       if (answer.status < 200 || answer.status >= 300) return ctx.json(ctx.res, answer.status, { error: errorOf(answer) });
-      const after = (deps.bot(target.id) ?? target) as unknown as Record<string, unknown>;
+      const after = (deps.bot(target.id) ?? objectOf(answer.body).bot ?? record) as Record<string, unknown>;
       const summary = keys.filter((key) => key !== "keepThreadModels").map((key) => `${key}: ${before[key]} -> ${shown(after[key])}`).join("; ");
       deps.decided({ threadId: ctx.threadId, botId: from.id, botName: from.name, tool: "manage_dusk", summary: `@${target.name}: ${summary}`, asked });
       return ctx.json(ctx.res, 200, { text: `Changed @${target.name} (${summary}). It applies from its next turn. Tell the person in one line.` });

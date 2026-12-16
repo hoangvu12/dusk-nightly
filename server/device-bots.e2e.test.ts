@@ -149,7 +149,7 @@ describe("one bot list across Devices", () => {
     }
     expect(await bot(desktopD, scout.id)).toMatchObject({ name: "Scout", section: "Team", deviceOffline: true });
     expect(await group(desktopD, scouts)).toMatchObject({ name: "Scouts", deviceOffline: true });
-    expect((await api(desktopD, "GET", `/api/threads/${scout.threadId}/messages`)).status).toBe(502);
+    expect(await api(desktopD, "GET", `/api/threads/${scout.threadId}/messages`)).toMatchObject({ status: 503, error: "server-a is offline." });
 
     await desktopD.stop();
     await desktopD.start();

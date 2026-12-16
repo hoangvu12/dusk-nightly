@@ -19,7 +19,7 @@ function harness(refusal: string | null = null, instructionsRefusal: string | nu
   });
   const decided = vi.fn();
   const ask = vi.fn(async (_request: AskFirstRequest) => answer);
-  const manage = createDuskManage({ bot: (id) => bots.get(id), bots: () => [...bots.values()], refusal: (_bot, _thread, writesInstructions) => writesInstructions ? instructionsRefusal : refusal, frozen: () => false, route,
+  const manage = createDuskManage({ bot: (id) => bots.get(id), bots: () => [...bots.values()], botsElsewhere: () => [], refusal: (_bot, _thread, writesInstructions) => writesInstructions ? instructionsRefusal : refusal, frozen: () => false, route,
     config: () => config, engines: async () => [{ instanceId: "claude", displayName: "Claude", snapshot: { state: "ready" }, models: { options: [{ id: "sonnet" }, { id: "haiku" }] } }], decided });
   const call = async (body: unknown) => {
     let answer: { status: number; body: Record<string, string> } | undefined;

@@ -54,7 +54,7 @@ function rawBody(req: IncomingMessage): Promise<Buffer> {
 }
 
 export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payload: Record<string, unknown>) => void; here: (botId: string) => boolean;
-  store: Pick<Store, "bots" | "reorderBots" | "onChange">; own: Loopback; home(): string | null }): { routes: RouteHandler; index: HomeIndex } {
+  store: Pick<Store, "bots" | "reorderBots" | "onChange">; own: Loopback; home(): string | null }): { routes: RouteHandler; index: HomeIndex; botsElsewhere(): ListedRow[] } {
   const { link, broadcast, here, store } = deps;
   const online = new Set<string>();
   const following = new Set<string>();
@@ -78,6 +78,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
 
   const shown = ({ owner, ...row }: ListedRow): Wire => ({ ...elsewhere(row), chiefOfStaff: undefined, deviceOffline: !online.has(owner) });
   const remoteBots = (view: IndexView | null) => (view?.bots ?? []).filter((row) => row.owner !== link.id && !here(row.id));
+  const listedElsewhere = (view: IndexView | null) => remoteBots(view).filter((row) => (row.movedTo as { state?: string } | undefined)?.state !== "moved");
   const remoteGroups = (view: IndexView | null) => (view?.groups ?? []).filter((row) => row.owner !== link.id);
   const inOrder = <T extends { id: string }>(bots: readonly T[], view: IndexView | null) => reorderStable(bots, view?.order ?? []);
   const everyBot = (view: IndexView | null) => inOrder([...store.bots.filter((bot) => here(bot.id)), ...remoteBots(view)].map(({ id }) => ({ id })), view);
@@ -231,8 +232,11 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     } catch (error) {
       const status = Number(Reflect.get(Object(error), "status")) || 502;
       if (status >= 502) wentOffline(deviceId);
-      res.writeHead(status === 413 ? 413 : 502, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+      const name = link.devices().find((device) => device.id === deviceId)?.name ?? "That device";
+      const offline = status >= 502;
+      const offlineReason = method === "GET" || method === "HEAD" ? `${name} is offline.` : `${name} is offline, so nothing was changed.`;
+      res.writeHead(status === 413 ? 413 : offline ? 503 : 502, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: offline ? offlineReason : error instanceof Error ? error.message : String(error) }));
     }
   }
 
@@ -248,7 +252,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
       const chat = body as Chat;
       if (!Array.isArray(chat?.bots)) return body;
       const emptyTranscript = { messages: [], hasMore: false, activeLeafId: null };
-      const bots = remoteBots(view).filter((row) => (row.movedTo as { state?: string } | undefined)?.state !== "moved").map((row) => ({ ...shown(row), ...emptyTranscript }));
+      const bots = listedElsewhere(view).map((row) => ({ ...shown(row), ...emptyTranscript }));
       const runElsewhere = new Set(bots.map((bot) => bot.id));
       return {
         ...chat,
@@ -346,5 +350,5 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     if (path === "/api/needs-you" || path === "/api/today") return needsYou(ctx);
     return PASS;
   };
-  return { routes, index };
+  return { routes, index, botsElsewhere: () => (listGap() ? [] : listedElsewhere(index.lastRead())) };
 }
