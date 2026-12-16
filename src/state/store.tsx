@@ -194,6 +194,7 @@ export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "spea
   bulletin: string;
   description?: string;
   unread: boolean;
+  deviceOffline?: boolean;
   lastReadMessageId?: string;
   createdAt: number;
   dm?: boolean;

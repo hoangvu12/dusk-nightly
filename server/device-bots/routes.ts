@@ -92,6 +92,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
 
   const announce = (deviceId: string) => {
     for (const bot of (held.get(deviceId)?.bots ?? []).filter((one) => !here(one.id))) broadcast({ kind: "bot", bot: shown(bot, deviceId), [RELAYED_FIELD]: deviceId });
+    for (const group of held.get(deviceId)?.groups ?? []) broadcast({ kind: "group", group: shown(group, deviceId), [RELAYED_FIELD]: deviceId });
   };
   const wentOffline = (deviceId: string) => {
     if (online.delete(deviceId)) announce(deviceId);
@@ -188,12 +189,14 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
         if (!answer) return holding.bots.map((bot) => ({ ...shown(bot, deviceId), messages: [], hasMore: false, activeLeafId: null }));
         return (answer.bots ?? []).map((bot) => ({ ...elsewhere(bot), chiefOfStaff: undefined, deviceOffline: false }));
       }).filter((bot) => !here(bot.id));
+      const groups = [...held].flatMap(([deviceId, holding]): Wire[] => answers.get(deviceId)?.groups?.map((group) => ({ ...group, deviceOffline: false }))
+        ?? holding.groups.map((group) => ({ ...shown(group, deviceId), messages: [], hasMore: false })));
       const fromAnswers = [...answers.values()];
       const runElsewhere = new Set(bots.map((bot) => bot.id));
       return {
         ...chat,
         bots: [...chat.bots.filter((bot) => !runElsewhere.has(bot.id)), ...bots],
-        groups: [...(chat.groups ?? []), ...fromAnswers.flatMap((answer) => answer.groups ?? [])],
+        groups: [...(chat.groups ?? []), ...groups],
         sections: [...new Set([...(chat.sections ?? []), ...fromAnswers.flatMap((answer) => answer.sections ?? [])])],
         botQueuedMessages: Object.assign({}, chat.botQueuedMessages, ...fromAnswers.map((answer) => answer.botQueuedMessages)),
         computerControl: Object.assign({}, chat.computerControl, ...fromAnswers.map((answer) => answer.computerControl)),

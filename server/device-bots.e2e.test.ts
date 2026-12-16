@@ -19,14 +19,17 @@ let gates: string;
 let release: string;
 let writer: { id: string };
 let scout: { id: string; threadId: string };
+let scouts: string;
 
 type ListedBot = { id: string; threadId: string; name: string; approvalMode?: string; section?: string; deviceOffline?: boolean; unread?: boolean; defaultBot?: unknown; sidebarHidden?: boolean; tasks?: Array<{ threadId: string; activity?: string; unread?: boolean }> };
+type ListedGroup = { id: string; name: string; deviceOffline?: boolean };
 
 async function api(server: RestartableServer, method: string, path: string, body?: unknown): Promise<any> {
   const res = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: res.status, ...(await res.json().catch(() => ({})) as object) };
 }
-const listed = async (server: RestartableServer): Promise<{ bots: ListedBot[]; sections: string[] }> => api(server, "GET", "/api/bots?messages=0");
+const listed = async (server: RestartableServer): Promise<{ bots: ListedBot[]; groups: ListedGroup[]; sections: string[] }> => api(server, "GET", "/api/bots?messages=0");
+const group = async (server: RestartableServer, id: string) => (await listed(server)).groups.find((one) => one.id === id);
 const bot = async (server: RestartableServer, id: string) => (await listed(server)).bots.find((one) => one.id === id);
 const messages = async (server: RestartableServer, threadId: string): Promise<any[]> => (await api(server, "GET", `/api/threads/${threadId}/messages?limit=200`)).messages ?? [];
 async function newBot(server: RestartableServer, name: string, section?: string): Promise<{ id: string; threadId: string }> {
@@ -50,8 +53,9 @@ beforeAll(async () => {
   writer = await newBot(desktopD, "Writer", "Team");
   scout = await newBot(serverA, "Scout", "Team");
   await newBot(serverA, "Loner");
+  scouts = (await api(serverA, "POST", "/api/groups", { name: "Scouts", memberIds: [scout.id] })).group.id;
   await vi.waitFor(async () => {
-    if (!await bot(desktopD, scout.id) || !await bot(serverA, writer.id)) throw new Error("the two Devices do not list each other's bots yet");
+    if (!await bot(desktopD, scout.id) || !await bot(serverA, writer.id) || !await group(desktopD, scouts)) throw new Error("the two Devices do not list each other's bots yet");
   }, POLL);
 }, 120_000);
 
@@ -105,6 +109,7 @@ describe("one bot list across Devices", () => {
     }
   }, 90_000);
 
+
   it("keeps a stopped Device's bots listed as offline, across a restart of desktop-d, and brings them back", async () => {
     const live = await openSse(`${desktopD.url}/api/events`);
     await serverA.stop();
@@ -114,14 +119,17 @@ describe("one bot list across Devices", () => {
       live.close();
     }
     expect(await bot(desktopD, scout.id)).toMatchObject({ name: "Scout", section: "Team", deviceOffline: true });
+    expect(await group(desktopD, scouts)).toMatchObject({ name: "Scouts", deviceOffline: true });
     expect((await api(desktopD, "GET", `/api/threads/${scout.threadId}/messages`)).status).toBe(502);
 
     await desktopD.stop();
     await desktopD.start();
     expect(await bot(desktopD, scout.id)).toMatchObject({ name: "Scout", deviceOffline: true });
+    expect(await group(desktopD, scouts)).toMatchObject({ name: "Scouts", deviceOffline: true });
 
     await serverA.start();
     await expect.poll(async () => (await bot(desktopD, scout.id))?.deviceOffline, POLL).toBe(false);
+    await expect.poll(async () => (await group(desktopD, scouts))?.deviceOffline, POLL).toBe(false);
     expect((await messages(desktopD, scout.threadId)).some((message) => message.text === "Check the repos")).toBe(true);
   }, 120_000);
 });

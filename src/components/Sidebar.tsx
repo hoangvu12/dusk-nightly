@@ -165,14 +165,14 @@ export function GroupListItem({
       title={density === "icons" ? group.name : undefined}
       aria-label={density === "icons" ? group.name : undefined}
     >
-      <span data-morph={`group:${group.id}`} className="flex shrink-0"><GroupAvatar members={members} you={you} size={railTile ? 36 : 40} /></span>
+      <span data-morph={`group:${group.id}`} className="relative flex shrink-0"><GroupAvatar members={members} you={you} size={railTile ? 36 : 40} />{group.deviceOffline && <OfflineAvatarMark />}</span>
       <div data-row-words className={cn("min-w-0 flex-1", density === "icons" && "hidden")}>
         <div className={cn("flex items-baseline justify-between gap-2", simpleRow && (slot ? "pr-11" : "pr-7"))}>
           <span className={cn("truncate text-[14px] text-ink", simpleRow ? `${group.unread ? "font-semibold" : "font-medium"} leading-5` : "font-semibold")}>{group.name}</span>
           {simpleRow && (slot ? <ShortcutBadge n={slot} /> : group.unread && <RowDot />)}
         </div>
         <div className={cn("flex items-center justify-between gap-2", slot && "pr-11")}>
-          <span className={cn("truncate", simpleRow && group.unread ? "text-ink" : "text-ink-secondary", simpleRow ? "text-[13px] leading-[18px]" : "text-[11px]")}>{group.description || groupPreview(group, state.bots, state.instances)}</span>
+          <span className={cn("truncate", simpleRow && group.unread ? "text-ink" : "text-ink-secondary", simpleRow ? "text-[13px] leading-[18px]" : "text-[11px]")}>{group.deviceOffline ? t("sidebar.bot.offline") : group.description || groupPreview(group, state.bots, state.instances)}</span>
           {!simpleRow && group.unread && <span className="size-2 shrink-0 rounded-full bg-accent" />}
         </div>
         {simpleRow && <RowStatusText unread={group.unread} />}
