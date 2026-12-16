@@ -18,7 +18,7 @@ import { LAUNCHD_LABEL, SYSTEMD_UNIT_NAME } from "./service-unit.ts";
 import { DESKTOP_RELEASE_KEYS, installKind, LINKED_MARKER, newerVersion, OFFICIAL_SERVER_IMAGE, RELEASES_PAGE, tracksOfficialLatest, verifiedDesktopRelease } from "./update-check.ts";
 
 export const RELEASE_FEED = `${RELEASES_PAGE}/download`;
-export const CHANGELOG_PAGE = "https://dusk.bot/changelog";
+export const CHANGELOG_PAGE = "https://github.com/hoangvu12/dusk-nightly/releases";
 export const SERVER_DOCS = "https://dusk.bot/docs/your-own-server";
 const ISSUES = "https://github.com/DuskBotAI/duskbot";
 /** exit code of `update --check` (and of an `update` that did not install) when a newer release is out */

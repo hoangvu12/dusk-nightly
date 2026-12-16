@@ -96,7 +96,7 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
     { role: "windowMenu" },
     { role: "help", submenu: [
       { label: "dusk bot help", click: () => void shell.openExternal("https://dusk.bot/docs") },
-      { label: "What's new", click: () => void shell.openExternal("https://dusk.bot/changelog") },
+      { label: "What's new", click: () => void shell.openExternal("https://github.com/hoangvu12/dusk-nightly/releases") },
       { type: "separator" },
       { label: "Contact support", click: () => void shell.openExternal("mailto:hello@dusk.bot") },
       ...(onExportUsageLog ? [{ label: "Export usage log…", click: () => onExportUsageLog() }] : []),

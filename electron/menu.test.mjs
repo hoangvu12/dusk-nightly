@@ -143,7 +143,7 @@ describe("buildApplicationMenu", () => {
     const help = build(platform).find((entry) => entry.role === "help");
     expect(help.submenu.filter((entry) => entry.label).map((entry) => entry.label)).toEqual(["dusk bot help", "What's new", "Contact support"]);
     for (const entry of help.submenu) entry.click?.();
-    expect(shell.openExternal.mock.calls.slice(-3).map(([url]) => url)).toEqual(["https://dusk.bot/docs", "https://dusk.bot/changelog", "mailto:hello@dusk.bot"]);
+    expect(shell.openExternal.mock.calls.slice(-3).map(([url]) => url)).toEqual(["https://dusk.bot/docs", "https://github.com/hoangvu12/dusk-nightly/releases", "mailto:hello@dusk.bot"]);
   });
 
   it.each(["darwin", "linux", "win32"])("makes text bigger with ⌘= or Ctrl+= as well as ⌘+, and smaller and back on %s", platform => {

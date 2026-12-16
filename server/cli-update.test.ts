@@ -153,7 +153,7 @@ describe("duskbot update for each install", () => {
       "  - zip files attach [31m in chat  https://github.com/DuskBotAI/duskbot/pull/400",
       "  0.2.32",
       "  - faster startup",
-      "Full changelog: https://dusk.bot/changelog",
+      "Full changelog: https://github.com/hoangvu12/dusk-nightly/releases",
       "",
       `duskbot update downloads 0.2.33, checks it against the signed release and installs it into ${root.prefix}. Automatic updates are on: a server started with duskbot serve (or its service) installs new versions itself while no bot is working. duskbot update --no-auto turns them off.`,
     ].join("\n"));
@@ -334,7 +334,7 @@ describe("duskbot update for each install", () => {
     expect(await runUpdate(args({ check: true, json: true }), p.value)).toBe(EXIT_UPDATE_AVAILABLE);
     expect(p.out).toHaveLength(1);
     expect(JSON.parse(p.out[0]!)).toEqual({
-      current: "0.2.31", latest: "0.2.33", available: true, install: "docker", changes: [], changelog: "https://dusk.bot/changelog",
+      current: "0.2.31", latest: "0.2.33", available: true, install: "docker", changes: [], changelog: "https://github.com/hoangvu12/dusk-nightly/releases",
       action: { kind: "command", command: "docker compose pull dusk && docker compose up -d", message: expect.stringContaining("docker compose pull dusk") },
     });
   });
