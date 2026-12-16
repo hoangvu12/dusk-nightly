@@ -26,7 +26,7 @@ import { SLACK_TOOL_DEFINITIONS, SLACK_TOOL_NAMES } from "./agents-slack-tools.t
 import { STATUS_TOOL_DEFINITION } from "./agents-status-tool.ts";
 import { SEND_MESSAGE_TOOL_DEFINITION } from "./agents-send-message-tool.ts";
 import type { CatalogProfile } from "./agents-catalog-profile.ts";
-import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption } from "./agents-remote-threads.ts"; import { withThreadMessages } from "./agents-thread-messages.ts";
+import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption } from "./agents-remote-threads.ts"; import { withOfferedPlaces } from "./agents-offered-places.ts"; import { withThreadMessages } from "./agents-thread-messages.ts";
 import { OTHER_CHATS, withoutOtherChats } from "./other-chats-catalog.ts"; import { CHAIN_FIELDS_SCHEMA, SCRIPT_SAVE_SCHEMA } from "./trigger-chain-schema.ts";
 export { catalogProfileFromEnv, type CatalogProfile } from "./agents-catalog-profile.ts";
 
@@ -959,7 +959,7 @@ export function availableTools(profile: CatalogProfile) {
       ? { ...tool, inputSchema: { ...tool.inputSchema, properties: { surface: CLOUD_HOME_SURFACE } } }
       : tool)
     : tools;
-  return placed.map((tool) => ({ ...tool, inputSchema: advertisedSchema(tool.inputSchema, tool.description) }));
+  return withOfferedPlaces(profile, placed).map((tool) => ({ ...tool, inputSchema: advertisedSchema(tool.inputSchema, tool.description) }));
 }
 
 const FULL_INPUT_SCHEMAS = new Map<string, unknown>([...TOOL_DEFINITIONS, ...DUSK_TOOL_DEFINITIONS].map((tool) => [tool.name, tool.inputSchema]));

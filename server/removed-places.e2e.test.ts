@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
+import { availableTools, catalogProfileFromEnv } from "./drivers/agents-catalog.ts";
 import { launchRestartableServer } from "./testing/restartable-server.ts";
 
 type Bot = { id: string; threadId: string; computer?: string; tasks: Array<{ threadId: string; surface?: string }> };
@@ -66,6 +67,8 @@ it("mounts no browser for a bot's turn and offers it no Private desktop or brows
     expect(surfaces).toContain("cloud");
     expect(surfaces).not.toContain("vm");
     expect(surfaces).not.toContain("browser");
+    const picker = availableTools(catalogProfileFromEnv(mcpConfig.mcpServers.agents!.env)).find((tool) => tool.name === "select_computer");
+    expect(JSON.stringify(picker?.inputSchema)).not.toContain("browser");
   } finally {
     await fixture.close();
   }

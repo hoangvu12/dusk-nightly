@@ -545,10 +545,9 @@
             "enum": [
               "auto",
               "cloud",
-              "local",
-              "browser"
+              "local"
             ],
-            "description": "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, local = user's own desktop, browser = built-in browser. Omit to list."
+            "description": "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, local = user's own desktop. Omit to list."
           },
           "computer": {
             "type": "string",
