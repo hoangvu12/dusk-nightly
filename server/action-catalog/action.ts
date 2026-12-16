@@ -15,6 +15,7 @@ export interface Action {
   queryFields: readonly string[];
   body: "json" | "base64-field";
   risk: Risk;
+  asksFirst(input: Record<string, unknown>): boolean;
   personOnly: { doneIn: string } | null;
   otherDevice: boolean;
 }
@@ -25,12 +26,15 @@ interface Options {
   otherDevice?: true;
   query?: readonly string[];
   body?: "base64-field";
+  asksOnlyWhen?: (input: Record<string, unknown>) => boolean;
 }
 
 const KEY_TYPED_BY_PERSON = "A key is typed by the person, in Settings, never sent by a bot.";
 
 export function action(id: string, route: `${Method} /api/${string}`, title: string, fields: Record<string, z.ZodType>, options: Options): Action {
   const [method, path] = route.split(" ") as [Method, string];
+  const risk = riskOf(id, options.risk);
+  if (options.asksOnlyWhen && risk !== "approval") throw new Error(`${id} asks only for approval Actions`);
   const params = Object.fromEntries([...path.matchAll(/:(\w+)/g)].map(([, name]) => [name!, z.string().min(1)]));
   const strict = z.strictObject({ ...params, ...fields });
   const input = path === "/api/config" && !options.personOnly
@@ -44,7 +48,8 @@ export function action(id: string, route: `${Method} /api/${string}`, title: str
     input,
     queryFields: method === "GET" ? Object.keys(fields) : options.query ?? [],
     body: options.body ?? "json",
-    risk: riskOf(id, options.risk),
+    risk,
+    asksFirst: (input) => risk === "approval" && (options.asksOnlyWhen?.(input) ?? true),
     personOnly: options.personOnly ? { doneIn: options.personOnly } : null,
     otherDevice: options.otherDevice ?? false,
   };

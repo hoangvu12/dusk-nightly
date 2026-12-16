@@ -709,6 +709,7 @@ describe("agents-proxy MCP surface", () => {
       "report_bug",
       "app_settings",
       "manage_dusk",
+      "dusk_action",
       "manage_bot_skills",
       "connect_ai_key",
       "chat_app_bots",

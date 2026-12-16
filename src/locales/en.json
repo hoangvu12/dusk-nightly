@@ -1030,6 +1030,7 @@
   "approval.deviceThread.line": "{name} wants to start a thread on {device}",
   "approval.duskSettings.bot": "{name} wants to change {bot}'s settings",
   "approval.duskSettings.app": "{name} wants to change the app's settings",
+  "approval.duskAction.line": "{name} wants to {action}",
   "approval.tool.macReadFile": "Look at private files on your Mac",
   "approval.tool.macWriteFile": "Save a file on your Mac",
   "approval.tool.macOpen": "Open something on your Mac",

@@ -102,6 +102,15 @@ describe("the Action catalog", () => {
     expect(features.input.safeParse({ features: { quickUpdates: true, browser: true } }).success).toBe(false);
   });
 
+  it("asks first to turn a browser or X research on, and turns them off at once", () => {
+    const asks = (id: string, input: Record<string, unknown>) => findAction(id)!.asksFirst(input);
+    expect([asks("bot.set-browser", { browser: true }), asks("bot.set-browser", { browser: false })]).toEqual([true, false]);
+    expect([asks("bot.set-x-research", { xResearch: true }), asks("bot.set-x-research", { xResearch: false })]).toEqual([true, false]);
+    expect([asks("config.set-browser-feature", { features: { browser: true } }), asks("config.set-browser-feature", { features: { browser: false } })]).toEqual([true, false]);
+    expect(asks("bot.set-cwd", { cwd: "/tmp" })).toBe(true);
+    expect(asks("thread.set-title", { title: "x" })).toBe(false);
+  });
+
   it("gives every entry a unique id, and decides each borderline entry in one place", () => {
     const ids = ACTION_CATALOG.map((action) => action.id);
     expect(ids.length).toBe(new Set(ids).size);

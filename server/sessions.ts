@@ -607,6 +607,12 @@ export class SessionRegistry {
     return this.sessions.map(publicSession);
   }
 
+  lastUsedBy(person: (session: SessionRecord) => boolean): SessionRecord | null {
+    this.prune();
+    const theirs = this.sessions.filter((s) => !s.moveIn && !this.personal(s.scopes) && person(s));
+    return theirs.reduce<SessionRecord | null>((last, s) => (!last || s.lastSeenAt > last.lastSeenAt ? s : last), null);
+  }
+
   /** The live sessions a Team Cloud member's own codes opened: their phones. Never an Admin-signed pairing (an app). */
   memberPhones(): PublicSession[] {
     this.prune();

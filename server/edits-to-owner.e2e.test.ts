@@ -72,12 +72,12 @@ afterAll(async () => {
 describe("every edit goes to its Owner", () => {
   it("dusk bot on Home reads and renames a bot that lives on another Device, and the Owner's store and the Index show the new name", async () => {
     const [read, renamed] = await duskBotTurn("T24-RENAME", [
-      { tool: "manage_dusk", arguments: { action: "get", bot: "Scout" } },
-      { tool: "manage_dusk", arguments: { action: "set_bot", bot: "Scout", changes: { name: "Ranger" } } },
+      { tool: "manage_dusk", arguments: { bot: "Scout" } },
+      { tool: "dusk_action", arguments: { action: "bot.set-name", input: { id: scout.id, name: "Ranger" } } },
     ]);
     expect(read).toContain(`@Scout (id ${scout.id})`);
     expect(read).toContain(SOUL);
-    expect(renamed).toContain("Changed @Scout (name: \"Scout\" -> \"Ranger\")");
+    expect(renamed).toContain("Rename a bot: done.");
     expect((await ownBots(laptopC)).find((bot) => bot.id === scout.id)?.name).toBe("Ranger");
     await expect.poll(() => indexedName(scout.id), POLL).toBe("Ranger");
     for (const server of [serverA, desktopD]) expect((await ownBots(server)).some((bot) => bot.id === scout.id)).toBe(false);
@@ -110,9 +110,9 @@ describe("every edit goes to its Owner", () => {
       expect(fromApp.status).toBe(503);
       expect(fromApp.body.error).toBe("laptop-c is offline, so nothing was changed.");
       const [fromDuskBot] = await duskBotTurn("T24-OFFLINE", [
-        { tool: "manage_dusk", arguments: { action: "set_bot", bot: scout.id, changes: { name: "Lost" } }, expectError: true },
+        { tool: "dusk_action", arguments: { action: "bot.set-name", input: { id: scout.id, name: "Lost" } }, expectError: true },
       ]);
-      expect(fromDuskBot).toContain("laptop-c is offline. Nothing was changed.");
+      expect(fromDuskBot).toContain("laptop-c is offline, so nothing was changed.");
       expect(await indexedName(scout.id)).toBe(before);
     } finally {
       await laptopC.start();

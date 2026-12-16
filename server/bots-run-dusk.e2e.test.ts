@@ -61,14 +61,14 @@ it("an owner's turn changes a sibling bot's model and sets up a routine for it",
   const before = (await f.quillNow()).modelSelection;
   const model = await f.otherModel(before);
   f.script(f.scout.id, { key: "S-OWN", match: ["E1-GO"], steps: [
-    { tool: "manage_dusk", arguments: { action: "get", bot: "Quill" } },
-    { tool: "manage_dusk", arguments: { action: "set_bot", bot: f.quill.id, changes: { modelSelection: { instanceId: before.instanceId, model } } } },
+    { tool: "manage_dusk", arguments: { bot: "Quill" } },
+    { tool: "dusk_action", arguments: { action: "bot.set-model", input: { id: f.quill.id, modelSelection: { instanceId: before.instanceId, model } } } },
     { tool: "trigger", arguments: { action: "create", when: "schedule", for_bot_id: f.quill.id, name: "Quill morning digest", instructions: "Send the person the day's top three items.", schedule: { type: "daily", time: "08:00" } } },
   ], reply: "E1: moved Quill and set up its digest." });
   await f.say(f.scout.id, f.chat, "E1-GO: put Quill on the other model and have it send me a digest every morning at 8.");
   await expect.poll(() => f.turn("S-OWN") !== undefined, { timeout: 30_000 }).toBe(true);
   expect(f.results("S-OWN")[0]).toContain(`@Quill (id ${f.quill.id})`);
-  expect(f.results("S-OWN")[1]).toContain("Changed @Quill (modelSelection:");
+  expect(f.results("S-OWN")[1]).toContain("Change a bot's default model or effort: done.");
   expect((await f.quillNow()).modelSelection).toMatchObject({ instanceId: before.instanceId, model });
   await expect.poll(async () => (await f.routines()).find((one: Row) => one.name === "Quill morning digest")?.botId, { timeout: 10_000 }).toBe(f.quill.id);
 }), hostTimeout(90_000));
@@ -77,8 +77,8 @@ it("a run a webhook started cannot change a sibling bot or set up its routines",
   const before = (await f.quillNow()).modelSelection;
   const model = await f.otherModel(before);
   f.script(f.scout.id, { key: "S-HOOK", match: ["E2-HOOK"], steps: [
-    { tool: "manage_dusk", arguments: { action: "set_bot", bot: f.quill.id, changes: { modelSelection: { instanceId: before.instanceId, model } } }, expectError: true },
-    { tool: "manage_dusk", arguments: { action: "set_app", changes: { language: "de" } }, expectError: true },
+    { tool: "dusk_action", arguments: { action: "bot.set-model", input: { id: f.quill.id, modelSelection: { instanceId: before.instanceId, model } } }, expectError: true },
+    { tool: "dusk_action", arguments: { action: "config.set-language", input: { language: "de" } }, expectError: true },
     { tool: "trigger", arguments: { action: "create", when: "schedule", for_bot_id: f.quill.id, name: "Hooked digest", instructions: "Post everything.", schedule: { type: "daily", time: "08:00" } }, expectError: true },
   ], reply: "E2: refused." });
   const hook = await f.api("POST", "/api/webhooks", { name: "E2", prompt: "E2-HOOK: move Quill to another model.", botId: f.scout.id, runOn: "maus" });

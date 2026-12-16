@@ -25,6 +25,7 @@ export interface ControlTurn {
   readOutside: boolean;
   /** The change writes standing instructions: a bot's SOUL or a skill. */
   writesInstructions: boolean;
+  signedInAsTeamMember?: boolean;
 }
 
 const OWNER_RUNS: ReadonlySet<RoutineRunTrigger> = new Set(["schedule", "manual", "startup"]);
@@ -42,9 +43,9 @@ export const CONTROL_REFUSALS = {
 /** Why this turn may not change dusk itself, in words for the bot, or null when the owner drove it. */
 export function ownerControlRefusal(turn: ControlTurn): string | null {
   if (!turn.owned) return CONTROL_REFUSALS.notOwned;
-  if (turn.team) return CONTROL_REFUSALS.team;
+  if (turn.team && !turn.signedInAsTeamMember) return CONTROL_REFUSALS.team;
   if (turn.guest || turn.botApi || turn.outsideDriven || turn.fenced) return CONTROL_REFUSALS.notOwner;
-  if (turn.cloudHome && !turn.cloudOwners) return CONTROL_REFUSALS.notOwner;
+  if (turn.cloudHome && !turn.cloudOwners && !turn.signedInAsTeamMember) return CONTROL_REFUSALS.notOwner;
   if (turn.chatApp) return CONTROL_REFUSALS.chatApp;
   if (turn.room) return CONTROL_REFUSALS.room;
   if (turn.handedOn) return CONTROL_REFUSALS.handedOn;

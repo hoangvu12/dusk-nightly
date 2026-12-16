@@ -327,7 +327,7 @@ describe("shared sentences", () => {
     expect(PROFILE_PROMPT).toContain("propose_profile");
     // said once, after the profile part, for skills and profile alike
     expect(PROFILE_PROMPT).toContain("an applied change (yours or another bot's) is done, with an Undo for the person, so carry on without asking again");
-    expect(PROFILE_PROMPT).toContain("any of their bots' setup (model, backups, memory, voice) or the app's settings, manage_dusk");
+    expect(PROFILE_PROMPT).toContain("anything else in the app (any of their bots' setup, threads, computers, the app's settings), dusk_action");
     expect(PROFILE_PROMPT).not.toContain("ask a reachable Chief");
     expect(PROFILE_PROMPT).toContain("a pending one, or a card waiting for their OK, is proposed, never done: say it waits for them and end the turn. Never claim one before it applied");
     expect(PROFILE_PROMPT).toContain("Full Access never widens another bot's permissions");
@@ -544,7 +544,7 @@ describe("workspacePrompt", () => {
     const text = workspacePrompt(false);
     expect(text).toContain("create_bot");
     expect(text).not.toContain("propose_bot_deletion");
-    expect(text).toContain("change any of their bots or the app (manage_dusk)");
+    expect(text).toContain("change any of their bots, threads or the app (dusk_action)");
     for (const name of named(text)) expect(listed(false).has(name), name).toBe(true);
   });
 });

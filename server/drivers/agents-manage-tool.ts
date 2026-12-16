@@ -2,31 +2,40 @@ import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
 export const DUSK_MANAGE_PATH = "/api/internal/dusk-manage";
-export const MANAGE_TOOL_NAMES: ReadonlySet<string> = new Set(["manage_dusk"]);
+export const DUSK_ACTION_PATH = "/api/internal/dusk-action";
+export const MANAGE_TOOL_NAMES: ReadonlySet<string> = new Set(["manage_dusk", "dusk_action"]);
 
-export async function callManageTool(_name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
-  const action = args.action ?? "get";
-  if (action !== "get" && action !== "set_bot" && action !== "set_app") return { text: "manage_dusk action is get, set_bot or set_app.", isError: true };
-  const changes = args.changes && typeof args.changes === "object" && !Array.isArray(args.changes) ? args.changes : undefined;
-  if (action !== "get" && !changes) return { text: `manage_dusk ${action} needs changes: an object of setting names to new values.`, isError: true };
+export async function callManageTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const bot = typeof args.bot === "string" && args.bot.trim() ? args.bot.trim() : undefined;
-  const body = action === "set_app" ? { action, changes } : { action, ...(bot ? { bot } : {}), ...(changes && action === "set_bot" ? { changes } : {}) };
-  const { ok, body: answer } = await context.client.apiResponse(DUSK_MANAGE_PATH, { method: "POST", body: JSON.stringify(body) });
-  return ok ? { text: String(answer.text ?? "Done.") } : { text: String(answer.error ?? "That could not be changed."), isError: true };
+  const [path, body] = name === "dusk_action" ? [DUSK_ACTION_PATH, args] : [DUSK_MANAGE_PATH, bot ? { bot } : {}];
+  const { ok, body: answer } = await context.client.apiResponse(path, { method: "POST", body: JSON.stringify(body) });
+  return ok ? { text: String(answer.text ?? "Done.") } : { text: String(answer.error ?? "That could not be done."), isError: true };
 }
 
 export const MANAGE_TOOL_DEFINITIONS = [
   {
     name: "manage_dusk",
-    description:
-      "Change dusk itself for the person: any of their bots' setup (model, backups, memory, voice, instructions) or the app's settings. get first. Applies at once; say what changed. Permissions, sharing, computers and keys stay theirs.",
+    description: "Read dusk's setup for the person: a bot's settings (model, backups, memory, voice, instructions) with the models it can use, and the app's settings. Change them with dusk_action.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        action: { type: "string", enum: ["get", "set_bot", "set_app"] },
         bot: { type: "string", description: "A bot's id or name; omit for yourself." },
-        changes: { type: "object", description: "Setting names from get, to new values." },
+      },
+    },
+  },
+  {
+    name: "dusk_action",
+    description:
+      "Do anything the person can do in the dusk app, as them: search for the Action in a few words, then call it by id with its input. Everyday Actions apply at once; risky ones show the person a card and wait for their answer. Answering cards, typing secrets, purchases and live screens stay theirs. A bot or thread on another device is reached by its id; device sends any other Action to that device.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        search: { type: "string", description: "Words for what to do, e.g. rename thread." },
+        action: { type: "string", description: "An Action id from search." },
+        input: { type: "object", description: "The Action's input fields, the ids in its path included." },
+        device: { type: "string", description: "Optional: a device's name or id." },
       },
     },
   },

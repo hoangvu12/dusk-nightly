@@ -44,6 +44,8 @@ export const DEVICES: readonly Action[] = [
   action("config.set-profile", "PATCH /api/config", "Edit my profile", { profile: z.unknown() }, { risk: "everyday" }),
   action("ui.set", "PUT /api/settings-sync/ui", "Change a synced screen preference", { values: z.unknown() }, { risk: "everyday" }),
   action("config.set-talking-style", "PATCH /api/config", "Change the talking style", { talkingStyle: z.string() }, { risk: "everyday" }),
+  action("app-settings", "GET /api/app-settings", "See whether bots also use my Claude Code skills and MCP servers", {}, { risk: "everyday" }),
+  action("app-settings.set", "PATCH /api/app-settings", "Let bots also use my Claude Code skills or MCP servers", { claudeUserSkills: z.boolean().optional(), claudeUserMcp: z.boolean().optional() }, { risk: "approval" }),
   action("config.set-language", "PATCH /api/config", "Set the language the server writes in", { language: z.string() }, { risk: "everyday" }),
   action("config.set-features", "PATCH /api/config", "Change quick updates, suggestions and advanced mode", { features: EVERYDAY_FEATURES }, { risk: "everyday" }),
   action("usage-signals.set", "PUT /api/dashboard/usage-signals", "Turn usage signals and session notes on or off", { enabled: z.boolean().optional(), notes: z.boolean().optional() }, { risk: "approval" }),
