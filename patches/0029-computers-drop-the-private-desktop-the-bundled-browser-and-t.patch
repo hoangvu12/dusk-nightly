@@ -1,4 +1,4 @@
-From 218fbf50d923daad2f7192e66f0c77e63727c7b6 Mon Sep 17 00:00:00 2001
+From 94a07242dba30987b13307e9889695fd8294efc7 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 00:05:43 +0000
 Subject: [PATCH] Computers: drop the Private desktop, the bundled browser and
@@ -16,11 +16,12 @@ The server no longer recovers or updates an old Local VM at start.
  scripts/package-win.test.mjs                  |  28 +-
  scripts/stage-win-cross.mjs                   |   3 -
  scripts/testing/vitest-shard-weights.json     |   3 -
+ server/browser-live-routes.test.ts            |   4 +-
  server/cloud-home-server.test.ts              |   2 +-
  server/config.test.ts                         |  15 +-
  server/config.ts                              |   4 +-
  server/desktop-updates.e2e.test.ts            | 118 +--
- .../bridged.profiles.json                     |  76 +-
+ .../bridged.profiles.json                     |  56 +-
  .../bridged.tools-list.json                   |   3 +-
  .../full.tools-list.json                      |   3 +-
  .../agents-catalog-goldens/profiles.json      |  56 +-
@@ -28,8 +29,10 @@ The server no longer recovers or updates an old Local VM at start.
  server/drivers/agents-catalog.ts              |   4 +-
  server/drivers/agents-proxy.test.ts           |   2 +-
  server/group-local-vm.e2e.test.ts             | 861 +-----------------
+ server/host/browser.test.ts                   |   7 +-
  server/index.test.ts                          |   5 +-
  server/index.ts                               |  19 +-
+ server/managed-policy.test.ts                 |  11 +-
  server/openai-compat-vm.e2e.test.ts           | 283 ------
  server/prompt-surface/personal-chat.txt       |   2 +-
  server/removed-places.e2e.test.ts             |  72 ++
@@ -65,7 +68,7 @@ The server no longer recovers or updates an old Local VM at start.
  src/locales/vi.json                           |   2 +
  src/locales/zh-tw.json                        |   2 +
  src/locales/zh.json                           |   2 +
- 55 files changed, 417 insertions(+), 1489 deletions(-)
+ 58 files changed, 420 insertions(+), 1488 deletions(-)
  delete mode 100644 server/openai-compat-vm.e2e.test.ts
  create mode 100644 server/removed-places.e2e.test.ts
  create mode 100644 server/removed-places.ts
@@ -236,6 +239,28 @@ index cb504f7fb43f707a502285c1990f82740069e38e..bab12d76b5acdfbdab60a92c85130477
      "server/openai-tools.e2e.test.ts": 40,
      "server/opencode-provider-keys.e2e.test.ts": 5,
      "server/opencode-variants.e2e.test.ts": 1,
+diff --git a/server/browser-live-routes.test.ts b/server/browser-live-routes.test.ts
+index 528402d661f0a40264de958f39e27c11cf4a0634..955c31eb3ed82be04750e370a565cd8ecfc84de0 100644
+--- a/server/browser-live-routes.test.ts
++++ b/server/browser-live-routes.test.ts
+@@ -18,7 +18,7 @@ async function call(method: string, path: string, body?: unknown, headers: Recor
+ }
+ 
+ beforeAll(async () => {
+-  fixture = await launchVerificationServer();
++  fixture = await launchVerificationServer(process.env, undefined, undefined, { binaryPath: "/opt/agent-browser", executablePath: "/opt/chrome" });
+   const env = { DUSK_URL: fixture.info.url };
+   expect((await runControlDusk(["doctor"], { env }) as any).ok).toBe(true);
+   const created = await runControlDusk(["new-bot", "--name", "Browser profile fixture"], { env }) as any;
+@@ -50,7 +50,7 @@ describe("live browser route authorization", () => {
+     const crossOrigin = await call(method, path, body, { ...remote, cookie: ownerCookie, origin: "https://attacker.invalid" });
+     expect(crossOrigin.status).toBe(403);
+     expect(crossOrigin.body.error).toContain("cross-origin");
+-    // No native browser is installed or launched in this fixture; the built-in browser is on by default, so the first gate met is the missing engine.
++    // The fixture names an agent-browser that is not there, so with the built-in browser on the first gate met is the missing engine.
+     expect((await call("PATCH", "/api/config", { features: { browser: true } })).status).toBe(200);
+     const onByDefault = await call(method, path, body, { ...remote, cookie: ownerCookie });
+     expect(onByDefault.status).toBe(503);
 diff --git a/server/cloud-home-server.test.ts b/server/cloud-home-server.test.ts
 index ea4ac4c6f59b469e1f8abcef3901879b70eb86c6..c2db243128c45846125c64d9bcf57d1d0f4da871 100644
 --- a/server/cloud-home-server.test.ts
@@ -465,7 +490,7 @@ index d43c70322512b764a9e8e957747ab321390aa4b0..e1f349336f858c864b12ccdd88ecef24
    it.each([
      { server: "the default VPS", name: "Old VPS Bot", defaultAlias: "old-vps", botAlias: undefined },
 diff --git a/server/drivers/agents-catalog-goldens/bridged.profiles.json b/server/drivers/agents-catalog-goldens/bridged.profiles.json
-index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..38e6f292d17a46b9c605822e9fb599c9f4060f9d 100644
+index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..051d1eb222420b775970aa8174fba7a4ec3d2b5a 100644
 --- a/server/drivers/agents-catalog-goldens/bridged.profiles.json
 +++ b/server/drivers/agents-catalog-goldens/bridged.profiles.json
 @@ -1,7 +1,7 @@
@@ -473,8 +498,8 @@ index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..38e6f292d17a46b9c605822e9fb599c9
    "default": {
 -    "bytes": 28716,
 -    "sha256": "c65f673992163f6bec5fdd6fecd5043347f92357df637fc283565a8359cb71e9",
-+    "bytes": 28674,
-+    "sha256": "9321dbecf012bd5a8edc5c392fb498ed3bece97b93f9fa28958dd29d6657fcd1",
++    "bytes": 28687,
++    "sha256": "60b8056d5618a38bd38ec77f86a3e4259f7f864729587745ffe0d8b9e55426f5",
      "tools": [
        "set_status",
        "send_message",
@@ -484,8 +509,8 @@ index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..38e6f292d17a46b9c605822e9fb599c9
    "voice": {
 -    "bytes": 29494,
 -    "sha256": "d4d852b1d7d6acc52d0c492dd83c8f3d62da9162f309984ef3f162a7f13197c7",
-+    "bytes": 29452,
-+    "sha256": "e7d7c73ed403235e88534e0e93c1da134c004aec74a2dd7b87e3cd4e56b00804",
++    "bytes": 29465,
++    "sha256": "d2ae2cfb5748e24977e808870d2ec4a0915c85bae2f1715fe8bbaec953f304d5",
      "tools": [
        "set_status",
        "send_message",
@@ -495,8 +520,8 @@ index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..38e6f292d17a46b9c605822e9fb599c9
    "skills": {
 -    "bytes": 28743,
 -    "sha256": "7b1e9a518aabfb206fc2efe2386715f45aab49dac71f8a4aac5a548d39fccee7",
-+    "bytes": 28701,
-+    "sha256": "83febcfb780d56735f872559c4f3855d02f71cd7bf8c9a1e7af60d1a924d445a",
++    "bytes": 28714,
++    "sha256": "7c117e7c79419584be01f20a188fecb3d92e98745ec56cdddbcd0b582c5ff9e7",
      "tools": [
        "set_status",
        "send_message",
@@ -506,8 +531,8 @@ index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..38e6f292d17a46b9c605822e9fb599c9
    "skills+voice": {
 -    "bytes": 29521,
 -    "sha256": "2d35be68ec9a9f7081e249153903e1e98f673f492e610653ea7235e75c5ddc12",
-+    "bytes": 29479,
-+    "sha256": "18d748b515b0cba50f1ea62eb832f7b4fc6443f775bc3d648185ed131976ae70",
++    "bytes": 29492,
++    "sha256": "711cdd5b1ef2f2a63dbf40cf85c72c6bca4735b8659a1d9e56756608b69f2216",
      "tools": [
        "set_status",
        "send_message",
@@ -517,8 +542,8 @@ index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..38e6f292d17a46b9c605822e9fb599c9
    "non-chief": {
 -    "bytes": 28630,
 -    "sha256": "9790b251db71c06fc5f768aac93f386bfb3ea5f542bab361bc6f49b149d5843f",
-+    "bytes": 28588,
-+    "sha256": "f4b32f0769352a29a0a66bca8468e6090fe06aa6f91932059cb2537f75482bff",
++    "bytes": 28601,
++    "sha256": "833845ff14b924b5d4ac20c82abdf3b87c9be3f69eec1ede472104763def2f32",
      "tools": [
        "set_status",
        "send_message",
@@ -528,8 +553,8 @@ index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..38e6f292d17a46b9c605822e9fb599c9
    "voice+non-chief": {
 -    "bytes": 29408,
 -    "sha256": "ca30cdbdc59b26ab4441ab7a88d40bd7e1ece798358a31abc450227ada4d6df5",
-+    "bytes": 29366,
-+    "sha256": "ba7f5a3c9f9df83ed967c0aa284daf11105f392877cec2eb26161a31c94cb15c",
++    "bytes": 29379,
++    "sha256": "eeec5a248707d9414151631be8094406851e6db620695c268be0f83baf484b6e",
      "tools": [
        "set_status",
        "send_message",
@@ -539,8 +564,8 @@ index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..38e6f292d17a46b9c605822e9fb599c9
    "skills+non-chief": {
 -    "bytes": 28657,
 -    "sha256": "37d17d6c85f1203ddfaa12df85cde10dd926de1129fffac01929d37095785cec",
-+    "bytes": 28615,
-+    "sha256": "34d405a70d859ee0ce0ee6a9cdc238dacde3788d5539947304c3bf3c7492348c",
++    "bytes": 28628,
++    "sha256": "38cb3bd98b625e06f6338720f84e64489523dbfaef19b622968178a09602cbac",
      "tools": [
        "set_status",
        "send_message",
@@ -550,30 +575,8 @@ index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..38e6f292d17a46b9c605822e9fb599c9
    "skills+voice+non-chief": {
 -    "bytes": 29435,
 -    "sha256": "e6cfdba85bb94f087725cbad1a4883c0512d9abfb1a39042e4657909f22df18e",
-+    "bytes": 29393,
-+    "sha256": "823a1d9cb1cb95d1cc091de383a5cb3a8589ca93b28d52eacde9d6eba2933abc",
-     "tools": [
-       "set_status",
-       "send_message",
-@@ -236,8 +236,8 @@
-     ]
-   },
-   "skills+voice+cloud-home": {
--    "bytes": 29538,
--    "sha256": "62c2cb3ff0645070291e56fd17d04abd8f9ca58d47b2c61348a70645cb111aa0",
-+    "bytes": 29525,
-+    "sha256": "c1fb45a7f541b1170485eb948af9be5ae58b91329b692ab0a2c0c4950f671350",
-     "tools": [
-       "set_status",
-       "send_message",
-@@ -266,8 +266,8 @@
-     ]
-   },
-   "skills+voice+non-chief+cloud-home": {
--    "bytes": 29452,
--    "sha256": "12e9445bcaf48dc8d7bc531c6a439c28fc292541813a53b550a7920d1f9bcc4c",
-+    "bytes": 29439,
-+    "sha256": "cc57d5f2762db74448eb6a44f471a7fd0f26cb62d957dd70bbd066fb11686e5e",
++    "bytes": 29406,
++    "sha256": "e893c113a0fd2a302fc2c2a02710932f56cb2e36ac1684f114462d39fb3b28b9",
      "tools": [
        "set_status",
        "send_message",
@@ -583,8 +586,8 @@ index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..38e6f292d17a46b9c605822e9fb599c9
    "skills+voice+x": {
 -    "bytes": 29743,
 -    "sha256": "69b36f9a40e0d839018f62b9f93e439abaf0002b43459f23c81a6a550e4cdf63",
-+    "bytes": 29701,
-+    "sha256": "b41ce4f30b08ac674056c4506c030f5677461d52b5566a0125bbb4d669febc21",
++    "bytes": 29714,
++    "sha256": "453446bcc396a35e550d911906f90cecfaf6f142f403aa87c1d325543038a4c2",
      "tools": [
        "set_status",
        "send_message",
@@ -594,8 +597,8 @@ index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..38e6f292d17a46b9c605822e9fb599c9
    "skills+voice+x+team": {
 -    "bytes": 30159,
 -    "sha256": "0b7fbb1e1346889196dbbb8a67e44490d18644010803b400803febfeb5120160",
-+    "bytes": 30117,
-+    "sha256": "f648f512e6d76fd826236334ecab309c3282b2be2201fd2257669b85b5f2adf9",
++    "bytes": 30130,
++    "sha256": "eeac7311894cedceb3c6edc5032639273a5f714c216bf4628ab7722888e10ec1",
      "tools": [
        "set_status",
        "send_message",
@@ -605,8 +608,8 @@ index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..38e6f292d17a46b9c605822e9fb599c9
    "skills+skill-reader": {
 -    "bytes": 29159,
 -    "sha256": "5862f108372c1a008c0c6b3baec6ce2313c7445d269409bc9487e85afc77a11d",
-+    "bytes": 29117,
-+    "sha256": "f4e0448c76ec4a8d90bf4fd9a8d45f37c430e5c23a5d5b7681a41eff5b790e04",
++    "bytes": 29130,
++    "sha256": "44a74afddba1ccbbe4960d7273246173c7529522aaa615b9985e3e62ebdd46c5",
      "tools": [
        "set_status",
        "send_message",
@@ -616,8 +619,8 @@ index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..38e6f292d17a46b9c605822e9fb599c9
    "default+legacy-switches": {
 -    "bytes": 28716,
 -    "sha256": "c65f673992163f6bec5fdd6fecd5043347f92357df637fc283565a8359cb71e9",
-+    "bytes": 28674,
-+    "sha256": "9321dbecf012bd5a8edc5c392fb498ed3bece97b93f9fa28958dd29d6657fcd1",
++    "bytes": 28687,
++    "sha256": "60b8056d5618a38bd38ec77f86a3e4259f7f864729587745ffe0d8b9e55426f5",
      "tools": [
        "set_status",
        "send_message",
@@ -627,8 +630,8 @@ index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..38e6f292d17a46b9c605822e9fb599c9
    "default+dusk": {
 -    "bytes": 28768,
 -    "sha256": "88fc3abc7be5f4e48ac7c57247782edc89be7c6276d4cd2f615ca6d8260c6d3b",
-+    "bytes": 28726,
-+    "sha256": "b8a9794d993f5abee68f82b802e9cb940b1121a40305cd8ea454041fbba3954a",
++    "bytes": 28739,
++    "sha256": "f852b074c8de6710a456d4e583684a8de6c2f60cb688541f6860886cfdd831f7",
      "tools": [
        "set_status",
        "send_message",
@@ -638,41 +641,8 @@ index d7a54ebc42ad299c51fb5652181bc51dac7e6e4f..38e6f292d17a46b9c605822e9fb599c9
    "skills+voice+dusk": {
 -    "bytes": 29573,
 -    "sha256": "a4b5d665b732f842f9713557964fab2057b7aa8f14c126f16b3d35c153a9c591",
-+    "bytes": 29531,
-+    "sha256": "7408255296d1b778b8b26883b74c8f7d9f907bbd19f4d23ddce4e978f3dd847d",
-     "tools": [
-       "set_status",
-       "send_message",
-@@ -475,8 +475,8 @@
-     ]
-   },
-   "default+no-computer-pick": {
--    "bytes": 27321,
--    "sha256": "cdb87827d7e20be6ccc9c1c504109e72d344288beb36c88a30215595db15e48a",
-+    "bytes": 27308,
-+    "sha256": "daa762978a3e4e93b2378e2d31cab6975a523b5419323ebe264b9514747f439a",
-     "tools": [
-       "set_status",
-       "send_message",
-@@ -503,8 +503,8 @@
-     ]
-   },
-   "default+room": {
--    "bytes": 27188,
--    "sha256": "afaa9a89252c41552d10f901a4769aa6f0052dd1fc46c8083c3dca717055afed",
-+    "bytes": 27175,
-+    "sha256": "545a3e045be784d40707b8d3d5af9070d4a680924d87fc1a7f661b6d686667ee",
-     "tools": [
-       "set_status",
-       "send_message",
-@@ -531,8 +531,8 @@
-     ]
-   },
-   "non-chief+room": {
--    "bytes": 27102,
--    "sha256": "f2b14d4c984fda4d1ce18fa52e223a70605827f98441425ab3abe835bead4a49",
-+    "bytes": 27089,
-+    "sha256": "30620ac4328a579d7f148cd9625b4d5c4d752940b2d38b901441caf2c8ac9401",
++    "bytes": 29544,
++    "sha256": "9121c576b301f5740632361bba747c3a8ee36bd9f4394bd363dff81d247dd750",
      "tools": [
        "set_status",
        "send_message",
@@ -1862,6 +1832,24 @@ index 20c2f3d781d48f78b1d4fb311355128e79cccb29..2d6c7805a317e50aa939fdd557c00636
 -    vmState();
 -  });
  });
+diff --git a/server/host/browser.test.ts b/server/host/browser.test.ts
+index 577d835648af63aeaf7ff0e329d78898a72019c6..fe9f28e1d340d52c0731ac06f76baf0a8ef5f170 100644
+--- a/server/host/browser.test.ts
++++ b/server/host/browser.test.ts
+@@ -38,8 +38,11 @@ type Host = ReturnType<typeof createBrowserHost>;
+ const hosts: Host[] = [];
+ // The new engine counts as able to run here whatever this machine has installed: these check the host's routing, and
+ // a runner whose Chrome is missing or policy-managed (the Windows runner) would otherwise answer every call with null.
+-beforeEach(() => { vi.spyOn(ChromeEngine.prototype, "summary").mockReturnValue({ kind: "engine", version: "dusk-cdp", chrome: "fixture Chrome" }); });
+-afterEach(async () => { vi.mocked(ChromeEngine.prototype.summary).mockRestore(); await Promise.all(hosts.splice(0).map((host) => host.browserRuntime.closeAll())); });
++beforeEach(() => {
++  vi.stubEnv("DUSK_AGENT_BROWSER_PATH", "/opt/agent-browser");
++  vi.spyOn(ChromeEngine.prototype, "summary").mockReturnValue({ kind: "engine", version: "dusk-cdp", chrome: "fixture Chrome" });
++});
++afterEach(async () => { vi.unstubAllEnvs(); vi.mocked(ChromeEngine.prototype.summary).mockRestore(); await Promise.all(hosts.splice(0).map((host) => host.browserRuntime.closeAll())); });
+ 
+ const turn = { threadId: "thread-1", generation: "gen-1" };
+ 
 diff --git a/server/index.test.ts b/server/index.test.ts
 index b874aa71d06ac63a0de87c4d4e9b00f0cddd9654..430247824f4dc8b77534a97f1d48002644d282de 100644
 --- a/server/index.test.ts
@@ -1959,6 +1947,52 @@ index b109210cb37c1f4df2246100021d9f8e11ee02b0..eabc87bc17ffe14b963988ee18ae2859
      const selectedProfile = readyBot.browserProfile;
      await browserEngineInstalled(readyBot.id);
      const browser = await browserIntegration(readyBot.id, selectedProfile, { threadId, generation: internalGeneration });
+diff --git a/server/managed-policy.test.ts b/server/managed-policy.test.ts
+index 42f73e8c4c8e2b2fa85bf72d5a1895b0b14fe258..4febbac575f3f121adec52850e1f7367e3cc526e 100644
+--- a/server/managed-policy.test.ts
++++ b/server/managed-policy.test.ts
+@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
+ import ts from "typescript";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+ import { cloudHomePlaceRefusal } from "./cloud-home.ts";
++import { LOCAL_VM_REMOVED } from "./removed-places.ts";
+ import { computerKindForResource, ManagedDesktopPolicy, mcpEntryMatches, parseManagedPolicy, type ManagedPolicy } from "./managed-policy.ts";
+ 
+ const policies: ManagedDesktopPolicy[] = [];
+@@ -142,8 +143,8 @@ describe("claim-time computer refusal in bindTurnComputer", () => {
+   const refusal = source.slice(refusalStart + 1, source.indexOf("\n}\n", refusalStart) + 3);
+   const code = ts.transpileModule(refusal + guard, { compilerOptions: { target: ts.ScriptTarget.ESNext } }).outputText;
+   const bind = (managedPolicy: ManagedDesktopPolicy, cloudHome = false) =>
+-    new Function("managedPolicy", "computerKindForResource", "CLOUD_HOME", "cloudHomePlaceRefusal", `${code}; return bindTurnComputer;`)(
+-      managedPolicy, computerKindForResource, cloudHome ? { machineId: "fixture" } : null, cloudHomePlaceRefusal,
++    new Function("managedPolicy", "computerKindForResource", "CLOUD_HOME", "cloudHomePlaceRefusal", "LOCAL_VM_REMOVED", `${code}; return bindTurnComputer;`)(
++      managedPolicy, computerKindForResource, cloudHome ? { machineId: "fixture" } : null, cloudHomePlaceRefusal, LOCAL_VM_REMOVED,
+     ) as (owner: unknown, resource: string) => Promise<string>;
+ 
+   it("refuses a disallowed kind before claiming anything", async () => {
+@@ -152,12 +153,12 @@ describe("claim-time computer refusal in bindTurnComputer", () => {
+     const bindTurnComputer = bind(managed);
+     await expect(bindTurnComputer({}, "computer:host")).rejects.toThrow("Fixture Agency does not allow bots to use this computer.");
+     await expect(bindTurnComputer({}, "computer:vps:alias:bot")).rejects.toThrow("VPS computers");
+-    await expect(bindTurnComputer({}, "computer:vm:shared")).resolves.toBe("claimed");
++    await expect(bindTurnComputer({}, "computer:vm:shared")).rejects.toThrow(LOCAL_VM_REMOVED);
+     managed.apply(null);
+     await expect(bindTurnComputer({}, "computer:host")).resolves.toBe("claimed");
+   });
+ 
+-  it("refuses this computer and a Local VM on a dusk bot Cloud home, and nothing else", async () => {
++  it("refuses this computer on a dusk bot Cloud home and a Local VM anywhere, and nothing else", async () => {
+     expect(refusalStart).toBeGreaterThan(0);
+     const { managed } = overlay(null);
+     const bindTurnComputer = bind(managed, true);
+@@ -166,6 +167,6 @@ describe("claim-time computer refusal in bindTurnComputer", () => {
+     await expect(bindTurnComputer({}, "computer:box:bx_1")).resolves.toBe("claimed");
+     await expect(bindTurnComputer({}, "computer:vps:alias:bot")).resolves.toBe("claimed");
+     await expect(bind(managed)({}, "computer:host")).resolves.toBe("claimed");
+-    await expect(bind(managed)({}, "computer:vm:shared")).resolves.toBe("claimed");
++    await expect(bind(managed)({}, "computer:vm:shared")).rejects.toThrow(LOCAL_VM_REMOVED);
+   });
+ });
 diff --git a/server/openai-compat-vm.e2e.test.ts b/server/openai-compat-vm.e2e.test.ts
 deleted file mode 100644
 index 296670fe6454d652abe89329cb1384e71bc10e6b..0000000000000000000000000000000000000000

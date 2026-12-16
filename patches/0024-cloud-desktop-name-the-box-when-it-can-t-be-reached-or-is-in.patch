@@ -1,4 +1,4 @@
-From a03528f124a94f758f1997ed67d7d7f473ad0c9d Mon Sep 17 00:00:00 2001
+From 6f6fdf9c5006414c5a6cec7c4a9d822343b152e3 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:58:20 +0000
 Subject: [PATCH] Cloud desktop: name the box when it can't be reached or is in
@@ -82,7 +82,7 @@ index 2a4b985b86b4c83b3dcf316e3d2a0e654c5dff3f..52a9afbbb186ffd8a49694de076ec111
  
  const GATE_SOCKET = /^unix:\/\/\/run\/(duskbot|openmausbot)-docker\/docker\.sock$/;
 diff --git a/server/vps-plain-ssh.e2e.test.ts b/server/vps-plain-ssh.e2e.test.ts
-index 499883960c35c90dc421dd5c6b6fe39bd45371d2..977be1304a34d8674557b2679cf727c66c634ee6 100644
+index 499883960c35c90dc421dd5c6b6fe39bd45371d2..f20551189bec7149b346543ba7c2291b6e0a95b7 100644
 --- a/server/vps-plain-ssh.e2e.test.ts
 +++ b/server/vps-plain-ssh.e2e.test.ts
 @@ -12,6 +12,7 @@ async function harness() {
@@ -98,7 +98,7 @@ index 499883960c35c90dc421dd5c6b6fe39bd45371d2..977be1304a34d8674557b2679cf727c6
  const args = process.argv.slice(2);
  fs.appendFileSync(${JSON.stringify(sshLog)}, JSON.stringify(args) + '\\n');
 +if (fs.existsSync(${JSON.stringify(cooldown)})) {
-+  process.stderr.write('instabox: error machine_cooldown: sandbox fixture-vps is in a cooldown\\n');
++  process.stderr.write('ssh: error machine_cooldown: fixture-vps is in a cooldown\\n');
 +  process.exit(255);
 +}
  if (args.includes('-N')) {

@@ -1,4 +1,4 @@
-From dc24ce6c2f88daf984b863704cb3ae52ad0cc894 Mon Sep 17 00:00:00 2001
+From f840808e94b80e91725e25e1f072aea014778e1e Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:58:23 +0000
 Subject: [PATCH] Cloud desktop: say once in the bot's chat when a box without

@@ -127,3 +127,11 @@ file = "patches/0028-device-menu-pick-the-device-for-a-new-bot-or-a-new-conversa
 [[patch]]
 name = "computers-drop-the-private-desktop-the-bundled-browser-and-t"
 file = "patches/0029-computers-drop-the-private-desktop-the-bundled-browser-and-t.patch"
+
+[[patch]]
+name = "computers-add-an-ssh-box-once-in-settings-kept-on-home-with"
+file = "patches/0030-computers-add-an-ssh-box-once-in-settings-kept-on-home-with.patch"
+
+[[patch]]
+name = "where-it-works-list-the-owner-s-computers-by-name-and-the-co"
+file = "patches/0031-where-it-works-list-the-owner-s-computers-by-name-and-the-co.patch"
