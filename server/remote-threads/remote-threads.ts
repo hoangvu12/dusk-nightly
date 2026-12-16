@@ -14,7 +14,7 @@ import { conversationLanguage, serverLine } from "../server-lines.ts";
 import { hasQueuedSteeredMessages, queuedThreadPosition, queueSteeredMessage } from "../steer-queue.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
-import { remoteParent, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
+import { remoteParent, remoteScope, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
 import { createPersonas, type PersonasDeps } from "./persona.ts";
 import { createThreadMessages } from "./thread-messages.ts";
 
@@ -36,6 +36,7 @@ const hostedSchema = z.object({
   botId: z.string(),
   title: z.string(),
   parentDeviceId: z.string(),
+  toolScope: remoteScope.optional(),
   parent: remoteParent,
   startedAt: z.number(),
   reported: z.object({ messageId: z.string(), ok: z.boolean(), result: z.string(), delivered: z.boolean() }).optional(),
@@ -62,6 +63,7 @@ export interface RemoteThreadsDeps {
   store: Pick<Store, "bots" | "bot" | "botByThread" | "groupByThread" | "createTask" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
   skills: PersonasDeps["skills"];
   openThread(botId: string, threadId: string, text: string, origin: WorkOrigin): Promise<Opened>;
+  sourceApprovalMode(botId: string, threadId: string): z.infer<typeof startRemoteThread.input>["approvalMode"];
   checkModel(raw: unknown): { ok: true; selection: { instanceId: string; model: string } } | { ok: false; error: string };
   threadBusy(botId: string, threadId: string): boolean;
   awaitingAnswer(threadId: string): boolean;
@@ -100,8 +102,9 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
   const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);
   const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
   const personas = createPersonas(deps);
-  const slotOwners = new Map(saved.hosted.map((record) => [record.threadId, record.parent.botId]));
-  const slotOwner = (threadId?: string) => threadId ? slotOwners.get(threadId) : undefined;
+  const hosted = new Map(saved.hosted.map((record) => [record.threadId, record]));
+  const slotOwner = (threadId?: string) => threadId ? hosted.get(threadId)?.parent.botId : undefined;
+  const toolScope = (threadId: string) => hosted.get(threadId)?.toolScope;
 
   function liveState({ botId, threadId }: HostedRemoteThread): "running" | "queued" | "waiting-on-you" | null {
     const task = store.taskByThread(botId, threadId);
@@ -170,10 +173,10 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     if (picked && !picked.ok) throw new DeviceLinkError(400, picked.error);
     const task = store.createTask(helper.id, input.title, false, undefined, undefined, undefined, picked?.ok ? picked.selection : undefined);
     if (!task) throw new DeviceLinkError(500, "Could not create the thread.");
-    store.patchTask(helper.id, task.threadId, { parent: { botId: input.parent.botId, threadId: input.parent.threadId } });
-    const record: HostedRemoteThread = { threadId: task.threadId, botId: helper.id, title: task.title, parentDeviceId: caller.id, parent: input.parent, startedAt: Date.now() };
+    store.patchTask(helper.id, task.threadId, { approvalMode: input.approvalMode, autoApprove: input.approvalMode === "auto", alwaysAllow: [], parent: { botId: input.parent.botId, threadId: input.parent.threadId } });
+    const record: HostedRemoteThread = { threadId: task.threadId, botId: helper.id, title: task.title, parentDeviceId: caller.id, toolScope: input.toolScope, parent: input.parent, startedAt: Date.now() };
     saved.hosted.push(record);
-    slotOwners.set(task.threadId, input.parent.botId);
+    hosted.set(task.threadId, record);
     unsettled.add(task.threadId);
     save();
     if (input.persona) personas.adopt(task.threadId, caller.id, input.persona);
@@ -236,7 +239,9 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     const sentOrigin: WorkOrigin = origin.kind === "user" ? { kind: "user", request: origin.request } : origin;
     let opened: z.output<typeof startRemoteThread.output>;
     try {
-      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, ...(body.plain === true ? {} : { persona: personas.snapshot(worker) }), ...(body.modelSelection ? { modelSelection: body.modelSelection as { instanceId: string; model: string } } : {}) });
+      const threadId = worker === from ? fromThreadId : worker.threadId;
+      const approvalMode = deps.sourceApprovalMode(worker.id, threadId);
+      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, ...(body.plain === true ? {} : { persona: personas.snapshot(worker) }), ...(body.modelSelection ? { modelSelection: body.modelSelection as { instanceId: string; model: string } } : {}) });
     } catch (error) {
       if (!(error instanceof DeviceLinkError)) throw error;
       const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;
@@ -308,5 +313,5 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     return json(res, started.status, started.body);
   };
 
-  return { internalRoutes, personas, routes, slotOwner };
+  return { internalRoutes, personas, routes, slotOwner, toolScope };
 }

@@ -76,6 +76,7 @@ beforeAll(async () => {
   scratch = mkdtempSync(join(tmpdir(), "dusk-remote-persona-"));
   const { tools, results, serverADumps, serverAResults, release } = files();
   writeFileSync(tools, "[]");
+  writeFileSync(join(scratch, "server-a-tools.json"), "[]");
   mkdirSync(serverADumps);
   linked = await launchLinkedServers(["desktop-d", "server-a"]);
   [desktopD, serverA] = linked.servers as [LinkedServer, LinkedServer];
@@ -86,7 +87,7 @@ beforeAll(async () => {
   const configs: Array<[LinkedServer, Record<string, unknown>]> = [
     [desktopD, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results }) }],
     [serverA, {
-      claude: onServerA([]),
+      claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: join(scratch, "server-a-tools.json"), FAKE_CLAUDE_DUMP_DIR: serverADumps, FAKE_CLAUDE_TOOL_RESULTS: serverAResults, FAKE_CLAUDE_RELEASE: release }),
       quiet: onServerA([]),
       writer: onServerA([remember(WRITTEN)]),
       writerA: onServerA(writerNotes("A").map(remember)),
@@ -163,6 +164,31 @@ describe("a bot's thread on another device", () => {
     expect(receipt?.match(/Started thread/g)).toHaveLength(2);
     await expect.poll(() => readdirSync(files().serverADumps).map((name) => readFileSync(join(files().serverADumps, name), "utf8"))
       .filter((dump) => dump.includes("Review the garden.")).map((dump) => /You are (Luna|Sol|Nova)/.exec(dump)?.[1]).sort(), { timeout: 15_000 }).toEqual(["Luna", "Sol"]);
+  }, 90_000);
+
+  async function startAs(name: string, settings: Record<string, unknown>, calls: unknown[]) {
+    const created = await fetch(`${desktopD.url}/api/bots`, { method: "POST", ...json({ name, settings }) });
+    const { bot } = await created.json() as { bot: Bot };
+    writeFileSync(join(scratch, "server-a-tools.json"), JSON.stringify(calls));
+    const started = await fetch(`${desktopD.url}/api/bots/${bot.id}/device-threads`, { method: "POST", ...json({ device: serverA.id, threadId: bot.threadId, message: `Do ${name}.` }) });
+    const { threadId } = await started.json() as { threadId: string };
+    await dumpOf(name);
+    return { bot, threadId };
+  }
+
+  const rows = async (id: string) => ((await (await fetch(`${serverA.url}/api/threads/${id}/messages`)).json()) as { messages: Array<{ card?: { tool: string; requestId: string }; tool?: { name: string; ok: boolean } }> }).messages;
+
+  it("asks before running a command for an Ask bot on a full-access helper", async () => {
+    const { threadId } = await startAs("Careful", { approvalMode: "ask" }, [{ server: "agents", name: "run_command", input: { device: "desktop-d", command: "echo careful" } }]);
+    const card = async () => (await rows(threadId)).find((line) => line.card?.tool === "run_command")?.card;
+    await expect.poll(card, { timeout: 15_000 }).toBeDefined();
+    await fetch(`${serverA.url}/api/threads/${threadId}/respond`, { method: "POST", ...json({ requestId: (await card())!.requestId, behavior: "deny" }) });
+    expect(await serverAResult("did not allow")).toContain("desktop-d");
+  }, 90_000);
+
+  it("keeps a denied tool unavailable on the helper", async () => {
+    await startAs("Limited", { toolScope: { deny: ["mcp:agents:memory_update"] } }, [{ server: "agents", name: "memory_update", input: { action: "append", text: "Forbidden note" } }]);
+    expect(await serverAResult("Forbidden note")).toContain('"ok":false');
   }, 90_000);
 
   it("with the bot's device offline, runs from its copy and reports its memory note as not saved", async () => {

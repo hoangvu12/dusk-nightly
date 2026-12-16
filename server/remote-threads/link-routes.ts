@@ -1,9 +1,11 @@
 import { z } from "zod";
 
+import { APPROVAL_MODES } from "../../shared/approval-mode.ts";
 import { workOriginSchema } from "../peer-provenance.ts";
 import { linkRoute } from "../device-link/route.ts";
 import { carriedPersona } from "./persona.ts";
 
+export const remoteScope = z.object({ allow: z.array(z.string()).optional(), deny: z.array(z.string()).optional() });
 const modelSelection = z.object({ instanceId: z.string().min(1), model: z.string().min(1) });
 
 export const remoteThreadState = z.enum(["running", "queued", "waiting-on-you", "done", "failed"]);
@@ -19,6 +21,8 @@ export const startRemoteThread = linkRoute("remote-thread-start",
     modelSelection: modelSelection.optional(),
     origin: workOriginSchema,
     persona: carriedPersona.optional(),
+    approvalMode: z.enum(APPROVAL_MODES),
+    toolScope: remoteScope.optional(),
   }),
   z.object({ threadId: z.string(), botId: z.string(), title: z.string(), state: remoteThreadState, position: z.number().int().optional(), error: z.string().optional() }));
 
