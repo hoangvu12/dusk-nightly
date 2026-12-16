@@ -319,3 +319,7 @@ file = "patches/0076-a-bot-moved-between-two-devices-shows-once-on-every-other-d
 [[patch]]
 name = "sidebar-bot-order-is-shared-through-home-so-every-device-sho"
 file = "patches/0077-sidebar-bot-order-is-shared-through-home-so-every-device-sho.patch"
+
+[[patch]]
+name = "claude-and-codex-bots-go-through-the-proxy-their-clis-are-se"
+file = "patches/0078-claude-and-codex-bots-go-through-the-proxy-their-clis-are-se.patch"

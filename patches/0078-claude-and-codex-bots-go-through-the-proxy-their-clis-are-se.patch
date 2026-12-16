@@ -1,0 +1,305 @@
+From bcff0dfcaa4cf72d748e22853ac84b476955b948 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 12:55:44 +0000
+Subject: [PATCH] Claude and Codex bots go through the proxy their CLIs are set
+ up with (#11)
+
+Claude: the sign-in env in the account's settings.json (ANTHROPIC_BASE_URL,
+ANTHROPIC_AUTH_TOKEN, ...) now rides in the spawn environment of every Claude
+call: turns, keep-warm forks, the engine check and every one-off side call.
+One-off calls run with --setting-sources project, so before this they fell back
+to the stored claude.ai login. Turns no longer write the token into their
+--settings file.
+
+Codex: background calls pick from the provider config.toml routes Codex
+through, and get that provider's table as -c overrides, since
+--ignore-user-config leaves it out. Credential settings stay off argv. A ChatGPT
+login or a plain OpenAI key still uses the official models as before.
+---
+ server/drivers/claude.test.ts                | 25 ++++++++++++++--
+ server/drivers/claude.ts                     | 18 ++++++------
+ server/drivers/codex-background-text.test.ts | 25 ++++++++++++++++
+ server/drivers/codex-background-text.ts      | 15 +++++++---
+ server/drivers/codex-catalog.ts              | 31 +++++++++++++++++++-
+ server/drivers/codex.ts                      |  4 +--
+ 6 files changed, 99 insertions(+), 19 deletions(-)
+
+diff --git a/server/drivers/claude.test.ts b/server/drivers/claude.test.ts
+index 3ff21a48bbf2f8f41f4c7cc0d371311c468a7cd4..596910aac6770efb70348672bc5b1c2dbfcca084 100644
+--- a/server/drivers/claude.test.ts
++++ b/server/drivers/claude.test.ts
+@@ -2007,7 +2007,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
+     expect(upstream.env).not.toHaveProperty("DUSK_REMOTE_MCP_DIRECTORY");
+   });
+ 
+-  it("preserves only the selected account's auth settings in a private file", async () => {
++  it("signs turns and one-off calls in with the account's own settings.json gateway, kept out of files and argv", async () => {
+     const account = join(scratch, "account");
+     mkdirSync(account);
+     const settings = { apiKeyHelper: "echo synthetic-helper-key", env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_AUTH_TOKEN: "synthetic-token", DUSK_TTS_KEY: "must-not-leak" }, hooks: { SessionStart: [{ command: "must-not-run" }] }, permissions: { defaultMode: "bypassPermissions" } };
+@@ -2017,8 +2017,10 @@ describe("ClaudeDriver turns (fake CLI)", () => {
+     await instance.adapter.sendTurn({ threadId: "t-auth-settings", text: "hi" });
+     await recorder.until((e) => e.type === "turn.completed");
+     const seen = JSON.parse(readFileSync(dump, "utf8"));
++    expect(seen.env).toMatchObject({ ANTHROPIC_BASE_URL: settings.env.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: "synthetic-token" });
++    expect(seen.env.DUSK_TTS_KEY).toBeUndefined();
+     const { permissions: _ownReads, ...authOnly } = seen.settings;
+-    expect(authOnly).toEqual({ claudeMdExcludes: [join(homedir(), ".claude", "CLAUDE.md")], apiKeyHelper: settings.apiKeyHelper, env: { ANTHROPIC_BASE_URL: settings.env.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: "synthetic-token", ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
++    expect(authOnly).toEqual({ claudeMdExcludes: [join(homedir(), ".claude", "CLAUDE.md")], apiKeyHelper: settings.apiKeyHelper, env: { ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+     expect(seen.argv[seen.argv.indexOf("--setting-sources") + 1]).toBe("project");
+     expect(JSON.stringify(seen.argv)).not.toContain("synthetic");
+     const settingsPath = seen.argv[seen.argv.indexOf("--settings") + 1];
+@@ -2026,10 +2028,27 @@ describe("ClaudeDriver turns (fake CLI)", () => {
+     const log = readFileSync(join(NATIVE_DIR, "t-auth-settings.ndjson"), "utf8");
+     expect(log).not.toContain("synthetic-token");
+     expect(log).not.toContain(settings.apiKeyHelper);
++
++    await expect(instance.generateText!("summarize")).resolves.toBe("fake generated text");
++    const oneShot = JSON.parse(readFileSync(dump, "utf8"));
++    expect(oneShot.argv[oneShot.argv.indexOf("--setting-sources") + 1]).toBe("project");
++    expect(oneShot.env).toMatchObject({ ANTHROPIC_BASE_URL: settings.env.ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN: "synthetic-token" });
++    expect(JSON.stringify(oneShot.argv)).not.toContain("synthetic");
+     await instance.dispose();
+     expect(existsSync(settingsPath)).toBe(false);
+   });
+ 
++  it("checks the engine through the gateway that ~/.claude/settings.json names, past an expired claude.ai login", async () => {
++    mkdirSync(join(scratch, ".claude"));
++    writeFileSync(join(scratch, ".claude", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "expired", refreshToken: "retired", expiresAt: 1 } }));
++    writeFileSync(join(scratch, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_AUTH_TOKEN: "synthetic-gateway" } }));
++    const dump = join(scratch, "gateway-check.json");
++    await create(undefined, { HOME: scratch, FAKE_CLAUDE_DUMP: dump });
++    await expect(instance.generateText!("summarize")).resolves.toBe("fake generated text");
++    const seen = JSON.parse(readFileSync(dump, "utf8"));
++    expect(seen.env).toMatchObject({ ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_AUTH_TOKEN: "synthetic-gateway" });
++  });
++
+   it("restarts a retained session when the selected account's auth changes", async () => {
+     const account = join(scratch, "account");
+     mkdirSync(account);
+@@ -2045,7 +2064,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
+     await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
+     const after = JSON.parse(readFileSync(dump, "utf8"));
+     expect(after.pid).not.toBe(before.pid);
+-    expect(after.settings.env.ANTHROPIC_API_KEY).toBe("synthetic-new");
++    expect(after.env.ANTHROPIC_API_KEY).toBe("synthetic-new");
+   });
+ 
+   it("loads third-party MCP tools on demand and keeps dusk bot's own servers loaded", async () => {
+diff --git a/server/drivers/claude.ts b/server/drivers/claude.ts
+index f09858f2a91eac3bac2f56791d1a917771e377e2..7dda640be1b271b46bee815df3e983f8cf197407 100644
+--- a/server/drivers/claude.ts
++++ b/server/drivers/claude.ts
+@@ -119,8 +119,8 @@ export function claudeResultError(frame: { errors?: unknown; result?: unknown; s
+   return `Claude ended the turn with an error (${String((frame.subtype !== "success" && frame.subtype) || frame.terminal_reason || "unknown")}).`;
+ }
+ 
+-/** The CLI environment shared by auth probes and turns, so a probe never reports an API-key login
+- * that the turn would strip. */
++/** `--setting-sources project` leaves out the account's settings.json, so its sign-in env (a gateway's
++ * ANTHROPIC_BASE_URL and token) is copied in here. */
+ function claudeEnvironment(
+   model?: string | null,
+   source: NodeJS.ProcessEnv = process.env,
+@@ -142,10 +142,10 @@ function claudeEnvironment(
+   delete env.CLAUDECODE;
+   delete env.CLAUDE_CODE_ENTRYPOINT;
+   stripWorkspaceCredentialEnv(env);
+-  const applied = applyClaudeInject(env, model);
++  if (applyClaudeInject(env, model).injected) return env;
+   // An inherited ANTHROPIC_API_KEY would flip a subscription login to pay-as-you-go.
+-  if (!applied.injected && !instanceEnvironment.ANTHROPIC_API_KEY) delete env.ANTHROPIC_API_KEY;
+-  return env;
++  if (!instanceEnvironment.ANTHROPIC_API_KEY) delete env.ANTHROPIC_API_KEY;
++  return { ...env, ...readClaudeAuthSettings(env, instanceEnvironment).env };
+ }
+ 
+ /** Escape hatch: the bot inherits this machine's Claude Code setup (MCP servers, connectors,
+@@ -1114,8 +1114,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+       }
+ 
+       const env = environment(turnModel);
+-      const authSettings = isolated && !injected.injected
+-        ? readClaudeAuthSettings(env, input.environment) : {};
++      const apiKeyHelper = isolated && !injected.injected
++        ? readClaudeAuthSettings(env, input.environment).apiKeyHelper : undefined;
+       // The hook helper reads its bearer from a per-thread file refreshed every turn, so a
+       // long-lived CLI process never presents a stale token.
+       const hooks = turn.integrations?.hooks;
+@@ -1131,7 +1131,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+       const cwd = turn.cwd ?? homedir();
+       // Every MCP server without alwaysLoad loads on demand behind ToolSearch (claude-tool-search.ts).
+       const toolSearch = claudeToolSearchSetting(cwd, env);
+-      const own: Record<string, unknown> = { ...authSettings, env: { ...authSettings.env, ENABLE_TOOL_SEARCH: toolSearch, ...(isolated ? CLAUDE_OWN_MEMORY_OFF : {}) } };
++      const own: Record<string, unknown> = { ...(apiKeyHelper ? { apiKeyHelper } : {}), env: { ENABLE_TOOL_SEARCH: toolSearch, ...(isolated ? CLAUDE_OWN_MEMORY_OFF : {}) } };
+       // Project-only settings still find the personal memory via ancestors when the bot lives under HOME.
+       if (isolated) own.claudeMdExcludes = [join(homedir(), ".claude", "CLAUDE.md")];
+       if (hooks) own.hooks = claudeHookSettings(HOOK_HELPER_PATH);
+@@ -1168,7 +1168,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+         botSettings: createHash("sha256").update(JSON.stringify(botSettings)).digest("hex"),
+         // Rotating an account's key/helper must not reuse the old process.
+         auth: createHash("sha256").update(JSON.stringify({
+-          settings: authSettings,
++          apiKeyHelper: apiKeyHelper ?? null,
+           env: Object.fromEntries(CLAUDE_ACCOUNT_ENV_KEYS.map((key) => [key, env[key]])),
+         })).digest("hex"),
+       });
+diff --git a/server/drivers/codex-background-text.test.ts b/server/drivers/codex-background-text.test.ts
+index f884b277c29c0c721d4f03382ba45695b18d3ba9..f4ba04abf99f52cd04658a0d58a62aff7dfe69cd 100644
+--- a/server/drivers/codex-background-text.test.ts
++++ b/server/drivers/codex-background-text.test.ts
+@@ -43,6 +43,12 @@ describe("codexBackgroundModel", () => {
+     expect(codexBackgroundModel({ default: "", options: [] })).toBeNull();
+   });
+ 
++  it("picks from the provider Codex's config sends turns through, never an official row it does not use", () => {
++    const routed = [row("gpt-6-astra"), row("gpt-6-luna"), row("cliproxy::gpt-6.3-astra", true)];
++    expect(codexBackgroundModel({ default: "cliproxy::gpt-6.3-astra", options: routed })).toBe("cliproxy::gpt-6.3-astra");
++    expect(codexBackgroundModel({ default: "cliproxy::gpt-6.3-astra", options: [...routed, row("cliproxy::gpt-6-luna", true)] })).toBe("cliproxy::gpt-6-luna");
++  });
++
+   it("never picks a small model this instance refused before", () => {
+     const catalog = { default: "gpt-6-astra", options: [row("gpt-6-astra"), row("gpt-6-luna"), row("gpt-5.6-luna"), row("gpt-5.4-mini")] };
+     expect(codexBackgroundModel(catalog, new Set(["gpt-6-luna"]))).toBe("gpt-5.6-luna");
+@@ -176,6 +182,25 @@ describe("Codex generateMemoryText (fake CLI)", () => {
+     expect(usage).toEqual([{ model: "gpt-6-luna", input: 120, output: 7, cachedInput: 20 }]);
+   });
+ 
++  it("goes through the person's own provider when their config routes Codex through one, its credentials kept off argv", async () => {
++    apiKeyLogin();
++    writeFileSync(join(scratch, ".codex", "config.toml"), [
++      'model = "gpt-6.3-astra"', 'model_provider = "cliproxy"', "[model_providers.cliproxy]", 'name = "CLIProxyAPI"',
++      'base_url = "http://127.0.0.1:9/v1" # the proxy', "requires_openai_auth = true # the key in auth.json", 'wire_api = "responses"',
++      'experimental_bearer_token = "synthetic-bearer"', 'http_headers = { "X-Key" = "synthetic-header" }', "",
++    ].join("\n"));
++    const codex = await create({ FAKE_CODEX_LUNA: "1" });
++    await codex.generateMemoryText!("hello");
++    const [call] = calls();
++    expect(call!.argv[call!.argv.indexOf("--model") + 1]).toBe("gpt-6.3-astra");
++    expect(call!.argv).toContain("--ignore-user-config");
++    expect(call!.argv.filter((_, index) => call!.argv[index - 1] === "-c")).toEqual(expect.arrayContaining([
++      'model_provider="cliproxy"', 'model_providers.cliproxy.name="CLIProxyAPI"', 'model_providers.cliproxy.base_url="http://127.0.0.1:9/v1"',
++      "model_providers.cliproxy.requires_openai_auth=true", 'model_providers.cliproxy.wire_api="responses"',
++    ]));
++    expect(call!.argv.join(" ")).not.toContain("synthetic");
++  });
++
+   it("falls back to the account's default model when no small one is listed", async () => {
+     const codex = await create();
+     await codex.generateMemoryText!("hello");
+diff --git a/server/drivers/codex-background-text.ts b/server/drivers/codex-background-text.ts
+index 00b2258de619a8cc02ec2a05f79d4414830e7734..27917dfdb4c592abb7dbdbd05f9823ba57bc10e7 100644
+--- a/server/drivers/codex-background-text.ts
++++ b/server/drivers/codex-background-text.ts
+@@ -23,10 +23,17 @@ export const CODEX_BACKGROUND_EFFORT = "low";
+ const SMALL_MODEL = /(?:^|[-.])(?:luna|mini|nano)(?:$|[-.])/i;
+ 
+ export function codexBackgroundModel(catalog: ModelCatalog, refused: ReadonlySet<string> = new Set()): string | null {
+-  const official = catalog.options.filter((option) => !option.custom && !refused.has(option.id) &&
+-    decodeCodexSelection(option.id).modelProvider === OFFICIAL_CODEX_PROVIDER);
+-  for (const id of CODEX_BACKGROUND_MODELS) if (official.some((option) => option.id === id)) return id;
+-  return official.find((option) => SMALL_MODEL.test(option.id))?.id ?? accountDefault(catalog);
++  const defaultProvider = decodeCodexSelection(catalog.default).modelProvider ?? OFFICIAL_CODEX_PROVIDER;
++  const onDefaultProvider = catalog.options.flatMap((option) => {
++    const { model, modelProvider } = decodeCodexSelection(option.id);
++    const listed = modelProvider === defaultProvider && (defaultProvider !== OFFICIAL_CODEX_PROVIDER || !option.custom);
++    return model && listed && !refused.has(option.id) ? [{ id: option.id, model }] : [];
++  });
++  for (const model of CODEX_BACKGROUND_MODELS) {
++    const found = onDefaultProvider.find((option) => option.model === model);
++    if (found) return found.id;
++  }
++  return onDefaultProvider.find((option) => SMALL_MODEL.test(option.model))?.id ?? accountDefault(catalog);
+ }
+ 
+ function accountDefault(catalog: ModelCatalog): string | null {
+diff --git a/server/drivers/codex-catalog.ts b/server/drivers/codex-catalog.ts
+index 9006af8be04d5fd77d41a55fc43fd9ce62e83db5..b1ea1605d897a30a695a8d302ae5d379606f4a4b 100644
+--- a/server/drivers/codex-catalog.ts
++++ b/server/drivers/codex-catalog.ts
+@@ -202,11 +202,28 @@ function unquote(raw: string): string {
+   return value;
+ }
+ 
++const BARE_KEY = /^[A-Za-z0-9_-]+$/;
++
++function tomlValueWithoutComment(raw: string): string {
++  const value = raw.trim();
++  const quote = value[0];
++  if (quote === '"' || quote === "'") {
++    for (let index = 1; index < value.length; index++) {
++      if (quote === '"' && value[index] === "\\") index++;
++      else if (value[index] === quote) return value.slice(0, index + 1);
++    }
++    return value;
++  }
++  const hash = value.indexOf("#");
++  return (hash === -1 ? value : value.slice(0, hash)).trim();
++}
++
+ interface CodexProvider {
+   id: string;
+   name?: string;
+   baseUrl?: string;
+   envKey?: string;
++  tomlEntries: Array<[key: string, tomlValue: string]>;
+ }
+ 
+ interface CodexToml {
+@@ -223,7 +240,7 @@ function parseCodexToml(text: string): CodexToml {
+   const providerFor = (id: string): CodexProvider => {
+     let provider = byId.get(id);
+     if (!provider) {
+-      provider = { id };
++      provider = { id, tomlEntries: [] };
+       byId.set(id, provider);
+       result.providers.push(provider);
+     }
+@@ -256,6 +273,7 @@ function parseCodexToml(text: string): CodexToml {
+       continue;
+     }
+     if (section === "other") continue;
++    if (BARE_KEY.test(key)) section.tomlEntries.push([key, tomlValueWithoutComment(stripped.slice(eq + 1))]);
+     if (key === "name") section.name = value;
+     if (key === "base_url") section.baseUrl = value;
+     if (key === "env_key") section.envKey = value;
+@@ -369,6 +387,17 @@ async function probeProviderModels(
+   }
+ }
+ 
++const PROVIDER_SETTINGS_KEPT_OFF_ARGV = new Set(["experimental_bearer_token", "http_headers"]);
++
++/** `--ignore-user-config` skips config.toml, so its `[model_providers]` table goes back in as `-c` overrides. */
++export function codexProviderArgs(env: Record<string, string | undefined>, provider: string | null): string[] {
++  const home = codexHome(env);
++  if (!provider || provider === OFFICIAL_CODEX_PROVIDER || !home) return [];
++  const table = parseCodexToml(readText(join(home, "config.toml")) ?? "").providers.find((one) => one.id === provider);
++  return (table?.tomlEntries ?? []).filter(([key]) => !PROVIDER_SETTINGS_KEPT_OFF_ARGV.has(key))
++    .flatMap(([key, value]) => ["-c", `model_providers.${provider}.${key}=${value}`]);
++}
++
+ export async function readCodexModelCatalog(
+   env: Record<string, string | undefined> = process.env,
+   fetchImpl: typeof fetch = fetch,
+diff --git a/server/drivers/codex.ts b/server/drivers/codex.ts
+index 8c3252da555f8cab36ddf9a0ceb54d3fe54094a2..765a3a96e2cfd7b78b65748c603fd46f4712c78a 100644
+--- a/server/drivers/codex.ts
++++ b/server/drivers/codex.ts
+@@ -43,7 +43,7 @@ import type {
+   TextGenerationOptions,
+ } from "../contracts.ts";
+ import { newEventId, newId } from "../contracts.ts";
+-import { codexUsableModel, decodeCodexSelection, OFFICIAL_CODEX_PROVIDER, readCodexModelCatalog, STATIC_CODEX_MODELS } from "./codex-catalog.ts";
++import { codexProviderArgs, codexUsableModel, decodeCodexSelection, OFFICIAL_CODEX_PROVIDER, readCodexModelCatalog, STATIC_CODEX_MODELS } from "./codex-catalog.ts";
+ import { codexLocalProviderArgs } from "./local-inject.ts";
+ import { codexBackgroundRoute, runCodexBackgroundRoute, runCodexOneShot } from "./codex-background-text.ts";
+ import { augmentedPath } from "../env-path.ts";
+@@ -1701,7 +1701,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
+         spawn: spawnCli, kill: killCliTree, cli: config.cli, env, prompt, options,
+         model: selection.model ?? id,
+         modelProvider: selection.modelProvider,
+-        providerArgs: planAuth || config.managed ? providerArgs : codexLocalProviderArgs(env, id),
++        providerArgs: planAuth || config.managed ? providerArgs : [...codexLocalProviderArgs(env, id), ...codexProviderArgs(env, selection.modelProvider)],
+         describeError: (message) => {
+           const route: CodexRoute = planAuth ? "plan" : selection.modelProvider === OFFICIAL_CODEX_PROVIDER ? "own" : "other";
+           if (route === "plan") hideAccountRefusedModel(selection.model ?? id, message, route);
