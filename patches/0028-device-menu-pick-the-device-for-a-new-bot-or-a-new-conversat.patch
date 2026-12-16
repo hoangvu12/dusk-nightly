@@ -1,0 +1,532 @@
+From 3dbcbdb58f0a324ec5b5944f93b68e4754f1cd02 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:30:40 +0000
+Subject: [PATCH] Device menu: pick the Device for a new bot or a new
+ conversation
+
+---
+ server/device-bots/routes.ts            |   5 +-
+ server/device-picker.e2e.test.ts        |  93 ++++++++++++++++++
+ server/index.ts                         |   2 +-
+ server/remote-threads/remote-threads.ts |  20 +++-
+ shared/device-link.ts                   |   2 +
+ src/App.tsx                             |   2 +
+ src/components/ConversationSwitcher.tsx |  12 ++-
+ src/components/CreateBotDialog.tsx      |   5 +-
+ src/components/DeviceMenu.tsx           | 122 ++++++++++++++++++++++++
+ src/components/SidebarBotMenu.tsx       |   4 +-
+ src/lib/new-bot.ts                      |   4 +-
+ src/lib/on-device.ts                    |   6 ++
+ src/locales/en.json                     |  11 +++
+ src/state/store.tsx                     |   2 +-
+ 14 files changed, 280 insertions(+), 10 deletions(-)
+ create mode 100644 server/device-picker.e2e.test.ts
+ create mode 100644 src/components/DeviceMenu.tsx
+ create mode 100644 src/lib/on-device.ts
+
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+index 7d8361209053611a98497c002d3925bde7931881..b209451fc10818d94fff0c21d556c44c24bbd30b 100644
+--- a/server/device-bots/routes.ts
++++ b/server/device-bots/routes.ts
+@@ -7,6 +7,7 @@ import { onJsonBody } from "../harness/http.ts";
+ import { ownerOrAdmin } from "../request-auth.ts";
+ import { PASS, type RouteContext, type RouteHandler } from "../routes/table.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
++import { ON_DEVICE_PARAM } from "../../shared/device-link.ts";
+ import { appEvents, appRequest, OWN_ONLY_HEADER, RELAYED_FIELD } from "./serve.ts";
+ 
+ type Wire = Record<string, unknown> & { id: string };
+@@ -232,8 +233,8 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
+     const { req, path, method, auth } = ctx;
+     if (!path.startsWith("/api/") || req.headers[OWN_ONLY_HEADER] || !ownerOrAdmin(auth)) return PASS;
+     const owned = /^\/api\/(bots|groups|threads)\/([^/]+)/.exec(path);
+-    const deviceId = owned ? owners[owned[1] as keyof typeof owners].get(decodeURIComponent(owned[2]!)) : undefined;
+-    if (deviceId) return forward(deviceId, ctx);
++    const deviceId = (owned ? owners[owned[1] as keyof typeof owners].get(decodeURIComponent(owned[2]!)) : undefined) ?? ctx.url.searchParams.get(ON_DEVICE_PARAM);
++    if (deviceId && deviceId !== link.id) return forward(deviceId, ctx);
+     if (method !== "GET") return PASS;
+     if (path === "/api/bots") return mergedChat(ctx);
+     if (path === "/api/transcripts") return transcripts(ctx);
+diff --git a/server/device-picker.e2e.test.ts b/server/device-picker.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..738f161ca887f49595d9adc76e1efa76235b4e26
+--- /dev/null
++++ b/server/device-picker.e2e.test.ts
+@@ -0,0 +1,93 @@
++import { afterAll, beforeAll, describe, expect, it } from "vitest";
++
++import { ON_DEVICE_PARAM, type WireDevice } from "../shared/device-link.ts";
++import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
++import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++
++const POLL = { timeout: 30_000, interval: 250 };
++
++let linked: LinkedServers;
++let laptop: LinkedServer;
++let sg: LinkedServer;
++
++type ListedBot = { id: string; name: string; threadId: string; description?: string; deviceOffline?: boolean; defaultBot?: unknown; tasks?: Array<{ threadId: string; title: string }> };
++type Line = { role: string; kind: string; text?: string; tool?: { name: string } };
++
++async function api(server: LinkedServer, method: string, path: string, body?: unknown): Promise<any> {
++  const res = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
++  return { status: res.status, ...(await res.json().catch(() => ({})) as object) };
++}
++const bots = async (server: LinkedServer): Promise<ListedBot[]> => (await api(server, "GET", "/api/bots?messages=0")).bots;
++const named = async (server: LinkedServer, name: string) => (await bots(server)).find((bot) => bot.name === name);
++const lines = async (server: LinkedServer, threadId: string): Promise<Line[]> => (await api(server, "GET", `/api/threads/${threadId}/messages?limit=200`)).messages ?? [];
++const create = (name: string, deviceId?: string) =>
++  api(laptop, "POST", `/api/bots${deviceId ? `?${ON_DEVICE_PARAM}=${deviceId}` : ""}`, { name, greeting: false, useDefaults: false });
++
++beforeAll(async () => {
++  linked = await launchLinkedServers(["laptop", "linux-sg"]);
++  [laptop, sg] = linked.servers as [LinkedServer, LinkedServer];
++}, 120_000);
++
++afterAll(async () => {
++  await linked?.close();
++}, 60_000);
++
++describe("choosing the Device for a new bot or thread", () => {
++  it("puts a bot made with no choice on the Device the app is on", async () => {
++    expect((await create("Stays")).status).toBe(201);
++    expect(await named(laptop, "Stays")).toMatchObject({ name: "Stays" });
++    expect((await named(laptop, "Stays"))).not.toHaveProperty("deviceOffline");
++    await expect.poll(async () => (await named(sg, "Stays"))?.deviceOffline, POLL).toBe(false);
++  });
++
++  it("puts a bot on the chosen Device, in the one list, where the app can write to it", async () => {
++    const made = await create("Travels", sg.id);
++    expect(made.status).toBe(201);
++    await expect.poll(async () => (await api(laptop, "PATCH", `/api/bots/${made.bot.id}`, { description: "set from the laptop" })).status, POLL).toBe(200);
++    const onSg = await named(sg, "Travels");
++    expect(onSg).toMatchObject({ id: made.bot.id, description: "set from the laptop" });
++    expect(onSg).not.toHaveProperty("deviceOffline");
++    await expect.poll(async () => (await named(laptop, "Travels"))?.deviceOffline, POLL).toBe(false);
++  });
++
++  it("lists the Devices for a new thread as the bot's own Device sees them", async () => {
++    const [stays, travels] = [await named(laptop, "Stays"), await named(laptop, "Travels")];
++    const menu = async (botId: string): Promise<WireDevice[]> => (await api(laptop, "GET", `/api/bots/${botId}/devices`)).devices;
++    expect((await menu(stays!.id)).map((device) => [device.name, device.self, device.online])).toEqual([["laptop", true, true], ["linux-sg", false, true]]);
++    expect((await menu(travels!.id)).map((device) => [device.name, device.self, device.online])).toEqual([["linux-sg", true, true], ["laptop", false, true]]);
++  });
++
++  it("starts a bot's new thread on the chosen Device and brings its result back to the conversation it was started from", async () => {
++    const stays = (await named(laptop, "Stays"))!;
++    const started = await api(laptop, "POST", `/api/bots/${stays.id}/device-threads`, { device: sg.id, threadId: stays.threadId, message: "Count the files\nin the downloads folder." });
++    expect(started).toMatchObject({ status: 201, device: "linux-sg", title: "Count the files" });
++
++    const helper = (await bots(sg)).find((bot) => bot.defaultBot)!;
++    expect(helper.tasks!.find((task) => task.threadId === started.threadId)).toMatchObject({ title: "Count the files" });
++    expect((await lines(sg, started.threadId)).filter((line) => line.role === "user").map((line) => line.text)).toEqual(["Count the files\nin the downloads folder."]);
++
++    await expect.poll(async () => (await lines(laptop, stays.threadId)).some((line) => line.role === "user" && line.text?.startsWith(`#Count the files on linux-sg finished [thread id: ${started.threadId}]:`)), POLL).toBe(true);
++    expect((await lines(laptop, stays.threadId)).some((line) => line.kind === "activity" && line.tool?.name.includes("linux-sg"))).toBe(true);
++  }, 90_000);
++
++  it("refuses a thread with no message, or from a conversation that is not the bot's", async () => {
++    const stays = (await named(laptop, "Stays"))!;
++    expect((await api(laptop, "POST", `/api/bots/${stays.id}/device-threads`, { device: sg.id, threadId: stays.threadId, message: " " })).status).toBe(400);
++    expect((await api(laptop, "POST", `/api/bots/${stays.id}/device-threads`, { device: sg.id, threadId: "not-a-thread", message: "Go" })).status).toBe(404);
++  });
++
++  it("makes no bot and starts no thread on an offline Device, and names it", async () => {
++    const stays = (await named(laptop, "Stays"))!;
++    await sg.stop();
++    await expect.poll(async () => (await api(laptop, "GET", "/api/devices")).devices.find((device: WireDevice) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
++
++    const refused = await create("Nowhere", sg.id);
++    expect(refused).toMatchObject({ status: 502, error: "linux-sg did not answer." });
++    expect(await named(laptop, "Nowhere")).toBeUndefined();
++    expect(await api(laptop, "POST", `/api/bots/${stays.id}/device-threads`, { device: sg.id, threadId: stays.threadId, message: "Go" }))
++      .toMatchObject({ status: 503, error: "linux-sg is offline, so the thread was not started there." });
++
++    await sg.start();
++    await expect.poll(async () => (await named(sg, "Nowhere")), { timeout: 5_000 }).toBeUndefined();
++  }, 120_000);
++});
+diff --git a/server/index.ts b/server/index.ts
+index 302bc7aba38c04c22dcdbc42262edc31f1c8dfa1..b109210cb37c1f4df2246100021d9f8e11ee02b0 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -13297,7 +13297,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+ ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
+ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
+-const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes); startDeviceBots({ link: deviceLink, routes: ROUTES, dataDir: DATA_DIR, port: PORT, ownerToken: () => desktopMutationToken, broadcast }); const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, skills: skillsHost, openThread: (botId, threadId, text, origin) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends });
++const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes); startDeviceBots({ link: deviceLink, routes: ROUTES, dataDir: DATA_DIR, port: PORT, ownerToken: () => desktopMutationToken, broadcast }); const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, skills: skillsHost, openThread: (botId, threadId, text, origin) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends }); ROUTES.push(remoteThreads.routes);
+ // `routines` is assigned at boot, so it is read per request.
+ serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
+   store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index 8ea431f42f151cf21b79b42426c0c9417532173d..8982053e0f0dc33ad590e5c0082f805458df5d35 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -7,7 +7,8 @@ import { viewersDefaultBot } from "../../shared/default-bot.ts";
+ import { writeFileAtomicIfChanged } from "../atomic.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
+-import { workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
++import { workOrigin, workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
++import { ownerOrAdmin } from "../request-auth.ts";
+ import { conversationLanguage, serverLine } from "../server-lines.ts";
+ import { hasQueuedSteeredMessages, queuedThreadPosition, queueSteeredMessage } from "../steer-queue.ts";
+ import type { BotRecord, Message, Store } from "../store.ts";
+@@ -280,5 +281,20 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+       return json(res, started.status, started.body);
+     };
+ 
+-  return { internalRoutes, personas };
++  const routes: RouteHandler = async ({ req, res, path, method, auth, json, readBody }) => {
++    const asked = /^\/api\/bots\/([^/]+)\/(devices|device-threads)$/.exec(path);
++    const bot = asked && ownerOrAdmin(auth) ? store.bot(decodeURIComponent(asked[1]!)) : undefined;
++    if (!bot) return PASS;
++    if (asked![2] === "devices") return method === "GET" ? json(res, 200, { devices: link.devices() }) : PASS;
++    if (method !== "POST") return PASS;
++    const body = await readBody(req, 200_000);
++    const threadId = typeof body.threadId === "string" ? body.threadId : "";
++    if (!store.taskByThread(bot.id, threadId) && bot.threadId !== threadId) return json(res, 404, { error: "That conversation is not this bot's." });
++    const message = typeof body.message === "string" ? body.message.trim() : "";
++    const started = await start(bot, threadId, workOrigin({ role: "user", kind: "text", text: message }),
++      { device: body.device, title: message.split("\n", 1)[0]!.trim().slice(0, 80), message });
++    return json(res, started.status, started.body);
++  };
++
++  return { internalRoutes, personas, routes };
+ }
+diff --git a/shared/device-link.ts b/shared/device-link.ts
+index 887a892cf880560aa1f86f674b2ee5a362561f89..2c412d3116bdf51391db774019e9f6af013dd20f 100644
+--- a/shared/device-link.ts
++++ b/shared/device-link.ts
+@@ -23,3 +23,5 @@ export interface DeviceSettings {
+   name?: string;
+   alwaysOn?: boolean;
+ }
++
++export const ON_DEVICE_PARAM = "onDevice";
+diff --git a/src/App.tsx b/src/App.tsx
+index ad7bfd753820f0ef3aaad905f45ffe066f023f3e..b1bb5b5f912eae19846268265c0c107d5a07812f 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -68,6 +68,7 @@ import { cloudFirstRun, cloudWelcomeVisible, useCloudWelcome } from "@/lib/cloud
+ import { engineReady } from "@/components/EngineLibrary";
+ import { CommandPalette } from "@/components/CommandPalette";
+ import { CreateBotDialog, openCreateBot } from "@/components/CreateBotDialog";
++import { NewDeviceThreadDialog } from "@/components/DeviceMenu";
+ import { PANEL_DOCKS_AT, PanelSlot } from "@/components/PanelSlot";
+ import { PanelPlaceholder } from "@/components/bot-panel/PanelPlaceholder";
+ import { TitleTooltips } from "@/components/TitleTooltips";
+@@ -423,6 +424,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+       </AnimatePresence>
+       {/* After the modals: same z-50 tier, so DOM order keeps the palette on top. */}
+       <CreateBotDialog />
++      <NewDeviceThreadDialog />
+       <CommandPalette onOpenChange={setPaletteOpen} />
+       <TitleTooltips />
+       {/* Blink resolves -webkit-app-region in DOM order, so this no-drag twin after the headers cuts the drawer button back out. */}
+diff --git a/src/components/ConversationSwitcher.tsx b/src/components/ConversationSwitcher.tsx
+index 43192a54a677c89df5165249631f57418d07a8e5..ea6660282cec1472d36c014cb794230575239426 100644
+--- a/src/components/ConversationSwitcher.tsx
++++ b/src/components/ConversationSwitcher.tsx
+@@ -7,9 +7,12 @@ import { t } from "@/lib/i18n";
+ import { openBotThread } from "@/state/thread-navigation";
+ import { useStore, type Bot } from "@/state/store";
+ import { confirmConversationDelete, ConversationRows } from "./ConversationRows";
++import { useNewDeviceThread } from "./DeviceMenu";
+ import { MENU_ITEM_SEPARATOR, MENU_LABEL, MENU_SHEET } from "./menu-recipe";
+ import { useMenuMotion } from "./MenuMotion";
+ 
++const NEW_ITEM = "flex min-h-[34px] w-full items-center gap-2 rounded-[10px] px-2 py-1 text-left text-[13px] leading-[18px] text-ink hover:bg-ink/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus touch:min-h-11";
++
+ /** The small menu under a header crumb: the bot's conversations, main first, and New conversation at the bottom. `anchor`
+  * holds the crumb and the menu, so a press outside it closes the menu and one on the crumb does not reopen it. */
+ export function ConversationSwitcher({ bot, open, onClose, anchor }: {
+@@ -20,6 +23,7 @@ export function ConversationSwitcher({ bot, open, onClose, anchor }: {
+ }) {
+   const { dispatch } = useStore();
+   const motion = useMenuMotion(open);
++  const newOnDevice = useNewDeviceThread();
+   const menuRef = useRef<HTMLDivElement>(null);
+   const canEdit = bot.yourAccess !== "view";
+   const [query, setQuery] = useState("");
+@@ -121,11 +125,17 @@ export function ConversationSwitcher({ bot, open, onClose, anchor }: {
+                 dispatch({ type: "newTask", botId: bot.id });
+                 onClose(false);
+               }}
+-              className="flex min-h-[34px] w-full items-center gap-2 rounded-[10px] px-2 py-1 text-left text-[13px] leading-[18px] text-ink hover:bg-ink/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus touch:min-h-11"
++              className={NEW_ITEM}
+             >
+               <SquarePen size={14} aria-hidden="true" className="shrink-0 text-ink-secondary" />
+               <span className="truncate">{t("botPanel.conversations.new")}</span>
+             </button>
++            {newOnDevice && (
++              <button type="button" role="menuitem" data-conversation-new-on-device="" onClick={() => { onClose(false); newOnDevice(bot.id); }} className={NEW_ITEM}>
++                <SquarePen size={14} aria-hidden="true" className="shrink-0 text-ink-secondary" />
++                <span className="truncate">{t("deviceMenu.newThread")}</span>
++              </button>
++            )}
+           </>
+         )}
+       </div>
+diff --git a/src/components/CreateBotDialog.tsx b/src/components/CreateBotDialog.tsx
+index f035a6d9e0de2b8f1cf0ae6cd5639ba57a7b8bdd..3d45128ab88b83d985e3a18d85cbef9abb86adf1 100644
+--- a/src/components/CreateBotDialog.tsx
++++ b/src/components/CreateBotDialog.tsx
+@@ -18,6 +18,7 @@ import { focusComposerWhenShown } from "./AskCard";
+ import { Icon } from "./Icon";
+ import { hoverGaze } from "./mascot-engine";
+ import { BodyRing } from "./mascot-view";
++import { NewBotDevice } from "./DeviceMenu";
+ import { SIMPLE_BUTTONS, SIMPLE_CARD, SettingsGroup } from "./SettingsPrimitives";
+ import { compactBackdropStyle, compactSheetStyle } from "./compact-settings-sheet";
+ import "../styles/settings.css";
+@@ -53,6 +54,7 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () =>
+   // the dialog opens on a shape and colour of its own choosing, a new one each time
+   const [body, setBody] = useState<DuskBodyId>(() => pick(DUSK_BODY_IDS));
+   const [color, setColor] = useState<MausColor>(() => pick(PICKER_COLORS));
++  const [device, setDevice] = useState<string>();
+   const dialog = useRef<HTMLDivElement>(null);
+   const played = useDialogMotion();
+   const mascot = useRef<MausAvatarHandle>(null);
+@@ -98,7 +100,7 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () =>
+     started.current = false;
+     setError(null);
+     setCreating(true);
+-    dispatch({ type: "newBot", section, look: { name: name.trim(), color, mascotBody: body },
++    dispatch({ type: "newBot", section, device, look: { name: name.trim(), color, mascotBody: body },
+       // the new chat's box takes the keyboard from this closing dialog, however long the bot took to make
+       onCreated: () => { if (dialog.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); onClose(); focusComposerWhenShown(); }, onError: (message) => { setCreating(false); setError(message); } });
+   };
+@@ -203,6 +205,7 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () =>
+                   </div>
+                 </div>
+               </SettingsGroup>
++              <NewBotDevice device={device} disabled={creating} onChange={setDevice} />
+             </div>
+           </div>
+           {error && <p role="alert" data-create-bot-error="" className="m-0 shrink-0 px-6 pb-2 text-[13px] leading-[18px] text-danger">{error}</p>}
+diff --git a/src/components/DeviceMenu.tsx b/src/components/DeviceMenu.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..731ee5ea9c7bf1a423b9f0f2a7bb67d1e1a9ab85
+--- /dev/null
++++ b/src/components/DeviceMenu.tsx
+@@ -0,0 +1,122 @@
++import { useEffect, useState } from "react";
++import { AnimatePresence } from "motion/react";
++
++import { t } from "@/lib/i18n";
++import { friendlyError } from "@/lib/plain-error";
++import { api, useStore, type Bot } from "@/state/store";
++import type { DevicesView, WireDevice } from "../../shared/device-link";
++import type { HomeView } from "../../shared/home";
++import { FormDialog, FormField, NoteRow, SelectRow, SwitchRow } from "./ListRows";
++import { SettingsGroup, SIMPLE_CARD } from "./SettingsPrimitives";
++import { textAreaCls } from "./ui/GrokDialog";
++
++const NEW_DEVICE_THREAD_EVENT = "dusk:new-device-thread";
++
++function useDevices(path: string): WireDevice[] {
++  const [devices, setDevices] = useState<WireDevice[]>([]);
++  useEffect(() => {
++    let live = true;
++    void api<Pick<DevicesView, "devices">>(path).then((view) => { if (live) setDevices(view.devices); }, () => {});
++    return () => { live = false; };
++  }, [path]);
++  return devices;
++}
++
++function useHome(): string | null {
++  const [home, setHome] = useState<string | null>(null);
++  useEffect(() => {
++    let live = true;
++    void api<HomeView>("/api/home").then((view) => { if (live) setHome(view.home); }, () => {});
++    return () => { live = false; };
++  }, []);
++  return home;
++}
++
++function DeviceRow({ devices, value, disabled, onChange }: { devices: WireDevice[]; value: string; disabled?: boolean; onChange: (deviceId: string) => void }) {
++  return <SelectRow data-panel-row="device" title={t("deviceMenu.runsOn")} value={value} disabled={disabled} onChange={onChange}
++    options={devices.map((device) => ({ value: device.id, label: device.name, disabled: !device.online, ...(device.online ? {} : { title: t("deviceMenu.offline", { name: device.name }) }) }))} />;
++}
++
++export function NewBotDevice({ device, disabled, onChange }: { device: string | undefined; disabled: boolean; onChange: (deviceId: string | undefined) => void }) {
++  const devices = useDevices("/api/devices");
++  const homeId = useHome();
++  const home = devices.find((one) => one.id === homeId);
++  const here = devices.find((one) => one.self);
++  if (!here || devices.length < 2) return null;
++
++  const pick = (deviceId: string) => onChange(deviceId === here.id ? undefined : deviceId);
++  const onHome = device === home?.id;
++  return (
++    <SettingsGroup label={t("deviceMenu.device")} block="device">
++      <div className={SIMPLE_CARD}>
++        <DeviceRow devices={devices} value={device ?? here.id} disabled={disabled} onChange={pick} />
++        {home && !home.self && (
++          <SwitchRow data-panel-row="always-on" title={t("deviceMenu.alwaysOn")} checked={onHome} disabled={disabled || !home.online} onChange={() => pick(onHome ? here.id : home.id)}
++            hint={t(home.online ? "deviceMenu.alwaysOnHint" : "deviceMenu.offline", { name: home.name })} />
++        )}
++      </div>
++    </SettingsGroup>
++  );
++}
++
++export function useNewDeviceThread(): ((botId: string) => void) | null {
++  const devices = useDevices("/api/devices");
++  return devices.length < 2 ? null : (botId) => window.dispatchEvent(new CustomEvent(NEW_DEVICE_THREAD_EVENT, { detail: botId }));
++}
++
++export function NewDeviceThreadDialog() {
++  const { state } = useStore();
++  const [botId, setBotId] = useState<string | null>(null);
++  useEffect(() => {
++    const open = (event: Event) => setBotId((event as CustomEvent<string>).detail);
++    window.addEventListener(NEW_DEVICE_THREAD_EVENT, open);
++    return () => window.removeEventListener(NEW_DEVICE_THREAD_EVENT, open);
++  }, []);
++  const bot = state.bots.find((one) => one.id === botId);
++  return <AnimatePresence>{bot && <NewDeviceThreadForm key={bot.id} bot={bot} onClose={() => setBotId(null)} />}</AnimatePresence>;
++}
++
++function NewDeviceThreadForm({ bot, onClose }: { bot: Bot; onClose: () => void }) {
++  const { dispatch } = useStore();
++  const devices = useDevices(`/api/bots/${bot.id}/devices`);
++  const own = devices.find((one) => one.self);
++  const [picked, setPicked] = useState<string | null>(null);
++  const [message, setMessage] = useState("");
++  const [starting, setStarting] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++  const device = devices.find((one) => one.id === picked) ?? own;
++  const elsewhere = device !== own;
++
++  async function start() {
++    if (!elsewhere) {
++      dispatch({ type: "newTask", botId: bot.id });
++      onClose();
++      return;
++    }
++    setStarting(true);
++    setError(null);
++    try {
++      await api(`/api/bots/${bot.id}/device-threads`, { method: "POST", body: JSON.stringify({ device: device!.id, threadId: bot.threadId, message }) });
++      dispatch({ type: "notice", notice: { kind: "note", botName: null, text: t("deviceMenu.started", { device: device!.name, name: bot.name }) } });
++      onClose();
++    } catch (cause) {
++      setError(friendlyError(cause));
++      setStarting(false);
++    }
++  }
++
++  return (
++    <FormDialog data-panel-modal="device-thread" title={t("deviceMenu.newThreadTitle", { name: bot.name })} saveLabel={t("deviceMenu.start")} busy={starting}
++      canSave={Boolean(device) && (!elsewhere || Boolean(message.trim()))} error={error ?? undefined} onSave={start} onClose={onClose}>
++      {device && <DeviceRow devices={devices} value={device.id} disabled={starting} onChange={setPicked} />}
++      {elsewhere && (
++        <>
++          <FormField label={t("deviceMenu.message")}>
++            <textarea autoFocus rows={4} value={message} disabled={starting} maxLength={100_000} onChange={(event) => setMessage(event.target.value)} className={textAreaCls} />
++          </FormField>
++          <NoteRow>{t("deviceMenu.elsewhereNote", { device: device!.name, name: bot.name })}</NoteRow>
++        </>
++      )}
++    </FormDialog>
++  );
++}
+diff --git a/src/components/SidebarBotMenu.tsx b/src/components/SidebarBotMenu.tsx
+index 4b87d8fd36694fe1c7c6888b4efc2c9c0b7c9f0c..a78917423cda3a4f552a1e6ec660f466df401b53 100644
+--- a/src/components/SidebarBotMenu.tsx
++++ b/src/components/SidebarBotMenu.tsx
+@@ -1,3 +1,4 @@
++import { useNewDeviceThread } from "./DeviceMenu";
+ import { useEffect, useLayoutEffect, useRef, useState } from "react";
+ import { createPortal } from "react-dom";
+ import { api, useStore, type Bot } from "@/state/store";
+@@ -70,6 +71,7 @@ export function BotContextMenu({
+   const more = moreIntent.current;
+   const shown = motion.value;
+   const { state, dispatch } = useStore();
++  const newOnDevice = useNewDeviceThread();
+   const admin = useOwnerOrAdmin();
+   const member = admin === false;
+   const mayMove = useMayMoveBots();
+@@ -260,7 +262,7 @@ export function BotContextMenu({
+   const remove = member ? null : <BotDeleteMenuItem key="delete" deleting={deleting} className={cn(GROK_MENU_ITEM, GROK_ROW_FILL, "text-ink hover:bg-transparent")} labelClassName={cn(GROK_LABEL, GROK_DANGER)} icon={deleting ? undefined : <GrokMenuIcon name="trash" danger />} label={t("sidebar.grok.delete")} onClick={() => { onClose(); onDelete(bot); }} />;
+   const groups = [
+     [remoteClient ? null : grokItem(bot.pinned ? "pin-slash" : "pin", bot.pinned ? t("sidebar.bot.unpin") : t("sidebar.bot.pin"), () => dispatch({ type: "updateBot", botId: bot.id, patch: { pinned: !bot.pinned } })), moveTo, readState],
+-    [rename],
++    [rename, newOnDevice && !member ? grokItem("pencil-square", t("deviceMenu.newThread"), () => newOnDevice(bot.id)) : null],
+     [copyId],
+     [settings],
+     [hide, remove],
+diff --git a/src/lib/new-bot.ts b/src/lib/new-bot.ts
+index a883a5c0e2f4a8dcd698578ce00f0b680b2da163..f8f50c006555de08d3f7a7cc4474267686759e1e 100644
+--- a/src/lib/new-bot.ts
++++ b/src/lib/new-bot.ts
+@@ -8,6 +8,7 @@ import { BotCreationDraft } from "./bot-creation-draft";
+ import { isBotLimitRefusal } from "./bot-limit";
+ import { createConfiguredBot } from "./create-configured-bot";
+ import { t } from "./i18n";
++import { onDevice } from "./on-device";
+ import { botCreated } from "./product-events";
+ import { readBotDefaults, type BotDefaultsAnswer } from "./bot-defaults-prefetch";
+ 
+@@ -81,8 +82,9 @@ async function createNewBot(section: string | undefined, bots: readonly Bot[], t
+ 
+ /** New bot: a bot made at once from the New bot defaults, with its chat open and ready for the first message. */
+ export async function makeNewBot(action: Extract<Action, { type: "newBot" }>, bots: readonly Bot[], dispatch: (action: Action) => void,
+-  request: typeof api = api): Promise<void> {
++  here: typeof api = api): Promise<void> {
+   if (currentTeamPeople()?.admin === false) return;
++  const request = action.device ? onDevice(here, action.device) : here;
+   let made: Awaited<ReturnType<typeof createNewBot>>;
+   try {
+     made = await createNewBot(action.section, bots, currentTeamPeople(), request, action.look);
+diff --git a/src/lib/on-device.ts b/src/lib/on-device.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..388822cca8ce1aee3a3190514a53b7906ed420d7
+--- /dev/null
++++ b/src/lib/on-device.ts
+@@ -0,0 +1,6 @@
++import type { api } from "@/state/store";
++import { ON_DEVICE_PARAM } from "../../shared/device-link";
++
++export function onDevice(request: typeof api, deviceId: string): typeof api {
++  return (path, init) => request(`${path}${path.includes("?") ? "&" : "?"}${ON_DEVICE_PARAM}=${encodeURIComponent(deviceId)}`, init);
++}
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 712bafc48116a45739b5d2c20e5b96645780562a..6e1cbbcefc887e10c8addad1be0c80465dd2ae0f 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -6197,6 +6197,17 @@
+   "settings.devices.alwaysOnHint": "This device never sleeps.",
+   "settings.devices.noTailscale": "Tailscale isn't running here, so other devices can't be found.",
+   "settings.devices.saveError": "Couldn't save: {error}",
++  "deviceMenu.device": "Device",
++  "deviceMenu.runsOn": "Runs on",
++  "deviceMenu.offline": "{name} is offline.",
++  "deviceMenu.alwaysOn": "Always on",
++  "deviceMenu.alwaysOnHint": "Runs on {name}, the home device, so it keeps replying while this computer sleeps.",
++  "deviceMenu.newThread": "New conversation on a device",
++  "deviceMenu.newThreadTitle": "New conversation with {name}",
++  "deviceMenu.start": "Start",
++  "deviceMenu.started": "Started on {device}. {name} gets the result in this conversation.",
++  "deviceMenu.message": "What should it do?",
++  "deviceMenu.elsewhereNote": "This runs on {device} with only what you write here. Its result comes back to this conversation and {name} carries on from it.",
+   "settings.home.title": "Home",
+   "settings.home.hint": "The device that keeps the settings all your devices share: the vault, saved logins, connected apps and sidebar sections. Each device keeps a copy for when that device can't be reached.",
+   "settings.home.device": "Home device",
+diff --git a/src/state/store.tsx b/src/state/store.tsx
+index 9ce9f5f495595cc825ef8a769a5912c15d2e3a33..a4a2e9b912091637ccaa02be51a607bfa1c8b91c 100644
+--- a/src/state/store.tsx
++++ b/src/state/store.tsx
+@@ -746,7 +746,7 @@ export type Action =
+   | { type: "renameTask"; botId: string; threadId: string; title: string }
+   | { type: "regenerateTaskTitle"; botId: string; threadId: string; onSettled?: (ok: boolean) => void }
+   | { type: "deleteTask"; botId: string; threadId: string }
+-  | { type: "newBot"; section?: string; preserveSelection?: boolean; onCreated?: (bot: Bot) => void; onError?: (message: string) => void;
++  | { type: "newBot"; section?: string; device?: string; preserveSelection?: boolean; onCreated?: (bot: Bot) => void; onError?: (message: string) => void;
+       /** Create New Bot's choices: the name, the shape and the colour, over the New bot defaults. */
+       look?: { name: string; color: MausColor; mascotBody: BotBodyId } }
+   | { type: "botCreationPending"; on: boolean }

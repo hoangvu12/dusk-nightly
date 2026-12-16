@@ -95,3 +95,35 @@ file = "patches/0020-bots-run-command-on-any-of-the-owner-s-devices.patch"
 [[patch]]
 name = "threads-start-a-thread-on-another-device-and-get-its-result"
 file = "patches/0021-threads-start-a-thread-on-another-device-and-get-its-result.patch"
+
+[[patch]]
+name = "threads-a-bot-s-thread-on-another-device-carries-its-instruc"
+file = "patches/0022-threads-a-bot-s-thread-on-another-device-carries-its-instruc.patch"
+
+[[patch]]
+name = "cloud-desktop-send-the-box-s-docker-commands-over-plain-ssh"
+file = "patches/0023-cloud-desktop-send-the-box-s-docker-commands-over-plain-ssh.patch"
+
+[[patch]]
+name = "cloud-desktop-name-the-box-when-it-can-t-be-reached-or-is-in"
+file = "patches/0024-cloud-desktop-name-the-box-when-it-can-t-be-reached-or-is-in.patch"
+
+[[patch]]
+name = "cloud-desktop-say-once-in-the-bot-s-chat-when-a-box-without"
+file = "patches/0025-cloud-desktop-say-once-in-the-bot-s-chat-when-a-box-without.patch"
+
+[[patch]]
+name = "threads-message-a-parent-child-or-sibling-thread-on-another"
+file = "patches/0026-threads-message-a-parent-child-or-sibling-thread-on-another.patch"
+
+[[patch]]
+name = "threads-child-threads-nest-under-the-thread-that-started-the"
+file = "patches/0027-threads-child-threads-nest-under-the-thread-that-started-the.patch"
+
+[[patch]]
+name = "device-menu-pick-the-device-for-a-new-bot-or-a-new-conversat"
+file = "patches/0028-device-menu-pick-the-device-for-a-new-bot-or-a-new-conversat.patch"
+
+[[patch]]
+name = "computers-drop-the-private-desktop-the-bundled-browser-and-t"
+file = "patches/0029-computers-drop-the-private-desktop-the-bundled-browser-and-t.patch"

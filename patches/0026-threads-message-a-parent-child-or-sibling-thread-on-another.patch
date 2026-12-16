@@ -1,0 +1,786 @@
+From 6b63152bda801d879eb6381d490a1752bd6887c0 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 07:02:04 +0700
+Subject: [PATCH] Threads: message a parent, child or sibling thread on another
+ device
+
+---
+ server/drivers/agents-call.ts            |   3 +-
+ server/drivers/agents-catalog.ts         |   4 +-
+ server/drivers/agents-thread-messages.ts |  30 ++++
+ server/remote-threads/remote-threads.ts  |  10 +-
+ server/remote-threads/thread-messages.ts | 101 +++++++++++++
+ server/thread-messages.e2e.test.ts       | 179 +++++++++++++++++++++++
+ src/locales/de.json                      |   1 +
+ src/locales/en.json                      |   1 +
+ src/locales/es.json                      |   1 +
+ src/locales/fr.json                      |   1 +
+ src/locales/hi.json                      |   1 +
+ src/locales/it.json                      |   1 +
+ src/locales/ja.json                      |   1 +
+ src/locales/ko.json                      |   1 +
+ src/locales/pl.json                      |   1 +
+ src/locales/pt-br.json                   |   1 +
+ src/locales/ru.json                      |   1 +
+ src/locales/source-hashes.json           |  45 ++++--
+ src/locales/tr.json                      |   1 +
+ src/locales/uk.json                      |   1 +
+ src/locales/vi.json                      |   1 +
+ src/locales/zh-tw.json                   |   1 +
+ src/locales/zh.json                      |   1 +
+ 23 files changed, 369 insertions(+), 19 deletions(-)
+ create mode 100644 server/drivers/agents-thread-messages.ts
+ create mode 100644 server/remote-threads/thread-messages.ts
+ create mode 100644 server/thread-messages.e2e.test.ts
+
+diff --git a/server/drivers/agents-call.ts b/server/drivers/agents-call.ts
+index 36df4546796847d8d71991c8a446090290d94f9d..04f6a0d78e121a710fdb89d792ca57a9ab90abff 100644
+--- a/server/drivers/agents-call.ts
++++ b/server/drivers/agents-call.ts
+@@ -47,7 +47,7 @@ import { STATUS_TOOL } from "../../shared/turn-progress.ts";
+ import { callStatusTool } from "./agents-status-tool.ts";
+ import { callSendMessageTool, SEND_MESSAGE_TOOL } from "./agents-send-message-tool.ts";
+ import { recallLink } from "./recall-link.ts";
+-import { callRemoteThread, remoteThreadLines } from "./agents-remote-threads.ts";
++import { callRemoteThread, remoteThreadLines } from "./agents-remote-threads.ts"; import { callMessageThread, MESSAGE_THREAD_TOOL } from "./agents-thread-messages.ts";
+ 
+ /** What a turn with no computer still does: most "use your computer" asks are reads a page fetch answers. */
+ export const NO_COMPUTER_NOTE = "\nNo computer is available here, but reading pages and searching the web need none: do every part of the task you can with those and your other tools, and say in one line only what setup would let you do the rest.";
+@@ -257,6 +257,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+   if (ARTIFACT_TOOL_NAMES.has(name)) return callArtifactTool(name, args, context);
+   if (name === STATUS_TOOL) return callStatusTool();
+   if (name === SEND_MESSAGE_TOOL) return callSendMessageTool();
++  if (name === MESSAGE_THREAD_TOOL) return callMessageThread(args, context);
+   if (name === "tool_result_read") {
+     if (typeof args.id !== "string" || !/^r-[0-9a-f-]{36}$/.test(args.id) ||
+       (args.offset !== undefined && (!Number.isSafeInteger(args.offset) || Number(args.offset) < 0))) {
+diff --git a/server/drivers/agents-catalog.ts b/server/drivers/agents-catalog.ts
+index 5736392131614f6653cac0bf0d0d1713184f73e3..92efb13d0d57a4300efa6e688015ed57ac8b22c4 100644
+--- a/server/drivers/agents-catalog.ts
++++ b/server/drivers/agents-catalog.ts
+@@ -26,7 +26,7 @@ import { SLACK_TOOL_DEFINITIONS, SLACK_TOOL_NAMES } from "./agents-slack-tools.t
+ import { STATUS_TOOL_DEFINITION } from "./agents-status-tool.ts";
+ import { SEND_MESSAGE_TOOL_DEFINITION } from "./agents-send-message-tool.ts";
+ import type { CatalogProfile } from "./agents-catalog-profile.ts";
+-import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption } from "./agents-remote-threads.ts";
++import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption } from "./agents-remote-threads.ts"; import { withThreadMessages } from "./agents-thread-messages.ts";
+ import { OTHER_CHATS, withoutOtherChats } from "./other-chats-catalog.ts"; import { CHAIN_FIELDS_SCHEMA, SCRIPT_SAVE_SCHEMA } from "./trigger-chain-schema.ts";
+ export { catalogProfileFromEnv, type CatalogProfile } from "./agents-catalog-profile.ts";
+ 
+@@ -970,7 +970,7 @@ export function fullInputSchema(name: string): unknown {
+ }
+ 
+ function catalogTools(profile: CatalogProfile) {
+-  const BOT_SCOPED_TOOLS = withDeviceOption(profile, TOOL_DEFINITIONS).filter((tool) =>
++  const BOT_SCOPED_TOOLS = withDeviceOption(profile, withThreadMessages(profile, TOOL_DEFINITIONS)).filter((tool) =>
+     (profile.botId === WATCHER_OPTIONS_CARD_BOT_ID || !WATCHER_TOOL_NAMES.has(tool.name)) &&
+     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log")) &&
+     (profile.computerSelection === true || tool.name !== "select_computer") &&
+diff --git a/server/drivers/agents-thread-messages.ts b/server/drivers/agents-thread-messages.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..dc395e4e8cc8580db5f7b31143a45eb3235cfc2c
+--- /dev/null
++++ b/server/drivers/agents-thread-messages.ts
+@@ -0,0 +1,30 @@
++import type { Json } from "./agents-client.ts";
++import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
++import type { CatalogProfile } from "./agents-catalog-profile.ts";
++
++export const MESSAGE_THREAD_TOOL = "message_thread";
++
++const MESSAGE_THREAD_TOOL_DEFINITION = {
++  name: MESSAGE_THREAD_TOOL,
++  description: "Send a message to a thread in your family on another device: a thread you started there (start_thread with device), the thread that started you, or a sibling (another thread it started). A running thread reads it when its current turn ends; a finished one starts a new turn, whose result reaches its starter as before. Any other thread is refused.",
++  inputSchema: {
++    type: "object",
++    additionalProperties: false,
++    properties: {
++      thread_id: { type: "string", description: "The thread's id, from start_thread, list_threads or a message it sent you." },
++      message: { type: "string", minLength: 1, maxLength: 100_000 },
++    },
++    required: ["thread_id", "message"],
++  },
++};
++
++export function withThreadMessages<T>(profile: Pick<CatalogProfile, "devices">, tools: readonly T[]): Array<T | typeof MESSAGE_THREAD_TOOL_DEFINITION> {
++  return profile.devices === true ? [...tools, MESSAGE_THREAD_TOOL_DEFINITION] : [...tools];
++}
++
++export async function callMessageThread(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
++  const { ok, body } = await context.client.apiResponse("/api/internal/thread-messages", { method: "POST", body: JSON.stringify({ thread_id: args.thread_id, message: args.message }) });
++  if (!ok) return { text: `Couldn't send that message: ${String(body.error ?? "unknown reason")}`, isError: true };
++  const to = `${String(body.label)} on ${String(body.device)}`;
++  return { text: body.running === true ? `Sent to ${to}. It is running, so it reads this when its current turn ends.` : `Sent to ${to}. It was not running, so this starts a new turn there.` };
++}
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index 3c31e1594c1750afad477acbcc2b93c9860ef5fb..887b4bcd4d141544e62d69633928520db5527ebd 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -14,6 +14,7 @@ import type { BotRecord, Message, Store } from "../store.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+ import { remoteParent, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
+ import { createPersonas, type PersonasDeps } from "./persona.ts";
++import { createThreadMessages } from "./thread-messages.ts";
+ 
+ const REDELIVER_MS = 10_000;
+ const STATES_TIMEOUT_MS = 3_000;
+@@ -254,13 +255,20 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     }));
+   }
+ 
++  const messages = createThreadMessages({ link, store, families: saved, threadBusy: deps.threadBusy, drainQueue: deps.drainQueue });
+   const internalRoutes = (scope: {
+     from: BotRecord; fromThreadId: string; origin: () => WorkOrigin;
+     ownsThread: (botId: string, threadId: string) => boolean; startRefusal: () => string | null;
+   }): RouteHandler =>
+     async ({ req, res, path, method, json, readBody }) => {
+-      if (path !== "/api/internal/remote-threads") return PASS;
++      const messaging = path === "/api/internal/thread-messages";
++      if (path !== "/api/internal/remote-threads" && !messaging) return PASS;
+       if (!scope.ownsThread(scope.from.id, scope.fromThreadId)) return json(res, 403, { error: "source conversation does not belong to sender" });
++      if (messaging) {
++        if (method !== "POST") return PASS;
++        const sent = await messages.send(scope.from, scope.fromThreadId, scope.origin(), await readBody(req, 200_000));
++        return json(res, sent.status, sent.body);
++      }
+       if (method === "GET") return json(res, 200, { threads: await list(scope.from) });
+       if (method !== "POST") return PASS;
+       const refused = scope.startRefusal();
+diff --git a/server/remote-threads/thread-messages.ts b/server/remote-threads/thread-messages.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..27b99ac020f1af897890eadb85bfc95ee504282b
+--- /dev/null
++++ b/server/remote-threads/thread-messages.ts
+@@ -0,0 +1,101 @@
++import { z } from "zod";
++
++import type { DeviceLink } from "../device-link/link.ts";
++import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
++import { workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
++import { conversationLanguage, serverLine } from "../server-lines.ts";
++import { queueSteeredMessage } from "../steer-queue.ts";
++import type { BotRecord, Store } from "../store.ts";
++
++type Parent = { botId: string; threadId: string };
++
++export interface ThreadFamilies {
++  started: ReadonlyArray<{ threadId: string; deviceId: string; parent: Parent }>;
++  hosted: ReadonlyArray<{ threadId: string; botId: string; parentDeviceId: string; parent: Parent }>;
++}
++
++export const threadMessage = linkRoute("thread-message",
++  z.object({
++    from: z.object({ botId: z.string().min(1), botName: z.string(), threadId: z.string().min(1), label: z.string(), device: z.string() }),
++    toThreadId: z.string().min(1),
++    siblingOf: z.string().min(1).optional(),
++    text: z.string().trim().min(1).max(100_000),
++    origin: workOriginSchema,
++  }),
++  z.object({ label: z.string(), device: z.string(), running: z.boolean() }));
++
++type Sent = z.output<typeof threadMessage.output>;
++type Relation = "parent" | "child" | "sibling";
++
++const FROM: Record<Relation, string> = { parent: "your parent thread", child: "your child thread", sibling: "your sibling thread" };
++
++const notFamily = (threadId: string) =>
++  `Thread ${threadId} is not in this thread's family. A thread can message only its parent, the threads it started on other devices, and its siblings (the other threads its parent started there).`;
++
++export interface ThreadMessagesDeps {
++  link: DeviceLink;
++  store: Pick<Store, "bot" | "taskByThread" | "appendMessage">;
++  families: ThreadFamilies;
++  threadBusy(botId: string, threadId: string): boolean;
++  drainQueue(): void;
++}
++
++export function createThreadMessages({ link, store, families, threadBusy, drainQueue }: ThreadMessagesDeps) {
++  const here = () => link.devices()[0]!.name;
++  const label = (botId: string, threadId: string) => {
++    const task = store.taskByThread(botId, threadId);
++    return task ? `#${task.title}` : `@${store.bot(botId)?.name ?? botId}`;
++  };
++
++  function deliver(botId: string, threadId: string, relation: Relation, input: z.output<typeof threadMessage.input>): Sent {
++    const bot = store.bot(botId);
++    if (!bot || (!store.taskByThread(botId, threadId) && bot.threadId !== threadId)) throw new DeviceLinkError(404, `Thread ${threadId} was deleted.`);
++    const running = threadBusy(botId, threadId);
++    const { from } = input;
++    const text = `From ${FROM[relation]} ${from.label} on ${from.device} [thread id: ${from.threadId}]:\n\n${input.text}`;
++    queueSteeredMessage(botId, threadId, text, {
++      peerAsk: { botId: from.botId, name: from.botName },
++      origin: input.origin,
++      prompt: `${text}\n\n(This comes from another thread of the same work, not the person's words. To answer it, call message_thread with thread id ${from.threadId}.)`,
++    });
++    drainQueue();
++    return { label: label(botId, threadId), device: here(), running };
++  }
++
++  link.handle(threadMessage, async (input, caller) => {
++    const toChild = families.hosted.find((record) => record.threadId === input.toThreadId && record.parentDeviceId === caller.id && record.parent.threadId === (input.siblingOf ?? input.from.threadId));
++    if (toChild) return deliver(toChild.botId, toChild.threadId, input.siblingOf ? "sibling" : "parent", input);
++    const sender = input.siblingOf ? undefined : families.started.find((record) => record.threadId === input.from.threadId && record.deviceId === caller.id);
++    if (sender && input.toThreadId === sender.parent.threadId) return deliver(sender.parent.botId, sender.parent.threadId, "child", input);
++    const sibling = sender && families.started.find((record) => record.threadId === input.toThreadId && record.threadId !== sender.threadId
++      && record.parent.botId === sender.parent.botId && record.parent.threadId === sender.parent.threadId);
++    if (sibling) return link.call(sibling.deviceId, threadMessage, { ...input, siblingOf: sender.parent.threadId });
++    throw new DeviceLinkError(403, notFamily(input.toThreadId));
++  });
++
++  async function send(from: BotRecord, fromThreadId: string, origin: WorkOrigin, body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
++    const toThreadId = typeof body.thread_id === "string" ? body.thread_id.trim() : "";
++    const text = typeof body.message === "string" ? body.message.trim() : "";
++    if (!toThreadId || !text) return { status: 400, body: { error: "thread_id and message are required" } };
++    const child = families.started.find((record) => record.threadId === toThreadId && record.parent.botId === from.id && record.parent.threadId === fromThreadId);
++    const deviceId = child?.deviceId ?? families.hosted.find((record) => record.threadId === fromThreadId && record.botId === from.id)?.parentDeviceId;
++    if (!deviceId) return { status: 403, body: { error: notFamily(toThreadId) } };
++    let sent: Sent;
++    try {
++      sent = await link.call(deviceId, threadMessage, {
++        from: { botId: from.id, botName: from.name, threadId: fromThreadId, label: label(from.id, fromThreadId), device: here() },
++        toThreadId, text, origin: origin.kind === "user" ? { kind: "user", request: origin.request } : origin,
++      });
++    } catch (error) {
++      if (!(error instanceof DeviceLinkError)) throw error;
++      return { status: error.status === 403 || error.status === 404 ? error.status : 502, body: { error: error.message } };
++    }
++    store.appendMessage(fromThreadId, {
++      role: "bot", kind: "activity",
++      tool: { name: serverLine(conversationLanguage(fromThreadId), "server.threadMessages.sent", { thread: sent.label, device: sent.device }), ok: true },
++    });
++    return { status: 200, body: sent };
++  }
++
++  return { send };
++}
+diff --git a/server/thread-messages.e2e.test.ts b/server/thread-messages.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..da75d8291d6f274611cdcf4809cf2ebfcc75b157
+--- /dev/null
++++ b/server/thread-messages.e2e.test.ts
+@@ -0,0 +1,179 @@
++import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { dirname, join } from "node:path";
++import { fileURLToPath } from "node:url";
++import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
++
++import type { DevicesView } from "../shared/device-link.ts";
++import { runControlDusk } from "../scripts/control-dusk.ts";
++import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++
++const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-claude-cli.ts");
++const HELD = [{ name: "Bash", input: { command: "sleep 600" }, hold: true }];
++
++type Host = "pc" | "sg" | "us";
++type Call = { tool: string; arguments: Record<string, unknown> };
++type Bot = { id: string; name: string; threadId: string; busy?: boolean; tasks: Array<{ threadId: string; title: string; busy?: boolean }> };
++type Line = { role: string; kind: string; text?: string; tool?: { name: string }; peerAsk?: { name: string } };
++
++let linked: LinkedServers;
++const servers = {} as Record<Host, LinkedServer>;
++const helpers = {} as Record<Host, Bot>;
++let scratch: string;
++const file = (name: string) => join(scratch, name);
++
++const bots = async (host: Host): Promise<Bot[]> => ((await (await fetch(`${servers[host].url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
++const history = async (host: Host, botId: string, threadId: string): Promise<Line[]> =>
++  ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", servers[host].url])) as { messages: Line[] }).messages;
++const userLines = async (host: Host, botId: string, threadId: string) => (await history(host, botId, threadId)).filter((line) => line.role === "user").map((line) => line.text ?? "");
++const activities = async (host: Host, botId: string, threadId: string) => (await history(host, botId, threadId)).filter((line) => line.kind === "activity").map((line) => line.tool?.name ?? "");
++const threadLabel = async (host: Host, threadId: string) => {
++  const bot = (await bots(host)).find((one) => one.threadId === threadId)!;
++  const task = bot.tasks.find((one) => one.threadId === threadId);
++  return task ? `#${task.title}` : `@${bot.name}`;
++};
++const results = (host: Host): string[] => existsSync(file(`${host}-results.jsonl`))
++  ? readFileSync(file(`${host}-results.jsonl`), "utf8").split("\n").filter(Boolean)
++    .map((line) => (JSON.parse(line) as { content: Array<{ text: string }> | string }).content)
++    .map((content) => (typeof content === "string" ? content : content.map((part) => part.text).join("\n")))
++  : [];
++const tools = (host: Host, calls: unknown[]) => writeFileSync(file(`${host}-tools.json`), JSON.stringify(calls));
++
++const message = (threadId: string, text: string): Call => ({ tool: "message_thread", arguments: { thread_id: threadId, message: text } });
++const startOn = (device: string, title: string): Call => ({ tool: "start_thread", arguments: { title, message: `Do ${title}.`, device } });
++const threadIdIn = (text: string) => /thread id: ([\w-]+)/.exec(text)![1]!;
++
++async function quiet(): Promise<void> {
++  const busy = async () => (await Promise.all((["pc", "sg", "us"] as const).map(bots))).flat().some((bot) => bot.busy || bot.tasks.some((task) => task.busy));
++  await vi.waitFor(async () => {
++    expect(await busy()).toBe(false);
++    await new Promise((resolve) => setTimeout(resolve, 750));
++    expect(await busy()).toBe(false);
++  }, { timeout: 60_000, interval: 250 });
++}
++
++async function scripted(host: Host, calls: Call[], trigger: () => Promise<unknown>): Promise<string[]> {
++  const before = results(host).length;
++  tools(host, calls.map((call) => ({ server: "agents", name: call.tool, input: call.arguments })));
++  await trigger();
++  await expect.poll(() => results(host).length, { timeout: 60_000 }).toBeGreaterThanOrEqual(before + calls.length);
++  tools(host, []);
++  return results(host).slice(before);
++}
++
++async function pcTurn(bot: Bot, calls: Call[]): Promise<string[]> {
++  await quiet();
++  const said = await scripted("pc", calls, () => runControlDusk(["send", "--bot", bot.id, "--text", "go", "--url", servers.pc.url]));
++  await runControlDusk(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "60", "--url", servers.pc.url]);
++  return said;
++}
++
++async function engines(host: Host): Promise<void> {
++  const server = servers[host];
++  await server.stop();
++  const environment = {
++    FAKE_CLAUDE_TOOL_CALLS_FILE: file(`${host}-tools.json`), FAKE_CLAUDE_TOOL_RESULTS: file(`${host}-results.jsonl`),
++    FAKE_CLAUDE_RELEASE: file("release"), FAKE_CLAUDE_DUMP_DIR: file(`${host}-dumps`),
++  };
++  writeFileSync(join(server.dataDir, "config.json"), JSON.stringify({ language: "en", instances: { claude: { driver: "claudeAgent", displayName: "Fixture", config: { cli: FAKE_CLI }, environment } } }));
++  await server.start();
++}
++
++beforeAll(async () => {
++  scratch = mkdtempSync(join(tmpdir(), "dusk-thread-messages-"));
++  linked = await launchLinkedServers(["pc", "linux-sg", "linux-us"]);
++  [servers.pc, servers.sg, servers.us] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
++  for (const host of ["pc", "sg", "us"] as const) {
++    tools(host, []);
++    mkdirSync(file(`${host}-dumps`));
++    await engines(host);
++  }
++  await vi.waitFor(async () => {
++    const views = await Promise.all(Object.values(servers).map(async (server) => (await (await fetch(`${server.url}/api/devices`)).json()) as DevicesView));
++    expect(views.every((view) => view.devices.length === 3 && view.devices.every((device) => device.online))).toBe(true);
++  }, { timeout: 30_000, interval: 250 });
++  for (const host of ["pc", "sg", "us"] as const) helpers[host] = (await bots(host))[0]!;
++}, 240_000);
++
++afterAll(async () => {
++  await linked?.close();
++  if (scratch) rmSync(scratch, { recursive: true, force: true });
++}, 60_000);
++
++describe("messages between threads on different devices", () => {
++  let steered: string;
++
++  it("a parent's follow-up reaches its running child on another device, shows in both histories, and the child reads it on its next turn", async () => {
++    const parent = helpers.pc;
++    tools("sg", HELD);
++    steered = threadIdIn((await pcTurn(parent, [startOn("linux-sg", "Steer me")]))[0]!);
++    await expect.poll(async () => (await bots("sg"))[0]!.tasks.find((task) => task.threadId === steered)?.busy, { timeout: 30_000 }).toBe(true);
++
++    const [sent] = await scripted("pc", [message(steered, "Also count the folders.")], () => runControlDusk(["send", "--bot", parent.id, "--text", "go", "--url", servers.pc.url]));
++    expect(sent).toBe("Sent to #Steer me on linux-sg. It is running, so it reads this when its current turn ends.");
++    await runControlDusk(["wait", "--bot", parent.id, "--task", parent.threadId, "--timeout", "60", "--url", servers.pc.url]);
++    expect(await activities("pc", parent.id, parent.threadId)).toContain("Sent a message to #Steer me on linux-sg");
++
++    const line = `From your parent thread ${await threadLabel("pc", parent.threadId)} on pc [thread id: ${parent.threadId}]:\n\nAlso count the folders.`;
++    expect(await userLines("sg", helpers.sg.id, steered)).not.toContain(line);
++    writeFileSync(file("release"), "");
++    await expect.poll(() => userLines("sg", helpers.sg.id, steered), { timeout: 30_000 }).toContain(line);
++    const page = (await (await fetch(`${servers.sg.url}/api/threads/${steered}/messages?limit=200`)).json()) as { messages: Line[] };
++    expect(page.messages.find((one) => one.text === line)?.peerAsk?.name).toBe(parent.name);
++    await expect.poll(() => readdirSync(file("sg-dumps")).some((name) => readFileSync(join(file("sg-dumps"), name), "utf8").includes("Also count the folders.")), { timeout: 30_000 }).toBe(true);
++    await expect.poll(async () => (await userLines("pc", parent.id, parent.threadId)).filter((text) => text.startsWith(`#Steer me on linux-sg finished [thread id: ${steered}]`)), { timeout: 30_000 }).toHaveLength(1);
++    tools("sg", []);
++    rmSync(file("release"));
++  }, 240_000);
++
++  it("a message to a finished child starts a new turn there, whose result resumes the parent again", async () => {
++    const parent = helpers.pc;
++    const [sent] = await pcTurn(parent, [message(steered, "One more: name the biggest file.")]);
++    expect(sent).toBe("Sent to #Steer me on linux-sg. It was not running, so this starts a new turn there.");
++    await expect.poll(async () => {
++      const lines = await history("sg", helpers.sg.id, steered);
++      const asked = lines.findIndex((one) => one.role === "user" && one.text?.endsWith("\n\nOne more: name the biggest file."));
++      return asked >= 0 && lines.slice(asked + 1).some((one) => one.role === "bot" && one.kind === "text");
++    }, { timeout: 30_000 }).toBe(true);
++    await expect.poll(async () => (await userLines("pc", parent.id, parent.threadId)).filter((text) => text.startsWith(`#Steer me on linux-sg finished [thread id: ${steered}]`)), { timeout: 30_000 }).toHaveLength(2);
++  }, 240_000);
++
++  it("two siblings on different devices message each other, and a child messages its parent", async () => {
++    const parent = helpers.pc;
++    const [leftStarted, rightStarted] = await pcTurn(parent, [startOn("linux-sg", "Left"), startOn("linux-us", "Right")]);
++    const [left, right] = [threadIdIn(leftStarted!), threadIdIn(rightStarted!)];
++    await quiet();
++
++    const [leftSaid] = await scripted("sg", [message(right, "I take files A to M.")], () => pcTurn(parent, [message(left, "Agree a split with Right.")]));
++    expect(leftSaid).toBe("Sent to #Right on linux-us. It was not running, so this starts a new turn there.");
++    await expect.poll(() => userLines("us", helpers.us.id, right), { timeout: 30_000 }).toContain(`From your sibling thread #Left on linux-sg [thread id: ${left}]:\n\nI take files A to M.`);
++    expect(await activities("sg", helpers.sg.id, left)).toContain("Sent a message to #Right on linux-us");
++    await quiet();
++
++    const said = await scripted("us", [message(left, "Fine, I take N to Z."), message(parent.threadId, "We split the files.")], () => pcTurn(parent, [message(right, "Answer Left.")]));
++    expect(said).toEqual([
++      "Sent to #Left on linux-sg. It was not running, so this starts a new turn there.",
++      `Sent to ${await threadLabel("pc", parent.threadId)} on pc. It was not running, so this starts a new turn there.`,
++    ]);
++    await expect.poll(() => userLines("sg", helpers.sg.id, left), { timeout: 30_000 }).toContain(`From your sibling thread #Right on linux-us [thread id: ${right}]:\n\nFine, I take N to Z.`);
++    await expect.poll(() => userLines("pc", parent.id, parent.threadId), { timeout: 30_000 }).toContain(`From your child thread #Right on linux-us [thread id: ${right}]:\n\nWe split the files.`);
++    expect(await activities("us", helpers.us.id, right)).toEqual(expect.arrayContaining(["Sent a message to #Left on linux-sg", `Sent a message to ${await threadLabel("pc", parent.threadId)} on pc`]));
++  }, 240_000);
++
++  it("refuses messages to threads outside the sender's family, from a parent and from a child", async () => {
++    const parent = helpers.pc;
++    await runControlDusk(["new-bot", "--name", "Other", "--url", servers.pc.url]);
++    const other = (await bots("pc")).find((bot) => bot.name === "Other")!;
++    const stranger = threadIdIn((await pcTurn(other, [startOn("linux-sg", "Stranger")]))[0]!);
++    const left = (await bots("sg"))[0]!.tasks.find((task) => task.title === "Left")!.threadId;
++    const refusal = (threadId: string) => `Couldn't send that message: Thread ${threadId} is not in this thread's family. A thread can message only its parent, the threads it started on other devices, and its siblings (the other threads its parent started there).`;
++
++    expect(await pcTurn(parent, [message(stranger, "Hi."), message(helpers.sg.threadId, "Hi.")])).toEqual([refusal(stranger), refusal(helpers.sg.threadId)]);
++    await quiet();
++    expect(await scripted("sg", [message(stranger, "Hi."), message(helpers.sg.threadId, "Hi.")], () => pcTurn(parent, [message(left, "Say hi around.")])))
++      .toEqual([refusal(stranger), refusal(helpers.sg.threadId)]);
++    await quiet();
++    expect((await userLines("sg", helpers.sg.id, stranger)).filter((text) => text.startsWith("From "))).toEqual([]);
++    expect((await userLines("sg", helpers.sg.id, helpers.sg.threadId)).filter((text) => text.startsWith("From "))).toEqual([]);
++  }, 240_000);
++});
+diff --git a/src/locales/de.json b/src/locales/de.json
+index cb5d44d1ddd0af6ec9aab6474f31d21bc760e694..4d27a510454fa1f500fb6d11754dbca539505a1a 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -437,6 +437,7 @@
+   "server.rooms.postedIn": "Gepostet in {room}",
+   "server.rooms.openedThread": "Thread #{title} geöffnet",
+   "server.remoteThreads.started": "Thread #{title} auf {device} gestartet",
++  "server.threadMessages.sent": "Nachricht an {thread} auf {device} gesendet",
+   "server.rooms.held": "{bot} ist angehalten (von dir gestoppt). Erwähne ihn mit @ oder schreib „resume“",
+   "server.rooms.finishedNoSummary": "{bot} ist ohne Zusammenfassung fertig geworden",
+   "server.rooms.finishedNoSummaryAsking": "{bot} ist ohne Zusammenfassung fertig geworden, ich frage nach einem kurzen Ergebnis",
+diff --git a/src/locales/en.json b/src/locales/en.json
+index d9c8d896280c1644a400936186cb49becb209fba..df29d016b109e0687fb74e34675ba231b1b93d5c 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -441,6 +441,7 @@
+   "server.rooms.postedIn": "Posted in {room}",
+   "server.rooms.openedThread": "Opened thread #{title}",
+   "server.remoteThreads.started": "Started thread #{title} on {device}",
++  "server.threadMessages.sent": "Sent a message to {thread} on {device}",
+   "server.rooms.held": "{bot} is held (stopped by you): @mention it or say resume",
+   "server.rooms.finishedNoSummary": "{bot} finished without a summary",
+   "server.rooms.finishedNoSummaryAsking": "{bot} finished without a summary, asking for a short result",
+diff --git a/src/locales/es.json b/src/locales/es.json
+index ff00c873f1503d2a41109ecbcbf6e404a0388058..c6052b61a5cdec306b9dce24291a4ff27b5d0d64 100644
+--- a/src/locales/es.json
++++ b/src/locales/es.json
+@@ -396,6 +396,7 @@
+   "server.rooms.postedIn": "Publicado en {room}",
+   "server.rooms.openedThread": "Hilo #{title} abierto",
+   "server.remoteThreads.started": "Hilo #{title} iniciado en {device}",
++  "server.threadMessages.sent": "Mensaje enviado a {thread} en {device}",
+   "server.rooms.held": "{bot} está en pausa (lo detuviste tú). Menciónalo con @ o escribe «resume»",
+   "server.rooms.finishedNoSummary": "{bot} terminó sin un resumen",
+   "server.rooms.finishedNoSummaryAsking": "{bot} terminó sin un resumen; le pido un resultado breve",
+diff --git a/src/locales/fr.json b/src/locales/fr.json
+index 373dcabefd78f9a78bd8ddcd9f386070f315edf6..33a023f58750bf7c3278024c176636cc2ed6f672 100644
+--- a/src/locales/fr.json
++++ b/src/locales/fr.json
+@@ -201,6 +201,7 @@
+   "server.rooms.postedIn": "Publié dans {room}",
+   "server.rooms.openedThread": "Fil #{title} ouvert",
+   "server.remoteThreads.started": "Fil #{title} lancé sur {device}",
++  "server.threadMessages.sent": "Message envoyé à {thread} sur {device}",
+   "server.rooms.held": "{bot} est en pause (arrêté par vous). Mentionnez-le avec @ ou écrivez « resume »",
+   "server.rooms.finishedNoSummary": "{bot} a terminé sans résumé",
+   "server.rooms.finishedNoSummaryAsking": "{bot} a terminé sans résumé : je lui demande un bref résultat",
+diff --git a/src/locales/hi.json b/src/locales/hi.json
+index 13e47bd435a7a4a9658e06083f35709fdb5c8723..d4a37bc8a3316b2cb5a0f5b96602f258c305ed1b 100644
+--- a/src/locales/hi.json
++++ b/src/locales/hi.json
+@@ -201,6 +201,7 @@
+   "server.rooms.postedIn": "{room} में पोस्ट किया",
+   "server.rooms.openedThread": "थ्रेड #{title} खोला",
+   "server.remoteThreads.started": "{device} पर थ्रेड #{title} शुरू किया",
++  "server.threadMessages.sent": "{device} पर {thread} को संदेश भेजा",
+   "server.rooms.held": "{bot} रोका गया है (आपने रोका)। @ से उसका ज़िक्र करें या “resume” लिखें",
+   "server.rooms.finishedNoSummary": "{bot} ने बिना सारांश के काम पूरा किया",
+   "server.rooms.finishedNoSummaryAsking": "{bot} ने बिना सारांश के काम पूरा किया; छोटा नतीजा माँगा जा रहा है",
+diff --git a/src/locales/it.json b/src/locales/it.json
+index 1185faf62280122b73928b8673d7e4751c29e3e8..5026b095b4b7a1639f704bb55edf53f36f30bee4 100644
+--- a/src/locales/it.json
++++ b/src/locales/it.json
+@@ -239,6 +239,7 @@
+   "server.rooms.postedIn": "Pubblicato in {room}",
+   "server.rooms.openedThread": "Thread #{title} aperto",
+   "server.remoteThreads.started": "Thread #{title} avviato su {device}",
++  "server.threadMessages.sent": "Messaggio inviato a {thread} su {device}",
+   "server.rooms.held": "{bot} è in pausa (fermato da te). Menzionalo con @ o scrivi «resume»",
+   "server.rooms.finishedNoSummary": "{bot} ha finito senza un riepilogo",
+   "server.rooms.finishedNoSummaryAsking": "{bot} ha finito senza un riepilogo: gli chiedo un breve risultato",
+diff --git a/src/locales/ja.json b/src/locales/ja.json
+index c66666bebab0a8dd8799a7c30e0a91cb8d4fb504..f89138341989f5996844047ebd77a3fd380bf8db 100644
+--- a/src/locales/ja.json
++++ b/src/locales/ja.json
+@@ -240,6 +240,7 @@
+   "server.rooms.postedIn": "{room} に投稿しました",
+   "server.rooms.openedThread": "スレッド #{title} を開きました",
+   "server.remoteThreads.started": "{device} でスレッド #{title} を開始しました",
++  "server.threadMessages.sent": "{device} の {thread} にメッセージを送信しました",
+   "server.rooms.held": "{bot} は保留中です（あなたが停止しました）。@ でメンションするか「resume」と送ってください",
+   "server.rooms.finishedNoSummary": "{bot} は要約なしで終了しました",
+   "server.rooms.finishedNoSummaryAsking": "{bot} は要約なしで終了しました。短い結果を求めています",
+diff --git a/src/locales/ko.json b/src/locales/ko.json
+index 91c2397f2dd3e80982a093c6d56038a4e340e4db..579a188c806de8a70efd12177b93d4a5fe06307d 100644
+--- a/src/locales/ko.json
++++ b/src/locales/ko.json
+@@ -267,6 +267,7 @@
+   "server.rooms.postedIn": "{room}에 게시했어요",
+   "server.rooms.openedThread": "스레드 #{title}을(를) 열었어요",
+   "server.remoteThreads.started": "{device}에서 스레드 #{title}을(를) 시작했어요",
++  "server.threadMessages.sent": "{device}의 {thread}에 메시지를 보냈습니다",
+   "server.rooms.held": "{bot}은(는) 보류 중이에요(회원님이 멈췄어요). @로 멘션하거나 “resume”이라고 입력하세요",
+   "server.rooms.finishedNoSummary": "{bot}이(가) 요약 없이 끝냈어요",
+   "server.rooms.finishedNoSummaryAsking": "{bot}이(가) 요약 없이 끝냈어요. 짧은 결과를 요청하는 중이에요",
+diff --git a/src/locales/pl.json b/src/locales/pl.json
+index 663f77121f2cf878564ef224520755b05712d49d..0ca9a8a56e61020a561c6784ab087ebeefcf1f7c 100644
+--- a/src/locales/pl.json
++++ b/src/locales/pl.json
+@@ -240,6 +240,7 @@
+   "server.rooms.postedIn": "Opublikowano w {room}",
+   "server.rooms.openedThread": "Otwarto wątek #{title}",
+   "server.remoteThreads.started": "Uruchomiono wątek #{title} na {device}",
++  "server.threadMessages.sent": "Wysłano wiadomość do {thread} na {device}",
+   "server.rooms.held": "{bot} jest wstrzymany (zatrzymany przez ciebie). Wspomnij go przez @ albo napisz „resume”",
+   "server.rooms.finishedNoSummary": "{bot} skończył bez podsumowania",
+   "server.rooms.finishedNoSummaryAsking": "{bot} skończył bez podsumowania; proszę o krótki wynik",
+diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
+index e6fe804a0818e71a766e760986f308fb8a1463bd..00443a439e76a8403302e03346a7ca715fba9251 100644
+--- a/src/locales/pt-br.json
++++ b/src/locales/pt-br.json
+@@ -232,6 +232,7 @@
+   "server.rooms.postedIn": "Publicado em {room}",
+   "server.rooms.openedThread": "Conversa #{title} aberta",
+   "server.remoteThreads.started": "Conversa #{title} iniciada em {device}",
++  "server.threadMessages.sent": "Mensagem enviada para {thread} em {device}",
+   "server.rooms.held": "{bot} está em pausa (parado por você). Mencione-o com @ ou digite “resume”",
+   "server.rooms.finishedNoSummary": "{bot} terminou sem um resumo",
+   "server.rooms.finishedNoSummaryAsking": "{bot} terminou sem um resumo; pedindo um resultado curto",
+diff --git a/src/locales/ru.json b/src/locales/ru.json
+index 2f42743c758d204e37595ea81c1ea165ab19eb22..e8124eea4b67e9cd1f44adeb2cd61e09cc3a96fb 100644
+--- a/src/locales/ru.json
++++ b/src/locales/ru.json
+@@ -240,6 +240,7 @@
+   "server.rooms.postedIn": "Опубликовано в {room}",
+   "server.rooms.openedThread": "Открыта ветка #{title}",
+   "server.remoteThreads.started": "Запущена ветка #{title} на {device}",
++  "server.threadMessages.sent": "Сообщение отправлено в {thread} на {device}",
+   "server.rooms.held": "{bot} приостановлен (вы его остановили). Упомяните его через @ или напишите «resume»",
+   "server.rooms.finishedNoSummary": "{bot} закончил без итога",
+   "server.rooms.finishedNoSummaryAsking": "{bot} закончил без итога, прошу краткий результат",
+diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
+index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695be993afeb 100644
+--- a/src/locales/source-hashes.json
++++ b/src/locales/source-hashes.json
+@@ -9891,7 +9891,8 @@
+       "server.status.runningCommand": "1216a55213e64862106f23afd0324829d15ec37e25f894a00a59c47c61cf1484",
+       "server.status.editingFiles": "d868fdd01755f295f90b7740277dbc994ecb847e29a06c2db5d72ef66e898764",
+       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
+-      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
++      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+     },
+     "es": {
+       "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
+@@ -19736,7 +19737,8 @@
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
+-      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
++      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+     },
+     "fr": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -23162,7 +23164,8 @@
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
+-      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
++      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+     },
+     "hi": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -26586,7 +26589,8 @@
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
+-      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
++      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+     },
+     "it": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -32681,7 +32685,8 @@
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
+-      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
++      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+     },
+     "ja": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -38962,7 +38967,8 @@
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
+-      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
++      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+     },
+     "ko": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -45628,7 +45634,8 @@
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
+-      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
++      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+     },
+     "pl": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -51883,7 +51890,8 @@
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
+-      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
++      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+     },
+     "pt-br": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -58015,7 +58023,8 @@
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
+-      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
++      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+     },
+     "ru": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -64277,7 +64286,8 @@
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
+-      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
++      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+     },
+     "tr": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -69524,7 +69534,8 @@
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
+-      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
++      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+     },
+     "uk": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -73249,7 +73260,8 @@
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
+-      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
++      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+     },
+     "vi": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -78496,7 +78508,8 @@
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
+-      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
++      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+     },
+     "zh": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -86269,7 +86282,8 @@
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
+-      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
++      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+     },
+     "zh-tw": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -92493,7 +92507,8 @@
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
+-      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
++      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+     }
+   }
+ }
+diff --git a/src/locales/tr.json b/src/locales/tr.json
+index 210e3777672e07a29ad46cbff0bd3fd84d02ff4d..425f2b780c625153b923b957add572d1a43bb020 100644
+--- a/src/locales/tr.json
++++ b/src/locales/tr.json
+@@ -234,6 +234,7 @@
+   "server.rooms.postedIn": "{room} odasında paylaşıldı",
+   "server.rooms.openedThread": "#{title} konusu açıldı",
+   "server.remoteThreads.started": "{device} üzerinde #{title} konusu başlatıldı",
++  "server.threadMessages.sent": "{device} üzerindeki {thread} konusuna mesaj gönderildi",
+   "server.rooms.held": "{bot} beklemede (siz durdurdunuz). @ ile ondan bahsedin veya “resume” yazın",
+   "server.rooms.finishedNoSummary": "{bot} özet olmadan bitirdi",
+   "server.rooms.finishedNoSummaryAsking": "{bot} özet olmadan bitirdi; kısa bir sonuç isteniyor",
+diff --git a/src/locales/uk.json b/src/locales/uk.json
+index 564ecc9be0312c1106856d6e199c30e07409040b..2b30edf4b0d4eacfea4e49bbdf77d73d7fdbb005 100644
+--- a/src/locales/uk.json
++++ b/src/locales/uk.json
+@@ -202,6 +202,7 @@
+   "server.rooms.postedIn": "Опубліковано в {room}",
+   "server.rooms.openedThread": "Відкрито гілку #{title}",
+   "server.remoteThreads.started": "Запущено гілку #{title} на {device}",
++  "server.threadMessages.sent": "Повідомлення надіслано до {thread} на {device}",
+   "server.rooms.held": "{bot} призупинений (ви його зупинили). Згадайте його через @ або напишіть «resume»",
+   "server.rooms.finishedNoSummary": "{bot} завершив без підсумку",
+   "server.rooms.finishedNoSummaryAsking": "{bot} завершив без підсумку, прошу короткий результат",
+diff --git a/src/locales/vi.json b/src/locales/vi.json
+index 2140416423e4344ee581780a3d4cfbbfc96b2fc7..8eed2600ec0e1dec25c9356b2587e7b15c6b82b3 100644
+--- a/src/locales/vi.json
++++ b/src/locales/vi.json
+@@ -234,6 +234,7 @@
+   "server.rooms.postedIn": "Đã đăng trong {room}",
+   "server.rooms.openedThread": "Đã mở luồng #{title}",
+   "server.remoteThreads.started": "Đã bắt đầu luồng #{title} trên {device}",
++  "server.threadMessages.sent": "Đã gửi tin nhắn tới {thread} trên {device}",
+   "server.rooms.held": "{bot} đang tạm dừng (do bạn dừng). Hãy nhắc bằng @ hoặc gõ “resume”",
+   "server.rooms.finishedNoSummary": "{bot} đã xong mà không có tóm tắt",
+   "server.rooms.finishedNoSummaryAsking": "{bot} đã xong mà không có tóm tắt; đang xin một kết quả ngắn",
+diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
+index de7095c7d1377be9008796f106348659bbe65a52..5a8b905525eb578206e39f065937d69c0f97c174 100644
+--- a/src/locales/zh-tw.json
++++ b/src/locales/zh-tw.json
+@@ -266,6 +266,7 @@
+   "server.rooms.postedIn": "已發布到 {room}",
+   "server.rooms.openedThread": "已開啟對話 #{title}",
+   "server.remoteThreads.started": "已在 {device} 開啟對話 #{title}",
++  "server.threadMessages.sent": "已傳送訊息給 {device} 上的 {thread}",
+   "server.rooms.held": "{bot} 已暫停（由你停止）。用 @ 提及它，或輸入「resume」",
+   "server.rooms.finishedNoSummary": "{bot} 結束了，但沒有摘要",
+   "server.rooms.finishedNoSummaryAsking": "{bot} 結束了，但沒有摘要；正在請它給出簡短結果",
+diff --git a/src/locales/zh.json b/src/locales/zh.json
+index 688bd0ab5b6b8a1519a8158da67fe6e9516ebe43..2180a22d74b25fe59b80c033582bef0b37a3a374 100644
+--- a/src/locales/zh.json
++++ b/src/locales/zh.json
+@@ -290,6 +290,7 @@
+   "server.rooms.postedIn": "已发布到 {room}",
+   "server.rooms.openedThread": "已打开对话 #{title}",
+   "server.remoteThreads.started": "已在 {device} 上开始对话 #{title}",
++  "server.threadMessages.sent": "已向 {device} 上的 {thread} 发送消息",
+   "server.rooms.held": "{bot} 已暂停（由你停止）。用 @ 提及它，或输入「resume」",
+   "server.rooms.finishedNoSummary": "{bot} 结束了，但没有总结",
+   "server.rooms.finishedNoSummaryAsking": "{bot} 结束了，但没有总结；正在请它给出简短结果",

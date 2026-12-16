@@ -1,0 +1,475 @@
+From dc24ce6c2f88daf984b863704cb3ae52ad0cc894 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 23:58:23 +0000
+Subject: [PATCH] Cloud desktop: say once in the bot's chat when a box without
+ gVisor or user namespaces runs it in strict mode
+
+---
+ docs/byo-vps.md                |  2 +-
+ server/bot-desktop.test.ts     | 16 +++++++-----
+ server/bot-desktop.ts          |  3 ++-
+ server/index.ts                |  2 +-
+ src/locales/de.json            |  1 +
+ src/locales/en.json            |  1 +
+ src/locales/es.json            |  1 +
+ src/locales/fr.json            |  1 +
+ src/locales/hi.json            |  1 +
+ src/locales/it.json            |  1 +
+ src/locales/ja.json            |  1 +
+ src/locales/ko.json            |  1 +
+ src/locales/pl.json            |  1 +
+ src/locales/pt-br.json         |  1 +
+ src/locales/ru.json            |  1 +
+ src/locales/source-hashes.json | 45 ++++++++++++++++++++++------------
+ src/locales/tr.json            |  1 +
+ src/locales/uk.json            |  1 +
+ src/locales/vi.json            |  1 +
+ src/locales/zh-tw.json         |  1 +
+ src/locales/zh.json            |  1 +
+ 21 files changed, 60 insertions(+), 24 deletions(-)
+
+diff --git a/docs/byo-vps.md b/docs/byo-vps.md
+index 2364b8eed00321fae6f580420a86b1b769b8a54e..cccfdb21d1075bfb630b88e1529f7bb96f9bd405 100644
+--- a/docs/byo-vps.md
++++ b/docs/byo-vps.md
+@@ -27,7 +27,7 @@ passphrase, and never runs an agent remotely.
+ - **On the VPS:** a running Docker daemon (`dockerd`) on arm64 or x86_64 Linux. For a box the bot can fully use
+   (sudo, installs, servers), also gVisor or user-namespace remapping and the network fence: see
+   [the bot desktop's host setup](../deploy/bot-desktop/README.md#host-setup-the-box-expects-for-the-installer).
+-  Without them the box still works, in its strict mode (read-only, no sudo, fenced from inside).
++  Without them the box still works, in its strict mode (read-only, no sudo, fenced from inside), picked automatically; the bot's chat says so once when its computer is created.
+ - **The SSH user** must be in the `docker` group on the VPS, so `docker info` works without sudo.
+ 
+ Be clear-eyed about that last point: membership in the `docker` group is root-equivalent on that machine.
+diff --git a/server/bot-desktop.test.ts b/server/bot-desktop.test.ts
+index 31f89326fec85f1464757871f7b81a863c4e7f45..80267979b678ddf757e0ef168bdce2291c851b97 100644
+--- a/server/bot-desktop.test.ts
++++ b/server/bot-desktop.test.ts
+@@ -275,21 +275,25 @@ describe("bot desktop provisioning", () => {
+ 
+   it("behind the host fence with gVisor: a free box, no address probe needed", async () => {
+     const fake = host({ runsc: true, network: true, fenced: true });
+-    expect(await provisionBotDesktop(fake.run, input)).toBe("free");
++    const progress: string[] = [];
++    expect(await provisionBotDesktop(fake.run, { ...input, onProgress: step => progress.push(step) })).toBe("free");
++    expect(progress).toEqual(["pulling"]);
+     expect(steps(fake.calls)).toEqual([`pull ${BOT_DESKTOP_IMAGE}`, "image inspect", "network inspect", "info --format", "probe /usr/local/bin/omb-host-fence", "run -d"]);
+     expect(fake.calls.at(-1)).toEqual(expect.arrayContaining(["--runtime", "runsc", "DUSK_MODE=free"]));
+     expect(fake.calls.at(-1)).not.toContain("--read-only");
+   });
+ 
+-  it("behind the fence but on plain runc: still strict", async () => {
+-    expect(await provisionBotDesktop(host({ network: true, fenced: true }).run, input)).toBe("strict");
++  it("behind the fence but on plain runc: still strict, and says so", async () => {
++    const progress: string[] = [];
++    expect(await provisionBotDesktop(host({ network: true, fenced: true }).run, { ...input, onProgress: step => progress.push(step) })).toBe("strict");
++    expect(progress).toEqual(["pulling", "strict"]);
+   });
+ 
+   it("builds the image on the docker host from the shipped kit when the registry refuses it, and reports the build", async () => {
+     const fake = host({ pull: false, network: true });
+     const progress: string[] = [];
+     expect(await provisionBotDesktop(fake.run, { ...input, onProgress: step => progress.push(step) })).toBe("strict");
+-    expect(progress).toEqual(["pulling", "building"]);
++    expect(progress).toEqual(["pulling", "building", "strict"]);
+     const kit = botDesktopKit()!;
+     expect(kit).toBe(resolve(import.meta.dirname, "..", "deploy", "bot-desktop"));
+     expect(fake.calls[1]).toEqual(["build", "--build-arg", `BOT_DESKTOP_VERSION=${BOT_DESKTOP_VERSION}`, "-t", BOT_DESKTOP_IMAGE, kit]);
+@@ -346,7 +350,7 @@ describe("bot desktop provisioning", () => {
+       try {
+         const fake = building(3), progress: string[] = [];
+         expect(await provisionBotDesktop(fake.run, { ...input, onProgress: step => progress.push(step) })).toBe("strict");
+-        expect(progress).toEqual(["pulling", "building"]);
++        expect(progress).toEqual(["pulling", "building", "strict"]);
+         expect(fake.calls.some(args => args[0] === "build")).toBe(false);
+         expect(fake.calls.filter(args => args[0] === "image" && args[2] === BOT_DESKTOP_IMAGE)).toHaveLength(5);
+       } finally { vi.unstubAllEnvs(); }
+@@ -625,7 +629,7 @@ describe("bot desktop on the VPS path", () => {
+     const progress: string[] = [];
+     const status = await vpsComputerAction("provision", CONFIG, BOT, runner, { onProgress: step => progress.push(step) });
+     expect(status).toMatchObject({ desktop: "bot-desktop", image_ref: BOT_DESKTOP_IMAGE, ready: true });
+-    expect(progress).toEqual(["pulling", "building"]);
++    expect(progress).toEqual(["pulling", "building", "strict"]);
+     expect(builds.map(args => args.at(-1))).toEqual([botDesktopKit()]);
+     expect(fake.calls.some(args => args.some(arg => arg.includes("cua-local-vm")))).toBe(false);
+ 
+diff --git a/server/bot-desktop.ts b/server/bot-desktop.ts
+index 843c3b30a843583e84d177bfdd1fd30bb55b626c..75d5ffcbb72ad352256644dee89e088ba2eaafab 100644
+--- a/server/bot-desktop.ts
++++ b/server/bot-desktop.ts
+@@ -242,7 +242,7 @@ interface BotDesktopPreparation {
+ 
+ const pendingPreparations = new Map<string, Promise<BotDesktopPreparation>>();
+ 
+-export type BotDesktopProgress = "pulling" | "building";
++export type BotDesktopProgress = "pulling" | "building" | "strict";
+ 
+ /**
+  * The build folder for BOT_DESKTOP_IMAGE that ships with this server (deploy/bot-desktop beside dist-server or server),
+@@ -373,6 +373,7 @@ async function prepareBotDesktop(run: DockerRun, imageId: string | null, onProgr
+   ]);
+   const isolation = hostIsolation(info.stdout);
+   const mode = botDesktopMode(fenced, isolation);
++  if (mode === "strict") onProgress?.("strict");
+   const hostAddresses = mode === "strict"
+     ? parseHostAddresses((await run(hostAddressProbeArgs(imageId), 30_000).catch(() => ({ stdout: "" }))).stdout)
+     : [];
+diff --git a/server/index.ts b/server/index.ts
+index a741b1e441285e9a72f156728f7bad3d70439261..302bc7aba38c04c22dcdbc42262edc31f1c8dfa1 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -6536,7 +6536,7 @@ async function mountHostComputer(owner: TurnOwner, botId: string, providerSuppor
+ }
+ 
+ function announceDesktopBuild(threadId: string): (step: BotDesktopProgress) => void {
+-  return (step) => { if (step === "building") store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(threadId), "server.botDesktop.building") } }); };
++  return (step) => { if (step !== "pulling") store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(threadId), step === "strict" ? "server.botDesktop.strict" : "server.botDesktop.building") } }); };
+ }
+ 
+ async function mountBotVps(
+diff --git a/src/locales/de.json b/src/locales/de.json
+index 8adf51f7b751007a604c3239ecb7d7f8b530a477..cb5d44d1ddd0af6ec9aab6474f31d21bc760e694 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -8021,6 +8021,7 @@
+   "vpsLink.progress.paused": "Einrichtung erfordert Aufmerksamkeit",
+   "vpsLink.progress.continue": "Einrichtung fortsetzen",
+   "server.botDesktop.building": "Der Computer wird eingerichtet. Das dauert ein paar Minuten.",
++  "server.botDesktop.strict": "Diese Box hat weder gVisor noch User-Namespace-Remapping, daher läuft der Computer im strengen Modus: kein sudo, und nur sein Home-Ordner kann sich ändern.",
+   "server.intro.hello": "Hallo, ich bin {name}. Sag mir, womit du anfangen möchtest, und ich kümmere mich darum.",
+   "server.importNote.lead": "Ich habe übernommen, was du in {apps} hattest:",
+   "server.importNote.start": "Verstanden. Ich richte jetzt deine Bots, Erinnerungen und Routinen ein…",
+diff --git a/src/locales/en.json b/src/locales/en.json
+index e5c7188154af9e4563ba083b7f65fca0ebf3ffda..d9c8d896280c1644a400936186cb49becb209fba 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -8400,6 +8400,7 @@
+   "vpsLink.progress.paused": "Setup needs attention",
+   "vpsLink.progress.continue": "Continue setup",
+   "server.botDesktop.building": "Setting up the computer. This takes a few minutes.",
++  "server.botDesktop.strict": "This box has no gVisor or user-namespace remapping, so the computer runs in strict mode: no sudo, and only its home folder can change.",
+   "server.intro.hello": "Hi, I'm {name}. Tell me what you'd like to start with and I'll take it from there.",
+   "server.importNote.lead": "I brought in what you had in {apps}:",
+   "server.importNote.start": "Got it. Setting up your bots, memories and routines now…",
+diff --git a/src/locales/es.json b/src/locales/es.json
+index e1b1e0d20dc992e7cc696d95039f146839c83fc7..ff00c873f1503d2a41109ecbcbf6e404a0388058 100644
+--- a/src/locales/es.json
++++ b/src/locales/es.json
+@@ -7980,6 +7980,7 @@
+   "vpsLink.progress.paused": "La configuración requiere atención",
+   "vpsLink.progress.continue": "Continuar configuración",
+   "server.botDesktop.building": "Configurando el equipo. Esto tarda unos minutos.",
++  "server.botDesktop.strict": "Esta máquina no tiene gVisor ni reasignación de espacios de nombres de usuario, así que el ordenador funciona en modo estricto: sin sudo, y solo puede cambiar su carpeta personal.",
+   "server.intro.hello": "Hola, soy {name}. Dime por dónde quieres empezar y yo me encargo del resto.",
+   "server.importNote.lead": "He traído lo que tenías en {apps}:",
+   "server.importNote.start": "Entendido. Configurando tus bots, recuerdos y rutinas…",
+diff --git a/src/locales/fr.json b/src/locales/fr.json
+index 27eee45378e3845cd0e562e45d293fd1ebe9d2a0..373dcabefd78f9a78bd8ddcd9f386070f315edf6 100644
+--- a/src/locales/fr.json
++++ b/src/locales/fr.json
+@@ -2728,6 +2728,7 @@
+   "settings.vault.nothing": "Rien d’enregistré pour l’instant. Ajoutez un identifiant, ou enregistrez un secret lorsqu’un bot vous le demande.",
+   "settings.vault.noneHere": "Rien ici pour l'instant.",
+   "server.botDesktop.building": "Configuration de l’ordinateur. Cela prend quelques minutes.",
++  "server.botDesktop.strict": "Cette machine n'a ni gVisor ni remappage des espaces de noms utilisateur, donc l'ordinateur fonctionne en mode strict : pas de sudo, et seul son dossier personnel peut changer.",
+   "computer.botWaking": "{name} se réveille",
+   "seal.untrusted": "Ce serveur n'a pas pu prouver qu'il est celui que cette app a associé, donc rien n'a été envoyé. Si tu l'as réinstallé, associe-le à nouveau.",
+   "signIn.actionNeeded": "Action requise",
+diff --git a/src/locales/hi.json b/src/locales/hi.json
+index 1760e5120a0e9b02f53c3f4517825965e9d05c14..13e47bd435a7a4a9658e06083f35709fdb5c8723 100644
+--- a/src/locales/hi.json
++++ b/src/locales/hi.json
+@@ -2726,6 +2726,7 @@
+   "settings.vault.nothing": "अभी कुछ सेव नहीं है। एक लॉगिन जोड़ें, या जब कोई बॉट सीक्रेट मांगे तो उसे सेव करें।",
+   "settings.vault.noneHere": "यहाँ अभी कुछ नहीं है।",
+   "server.botDesktop.building": "कंप्यूटर सेट अप हो रहा है। इसमें कुछ मिनट लगते हैं।",
++  "server.botDesktop.strict": "इस मशीन में न gVisor है और न ही यूज़र नेमस्पेस रीमैपिंग, इसलिए कंप्यूटर सख़्त मोड में चलता है: sudo नहीं, और सिर्फ़ उसका होम फ़ोल्डर बदल सकता है।",
+   "computer.botWaking": "{name} जाग रहा है",
+   "seal.untrusted": "यह सर्वर साबित नहीं कर सका कि यह वही है जिसे इस ऐप ने लिंक किया था, इसलिए कुछ नहीं भेजा गया। अगर आपने इसे फिर से इंस्टॉल किया है, तो इसे फिर से लिंक करें।",
+   "signIn.actionNeeded": "कार्रवाई ज़रूरी",
+diff --git a/src/locales/it.json b/src/locales/it.json
+index adeb0d8aa49c65b34e570925564d3e9bcef62e59..1185faf62280122b73928b8673d7e4751c29e3e8 100644
+--- a/src/locales/it.json
++++ b/src/locales/it.json
+@@ -5471,6 +5471,7 @@
+   "settings.vault.nothing": "Ancora nessun elemento salvato. Aggiungi un login o salva un segreto quando un bot lo richiede.",
+   "settings.vault.noneHere": "Ancora nulla qui.",
+   "server.botDesktop.building": "Configurazione del computer in corso. Ci vorrà qualche minuto.",
++  "server.botDesktop.strict": "Questa macchina non ha gVisor né il remapping dei namespace utente, quindi il computer funziona in modalità rigida: niente sudo, e può cambiare solo la sua cartella home.",
+   "computer.botWaking": "{name} si sta svegliando",
+   "seal.untrusted": "Questo server non ha potuto dimostrare di essere quello collegato da questa app, quindi non è stato inviato nulla. Se l'hai reinstallato, collegalo di nuovo.",
+   "routeTraffic.title": "Instrada il traffico tramite questo computer",
+diff --git a/src/locales/ja.json b/src/locales/ja.json
+index 40e4f768a1b52900dfb3837701f1ccba4d0798c0..c66666bebab0a8dd8799a7c30e0a91cb8d4fb504 100644
+--- a/src/locales/ja.json
++++ b/src/locales/ja.json
+@@ -5659,6 +5659,7 @@
+   "settings.vault.nothing": "保存されたものはまだありません。ログインを追加するか、ボットに求められたときにシークレットを保存してください。",
+   "settings.vault.noneHere": "まだ何もありません。",
+   "server.botDesktop.building": "コンピューターを準備しています。数分かかります。",
++  "server.botDesktop.strict": "このマシンには gVisor もユーザー名前空間のリマップもないため、コンピューターは厳格モードで動作します。sudo は使えず、変更できるのはホームフォルダーだけです。",
+   "computer.botWaking": "{name}が起きています",
+   "seal.untrusted": "このサーバーは、このアプリがリンクしたサーバーであることを証明できなかったため、何も送信しませんでした。再インストールした場合は、もう一度リンクしてください。",
+   "routeTraffic.title": "このコンピュータ経由で通信する",
+diff --git a/src/locales/ko.json b/src/locales/ko.json
+index a029d4afee7467646003fea551e1f7cd8e2d9095..91c2397f2dd3e80982a093c6d56038a4e340e4db 100644
+--- a/src/locales/ko.json
++++ b/src/locales/ko.json
+@@ -6049,6 +6049,7 @@
+   "settings.vault.nothing": "아직 저장된 항목이 없습니다. 로그인 정보를 추가하거나, 봇이 요청할 때 시크릿을 저장하세요.",
+   "settings.vault.noneHere": "아직 아무것도 없어요.",
+   "server.botDesktop.building": "컴퓨터를 설정하고 있어요. 몇 분 정도 걸려요.",
++  "server.botDesktop.strict": "이 서버에는 gVisor나 사용자 네임스페이스 리매핑이 없어서 컴퓨터가 엄격 모드로 실행됩니다. sudo를 쓸 수 없고 홈 폴더만 바꿀 수 있습니다.",
+   "computer.botWaking": "{name}이(가) 깨어나는 중이에요",
+   "seal.untrusted": "이 서버가 이 앱이 연결한 서버임을 증명하지 못해 아무것도 보내지 않았습니다. 다시 설치했다면 다시 연결하세요.",
+   "routeTraffic.title": "이 컴퓨터를 통해 트래픽 전송",
+diff --git a/src/locales/pl.json b/src/locales/pl.json
+index c25b15bdf7035ac1bdaf3b85f586250a4baaa3ed..663f77121f2cf878564ef224520755b05712d49d 100644
+--- a/src/locales/pl.json
++++ b/src/locales/pl.json
+@@ -5633,6 +5633,7 @@
+   "settings.vault.nothing": "Nic jeszcze nie zapisano. Dodaj dane logowania lub zapisz sekret, gdy bot o niego poprosi.",
+   "settings.vault.noneHere": "Na razie nic tu nie ma.",
+   "server.botDesktop.building": "Trwa konfigurowanie komputera. Zajmie to kilka minut.",
++  "server.botDesktop.strict": "Ta maszyna nie ma gVisor ani remapowania przestrzeni nazw użytkownika, więc komputer działa w trybie ścisłym: bez sudo, a zmieniać może się tylko jego folder domowy.",
+   "computer.botWaking": "{name} się budzi",
+   "seal.untrusted": "Ten serwer nie udowodnił, że jest tym, który ta aplikacja połączyła, więc nic nie zostało wysłane. Jeśli zainstalowałeś go ponownie, połącz go jeszcze raz.",
+   "routeTraffic.title": "Kieruj ruch przez ten komputer",
+diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
+index 4c7b4745b4134cfe59967ded1ec20d56c7d26774..e6fe804a0818e71a766e760986f308fb8a1463bd 100644
+--- a/src/locales/pt-br.json
++++ b/src/locales/pt-br.json
+@@ -5509,6 +5509,7 @@
+   "settings.vault.nothing": "Nada salvo ainda. Adicione um login ou salve um segredo quando um bot pedir.",
+   "settings.vault.noneHere": "Nada aqui ainda.",
+   "server.botDesktop.building": "Configurando o computador. Isso leva alguns minutos.",
++  "server.botDesktop.strict": "Esta máquina não tem gVisor nem remapeamento de namespaces de usuário, então o computador roda no modo estrito: sem sudo, e só a pasta pessoal dele pode mudar.",
+   "computer.botWaking": "{name} está acordando",
+   "seal.untrusted": "Este servidor não conseguiu provar que é o que este app vinculou, então nada foi enviado. Se você o reinstalou, vincule-o de novo.",
+   "routeTraffic.title": "Rotear o tráfego por este computador",
+diff --git a/src/locales/ru.json b/src/locales/ru.json
+index f1abbfaf5eaff83432eab4621994501c5939f443..2f42743c758d204e37595ea81c1ea165ab19eb22 100644
+--- a/src/locales/ru.json
++++ b/src/locales/ru.json
+@@ -5640,6 +5640,7 @@
+   "settings.vault.nothing": "Пока ничего не сохранено. Добавьте учётные данные или сохраните секрет, когда бот его запросит.",
+   "settings.vault.noneHere": "Здесь пока ничего нет.",
+   "server.botDesktop.building": "Настраиваем компьютер. Это займёт несколько минут.",
++  "server.botDesktop.strict": "На этом сервере нет ни gVisor, ни переназначения пользовательских пространств имён, поэтому компьютер работает в строгом режиме: без sudo, и меняться может только его домашняя папка.",
+   "computer.botWaking": "{name} просыпается",
+   "seal.untrusted": "Этот сервер не смог доказать, что он тот, который привязало это приложение, поэтому ничего не отправлено. Если вы его переустановили, привяжите его снова.",
+   "routeTraffic.title": "Направлять трафик через этот компьютер",
+diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
+index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf224106fe 100644
+--- a/src/locales/source-hashes.json
++++ b/src/locales/source-hashes.json
+@@ -9890,7 +9890,8 @@
+       "server.status.usingGit": "c910b6e410049adfa84bc1f0e72505232505834f6cdff531f406644af8fc7f8e",
+       "server.status.runningCommand": "1216a55213e64862106f23afd0324829d15ec37e25f894a00a59c47c61cf1484",
+       "server.status.editingFiles": "d868fdd01755f295f90b7740277dbc994ecb847e29a06c2db5d72ef66e898764",
+-      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884"
++      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
+     },
+     "es": {
+       "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
+@@ -19734,7 +19735,8 @@
+       "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+-      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884"
++      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
+     },
+     "fr": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -23159,7 +23161,8 @@
+       "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+-      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884"
++      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
+     },
+     "hi": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -26582,7 +26585,8 @@
+       "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+-      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884"
++      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
+     },
+     "it": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -32676,7 +32680,8 @@
+       "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+-      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884"
++      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
+     },
+     "ja": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -38956,7 +38961,8 @@
+       "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+-      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884"
++      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
+     },
+     "ko": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -45621,7 +45627,8 @@
+       "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+-      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884"
++      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
+     },
+     "pl": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -51875,7 +51882,8 @@
+       "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+-      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884"
++      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
+     },
+     "pt-br": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -58006,7 +58014,8 @@
+       "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+-      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884"
++      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
+     },
+     "ru": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -64267,7 +64276,8 @@
+       "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+-      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884"
++      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
+     },
+     "tr": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -69513,7 +69523,8 @@
+       "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+-      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884"
++      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
+     },
+     "uk": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -73237,7 +73248,8 @@
+       "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+-      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884"
++      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
+     },
+     "vi": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -78483,7 +78495,8 @@
+       "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+-      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884"
++      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
+     },
+     "zh": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -86255,7 +86268,8 @@
+       "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+-      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884"
++      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
+     },
+     "zh-tw": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -92478,7 +92492,8 @@
+       "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
+       "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
+       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
+-      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884"
++      "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
++      "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7"
+     }
+   }
+ }
+diff --git a/src/locales/tr.json b/src/locales/tr.json
+index e11c64427dcde1337ace0a19f008975c973b31d2..210e3777672e07a29ad46cbff0bd3fd84d02ff4d 100644
+--- a/src/locales/tr.json
++++ b/src/locales/tr.json
+@@ -4622,6 +4622,7 @@
+   "settings.vault.nothing": "Henüz kayıtlı bir şey yok. Bir giriş bilgisi ekleyin veya bir bot istediğinde bir gizli bilgiyi kaydedin.",
+   "settings.vault.noneHere": "Burada henüz bir şey yok.",
+   "server.botDesktop.building": "Bilgisayar hazırlanıyor. Bu işlem birkaç dakika sürer.",
++  "server.botDesktop.strict": "Bu sunucuda gVisor veya kullanıcı ad alanı yeniden eşlemesi yok, bu yüzden bilgisayar katı modda çalışır: sudo yok ve yalnızca ana klasörü değişebilir.",
+   "computer.botWaking": "{name} uyanıyor",
+   "seal.untrusted": "Bu sunucu, bu uygulamanın bağladığı sunucu olduğunu kanıtlayamadı, bu yüzden hiçbir şey gönderilmedi. Yeniden kurduysan tekrar bağla.",
+   "routeTraffic.title": "Trafiği bu bilgisayar üzerinden yönlendir",
+diff --git a/src/locales/uk.json b/src/locales/uk.json
+index 563556913c6460982104d171c7d63386974af342..564ecc9be0312c1106856d6e199c30e07409040b 100644
+--- a/src/locales/uk.json
++++ b/src/locales/uk.json
+@@ -3027,6 +3027,7 @@
+   "settings.vault.nothing": "Ще нічого не збережено. Додайте обліковий запис або збережіть секрет, коли бот його попросить.",
+   "settings.vault.noneHere": "Тут поки нічого немає.",
+   "server.botDesktop.building": "Налаштовуємо комп’ютер. Це займе кілька хвилин.",
++  "server.botDesktop.strict": "На цьому сервері немає ні gVisor, ні перепризначення просторів імен користувачів, тому комп'ютер працює в суворому режимі: без sudo, і змінюватися може лише його домашня тека.",
+   "computer.botWaking": "{name} прокидається",
+   "seal.untrusted": "Цей сервер не зміг довести, що він той, який підключив цей застосунок, тому нічого не надіслано. Якщо ви його перевстановили, підключіть його знову.",
+   "signIn.actionNeeded": "Потрібна дія",
+diff --git a/src/locales/vi.json b/src/locales/vi.json
+index cfe7891e82637532859ba692feddf134d0dfd872..2140416423e4344ee581780a3d4cfbbfc96b2fc7 100644
+--- a/src/locales/vi.json
++++ b/src/locales/vi.json
+@@ -4622,6 +4622,7 @@
+   "settings.vault.nothing": "Chưa lưu gì. Thêm thông tin đăng nhập, hoặc lưu bí mật khi bot yêu cầu.",
+   "settings.vault.noneHere": "Chưa có gì ở đây.",
+   "server.botDesktop.building": "Đang thiết lập máy tính. Việc này mất vài phút.",
++  "server.botDesktop.strict": "Máy này không có gVisor hay ánh xạ lại không gian tên người dùng, nên máy tính chạy ở chế độ nghiêm ngặt: không có sudo, và chỉ thư mục chính của nó có thể thay đổi.",
+   "computer.botWaking": "{name} đang thức dậy",
+   "seal.untrusted": "Máy chủ này không chứng minh được nó là máy chủ mà ứng dụng này đã liên kết, nên không có gì được gửi. Nếu bạn đã cài lại, hãy liên kết lại.",
+   "routeTraffic.title": "Định tuyến lưu lượng qua máy tính này",
+diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
+index 5ffe96376e43a2299cb14479bdc37cc1087f13f6..de7095c7d1377be9008796f106348659bbe65a52 100644
+--- a/src/locales/zh-tw.json
++++ b/src/locales/zh-tw.json
+@@ -5231,6 +5231,7 @@
+   "settings.vault.noneHere": "這裡還沒有內容。",
+   "settings.vault.needsCheck": "需要檢查",
+   "server.botDesktop.building": "正在設定電腦。這需要幾分鐘。",
++  "server.botDesktop.strict": "這台機器沒有 gVisor 或使用者命名空間重新對應，因此電腦以嚴格模式執行：不能使用 sudo，只有它的主資料夾可以變更。",
+   "seal.untrusted": "這台伺服器無法證明它就是此 App 連結的那台，所以沒有傳送任何內容。如果你重新安裝了它，請再連結一次。",
+   "routeTraffic.title": "透過這台電腦傳送流量",
+   "routeTraffic.titleWeb": "透過你的電腦傳送流量",
+diff --git a/src/locales/zh.json b/src/locales/zh.json
+index 7a84fa403c9d8849ef97984793f55d776f3d0e01..688bd0ab5b6b8a1519a8158da67fe6e9516ebe43 100644
+--- a/src/locales/zh.json
++++ b/src/locales/zh.json
+@@ -6780,6 +6780,7 @@
+   "settings.vault.noneHere": "这里还没有内容。",
+   "settings.vault.needsCheck": "需要检查",
+   "server.botDesktop.building": "正在设置电脑，需要几分钟。",
++  "server.botDesktop.strict": "这台机器没有 gVisor 或用户命名空间重映射，因此电脑以严格模式运行：不能使用 sudo，只有它的主文件夹可以更改。",
+   "seal.untrusted": "此服务器无法证明它就是此应用关联的那台，所以没有发送任何内容。如果你重新安装了它，请重新关联。",
+   "routeTraffic.title": "通过这台电脑传输流量",
+   "routeTraffic.titleWeb": "通过你的电脑传输流量",

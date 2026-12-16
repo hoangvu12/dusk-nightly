@@ -1,0 +1,130 @@
+From a03528f124a94f758f1997ed67d7d7f473ad0c9d Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 23:58:20 +0000
+Subject: [PATCH] Cloud desktop: name the box when it can't be reached or is in
+ a cooldown
+
+---
+ server/index.test.ts             |  4 ++--
+ server/vps-computer.test.ts      |  8 ++++----
+ server/vps-docker-transport.ts   |  8 ++++++--
+ server/vps-plain-ssh.e2e.test.ts | 18 +++++++++++++++++-
+ 4 files changed, 29 insertions(+), 9 deletions(-)
+
+diff --git a/server/index.test.ts b/server/index.test.ts
+index 2f1c58f66cbbfd4209875d0f78a2352358417090..b874aa71d06ac63a0de87c4d4e9b00f0cddd9654 100644
+--- a/server/index.test.ts
++++ b/server/index.test.ts
+@@ -3179,8 +3179,8 @@ describe("harness HTTP API", () => {
+       writeFileSync(fakeSharedVpsFixture, JSON.stringify({ failure: true }));
+       const failed = await api("POST", "/api/team-computers", { requestId, name: "Build machine", acknowledgeCost: true });
+       expect(failed.status).toBeGreaterThanOrEqual(400);
+-      expect(failed.body.error).toMatch(/Docker can.t be reached/);
+-      expect(await record()).toMatchObject({ id: requestId, name: "Build machine", section: null, problem: expect.stringMatching(/Docker can.t be reached/) });
++      expect(failed.body.error).toMatch(/Docker on fixture-vps can.t be reached/);
++      expect(await record()).toMatchObject({ id: requestId, name: "Build machine", section: null, problem: expect.stringMatching(/Docker on fixture-vps can.t be reached/) });
+       const persisted = JSON.parse(readFileSync(join(home, ".duskbot", "team-computers.json"), "utf8"));
+       expect(persisted.computers).toContainEqual(expect.objectContaining({ id: requestId, name: "Build machine", section: null }));
+       expect((await api("POST", "/api/team-computers", { requestId, name: "Different machine", acknowledgeCost: true })).status).toBe(409);
+diff --git a/server/vps-computer.test.ts b/server/vps-computer.test.ts
+index d0ea48ad7e8bdf5d3773ce34614ab65656a9701e..0083376415066e7f04e96741a776bb543165785d 100644
+--- a/server/vps-computer.test.ts
++++ b/server/vps-computer.test.ts
+@@ -1149,9 +1149,9 @@ esac
+     const status = await vpsComputerStatus(CONFIG, BOT_ID, flaky);
+     expect(status.daemonUp).toBe(false);
+     expect(status.ready).toBe(false);
+-    expect(status.problem).toMatch(/The VPS didn't answer in time/);
++    expect(status.problem).toMatch(/production-vps didn't answer in time/);
+ 
+-    await expect(vpsComputerAction("provision", CONFIG, BOT_ID, flaky)).rejects.toThrow(/The VPS didn't answer in time/);
++    await expect(vpsComputerAction("provision", CONFIG, BOT_ID, flaky)).rejects.toThrow(/production-vps didn't answer in time/);
+     expect(fake.calls.some(({ args }) => args[2] === "run")).toBe(false);
+ 
+     const imageFlaky: VpsCommandRunner = async (args, options) => {
+@@ -1160,7 +1160,7 @@ esac
+     };
+     const imageStatus = await vpsComputerStatus(CONFIG, BOT_ID, imageFlaky);
+     expect(imageStatus.daemonUp).toBe(false);
+-    expect(imageStatus.problem).toBe("The VPS's Docker can't be reached over SSH right now. Check that the VPS is online and Docker is running on it, then try again.");
++    expect(imageStatus.problem).toBe("Docker on production-vps can't be reached over SSH right now. Check that production-vps is online and Docker is running on it, then try again.");
+   });
+ 
+   const GATE_EOF = 'error during connect: Get "http://%2Frun%2Fopenmausbot-docker%2Fdocker.sock/v1.56/images/ghcr.io/duskbotai/dusk-desktop:v6/json": EOF';
+@@ -1187,7 +1187,7 @@ esac
+     const status = await vpsComputerStatus(CONFIG, BOT_ID, runner);
+     expect(status.daemonUp).toBe(false);
+     expect(status.problem).not.toMatch(/%2F|docker\.sock|EOF|error during connect|openmausbot/);
+-    expect(status.problem).toMatch(/^The VPS's Docker can't be reached/);
++    expect(status.problem).toMatch(/^Docker on production-vps can't be reached/);
+   });
+ 
+   it.each(["image", "inspect"])("recovers one transient %s inspection failure without recreating the computer", async (command) => {
+diff --git a/server/vps-docker-transport.ts b/server/vps-docker-transport.ts
+index 2a4b985b86b4c83b3dcf316e3d2a0e654c5dff3f..52a9afbbb186ffd8a49694de076ec111dd5b1d0c 100644
+--- a/server/vps-docker-transport.ts
++++ b/server/vps-docker-transport.ts
+@@ -35,10 +35,14 @@ export function dockerUnreachableProblem(
+   if (where.thisServer) {
+     return repairable() ? `${COMPUTER_UNREACHABLE} If it keeps happening, run ${SERVER_REPAIR_COMMAND} on the server.` : COMPUTER_UNREACHABLE;
+   }
++  const box = where.alias ?? "The VPS";
++  if (/cooldown/i.test(message)) {
++    return `${box} is in a cooldown and refuses connections for now, so the bot has no computer until it ends. Try again later.`;
++  }
+   if (/timed out/i.test(message)) {
+-    return "The VPS didn't answer in time. Check that it is online and reachable over SSH from this computer, then try again. No computer was reset.";
++    return `${box} didn't answer in time. Check that it is online and reachable over SSH from this computer, then try again. No computer was reset.`;
+   }
+-  return "The VPS's Docker can't be reached over SSH right now. Check that the VPS is online and Docker is running on it, then try again.";
++  return `Docker on ${box} can't be reached over SSH right now. Check that ${box} is online and Docker is running on it, then try again.`;
+ }
+ 
+ const GATE_SOCKET = /^unix:\/\/\/run\/(duskbot|openmausbot)-docker\/docker\.sock$/;
+diff --git a/server/vps-plain-ssh.e2e.test.ts b/server/vps-plain-ssh.e2e.test.ts
+index 499883960c35c90dc421dd5c6b6fe39bd45371d2..977be1304a34d8674557b2679cf727c66c634ee6 100644
+--- a/server/vps-plain-ssh.e2e.test.ts
++++ b/server/vps-plain-ssh.e2e.test.ts
+@@ -12,6 +12,7 @@ async function harness() {
+   const box = await createTeamVpsFixture({ missingInitially: true });
+   const directory = mkdtempSync(join(tmpdir(), "dusk-plain-ssh-"));
+   const here = join(directory, "here");
++  const cooldown = join(directory, "cooldown");
+   const sshLog = join(directory, "ssh.jsonl");
+   const toolCalls = join(directory, "tool-calls.json");
+   mkdirSync(here);
+@@ -21,6 +22,10 @@ const { spawn, spawnSync } = require('node:child_process');
+ const fs = require('node:fs');
+ const args = process.argv.slice(2);
+ fs.appendFileSync(${JSON.stringify(sshLog)}, JSON.stringify(args) + '\\n');
++if (fs.existsSync(${JSON.stringify(cooldown)})) {
++  process.stderr.write('instabox: error machine_cooldown: sandbox fixture-vps is in a cooldown\\n');
++  process.exit(255);
++}
+ if (args.includes('-N')) {
+   const tunnel = spawn(${JSON.stringify(join(box.localVm.binDir, "ssh"))}, args, { stdio: 'inherit' });
+   process.on('SIGTERM', () => tunnel.kill('SIGTERM'));
+@@ -54,7 +59,7 @@ if (args.includes('-N')) {
+   const sshCalls = () => readFileSync(sshLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
+   const boxCommands = () => readFileSync(box.calls, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
+   const script = (calls: unknown[]) => writeFileSync(toolCalls, JSON.stringify(calls));
+-  return { api, bot, row, sshCalls, boxCommands, script,
++  return { api, bot, row, cooldown, sshCalls, boxCommands, script,
+     async close() {
+       try { await fixture.close(); }
+       finally { await box.close(); rmSync(directory, { recursive: true, force: true }); }
+@@ -91,3 +96,14 @@ it.skipIf(process.platform === "win32")("creates, watches, hands over, idles out
+     expect(h.boxCommands().filter((args) => ["start", "stop"].includes(args[0]!)).map((args) => args[0]).slice(0, 2)).toEqual(["stop", "start"]);
+   } finally { await h.close(); }
+ }, 60_000);
++
++it.skipIf(process.platform === "win32")("names the box when it is in a cooldown", async () => {
++  const h = await harness();
++  try {
++    writeFileSync(h.cooldown, "");
++    const refused = await h.api("POST", `/api/bots/${h.bot.id}/computer/provision`, {});
++    expect(refused.status).toBe(409);
++    expect(refused.body.error).toBe("fixture-vps is in a cooldown and refuses connections for now, so the bot has no computer until it ends. Try again later.");
++    expect(h.row()).toBeNull();
++  } finally { await h.close(); }
++}, 30_000);

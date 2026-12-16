@@ -1,0 +1,805 @@
+From 98ac4008d48cf6d2aefe9b2338432be76cef2cb5 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 23:57:53 +0000
+Subject: [PATCH] Cloud desktop: send the box's Docker commands over plain ssh,
+ so no Docker CLI is needed on this computer
+
+---
+ docs/byo-vps.md                               | 11 +--
+ scripts/testing/fake-ssh-box.ts               |  1 +
+ .../testing/team-computers-fixture.test.ts    |  4 +-
+ scripts/testing/team-vps-fixture.ts           |  3 +-
+ scripts/verify-desktop-viewer.ts              |  3 +-
+ server/cloud-backend.ts                       |  2 +-
+ server/desktop-updates.e2e.test.ts            |  2 +
+ server/routes/bot-patch.test.ts               |  2 +-
+ server/vps-computer.test.ts                   | 13 ++-
+ server/vps-computer.ts                        | 14 +--
+ server/vps-container-mcp.test.ts              | 18 ++--
+ server/vps-container-mcp.ts                   | 11 +--
+ server/vps-plain-ssh.e2e.test.ts              | 93 +++++++++++++++++++
+ server/vps-plain-ssh.live.test.ts             | 90 ++++++++++++++++++
+ server/vps-routing.test.ts                    |  5 +-
+ server/vps-ssh.test.ts                        | 71 +++++++-------
+ server/vps-ssh.ts                             | 53 ++++-------
+ server/vps-viewer.ts                          |  5 +-
+ 18 files changed, 280 insertions(+), 121 deletions(-)
+ create mode 100644 scripts/testing/fake-ssh-box.ts
+ create mode 100644 server/vps-plain-ssh.e2e.test.ts
+ create mode 100644 server/vps-plain-ssh.live.test.ts
+
+diff --git a/docs/byo-vps.md b/docs/byo-vps.md
+index 23355745aee5615cca6a6dce916fa5d27a2a7b5a..2364b8eed00321fae6f580420a86b1b769b8a54e 100644
+--- a/docs/byo-vps.md
++++ b/docs/byo-vps.md
+@@ -1,7 +1,7 @@
+ # Bring Your Own VPS
+ 
+ dusk bot can turn a Linux server you already own into a bot's computer. The agent process stays on your
+-machine; Docker's own SSH transport reaches the daemon on the VPS, and each bot gets one managed, hardened
++machine; every Docker command runs on the VPS over plain SSH, and each bot gets one managed, hardened
+ bot desktop container there — a Linux desktop it can see and control. SSH is the only credential involved and the
+ only surface exposed: dusk bot never opens a public port on the VPS, never stores your SSH key or
+ passphrase, and never runs an agent remotely.
+@@ -23,8 +23,7 @@ passphrase, and never runs an agent remotely.
+ 
+ ## Prerequisites
+ 
+-- **Locally:** a `docker` CLI, version 18.09 or newer (that is when `docker -H ssh://` shipped). The Docker
+-  daemon does not need to run locally — only the CLI is used.
++- **Locally:** an OpenSSH client (`ssh`). No Docker is needed on this computer.
+ - **On the VPS:** a running Docker daemon (`dockerd`) on arm64 or x86_64 Linux. For a box the bot can fully use
+   (sudo, installs, servers), also gVisor or user-namespace remapping and the network fence: see
+   [the bot desktop's host setup](../deploy/bot-desktop/README.md#host-setup-the-box-expects-for-the-installer).
+@@ -85,7 +84,7 @@ computer with the alias that holds it.
+ 
+ A bot cannot be moved to another server while its computer still lives on the old one, and the default alias
+ cannot change while any computer it manages still exists: remove the computer first from Settings → Local VM →
+-Self-hosted VPS computers (or by hand: `docker -H ssh://old-server rm -f <container>`). A server
++Self-hosted VPS computers (or by hand: `ssh old-server docker rm -f <container>`). A server
+ that cannot be reached never traps a bot: moving the bot to another server, switching its computer, or deleting
+ it goes ahead, and the app says what may be left on that server and the command that removes it once the server
+ is back. (Changing the default alias still waits until its server can be listed.) Any alias from your
+@@ -149,7 +148,7 @@ A bot can never take its own VPS down:
+ - **Start** only wakes an existing stopped container; it never creates one.
+ - **Sleep** stops the container. The VPS stops spending CPU on it; the filesystem stays put.
+ - **Remove** is yours, done by hand when a bot no longer needs the server:
+-  `docker -H ssh://my-vps rm -f <container>`. dusk bot never deletes a container on its own.
++  `ssh my-vps docker rm -f <container>`. dusk bot never deletes a container on its own.
+ 
+ What survives what: sleep/start preserves the container's filesystem; removal — including the recreate that
+ follows an image upgrade, since a container pinned to an old image is refused rather than reused — wipes
+@@ -201,7 +200,7 @@ Work up the same path the app takes, cheapest signal first:
+ 
+ 1. **The alias works by hand:** `ssh my-vps true` returns silently. A password prompt means the key/agent is
+    not set up; a host-key prompt means the first manual connect has not happened yet.
+-2. **Docker over SSH reaches the daemon:** `docker -H ssh://my-vps info` prints server details. A permission
++2. **Docker over SSH reaches the daemon:** `ssh my-vps docker info` prints server details. A permission
+    error means the SSH user is not in the `docker` group.
+ 3. **Provision:** choose **Cloud** with the **Self-hosted VPS** backend in the bot's Computer panel. The
+    first provision pulls and builds the Cua image on the VPS, which can take minutes; later ones are fast.
+diff --git a/scripts/testing/fake-ssh-box.ts b/scripts/testing/fake-ssh-box.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..fed9054f76ce09e9ea1a8f82a905c3c1db99e385
+--- /dev/null
++++ b/scripts/testing/fake-ssh-box.ts
+@@ -0,0 +1 @@
++export const FAKE_SSH_RUNS_DOCKER_ON_BOX = `if (!process.argv.includes('-N')) process.exit(process.getBuiltinModule('node:child_process').spawnSync('/bin/sh', ['-c', 'docker() { command docker -H "ssh://$0" "$@"; }; ' + process.argv.at(-1), process.argv.at(-2)], { stdio: 'inherit' }).status ?? 1);\n`;
+diff --git a/scripts/testing/team-computers-fixture.test.ts b/scripts/testing/team-computers-fixture.test.ts
+index 3967007249e6a7fb41e4306dd684493c8246a728..c26264dd9bedd5d601f5429e426db8aa780ec881 100644
+--- a/scripts/testing/team-computers-fixture.test.ts
++++ b/scripts/testing/team-computers-fixture.test.ts
+@@ -52,9 +52,7 @@ it.skipIf(process.platform === "win32")("uses the owned Docker fixture for one s
+     expect(screenshot.png).toMatch(/^iVBOR/);
+     const config = JSON.parse(readFileSync(join(fixture.info.dataDir, "config.json"), "utf8"));
+     expect(config).not.toHaveProperty("box");
+-    const calls = readFileSync(vps.calls, "utf8");
+-    expect(calls).toContain("ssh://fixture-vps");
+-    expect(calls).toContain(vpsContainerName(teamComputerOwner(id)));
++    expect(readFileSync(vps.calls, "utf8")).toContain(vpsContainerName(teamComputerOwner(id)));
+   } finally {
+     await fixture?.close();
+     await vps.close();
+diff --git a/scripts/testing/team-vps-fixture.ts b/scripts/testing/team-vps-fixture.ts
+index 39d40922f97db8e43309707e63dd837d7f2991fc..6964d01d4264619661630b3ec49432239438a2a0 100644
+--- a/scripts/testing/team-vps-fixture.ts
++++ b/scripts/testing/team-vps-fixture.ts
+@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
+ import { BASE_IMAGE_DIGEST, CUA_DRIVER_VERSION, IMAGE, IMAGE_LAYER_VERSION } from "../../server/container-computer.ts";
+ import { fakeDesktopFrame } from "./fake-desktop-frame.ts";
+ import { fakeVnc } from "./fake-vnc.ts";
++import { FAKE_SSH_RUNS_DOCKER_ON_BOX } from "./fake-ssh-box.ts";
+ 
+ export async function createTeamVpsFixture(options: { frames?: boolean; missingInitially?: boolean; hold?: string; screens?: boolean; holdScreenshots?: boolean } = {}) {
+   const directory = mkdtempSync(join(tmpdir(), "dusk-team-vps-fixture-"));
+@@ -116,7 +117,7 @@ process.stdout.write(typeof out==='string'?out:JSON.stringify(out));
+ const net=require('node:net');
+ const fs=require('node:fs');
+ const args=process.argv.slice(2);
+-fs.appendFileSync(${JSON.stringify(sshCalls)},JSON.stringify({pid:process.pid,args})+'\\n');
++${FAKE_SSH_RUNS_DOCKER_ON_BOX}fs.appendFileSync(${JSON.stringify(sshCalls)},JSON.stringify({pid:process.pid,args})+'\\n');
+ const forward=args[args.indexOf('-L')+1];
+ if(!args.includes('-N') || !/^127\\.0\\.0\\.1:[0-9]+:172\\.17\\.0\\.5:690[1-5]$/.test(forward))process.exit(64);
+ const sockets=new Set();
+diff --git a/scripts/verify-desktop-viewer.ts b/scripts/verify-desktop-viewer.ts
+index afa41510806aa7df366f50cfc8cf545df36b1ce3..227582886c568b0004534ab1d34fcf483b94631f 100644
+--- a/scripts/verify-desktop-viewer.ts
++++ b/scripts/verify-desktop-viewer.ts
+@@ -11,6 +11,7 @@ import { agentBrowser, ensureUiBrowser, sessionEnv } from "./testing/control-dus
+ import { fixtureApi, mountPreview, type MountedPreview } from "./testing/preview-fixture.ts";
+ import { connectCdp } from "../server/browser-sites.ts";
+ import { fakeVnc } from "./testing/fake-vnc.ts";
++import { FAKE_SSH_RUNS_DOCKER_ON_BOX } from "./testing/fake-ssh-box.ts";
+ import { BASE_IMAGE_DIGEST, CUA_DRIVER_VERSION, IMAGE, IMAGE_LAYER_VERSION } from "../server/container-computer.ts";
+ 
+ const root = fileURLToPath(new URL("..", import.meta.url));
+@@ -65,7 +66,7 @@ process.stdout.write(typeof result === 'string' ? result : JSON.stringify(result
+ const net = require('node:net');
+ const fs = require('node:fs');
+ const args = process.argv.slice(2);
+-const forward = args[args.indexOf('-L') + 1];
++${FAKE_SSH_RUNS_DOCKER_ON_BOX}const forward = args[args.indexOf('-L') + 1];
+ if (!args.includes('-N') || !/^127\\.0\\.0\\.1:[0-9]+:172\\.17\\.0\\.5:6901$/.test(forward)) process.exit(1);
+ const log = ${JSON.stringify(join(scratch, "tunnels.log"))};
+ const server = net.createServer(socket => {
+diff --git a/server/cloud-backend.ts b/server/cloud-backend.ts
+index 871b5363060038b820abd0630d5f0279c783b87b..009307d52fe99bab351eae6c65ead1cfeddbd0fb 100644
+--- a/server/cloud-backend.ts
++++ b/server/cloud-backend.ts
+@@ -12,7 +12,7 @@ export const VPS_BOT_ALIAS_LIFECYCLE_ERROR = "wait for VPS computer actions to f
+ /** A server that cannot answer never keeps a bot on it or keeps it alive: what may be left there, and how to remove it. */
+ export function vpsLeftBehindNotice(done: "Moved" | "Deleted", alias: string, containerName: string): string {
+   return `${done}. ${alias} could not be reached, so this bot's computer there, if it is still there, was left as it is. ` +
+-    `When ${alias} is back, remove it with: docker ${isThisServerVps(alias) ? "" : `-H ssh://${alias} `}rm -f ${containerName}`;
++    `When ${alias} is back, remove it with: ${isThisServerVps(alias) ? "" : `ssh ${alias} `}docker rm -f ${containerName}`;
+ }
+ 
+ export function cloudBackendChangeError(botBusy: boolean, activeVpsThread: boolean): string | null {
+diff --git a/server/desktop-updates.e2e.test.ts b/server/desktop-updates.e2e.test.ts
+index f0ff406e8c041fcfd6833fb8f6b03cbe0060e8ad..d43c70322512b764a9e8e957747ab321390aa4b0 100644
+--- a/server/desktop-updates.e2e.test.ts
++++ b/server/desktop-updates.e2e.test.ts
+@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
+ import { fileURLToPath, pathToFileURL } from "node:url";
+ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+ 
++import { FAKE_SSH_RUNS_DOCKER_ON_BOX } from "../scripts/testing/fake-ssh-box.ts";
+ import { writeFileAtomic } from "./atomic.ts";
+ import { HOST_WHILE_UPDATING, LOCAL_VM_UPDATING, LOCAL_VM_UPDATING_PROBLEM, VPS_OUTDATED_HINT } from "./desktop-updates.ts";
+ import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+@@ -152,6 +153,7 @@ describe.skipIf(process.platform === "win32")("a bot's old desktop after an app
+     writeFileSync(join(home, "static", "assets", "test.css"), "body{}");
+     writeFileSync(join(fakeBin, "docker"), FAKE_DOCKER, { mode: 0o755 });
+     chmodSync(join(fakeBin, "docker"), 0o755);
++    writeFileSync(join(fakeBin, "ssh"), `#!${process.execPath}\n${FAKE_SSH_RUNS_DOCKER_ON_BOX}process.exit(64);\n`, { mode: 0o755 });
+     writeFileSync(join(fakeBin, "vps-container.json"), OLD_VPS_CONTAINER);
+     // This computer's own desktop is on offer, as on a Mac with computer control turned on.
+     mkdirSync(join(home, "user-data"), { recursive: true });
+diff --git a/server/routes/bot-patch.test.ts b/server/routes/bot-patch.test.ts
+index c109b3c58fc5c8f7a74e62f68174768ea9106ec3..92b296c711dbc1b02c1ac0b5201d4a0c77be03d9 100644
+--- a/server/routes/bot-patch.test.ts
++++ b/server/routes/bot-patch.test.ts
+@@ -146,7 +146,7 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
+     expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+     expect(store.bot(bot.id)?.vpsAlias).toBe("gamma-vps");
+     expect(moved.body.notice).toContain("production-vps could not be reached");
+-    expect(moved.body.notice).toContain(`docker -H ssh://production-vps rm -f ${vps.vpsContainerName(bot.id)}`);
++    expect(moved.body.notice).toContain(`ssh production-vps docker rm -f ${vps.vpsContainerName(bot.id)}`);
+   });
+ 
+   it("never lets a member's session or a paired phone choose a bot's server", async () => {
+diff --git a/server/vps-computer.test.ts b/server/vps-computer.test.ts
+index c08f7db45debbd81f30d7bebe035cba1a38f5400..d0ea48ad7e8bdf5d3773ce34614ab65656a9701e 100644
+--- a/server/vps-computer.test.ts
++++ b/server/vps-computer.test.ts
+@@ -279,6 +279,12 @@ function fixture({
+   return { calls, runner, state, name };
+ }
+ 
++function boxDockerArgs(args: string[]): string[] {
++  if (!args.includes("--")) return args;
++  const words = [...args.at(-1)!.matchAll(/'((?:[^']|'\\'')*)'/g)].map((match) => match[1]!.replace(/'\\''/g, "'"));
++  return ["-H", `ssh://${args.at(-2)}`, ...words.slice(1)];
++}
++
+ function mockTransport(runner: VpsCommandRunner): void {
+   spawnMock.mockImplementation((_command: string, args: string[]) => {
+     const child = Object.assign(new EventEmitter(), {
+@@ -287,7 +293,7 @@ function mockTransport(runner: VpsCommandRunner): void {
+       kill: () => true,
+     });
+     queueMicrotask(() => {
+-      void runner(args).then((output) => {
++      void runner(boxDockerArgs(args)).then((output) => {
+         child.stdout.end(output.stdout);
+         child.stderr.end(output.stderr);
+         child.emit("close", 0, null);
+@@ -982,8 +988,9 @@ esac
+         });
+         queueMicrotask(() => {
+           void (async () => {
+-            if (args.includes("--screenshot-out-file") && ++captures === 1) { entered(); await gate; }
+-            const output = await fake.runner(args);
++            const docker = boxDockerArgs(args);
++            if (docker.includes("--screenshot-out-file") && ++captures === 1) { entered(); await gate; }
++            const output = await fake.runner(docker);
+             child.stdout.end(output.stdout);
+             child.stderr.end(output.stderr);
+             child.emit("close", 0, null);
+diff --git a/server/vps-computer.ts b/server/vps-computer.ts
+index c4523a8c698e70576aef2c8dbd777acc9480d42e..c9e285605f81523acdab5f17ed3151183f4db472 100644
+--- a/server/vps-computer.ts
++++ b/server/vps-computer.ts
+@@ -38,7 +38,7 @@ import {
+ import { DATA_DIR, isValidSshAlias, vpsSshAlias, type AppConfig } from "./config.ts";
+ import { augmentedPath } from "./env-path.ts";
+ import { killCliTree, spawnCli } from "./procs.ts";
+-import { prepareVpsSsh } from "./vps-ssh.ts";
++import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts";
+ import { boxChromeExecArgs, boxChromeRelay, forwardViewer, isThisServerVps } from "./vps-local.ts";
+ import { sshViewer } from "./vps-viewer.ts";
+ import { dockerUnreachableProblem, gateDockerHost, retryTransient } from "./vps-docker-transport.ts";
+@@ -297,11 +297,10 @@ export function defaultRunner(args: string[], options: VpsCommandOptions = {}):
+   const cancelled = () => Object.assign(new Error("Docker-over-SSH command cancelled"), { name: "AbortError", status: 499 });
+   if (options.signal?.aborted) return Promise.reject(cancelled());
+   return new Promise((resolve, reject) => {
+-    // Docker's SSH transport runs the first `ssh` on PATH: the app's shim, which shares one connection.
+-    const ssh = prepareVpsSsh(DATA_DIR, augmentedPath());
+-    const child = spawnCli("docker", args, {
++    const docker = vpsDockerCommand(args, prepareVpsSsh(DATA_DIR));
++    const child = spawnCli(docker.command, docker.args, {
+       shell: false,
+-      env: { ...process.env, PATH: ssh.path, ...(process.env.DOCKER_HOST ? { DOCKER_HOST: gateDockerHost(process.env.DOCKER_HOST) } : {}) },
++      env: { ...process.env, PATH: augmentedPath(), ...(process.env.DOCKER_HOST ? { DOCKER_HOST: gateDockerHost(process.env.DOCKER_HOST) } : {}) },
+       stdio: ["pipe", "pipe", "pipe"],
+     });
+     const stdout = tailCollector();
+@@ -1339,8 +1338,9 @@ export async function vpsBoxChrome(cfg: AppConfig, botId: string, expectedContai
+   known?.close();
+   boxChromes.delete(cacheKey);
+   if (screen) await ensureVpsScreenBrowser(runner, alias, containerId, screen.target, { requireLive: () => requireLiveScreen(botId, screen) });
+-  const relayEnv = isThisServerVps(alias) ? process.env : { ...process.env, PATH: prepareVpsSsh(DATA_DIR, augmentedPath()).path };
+-  const relay = await boxChromeRelay(() => spawn("docker", vpsDockerArgs(alias, boxChromeExecArgs(containerId, screen?.target)), {
++  const relayEnv = isThisServerVps(alias) ? process.env : { ...process.env, PATH: augmentedPath() };
++  const relayCommand = vpsDockerCommand(vpsDockerArgs(alias, boxChromeExecArgs(containerId, screen?.target)), prepareVpsSsh(DATA_DIR));
++  const relay = await boxChromeRelay(() => spawn(relayCommand.command, relayCommand.args, {
+     shell: false, stdio: ["pipe", "pipe", "ignore"], windowsHide: true, env: relayEnv,
+   }), () => {
+     invalidateVpsStatus(`${alias}:${vpsContainerName(botId)}`);
+diff --git a/server/vps-container-mcp.test.ts b/server/vps-container-mcp.test.ts
+index 0df40cb59f310b5121a46b78a893f93e7bd7c88f..1ef3a994a43ea4b4904329be7794f8cdd3e6f7a3 100644
+--- a/server/vps-container-mcp.test.ts
++++ b/server/vps-container-mcp.test.ts
+@@ -1,5 +1,5 @@
+ import { spawn } from "node:child_process";
+-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
++import { mkdtemp, rm, writeFile } from "node:fs/promises";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { fileURLToPath } from "node:url";
+@@ -42,21 +42,19 @@ describe.skipIf(process.platform === "win32")("VPS Cua MCP bridge", () => {
+   it("uses the same managed SSH connection settings as preview and startup", async () => {
+     const bin = await mkdtemp(join(tmpdir(), "duskbot-vps-mcp-"));
+     temporary.push(bin);
+-    await writeFile(join(bin, "docker"), '#!/bin/sh\nssh "$@"\n', { mode: 0o700 });
+     await writeFile(join(bin, "ssh"), '#!/bin/sh\nprintf "SSH:%s\\n" "$*" >&2\ncat\n', { mode: 0o700 });
+     const input = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n';
+     const result = await runBridge(bin, input);
+     expect(result.code).toBe(0);
+     expect(result.stdout).toBe(input);
+-    expect(result.stderr).toMatch(/SSH:-F .*[/\\]ssh[/\\]config -H ssh:\/\/production-vps exec/);
++    expect(result.stderr).toMatch(/SSH:-F .*[/\\]ssh[/\\]config -T -o BatchMode=yes -- production-vps 'docker' 'exec'/);
+   });
+ 
+   it("passes MCP bytes unchanged to docker exec over the validated SSH target", async () => {
+     const bin = await mkdtemp(join(tmpdir(), "duskbot-vps-mcp-"));
+     temporary.push(bin);
+-    const fakeDocker = join(bin, "docker");
+-    await writeFile(fakeDocker, "#!/bin/sh\nprintf 'ARGS:%s\\n' \"$*\" >&2\ncat\n", { mode: 0o700 });
+-    await chmod(fakeDocker, 0o700);
++    await writeFile(join(bin, "ssh"), '#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n', { mode: 0o700 });
++    await writeFile(join(bin, "docker"), "#!/bin/sh\nprintf 'ARGS:%s\\n' \"$*\" >&2\ncat\n", { mode: 0o700 });
+ 
+     const input = `{"jsonrpc":"2.0","id":1,"method":"tools/list","data":"${"x".repeat(2 * 1024 * 1024)}"}\n`;
+     const result = await runBridge(bin, input);
+@@ -64,18 +62,16 @@ describe.skipIf(process.platform === "win32")("VPS Cua MCP bridge", () => {
+     expect(result.code).toBe(0);
+     expect(result.stdout).toBe(input);
+     expect(result.stderr).toContain(
+-      `ARGS:-H ssh://production-vps exec -i -u cua -e HOME=/home/cua -e DISPLAY=:1 ` +
++      `ARGS:exec -i -u cua -e HOME=/home/cua -e DISPLAY=:1 ` +
+         `-e CUA_DRIVER_INSTALL_CHANNEL=python_package -e CUA_DRIVER_RS_TELEMETRY_ENABLED=0 ${vpsContainerName("bridge-test")} ` +
+         "/usr/local/libexec/duskbot/cua-driver mcp --socket /run/user/1000/duskbot-cua.sock",
+     );
+   });
+ 
+-  it("survives docker closing stdin before consuming the request", async () => {
++  it("survives ssh closing stdin before consuming the request", async () => {
+     const bin = await mkdtemp(join(tmpdir(), "duskbot-vps-mcp-"));
+     temporary.push(bin);
+-    const fakeDocker = join(bin, "docker");
+-    await writeFile(fakeDocker, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+-    await chmod(fakeDocker, 0o700);
++    await writeFile(join(bin, "ssh"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+ 
+     const result = await runBridge(bin, "x".repeat(4 * 1024 * 1024));
+ 
+diff --git a/server/vps-container-mcp.ts b/server/vps-container-mcp.ts
+index 375c4b20a8b21f57780adcd67ce51c865505b61c..b7130959fb79801625570a3acf625000f5a4c995 100644
+--- a/server/vps-container-mcp.ts
++++ b/server/vps-container-mcp.ts
+@@ -3,7 +3,7 @@ import { runMcpBridge } from "./mcp-bridge.ts";
+ import { vpsContainerMcpArgs, vpsDockerArgs } from "./vps-computer.ts";
+ import { DATA_DIR } from "./config.ts";
+ import { augmentedPath, withSystemPath } from "./env-path.ts";
+-import { prepareVpsSsh } from "./vps-ssh.ts";
++import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts";
+ import { sandboxComputerResultLine } from "./sandbox-computer-guidance.ts";
+ import { createSandboxComputerSession } from "./sandbox-computer-session.ts";
+ import { createBotPointerReporter } from "./bot-pointer.ts";
+@@ -23,16 +23,15 @@ const controlUrl = process.env.DUSK_CONTROL_URL ?? "";
+ const controlToken = process.env.DUSK_CONTROL_TOKEN ?? "";
+ // spawned with no PATH (an MCP client passing only the config's env), docker would not be found
+ if (!process.env.PATH) process.env.PATH = withSystemPath(process.env).PATH;
+-const ssh = prepareVpsSsh(DATA_DIR, augmentedPath());
++const sshConfig = prepareVpsSsh(DATA_DIR);
+ const session = createSandboxComputerSession();
+ 
+ runMcpBridge({
+-  command: "docker",
+-  args,
+-  env: { ...process.env, PATH: ssh.path },
++  ...vpsDockerCommand(args, sshConfig),
++  env: { ...process.env, PATH: augmentedPath() },
+   label: "VPS Cua Driver",
+   // Probe the transport, not the driver: a busy desktop mid-tool-call must never look dead.
+-  liveness: { command: "docker", args: vpsDockerArgs(sshAlias, ["version", "--format", "{{.Server.Version}}"]) },
++  liveness: vpsDockerCommand(vpsDockerArgs(sshAlias, ["version", "--format", "{{.Server.Version}}"]), sshConfig),
+   rewriteRequest: session.request,
+   relay: session.relay,
+   rewriteResponse: (line) => session.response(sandboxComputerResultLine(line)),
+diff --git a/server/vps-plain-ssh.e2e.test.ts b/server/vps-plain-ssh.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..499883960c35c90dc421dd5c6b6fe39bd45371d2
+--- /dev/null
++++ b/server/vps-plain-ssh.e2e.test.ts
+@@ -0,0 +1,93 @@
++import { randomUUID } from "node:crypto";
++import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { expect, it } from "vitest";
++
++import { launchVerificationServer, type VerificationServer } from "../scripts/control-dusk.ts";
++import { createTeamVpsFixture } from "../scripts/testing/team-vps-fixture.ts";
++import { vpsContainerName } from "./vps-computer.ts";
++
++async function harness() {
++  const box = await createTeamVpsFixture({ missingInitially: true });
++  const directory = mkdtempSync(join(tmpdir(), "dusk-plain-ssh-"));
++  const here = join(directory, "here");
++  const sshLog = join(directory, "ssh.jsonl");
++  const toolCalls = join(directory, "tool-calls.json");
++  mkdirSync(here);
++  writeFileSync(sshLog, "");
++  writeFileSync(join(here, "ssh"), `#!${process.execPath}
++const { spawn, spawnSync } = require('node:child_process');
++const fs = require('node:fs');
++const args = process.argv.slice(2);
++fs.appendFileSync(${JSON.stringify(sshLog)}, JSON.stringify(args) + '\\n');
++if (args.includes('-N')) {
++  const tunnel = spawn(${JSON.stringify(join(box.localVm.binDir, "ssh"))}, args, { stdio: 'inherit' });
++  process.on('SIGTERM', () => tunnel.kill('SIGTERM'));
++  tunnel.on('exit', (code) => process.exit(code ?? 0));
++} else {
++  const env = { ...process.env, PATH: ${JSON.stringify(box.localVm.binDir)} + ':' + process.env.PATH };
++  process.exit(spawnSync('/bin/sh', ['-c', args.at(-1)], { stdio: 'inherit', env }).status ?? 1);
++}
++`, { mode: 0o700 });
++  let fixture: VerificationServer;
++  try {
++    fixture = await launchVerificationServer({ DUSK_TEST_VPS_IDLE_CLOCK: "1", FAKE_CLAUDE_TOOL_CALLS_FILE: toolCalls }, undefined, { ...box.localVm, binDir: here });
++  } catch (error) {
++    await box.close();
++    rmSync(directory, { recursive: true, force: true });
++    throw error;
++  }
++  const api = async (method: string, path: string, body?: unknown) => {
++    const response = await fetch(fixture.info.url + path, {
++      method, headers: { "content-type": "application/json", origin: fixture.info.url },
++      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(15_000),
++    });
++    return { status: response.status, body: await response.json() as any };
++  };
++  expect((await api("PUT", "/api/config", { vps: { sshAlias: "fixture-vps", mode: "per-bot", idleTimeoutMinutes: 10 } })).status).toBe(200);
++  const bot = (await api("POST", "/api/bots", { name: "Plain SSH" })).body.bot as { id: string };
++  expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud", browser: false })).status).toBe(200);
++  const row = () => readdirSync(box.records).filter((file) => file.endsWith(".json"))
++    .map((file) => JSON.parse(readFileSync(join(box.records, file), "utf8")) as { Id: string; Name: string; State: { Running: boolean } })
++    .find((entry) => entry.Name === `/${vpsContainerName(bot.id)}`) ?? null;
++  const sshCalls = () => readFileSync(sshLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
++  const boxCommands = () => readFileSync(box.calls, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
++  const script = (calls: unknown[]) => writeFileSync(toolCalls, JSON.stringify(calls));
++  return { api, bot, row, sshCalls, boxCommands, script,
++    async close() {
++      try { await fixture.close(); }
++      finally { await box.close(); rmSync(directory, { recursive: true, force: true }); }
++    },
++  };
++}
++
++it.skipIf(process.platform === "win32")("creates, watches, hands over, idles out and wakes a box's Desktop with only ssh on this computer", async () => {
++  const h = await harness();
++  const idle = () => expect.poll(async () => (await h.api("GET", "/api/bots?messages=0")).body.bots.find((entry: { id: string }) => entry.id === h.bot.id)?.busy, { timeout: 15_000 }).toBe(false);
++  try {
++    h.script([{ name: "select_computer", server: "agents", input: { surface: "cloud" } }]);
++    expect((await h.api("POST", `/api/bots/${h.bot.id}/messages`, { text: "Use your computer to open a page." })).status).toBe(202);
++    await expect.poll(() => h.row()?.State.Running, { timeout: 15_000, interval: 25 }).toBe(true);
++    const lease = randomUUID();
++    expect((await h.api("POST", `/api/bots/${h.bot.id}/computer/control`, { action: "take", controlLeaseId: lease })).body.owned).toBe(true);
++    h.script([]);
++    await idle();
++    const identity = h.row()!.Id;
++    expect(h.boxCommands().map((args) => args[0])).toContain("run");
++    expect(h.sshCalls().filter((args) => !args.includes("-N")).every((args) => args.at(-2) === "fixture-vps" && args.at(-1)!.startsWith("'docker' "))).toBe(true);
++
++    const preview = await h.api("POST", `/api/bots/${h.bot.id}/computer/screenshot`, {});
++    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
++    const joined = await h.api("POST", `/api/bots/${h.bot.id}/computer/join`, {});
++    expect(joined.status, JSON.stringify(joined.body)).toBe(200);
++    expect(h.sshCalls().some((args) => args.includes("-N") && args.at(-1) === "fixture-vps")).toBe(true);
++    expect((await h.api("POST", `/api/bots/${h.bot.id}/computer/control`, { action: "release", controlLeaseId: lease })).body.released).toBe(true);
++    await expect.poll(() => h.row()?.State.Running, { timeout: 10_000, interval: 50 }).toBe(false);
++
++    const woken = await h.api("POST", `/api/bots/${h.bot.id}/computer/provision`, {});
++    expect(woken.status, JSON.stringify(woken.body)).toBe(200);
++    expect(h.row()).toMatchObject({ Id: identity, State: { Running: true } });
++    expect(h.boxCommands().filter((args) => ["start", "stop"].includes(args[0]!)).map((args) => args[0]).slice(0, 2)).toEqual(["stop", "start"]);
++  } finally { await h.close(); }
++}, 60_000);
+diff --git a/server/vps-plain-ssh.live.test.ts b/server/vps-plain-ssh.live.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..69b60d89a9ebc162deff98b087b3467da0058175
+--- /dev/null
++++ b/server/vps-plain-ssh.live.test.ts
+@@ -0,0 +1,90 @@
++import { execFileSync } from "node:child_process";
++import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
++import { tmpdir, userInfo } from "node:os";
++import { join } from "node:path";
++import { expect, it } from "vitest";
++
++import { launchVerificationServer } from "../scripts/control-dusk.ts";
++import { BOT_DESKTOP_IMAGE, BOT_DESKTOP_MODE_LABEL, BOT_DESKTOP_NETWORK } from "../shared/bot-desktop.ts";
++import { botDesktopVolume } from "./bot-desktop.ts";
++import { vpsContainerName } from "./vps-computer.ts";
++
++const alias = process.env.DUSK_LIVE_SSH_BOX ?? "";
++const sshConfig = process.env.DUSK_LIVE_SSH_CONFIG ?? join(userInfo().homedir, ".ssh", "config");
++const sshBinary = ["/usr/bin/ssh", "/bin/ssh"].find((path) => existsSync(path));
++const SSH_CONNECTION_FAILED = 255;
++const RETRIES_WHILE_BOX_WAKES = 3;
++
++function onBox(...docker: string[]): { ok: boolean; out: string } {
++  for (let attempt = 1; ; attempt += 1) {
++    try {
++      return { ok: true, out: execFileSync("ssh", ["-F", sshConfig, "-T", "-o", "BatchMode=yes", "--", alias, ["docker", ...docker].join(" ")], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 }).trim() };
++    } catch (error) {
++      const failure = error as { status?: number; stderr?: unknown };
++      if (failure.status === SSH_CONNECTION_FAILED && attempt <= RETRIES_WHILE_BOX_WAKES) { execFileSync("sleep", ["5"]); continue; }
++      return { ok: false, out: String(failure.stderr ?? error) };
++    }
++  }
++}
++
++it.skipIf(!alias || !sshBinary || process.platform === "win32")("with DUSK_LIVE_SSH_BOX=<ssh alias with a known host key> (and DUSK_LIVE_SSH_CONFIG=<its ssh config>): creates a Desktop on that box, screenshots it through cua-driver, opens take control and removes all it made", async () => {
++  const imageWasThere = onBox("image", "inspect", "--format", "{{.Id}}", BOT_DESKTOP_IMAGE).ok;
++  const networkWasThere = onBox("network", "inspect", "--format", "{{.Id}}", BOT_DESKTOP_NETWORK).ok;
++  const here = mkdtempSync(join(tmpdir(), "dusk-live-ssh-"));
++  symlinkSync(sshBinary!, join(here, "ssh"));
++  const fixture = await launchVerificationServer({}, undefined, { binDir: here, host: "ssh://127.0.0.1:1", sshKey: join(here, "unused-key"), staticDir: here });
++  mkdirSync(join(fixture.info.dataDir, ".ssh"), { recursive: true });
++  writeFileSync(join(fixture.info.dataDir, ".ssh", "config"), `Include ${JSON.stringify(sshConfig)}\n`);
++  const api = async (method: string, path: string, body?: unknown) => {
++    const response = await fetch(fixture.info.url + path, {
++      method, headers: { "content-type": "application/json", origin: fixture.info.url },
++      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10 * 60_000),
++    });
++    return { status: response.status, body: await response.json() as any };
++  };
++  let containerName = "";
++  const timings: Record<string, number> = {};
++  const timed = async <T>(label: string, step: () => Promise<T>) => { const started = Date.now(); try { return await step(); } finally { timings[label] = Date.now() - started; } };
++  try {
++    expect((await api("PUT", "/api/config", { vps: { sshAlias: alias, mode: "per-bot" } })).status).toBe(200);
++    const bot = (await api("POST", "/api/bots", { name: "Live SSH box" })).body.bot as { id: string };
++    containerName = vpsContainerName(bot.id);
++    expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud", browser: false })).status).toBe(200);
++
++    const created = await timed("create", () => api("POST", `/api/bots/${bot.id}/computer/provision`, {}));
++    expect(created.status, JSON.stringify(created.body)).toBe(200);
++    expect(created.body).toMatchObject({ ready: true, desktop: "bot-desktop", sshAlias: alias });
++    const labels = onBox("inspect", "--format", "'{{json .Config.Labels}}'", containerName);
++    expect(labels.ok, labels.out).toBe(true);
++    const mode = (JSON.parse(labels.out) as Record<string, string>)[BOT_DESKTOP_MODE_LABEL];
++    expect(["strict", "free"]).toContain(mode);
++
++    const screenshot = await timed("screenshot", () => api("POST", `/api/bots/${bot.id}/computer/screenshot`, {}));
++    expect(screenshot.status, JSON.stringify(screenshot.body)).toBe(200);
++    expect(screenshot.body.format).toMatch(/^(png|jpeg)$/);
++    expect(Buffer.from(screenshot.body.png, "base64").length).toBeGreaterThan(1_000);
++
++    const lease = crypto.randomUUID();
++    expect((await api("POST", `/api/bots/${bot.id}/computer/control`, { action: "take", controlLeaseId: lease })).body.owned).toBe(true);
++    const joined = await timed("take control", () => api("POST", `/api/bots/${bot.id}/computer/join`, {}));
++    expect(joined.status, JSON.stringify(joined.body)).toBe(200);
++    const viewer = await fetch(new URL(joined.body.joinUrl).origin + "/vnc.html", { signal: AbortSignal.timeout(20_000) });
++    expect(viewer.status).toBe(200);
++    expect((await api("POST", `/api/bots/${bot.id}/computer/control`, { action: "release", controlLeaseId: lease })).body.released).toBe(true);
++
++    const removed = await timed("remove", () => api("POST", `/api/bots/${bot.id}/computer/remove`, {}));
++    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
++    process.stdout.write(`${JSON.stringify({ box: alias, mode, timingsMs: timings, screenshot: screenshot.body.format, screenshotBytes: Buffer.from(screenshot.body.png, "base64").length })}\n`);
++  } finally {
++    await fixture.close();
++    rmSync(here, { recursive: true, force: true });
++    if (containerName) {
++      onBox("rm", "-f", containerName);
++      onBox("volume", "rm", "-f", botDesktopVolume(containerName));
++    }
++    if (!networkWasThere) onBox("network", "rm", BOT_DESKTOP_NETWORK);
++    if (!imageWasThere) onBox("image", "rm", BOT_DESKTOP_IMAGE);
++    expect(containerName && onBox("ps", "-a", "--filter", `name=${containerName}`, "--format", "{{.ID}}").out).toBe("");
++    expect(containerName && onBox("volume", "ls", "--filter", `name=${botDesktopVolume(containerName)}`, "--format", "{{.Name}}").out).toBe("");
++  }
++}, 15 * 60_000);
+diff --git a/server/vps-routing.test.ts b/server/vps-routing.test.ts
+index 851cccda61ae0a00f9f8d76fde186f369a753e1a..8e24a86c4765c29e149ba2a3dd81fbd6b1ea9bb6 100644
+--- a/server/vps-routing.test.ts
++++ b/server/vps-routing.test.ts
+@@ -23,6 +23,7 @@ import { teamComputerOwner } from "./team-computers.ts";
+ import { PIDS_LIMIT } from "./container-limits.ts";
+ import { workerPort } from "./testing/worker-port.ts";
+ import { hostTimeout } from "./testing/host-timeout.ts";
++import { FAKE_SSH_RUNS_DOCKER_ON_BOX } from "../scripts/testing/fake-ssh-box.ts";
+ import { BOT_DESKTOP_IMAGE, BOT_DESKTOP_LABEL, BOT_DESKTOP_MODE_LABEL, BOT_DESKTOP_NETWORK, BOT_DESKTOP_VERSION } from "../shared/bot-desktop.ts";
+ 
+ const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
+@@ -212,7 +213,7 @@ posixOnly("VPS turn routing e2e (fake ACP fleet + fake docker over SSH)", () =>
+     // Only the viewer's local listening socket is simulated; no SSH network or real VPS is contacted.
+     writeFileSync(join(fakeBin, "ssh"), `#!${process.execPath}
+ import { createServer } from 'node:net';
+-const args = process.argv.slice(2);
++${FAKE_SSH_RUNS_DOCKER_ON_BOX}const args = process.argv.slice(2);
+ const forward = args[args.indexOf('-L') + 1];
+ const port = Number(forward.split(':')[1]);
+ createServer(socket => socket.end()).listen(port, '127.0.0.1');
+@@ -1119,7 +1120,7 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
+       expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+       expect(moved.body.bot.vpsAlias).toBeUndefined();
+       expect(moved.body.notice).toContain("gone-vps could not be reached");
+-      expect(moved.body.notice).toContain(`docker -H ssh://gone-vps rm -f ${vpsContainerName(leaving.id)}`);
++      expect(moved.body.notice).toContain(`ssh gone-vps docker rm -f ${vpsContainerName(leaving.id)}`);
+ 
+       expect((await api("PATCH", `/api/bots/${switching.id}`, { cloudBackend: "box" })).status).toBe(200);
+       const deleted = await api("DELETE", `/api/bots/${switching.id}`);
+diff --git a/server/vps-ssh.test.ts b/server/vps-ssh.test.ts
+index 0506357f36315d485c37931c39c417b196bff37b..6c645f00cb126875a6987d8279f59579b4bf4a0e 100644
+--- a/server/vps-ssh.test.ts
++++ b/server/vps-ssh.test.ts
+@@ -1,18 +1,18 @@
+ import { spawnSync } from "node:child_process";
+ import { createHash } from "node:crypto";
+-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
++import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { dirname, join, resolve } from "node:path";
+ import { afterEach, describe, expect, it } from "vitest";
+-import { prepareVpsSsh as prepare, vpsSshConfigText } from "./vps-ssh.ts";
++import { prepareVpsSsh as prepare, vpsDockerCommand, vpsSshConfigText } from "./vps-ssh.ts";
+ 
+ const dirs: string[] = [];
+ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+ const scratch = () => { const dir = mkdtempSync(join(tmpdir(), "dusk-vps-ssh-")); dirs.push(dir); return dir; };
+ function prepareVpsSsh(...args: Parameters<typeof prepare>) {
+   const result = prepare(...args);
+-  if (result.configPath) {
+-    const dir = dirname(JSON.parse(readFileSync(result.configPath, "utf8").match(/^  ControlPath (.+)$/m)![1]!));
++  if (result) {
++    const dir = dirname(JSON.parse(readFileSync(result, "utf8").match(/^  ControlPath (.+)$/m)![1]!));
+     if (dir.startsWith("/tmp/dusk-ssh-") && !dirs.includes(dir)) dirs.push(dir);
+   }
+   return result;
+@@ -21,7 +21,7 @@ function prepareVpsSsh(...args: Parameters<typeof prepare>) {
+ describe("VPS SSH connection sharing supplied by the app", () => {
+   it("does nothing on Windows, where OpenSSH has no connection sharing", () => {
+     const data = scratch();
+-    expect(prepareVpsSsh(data, "C:\\Windows\\System32", "win32")).toEqual({ configPath: null, path: "C:\\Windows\\System32" });
++    expect(prepareVpsSsh(data, "win32")).toBeNull();
+     expect(existsSync(join(data, "ssh"))).toBe(false);
+   });
+ });
+@@ -43,28 +43,13 @@ describe.skipIf(process.platform === "win32")("VPS SSH connection sharing on POS
+     expect(vpsSshConfigText("/data/ssh", join(home, "absent"), join(home, "absent2"))).not.toContain("Include");
+   });
+ 
+-  it("installs a shim docker finds ahead of the real ssh, pointing at that config, with private modes", () => {
+-    const data = scratch(), fakeBin = scratch();
+-    const realSsh = join(fakeBin, "ssh"); writeFileSync(realSsh, "#!/bin/sh\nexit 0\n"); chmodSync(realSsh, 0o755);
+-    const setup = prepareVpsSsh(data, `${fakeBin}:/usr/bin`, "darwin");
+-    expect(setup.configPath).toBe(join(data, "ssh", "config"));
+-    expect(setup.path.split(":")[0]).toBe(join(data, "ssh", "bin"));
+-    const shim = readFileSync(join(data, "ssh", "bin", "ssh"), "utf8");
+-    expect(shim).toContain(`exec '${realSsh}' -F '${setup.configPath}' "$@"`);
+-    expect(statSync(join(data, "ssh", "bin", "ssh")).mode & 0o777).toBe(0o700);
+-    expect(statSync(setup.configPath!).mode & 0o777).toBe(0o600);
+-    expect(statSync(join(data, "ssh")).mode & 0o777).toBe(0o700);
+-    expect(prepareVpsSsh(data, `${fakeBin}:/usr/bin`, "darwin")).toEqual(setup);
+-  });
+-
+-  it("never picks its own shim as the real ssh, and leaves PATH alone when no ssh exists", () => {
++  it("writes that config with private modes and returns its path", () => {
+     const data = scratch();
+-    mkdirSync(join(data, "ssh", "bin"), { recursive: true });
+-    writeFileSync(join(data, "ssh", "bin", "ssh"), "#!/bin/sh\n"); chmodSync(join(data, "ssh", "bin", "ssh"), 0o700);
+-    const setup = prepareVpsSsh(data, `${join(data, "ssh", "bin")}:${scratch()}`, "linux");
+-    expect(setup.path.startsWith(join(data, "ssh", "bin"))).toBe(true);
+-    expect(setup.path.split(":").filter((entry) => entry === join(data, "ssh", "bin"))).toHaveLength(1);
+-    expect(existsSync(setup.configPath!)).toBe(true);
++    const configPath = prepareVpsSsh(data, "linux");
++    expect(configPath).toBe(join(data, "ssh", "config"));
++    expect(statSync(configPath!).mode & 0o777).toBe(0o600);
++    expect(statSync(join(data, "ssh")).mode & 0o777).toBe(0o700);
++    expect(prepareVpsSsh(data, "linux")).toBe(configPath);
+   });
+ 
+   it.skipIf(!existsSync("/usr/bin/ssh"))("quotes spaces in user config and socket paths for OpenSSH", () => {
+@@ -83,12 +68,12 @@ describe.skipIf(process.platform === "win32")("VPS SSH connection sharing on POS
+ 
+   it("uses a stable private short socket path for a long data directory", () => {
+     const data = join(scratch(), "long-data-path-".repeat(10));
+-    const setup = prepareVpsSsh(data, "/usr/bin", "darwin");
+-    const controlPath = JSON.parse(readFileSync(setup.configPath!, "utf8").match(/^  ControlPath (.+)$/m)![1]!);
++    const setup = prepareVpsSsh(data, "darwin");
++    const controlPath = JSON.parse(readFileSync(setup!, "utf8").match(/^  ControlPath (.+)$/m)![1]!);
+     expect(Buffer.byteLength(controlPath.replace("%C", "0".repeat(40)))).toBeLessThanOrEqual(80);
+     expect(statSync(dirname(controlPath)).mode & 0o777).toBe(0o700);
+     expect(statSync(dirname(controlPath)).uid).toBe(process.getuid!());
+-    expect(prepareVpsSsh(data, "/usr/bin", "darwin")).toEqual(setup);
++    expect(prepareVpsSsh(data, "darwin")).toBe(setup);
+   });
+ 
+   it("does not follow a pre-existing symlink for the short control directory", () => {
+@@ -98,19 +83,25 @@ describe.skipIf(process.platform === "win32")("VPS SSH connection sharing on POS
+     dirs.push(controlDir);
+     const target = scratch();
+     symlinkSync(target, controlDir);
+-    expect(() => prepare(data, "/usr/bin", "linux")).toThrow("not private");
++    expect(() => prepare(data, "linux")).toThrow("not private");
+   });
++});
+ 
+-  it("keeps shell metacharacters literal in executable and data paths", () => {
+-    const data = join(scratch(), "data $UNSET `literal` 'quoted'");
+-    const bin = join(scratch(), "bin $UNSET `literal` 'quoted'");
+-    mkdirSync(bin);
+-    const realSsh = join(bin, "ssh");
+-    writeFileSync(realSsh, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
+-    const setup = prepareVpsSsh(data, bin, "linux");
+-    const result = spawnSync(join(data, "ssh", "bin", "ssh"), ["fixture-vps", "arg with spaces"], { encoding: "utf8" });
+-    expect(result.status, result.stderr).toBe(0);
+-    expect(result.stdout.split("\n").slice(0, -1)).toEqual(["-F", setup.configPath, "fixture-vps", "arg with spaces"]);
++describe.skipIf(process.platform === "win32")("Docker commands for an SSH box", () => {
++  it("leaves this server's own docker calls to the local docker", () => {
++    expect(vpsDockerCommand(["ps", "-a"], "/data/ssh/config")).toEqual({ command: "docker", args: ["ps", "-a"] });
+   });
+ 
++  it("runs the box's docker over plain ssh, with every word reaching it unchanged", () => {
++    const bin = scratch();
++    writeFileSync(join(bin, "ssh"), '#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n', { mode: 0o700 });
++    writeFileSync(join(bin, "docker"), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
++    const words = ["exec", "-e", "A=it's $HOME `x`", "box", "python3", "-c", "print(\"a\")\nprint('b')"];
++    const { command, args } = vpsDockerCommand(["-H", "ssh://my-box", ...words], "/data/ssh/config");
++    expect(args.slice(0, 6)).toEqual(["-F", "/data/ssh/config", "-T", "-o", "BatchMode=yes", "--"]);
++    expect(args[6]).toBe("my-box");
++    const result = spawnSync(join(bin, command), args, { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
++    expect(result.status, result.stderr).toBe(0);
++    expect(result.stdout).toBe(`${words.join("\n")}\n`);
++  });
+ });
+diff --git a/server/vps-ssh.ts b/server/vps-ssh.ts
+index 4bdeec54a50ee4869f1f28ab24d4813a8a42d693..168617ea8900b77e41ec90056bed0ba2ae99b15a 100644
+--- a/server/vps-ssh.ts
++++ b/server/vps-ssh.ts
+@@ -1,8 +1,7 @@
+-// An ssh_config and an `ssh` shim that add connection sharing and fail-fast timeouts to every VPS command, whatever the user's alias sets.
+ import { createHash } from "node:crypto";
+-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
++import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+ import { homedir } from "node:os";
+-import { delimiter, join, resolve } from "node:path";
++import { join, resolve } from "node:path";
+ 
+ export const VPS_SSH_DIR = "ssh";
+ 
+@@ -25,18 +24,6 @@ function controlDirectory(sshDir: string): string {
+   return dir;
+ }
+ 
+-function findExecutable(name: string, pathValue: string, exclude: string): string | null {
+-  for (const dir of pathValue.split(delimiter)) {
+-    if (!dir || dir === exclude) continue;
+-    const candidate = join(dir, name);
+-    try {
+-      const stat = statSync(candidate);
+-      if (stat.isFile() && (stat.mode & 0o111) !== 0) return candidate;
+-    } catch {}
+-  }
+-  return null;
+-}
+-
+ function writeIfChanged(path: string, content: string, mode: number): void {
+   try { if (readFileSync(path, "utf8") === content) { chmodSync(path, mode); return; } } catch {}
+   const temp = `${path}.${process.pid}.tmp`;
+@@ -62,29 +49,23 @@ export function vpsSshConfigText(sshDir: string, userConfig = join(homedir(), ".
+   ].join("\n");
+ }
+ 
+-export interface VpsSshSetup {
+-  configPath: string | null;
+-  path: string;
+-}
+-
+-/** Windows OpenSSH has no ControlMaster, so there nothing changes. */
+-export function prepareVpsSsh(dataDir: string, pathValue: string, platform: NodeJS.Platform = process.platform): VpsSshSetup {
+-  if (platform === "win32") return { configPath: null, path: pathValue };
++/** Windows OpenSSH has no ControlMaster, so there no config is written. */
++export function prepareVpsSsh(dataDir: string, platform: NodeJS.Platform = process.platform): string | null {
++  if (platform === "win32") return null;
+   const sshDir = join(dataDir, VPS_SSH_DIR);
+-  const binDir = join(sshDir, "bin");
+-  mkdirSync(binDir, { recursive: true, mode: 0o700 });
++  mkdirSync(sshDir, { recursive: true, mode: 0o700 });
+   chmodSync(sshDir, 0o700);
+   const configPath = join(sshDir, "config");
+   writeIfChanged(configPath, vpsSshConfigText(controlDirectory(sshDir)), 0o600);
+-  const realSsh = findExecutable("ssh", pathValue, binDir);
+-  if (!realSsh) return { configPath, path: pathValue };
+-  const shim = [
+-    "#!/bin/sh",
+-    "# Written by dusk bot. docker's SSH transport finds this ssh first, so",
+-    "# every VPS command shares one connection whether or not the alias says so.",
+-    `exec ${shellQuote(realSsh)} -F ${shellQuote(configPath)} "$@"`,
+-    "",
+-  ].join("\n");
+-  writeIfChanged(join(binDir, "ssh"), shim, 0o700);
+-  return { configPath, path: `${binDir}${delimiter}${pathValue}` };
++  return configPath;
++}
++
++/** ssh joins the remote command into one string for the box's login shell, so every word is quoted for POSIX sh. */
++export function vpsDockerCommand(args: string[], configPath: string | null): { command: string; args: string[] } {
++  const [flag, host, ...rest] = args;
++  if (flag !== "-H" || !host?.startsWith("ssh://")) return { command: "docker", args };
++  return {
++    command: "ssh",
++    args: [...(configPath ? ["-F", configPath] : []), "-T", "-o", "BatchMode=yes", "--", host.slice("ssh://".length), ["docker", ...rest].map(shellQuote).join(" ")],
++  };
+ }
+diff --git a/server/vps-viewer.ts b/server/vps-viewer.ts
+index 279139be2f8cee59905e31fc9f4e4d1ae98b2579..0194fdc64652b2fc5c07e66bd40a7c1426a104fe 100644
+--- a/server/vps-viewer.ts
++++ b/server/vps-viewer.ts
+@@ -42,10 +42,9 @@ function loopbackAnswers(port: number): Promise<boolean> {
+ /** An SSH -L forward to a remote VPS container's noVNC, ready once its loopback port answers. */
+ export async function sshViewer(args: (localPort: number, configPath: string | null) => string[], exited: (link: ViewerLink) => void): Promise<ViewerLink> {
+   const localPort = await unusedLoopbackPort();
+-  const ssh = prepareVpsSsh(DATA_DIR, augmentedPath());
+-  const child = spawn("ssh", args(localPort, ssh.configPath), {
++  const child = spawn("ssh", args(localPort, prepareVpsSsh(DATA_DIR)), {
+     shell: false,
+-    env: { ...process.env, PATH: ssh.path },
++    env: { ...process.env, PATH: augmentedPath() },
+     stdio: ["ignore", "ignore", "pipe"],
+     windowsHide: true,
+   });

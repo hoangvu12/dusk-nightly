@@ -1,0 +1,522 @@
+From 0ee2c3eeaec16694d9d41870afeabb51ea6a2ab6 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 06:57:04 +0700
+Subject: [PATCH] Threads: a bot's thread on another device carries its
+ instructions, skills and memory, and saves memory notes back to the bot's own
+ device
+
+---
+ server/drivers/agents-call.ts            |   4 +-
+ server/drivers/agents-remote-threads.ts  |  10 +-
+ server/index.ts                          |  16 +--
+ server/remote-thread-persona.e2e.test.ts | 168 +++++++++++++++++++++++
+ server/remote-threads/link-routes.ts     |   2 +
+ server/remote-threads/persona.ts         | 119 ++++++++++++++++
+ server/remote-threads/remote-threads.ts  |  10 +-
+ 7 files changed, 313 insertions(+), 16 deletions(-)
+ create mode 100644 server/remote-thread-persona.e2e.test.ts
+ create mode 100644 server/remote-threads/persona.ts
+
+diff --git a/server/drivers/agents-call.ts b/server/drivers/agents-call.ts
+index f752d647bf89db494c5a86930cd89416a665f406..36df4546796847d8d71991c8a446090290d94f9d 100644
+--- a/server/drivers/agents-call.ts
++++ b/server/drivers/agents-call.ts
+@@ -296,7 +296,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+     }
+     if (typeof canonical.device === "string" && canonical.device.trim()) {
+       const title = typeof canonical.title === "string" && canonical.title.trim() ? canonical.title.trim() : (canonical.message as string).trim().split("\n")[0]!.slice(0, 80);
+-      const results = await Promise.all((ids as string[]).map(() => callRemoteThread({ device: canonical.device as string, title, message: peerBrief(canonical.message as string, canonical) }, context)));
++      const results = await Promise.all((ids as string[]).map(() => callRemoteThread({ device: canonical.device as string, title, message: peerBrief(canonical.message as string, canonical), plain: canonical.plain === true }, context)));
+       return { text: results.map((result) => result.text).join("\n"), ...(results.some((result) => result.isError) ? { isError: true } : {}) };
+     }
+     const r = await api("/api/internal/coordinate-bots", { method: "POST", body: JSON.stringify({
+@@ -442,7 +442,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+       }
+       body.modelSelection = { instanceId: fields.instanceId.trim(), model: fields.model.trim() };
+     }
+-    if (typeof args.device === "string" && args.device.trim()) return callRemoteThread({ device: args.device, title, message, modelSelection: body.modelSelection as never }, context);
++    if (typeof args.device === "string" && args.device.trim()) return callRemoteThread({ device: args.device, title, message, plain: args.plain === true, modelSelection: body.modelSelection as never }, context);
+     const r =await api("/api/internal/threads", { method: "POST", body: JSON.stringify(body) });
+     if (r.error && r.state !== "failed") return { text: `Couldn't open that thread: ${String(r.error)}`, isError: true };
+     const receipt = r.self !== true && Array.isArray(r.receipts) && jsonRecord(r.receipts[0]) ? r.receipts[0] : undefined;
+diff --git a/server/drivers/agents-remote-threads.ts b/server/drivers/agents-remote-threads.ts
+index abbe71397499b50ab637b81930474a5caa1fcca0..641e22f48b5abd7a65064a6e2d23db5a6897aaa4 100644
+--- a/server/drivers/agents-remote-threads.ts
++++ b/server/drivers/agents-remote-threads.ts
+@@ -5,7 +5,11 @@ const PATH = "/api/internal/remote-threads";
+ 
+ const DEVICE_PROPERTY = {
+   type: "string",
+-  description: "Optional: another of your devices, by name, to run this as a new thread there on that device's helper bot, with only the message you give it (no persona, no memory). Its result resumes you here. A refusal lists your devices.",
++  description: "Optional: another of your devices, by name, to run this as a new thread there on that device's helper bot, acting as you: your instructions, skills and a copy of your memory go with it, and its memory notes are saved to your memory here. Its result resumes you here. A refusal lists your devices.",
++};
++const PLAIN_PROPERTY = {
++  type: "boolean",
++  description: "With device: true sends only the message, without your instructions, skills or memory. Use it for many threads at once that need no persona.",
+ };
+ const START_THREAD_ON_A_DEVICE = " With device, the thread runs on another of your devices instead, from any conversation, and its result resumes you.";
+ 
+@@ -16,12 +20,12 @@ export function withDeviceOption<T extends CatalogTool>(profile: Pick<CatalogPro
+   return tools.map((tool) => tool.name !== "start_thread" && tool.name !== "coordinate_bots" ? tool : {
+     ...tool,
+     description: tool.name === "start_thread" ? `${tool.description}${START_THREAD_ON_A_DEVICE}` : tool.description,
+-    inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, device: DEVICE_PROPERTY } },
++    inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, device: DEVICE_PROPERTY, plain: PLAIN_PROPERTY } },
+   });
+ }
+ 
+ export async function callRemoteThread(
+-  request: { device: string; title: string; message: string; modelSelection?: { instanceId: string; model: string } },
++  request: { device: string; title: string; message: string; plain: boolean; modelSelection?: { instanceId: string; model: string } },
+   context: ToolCallContext,
+ ): Promise<ToolCallResult> {
+   const { ok, body } = await context.client.apiResponse(PATH, { method: "POST", body: JSON.stringify(request) });
+diff --git a/server/index.ts b/server/index.ts
+index a891c95223d48d7082641f63ce9bb15ce50eb289..a741b1e441285e9a72f156728f7bad3d70439261 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -1172,7 +1172,7 @@ function heldMemoryParts(bot: BotRecord, threadId: string, turnShape: Parameters
+   }));
+   return {
+     about: userProfileSystemPrompt(profile ? { ...profile, aboutMe: held.about } : profile),
+-    core: memorySystemPrompt(layer, { ...shape, held: { notes: held.notes, topics: held.topics } }) + teamHost.sharedNotesPrompt(bot.id, threadId),
++    core: remoteThreads.personas.of(threadId)?.memory ?? memorySystemPrompt(layer, { ...shape, held: { notes: held.notes, topics: held.topics } }) + teamHost.sharedNotesPrompt(bot.id, threadId),
+   };
+ }
+ 
+@@ -5631,7 +5631,7 @@ bus.subscribe((event: RuntimeEvent) => {
+       return;
+     }
+     const bot = store.botByThread(event.threadId);
+-    if (!bot || !upkeepEnabled(bot) || (CLOUD_PERSONAL && !cloudOwnerOnlyThread(event.threadId))) return;
++    if (!bot || !upkeepEnabled(bot) || (CLOUD_PERSONAL && !cloudOwnerOnlyThread(event.threadId)) || remoteThreads.personas.of(event.threadId)) return;
+     const turn = learningOrigins.captureTurn(bot.id, event.threadId, event.turnId);
+     if (turn) memoryUpkeep.noteTurn(teamHost.layer(bot.id, event.threadId), event.threadId, teamHost.ownTurn(event.threadId) && !turn.origin ? { ...turn, owner: true } : turn);
+   } catch (error) {
+@@ -8984,7 +8984,7 @@ async function beginTurn(
+       };
+       let dispatchContext = decideContext(plannedConfig);
+ 
+-      const persona = botPersona(bot);
++      const carried = remoteThreads.personas.of(threadId), persona = carried?.persona ?? botPersona(bot);
+ 
+       {
+         const drift = checkSoulDrift(bot.id, bot.soul ?? "", bot.soulHash ?? "");
+@@ -9463,7 +9463,7 @@ async function beginTurn(
+       const confined = proactive.fence.confines(threadId), apiFenced = botApiThread(threadId); if (confined || apiFenced) for (const key of Object.keys(integrations) as Array<keyof typeof integrations>) if (!(apiFenced ? BOT_API_TOOLS : READ_AND_DRAFT_TOOLS).has(key)) delete integrations[key];
+       const memoryShape = { managedWrites: Boolean(integrations.agents), fileTools: worksInWorkspace && !apiFenced, enabled: bot.memoryEnabled !== false, writesRefused: notesRefused };
+       const heldTurnMemory = heldMemoryParts(bot, threadId, memoryShape);
+-      const prompt = buildSystemPrompt(persona, liveBot?.soul ?? bot.soul ?? "", [
++      const prompt = buildSystemPrompt(persona, carried?.soul ?? liveBot?.soul ?? bot.soul ?? "", [
+         // right after the standing instructions it overrides, ahead of the about-you block
+         { id: "setup", label: "Setup", text: setupSystemPrompt(setupMode, {
+           skills: skillAuthoring, chief: Boolean((liveBot ?? bot).chiefOfStaff),
+@@ -9509,7 +9509,7 @@ async function beginTurn(
+         { id: "teammates", label: "Teammates' work", text: readsTeammates(bot, threadId, commsDepth) ? teammatesWorkPrompt(teammatesWork(recentWorkSources(bot), bot, reachablePeers(store.bots, bot), { userName: cfg.profile?.name?.trim() || "User", include: (id) => !proactive.fence.confines(id) && (recentWorkFilter(threadId).include?.(id) ?? true), room: (group) => roomSharedWith(bot, group, (id) => store.bot(id) ?? undefined) }), Date.now(), personTimeZone(proactive.brief.timeZone())) : "" },
+         { id: "memory", label: "Memory", text: heldTurnMemory.core },
+         // liveBot predates awaited setup work; an assignment PUT in that window must still reach this prompt.
+-        { id: "skills", label: "Skills index", text: privateWorkspace || agentsMounted ? skillsHost.skillsIndex(store.bot(bot.id) ?? bot, threadId, instance) : "" },
++        { id: "skills", label: "Skills index", text: carried ? carried.skills : privateWorkspace || agentsMounted ? skillsHost.skillsIndex(store.bot(bot.id) ?? bot, threadId, instance) : "" },
+         { id: "skill-instructions", label: "Skill instructions", text: skillInstructions },
+         { id: "playbooks", label: "Playbooks", text: packagePlaybooks },
+         { id: "webhook", label: "Webhook provenance", text: opts?.automationSource === "webhook" ? WEBHOOK_PROMPT : opts?.automationSource === "api" ? BOT_API_PROMPT : "" }, { id: "channel", label: "Chat app", text: channelPrompt(messengerHost.platformOf(threadId)) }, { id: "execution", label: "Checking facts", text: supportsWorkspaceFiles(instance.driverKind) ? "" : EXECUTION_PROMPT },
+@@ -9518,7 +9518,7 @@ async function beginTurn(
+       ].filter((part) => (apiFenced ? BOT_API_PARTS.has(part.id) : !confined || READ_AND_DRAFT_PARTS.has(part.id))), integrations.agents, { replyStyle: liveBot?.replyStyle ?? bot.replyStyle, talkingStyle: cfg.talkingStyle, voice: botVoice(liveBot ?? bot), quickUpdates: quickUpdatesEnabled(cfg) && sideJobs.text("turn-beat", bot.id, { instance }) !== null });
+       turnPromptBytes.set(threadId, { stable: Buffer.byteLength(prompt.stable), volatile: Buffer.byteLength(prompt.volatile) });
+       // Recall rides in front of this turn's message, never the system prompt, whose volatile half is re-sent whole on any change.
+-      const recalled = await autoRecallPrompt(bot, threadId, resolvedImages.text, {
++      const recalled = carried ? "" : await autoRecallPrompt(bot, threadId, resolvedImages.text, {
+         // A routine run starts fresh, and a webhook is untrusted: neither pulls earlier conversations in.
+         conversations: commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended && !apiFenced,
+         userName: userNameFor(threadId),
+@@ -13297,7 +13297,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+ ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
+ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
+-const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes); startDeviceBots({ link: deviceLink, routes: ROUTES, dataDir: DATA_DIR, port: PORT, ownerToken: () => desktopMutationToken, broadcast }); const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, openThread: (botId, threadId, text, origin) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends });
++const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes); startDeviceBots({ link: deviceLink, routes: ROUTES, dataDir: DATA_DIR, port: PORT, ownerToken: () => desktopMutationToken, broadcast }); const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, skills: skillsHost, openThread: (botId, threadId, text, origin) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends });
+ // `routines` is assigned at boot, so it is read per request.
+ serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
+   store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
+@@ -14335,7 +14335,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         return result.ok
+           ? json(res, 201, { messageId: result.messageId, ...("masked" in result && result.masked ? { masked: true } : {}) })
+           : json(res, result.status, { error: result.error });
+-      }
++      } if (await dispatchRoutes([remoteThreads.personas.memoryRoutes({ threadId: internalCapability.threadId, trust: () => memoryWriteTrust(internalSender.id, internalCapability.threadId), source: memorySource, readBody: readInternalBody })], { req, res, url, path, method, auth, json, readBody })) return;
+       // Notes from a room fewer people can see than this bot would carry its words to everyone who can see the bot.
+       if ((path === "/api/internal/memory" || path === "/api/internal/memory/log") && method === "POST") {
+         // On a Cloud home only a provably-owner conversation writes memory: it loads into the owner's turns.
+diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d00ae48019ca5016c755d518f476e98bd5639634
+--- /dev/null
++++ b/server/remote-thread-persona.e2e.test.ts
+@@ -0,0 +1,168 @@
++import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { dirname, join } from "node:path";
++import { fileURLToPath } from "node:url";
++import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
++
++import type { DevicesView } from "../shared/device-link.ts";
++import { runControlDusk } from "../scripts/control-dusk.ts";
++import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
++import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++
++const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-claude-cli.ts");
++const INSTRUCTION = "Sign every reply with the word Quillfeather.";
++const REMEMBERED = "The person's sister Odalys lives in Lisbon.";
++const SKILL = "When asked for a haiku, count syllables on your fingers first.";
++const WRITTEN = "The person keeps the shed key under the blue pot.";
++const WHILE_AWAY = "The person moved the bike to the garage.";
++const writerNotes = (writer: string) => Array.from({ length: 5 }, (_, index) => `Writer ${writer} recorded garden fact number ${index + 1}.`);
++
++let linked: LinkedServers;
++let pc: LinkedServer;
++let sg: LinkedServer;
++let scratch: string;
++let nova: string;
++let helper: string;
++const files = () => ({
++  tools: join(scratch, "pc-tools.json"), results: join(scratch, "pc-results.jsonl"),
++  sgDumps: join(scratch, "sg-dumps"), sgResults: join(scratch, "sg-results.jsonl"), release: join(scratch, "sg-release"),
++});
++
++type Bot = { id: string; threadId: string };
++const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
++const messages = async (server: LinkedServer, botId: string, threadId: string): Promise<Array<{ role: string; text?: string }>> =>
++  ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: never[] }).messages;
++const memoryText = async (server: LinkedServer, botId: string): Promise<string> =>
++  ((await (await fetch(`${server.url}/api/bots/${botId}/memory?notes`)).json()) as { notes: Array<{ text: string }> }).notes.map((note) => note.text).join("\n");
++const json = (body: unknown) => ({ headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
++
++async function pcTurn(calls: Array<Record<string, unknown>>): Promise<string[]> {
++  const { tools, results } = files();
++  writeFileSync(tools, JSON.stringify(calls.map((input) => ({ server: "agents", name: "start_thread", input }))));
++  const count = () => existsSync(results) ? readFileSync(results, "utf8").split("\n").filter(Boolean).length : 0;
++  const before = count();
++  const main = (await bots(pc)).find((bot) => bot.id === nova)!.threadId;
++  await runControlDusk(["send", "--bot", nova, "--text", "go", "--url", pc.url]);
++  await expect.poll(count, { timeout: 60_000 }).toBeGreaterThanOrEqual(before + calls.length);
++  writeFileSync(tools, "[]");
++  await runControlDusk(["wait", "--bot", nova, "--task", main, "--timeout", "60", "--url", pc.url]);
++  return readFileSync(results, "utf8").split("\n").filter(Boolean).slice(before)
++    .map((line) => (JSON.parse(line) as { content: Array<{ text: string }> }).content.map((part) => part.text).join("\n"));
++}
++
++const startOnSg = (title: string, instanceId: string, extra: Record<string, unknown> = {}) =>
++  ({ title, message: `Do ${title}.`, device: "linux-sg", model_selection: { instanceId, model: "claude-opus-5" }, ...extra });
++
++async function dumpOf(title: string): Promise<string> {
++  const find = () => readdirSync(files().sgDumps).map((name) => readFileSync(join(files().sgDumps, name), "utf8")).find((dump) => dump.includes(`Do ${title}.`));
++  await expect.poll(find, { timeout: 30_000 }).toBeDefined();
++  return find()!;
++}
++
++async function sgResult(fragment: string): Promise<string> {
++  const find = () => existsSync(files().sgResults)
++    ? readFileSync(files().sgResults, "utf8").split("\n").filter(Boolean).map((line) => JSON.stringify(JSON.parse(line))).find((line) => line.includes(fragment))
++    : undefined;
++  await expect.poll(find, { timeout: 60_000 }).toBeDefined();
++  return find()!;
++}
++
++async function otherOffline(server: LinkedServer): Promise<void> {
++  await expect.poll(async () => ((await (await fetch(`${server.url}/api/devices`)).json()) as DevicesView).devices.find((device) => !device.self)?.online,
++    { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
++}
++
++beforeAll(async () => {
++  scratch = mkdtempSync(join(tmpdir(), "dusk-remote-persona-"));
++  const { tools, results, sgDumps, sgResults, release } = files();
++  writeFileSync(tools, "[]");
++  mkdirSync(sgDumps);
++  linked = await launchLinkedServers(["pc", "linux-sg"]);
++  [pc, sg] = linked.servers as [LinkedServer, LinkedServer];
++  const fake = (environment: Record<string, string>) => ({ driver: "claudeAgent", displayName: "Fixture", config: { cli: FAKE_CLI }, environment });
++  const remember = (text: string) => ({ server: "agents", name: "memory_update", input: { action: "append", text } });
++  const onSg = (calls: unknown[], extra: Record<string, string> = {}) =>
++    fake({ FAKE_CLAUDE_TOOL_CALLS: JSON.stringify(calls), FAKE_CLAUDE_DUMP_DIR: sgDumps, FAKE_CLAUDE_TOOL_RESULTS: sgResults, ...extra });
++  const configs: Array<[LinkedServer, Record<string, unknown>]> = [
++    [pc, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results }) }],
++    [sg, {
++      claude: fake({ FAKE_CLAUDE_TOOL_CALLS: "[]" }),
++      quiet: onSg([]),
++      writer: onSg([remember(WRITTEN)]),
++      writerA: onSg(writerNotes("A").map(remember)),
++      writerB: onSg(writerNotes("B").map(remember)),
++      away: onSg([{ name: "Bash", input: { command: "true" }, hold: true, output: "ok" }, remember(WHILE_AWAY)], { FAKE_CLAUDE_RELEASE: release }),
++    }],
++  ];
++  for (const [server, instances] of configs) {
++    await server.stop();
++    writeFileSync(join(server.dataDir, "config.json"), JSON.stringify({ language: "en", instances }));
++    await server.start();
++  }
++  await vi.waitFor(async () => {
++    const views = await Promise.all([pc, sg].map(async (server) => (await (await fetch(`${server.url}/api/devices`)).json()) as DevicesView));
++    expect(views.every((view) => view.devices.every((device) => device.online))).toBe(true);
++  }, { timeout: 20_000, interval: 250 });
++  [nova, helper] = await Promise.all([pc, sg].map(async (server) => (await bots(server))[0]!.id));
++  expect((await fetch(`${pc.url}/api/bots/${nova}`, { method: "PATCH", ...json({ name: "Nova", soul: INSTRUCTION }) })).status).toBe(200);
++  expect((await fetch(`${pc.url}/api/bots/${nova}/memory`, { method: "PUT", ...json({ text: `# Memory\n\n- 2026-12-16 · ${REMEMBERED}\n` }) })).status).toBe(200);
++  const skill = `---\nname: haiku-habit\ndescription: How Nova writes haiku.\n---\n${SKILL}\n`;
++  const added = await fetch(`${pc.url}/api/bots/${nova}/skill-template`, { method: "POST", ...json({ name: "haiku-habit", description: "How Nova writes haiku.", source: "test", text: skill, enabled: true }) });
++  expect(added.status).toBe(201);
++}, 240_000);
++
++afterAll(async () => {
++  await linked?.close();
++  if (scratch) rmSync(scratch, { recursive: true, force: true });
++}, 60_000);
++
++describe("a bot's thread on another device", () => {
++  it("acts as the bot: its instructions, skills and memory reach the thread on the other device", async () => {
++    await pcTurn([startOnSg("Plan the week", "quiet")]);
++    const dump = await dumpOf("Plan the week");
++    expect(dump).toContain(INSTRUCTION);
++    expect(dump).toContain(REMEMBERED);
++    expect(dump).toContain(SKILL);
++    expect(dump).toContain("You are Nova");
++  }, 180_000);
++
++  it("saves the thread's memory note in the bot's memory on its own device, and nowhere else", async () => {
++    await pcTurn([startOnSg("Find the key", "writer")]);
++    await sgResult(WRITTEN);
++    await expect.poll(() => memoryText(pc, nova), { timeout: 30_000 }).toContain(WRITTEN);
++    expect(await memoryText(sg, helper)).not.toContain(WRITTEN);
++  }, 180_000);
++
++  it("keeps every note of two threads writing memory at once, each thread's in its order", async () => {
++    await pcTurn([startOnSg("Garden A", "writerA"), startOnSg("Garden B", "writerB")]);
++    const all = [...writerNotes("A"), ...writerNotes("B")];
++    await expect.poll(async () => {
++      const text = await memoryText(pc, nova);
++      return all.filter((note) => text.includes(note)).length;
++    }, { timeout: 60_000 }).toBe(all.length);
++    const text = await memoryText(pc, nova);
++    for (const writer of ["A", "B"]) {
++      const at = writerNotes(writer).map((note) => text.indexOf(note));
++      expect(at).toEqual([...at].sort((a, b) => a - b));
++    }
++  }, 180_000);
++
++  it("with plain, the thread gets only its task: none of the bot's instructions, skills or memory", async () => {
++    await pcTurn([startOnSg("Count files", "quiet", { plain: true })]);
++    const dump = await dumpOf("Count files");
++    for (const carried of [INSTRUCTION, REMEMBERED, SKILL, "You are Nova"]) expect(dump).not.toContain(carried);
++  }, 180_000);
++
++  it("with the bot's device offline, runs from its copy and reports its memory note as not saved", async () => {
++    await pcTurn([startOnSg("Tidy the shed", "away")]);
++    expect(await dumpOf("Tidy the shed")).toContain(INSTRUCTION);
++    await pc.stop();
++    await otherOffline(sg);
++    writeFileSync(files().release, "");
++    expect(await sgResult("Not saved")).toContain("Not saved: pc, where your memory lives, is offline. Put this in your result instead.");
++    await pc.start();
++    const main = (await bots(pc)).find((bot) => bot.id === nova)!.threadId;
++    await expect.poll(async () => (await messages(pc, nova, main)).some((message) => message.role === "user" && message.text?.includes("#Tidy the shed on linux-sg finished")), { timeout: 60_000 }).toBe(true);
++    expect(await memoryText(pc, nova)).not.toContain(WHILE_AWAY);
++  }, 240_000);
++});
+diff --git a/server/remote-threads/link-routes.ts b/server/remote-threads/link-routes.ts
+index f91e3fd826cb432fc4e877819beb5e2eb3da5adf..e0a94acbc3693bea5b8f269b62550a705e382bf7 100644
+--- a/server/remote-threads/link-routes.ts
++++ b/server/remote-threads/link-routes.ts
+@@ -2,6 +2,7 @@ import { z } from "zod";
+ 
+ import { workOriginSchema } from "../peer-provenance.ts";
+ import { linkRoute } from "../device-link/route.ts";
++import { carriedPersona } from "./persona.ts";
+ 
+ const modelSelection = z.object({ instanceId: z.string().min(1), model: z.string().min(1) });
+ 
+@@ -17,6 +18,7 @@ export const startRemoteThread = linkRoute("remote-thread-start",
+     message: z.string().trim().min(1).max(100_000),
+     modelSelection: modelSelection.optional(),
+     origin: workOriginSchema,
++    persona: carriedPersona.optional(),
+   }),
+   z.object({ threadId: z.string(), title: z.string(), state: remoteThreadState, position: z.number().int().optional(), error: z.string().optional() }));
+ 
+diff --git a/server/remote-threads/persona.ts b/server/remote-threads/persona.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c557762932a66e96dca5174a2da76d57cd9d7878
+--- /dev/null
++++ b/server/remote-threads/persona.ts
+@@ -0,0 +1,119 @@
++import { readFileSync } from "node:fs";
++import { join } from "node:path";
++import { z } from "zod";
++
++import { writeFileAtomicIfChanged } from "../atomic.ts";
++import type { DeviceLink } from "../device-link/link.ts";
++import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
++import { botMemoryUpdate, type WriteTrust } from "../memory-forget.ts";
++import { PASS, type RouteHandler } from "../routes/table.ts";
++import type { BotRecord, Store } from "../store.ts";
++import { botPersona } from "../system-prompt.ts";
++import { appendMemoryLog, loadMemory } from "../workspace.ts";
++
++const SKILLS_MAX_CHARS = 16_000;
++
++export const carriedPersona = z.object({
++  botId: z.string().min(1),
++  persona: z.string(),
++  soul: z.string(),
++  memory: z.string(),
++  skills: z.array(z.object({ name: z.string(), text: z.string() })),
++});
++export type CarriedPersona = z.infer<typeof carriedPersona>;
++
++const writeTrust = z.union([
++  z.object({ from: z.literal("person") }),
++  z.object({ from: z.literal("outside"), source: z.enum(["tool", "web", "other-bot"]), personSaid: z.array(z.string()).readonly().optional() }),
++]);
++
++const saveForPersona = linkRoute("remote-persona-memory",
++  z.object({ botId: z.string().min(1), log: z.boolean(), body: z.record(z.string(), z.unknown()), trust: writeTrust, source: z.string() }),
++  z.record(z.string(), z.unknown()));
++
++const adoptedSchema = z.record(z.string(), z.object({ ownerDeviceId: z.string(), persona: carriedPersona }));
++type Adopted = z.infer<typeof adoptedSchema>;
++
++export interface PersonasDeps {
++  dataDir: string;
++  link: DeviceLink;
++  store: Pick<Store, "bot" | "botByThread">;
++  skills: { listBotSkills(bot: BotRecord): Array<{ name: string; enabled: boolean }>; readBotSkillFile(bot: BotRecord, name: string): string | null };
++}
++
++function load(file: string): Adopted {
++  try {
++    return adoptedSchema.parse(JSON.parse(readFileSync(file, "utf8")));
++  } catch {
++    return {};
++  }
++}
++
++const statusOf = (result: Record<string, unknown>) => result.ok === true ? 200 : result.code === "conflict" || result.code === "ambiguous" ? 409 : 400;
++
++export function createPersonas({ dataDir, link, store, skills }: PersonasDeps) {
++  const file = join(dataDir, "remote-personas.json");
++  const adopted = load(file);
++  const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(adopted)}\n`);
++  const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
++
++  link.handle(saveForPersona, async ({ botId, log, body, trust, source }, caller) => {
++    const bot = store.bot(botId);
++    if (!bot) throw new DeviceLinkError(404, "That bot is no longer on its device.");
++    if (bot.memoryEnabled === false) throw new DeviceLinkError(403, "Memory is turned off for this bot.");
++    const from = `${source} on ${deviceName(caller.id)}`;
++    return log ? appendMemoryLog(bot.id, String(body.text ?? ""), { source: from }) : botMemoryUpdate(bot.id, body, { source: from, aboutMe: null, trust });
++  });
++
++  function snapshot(bot: BotRecord): CarriedPersona {
++    let room = SKILLS_MAX_CHARS;
++    const carried = skills.listBotSkills(bot).filter((skill) => skill.enabled).flatMap((skill) => {
++      const text = skills.readBotSkillFile(bot, skill.name);
++      if (text === null || text.length > room) return [];
++      room -= text.length;
++      return [{ name: skill.name, text }];
++    });
++    return { botId: bot.id, persona: botPersona(bot), soul: bot.soul ?? "", memory: bot.memoryEnabled === false ? "" : loadMemory(bot.id)?.text ?? "", skills: carried };
++  }
++
++  function adopt(threadId: string, ownerDeviceId: string, persona: CarriedPersona): void {
++    for (const id of Object.keys(adopted)) if (!store.botByThread(id)) delete adopted[id];
++    adopted[threadId] = { ownerDeviceId, persona };
++    save();
++  }
++
++  function of(threadId: string): { persona: string; soul: string; memory: string; skills: string } | undefined {
++    const held = adopted[threadId];
++    if (!held) return undefined;
++    const owner = deviceName(held.ownerDeviceId);
++    const { persona, soul, memory, skills: carried } = held.persona;
++    return {
++      persona: `${persona} You started this thread from ${owner}, where you live, and it runs on this device for you.`,
++      soul,
++      memory: ` Your memory lives on ${owner}. memory_update and memory_log save there; when ${owner} is offline they report the note as not saved, so put it in your result instead.` +
++        (memory ? `\n\nYour memory (MEMORY.md, as it was when this thread started; older and topic notes stay on ${owner}):\n${memory}` : ""),
++      skills: carried.length ? `\n\nYour skills (from ${owner}). If one fits the task, follow it:\n${carried.map((skill) => `<skill name=${JSON.stringify(skill.name)}>\n${skill.text.trim()}\n</skill>`).join("\n")}` : "",
++    };
++  }
++
++  const memoryRoutes = (scope: { threadId: string; trust(): WriteTrust; source(): string; readBody(): Promise<Record<string, unknown>> }): RouteHandler =>
++    async ({ res, path, method, json }) => {
++      const held = adopted[scope.threadId];
++      if (!held || method !== "POST" || (path !== "/api/internal/memory" && path !== "/api/internal/memory/log")) return PASS;
++      const body = await scope.readBody();
++      if (typeof body.forBotId === "string" && body.forBotId.trim()) return json(res, 400, { error: "From a thread on another device you can save only to your own memory." });
++      const owner = deviceName(held.ownerDeviceId);
++      try {
++        const result = await link.call(held.ownerDeviceId, saveForPersona, { botId: held.persona.botId, log: path.endsWith("/log"), body, trust: scope.trust(), source: scope.source() });
++        return json(res, statusOf(result), result);
++      } catch (error) {
++        if (!(error instanceof DeviceLinkError)) throw error;
++        const why = error.status === 504 || error.status === 503 ? `${owner}, where your memory lives, is offline` : `${owner} refused it: ${error.message}`;
++        return json(res, 502, { error: `Not saved: ${why}. Put this in your result instead.` });
++      }
++    };
++
++  return { snapshot, adopt, of, memoryRoutes };
++}
++
++export type Personas = ReturnType<typeof createPersonas>;
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index a2856d3596a45920a3f73219bc1fd8587f05e3cb..3c31e1594c1750afad477acbcc2b93c9860ef5fb 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -13,6 +13,7 @@ import { hasQueuedSteeredMessages, queuedThreadPosition, queueSteeredMessage } f
+ import type { BotRecord, Message, Store } from "../store.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+ import { remoteParent, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
++import { createPersonas, type PersonasDeps } from "./persona.ts";
+ 
+ const REDELIVER_MS = 10_000;
+ const STATES_TIMEOUT_MS = 3_000;
+@@ -55,7 +56,8 @@ type Opened = { state: "running" } | { state: "queued"; position: number } | { s
+ export interface RemoteThreadsDeps {
+   dataDir: string;
+   link: DeviceLink;
+-  store: Pick<Store, "bots" | "bot" | "createTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
++  store: Pick<Store, "bots" | "bot" | "botByThread" | "createTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
++  skills: PersonasDeps["skills"];
+   openThread(botId: string, threadId: string, text: string, origin: WorkOrigin): Promise<Opened>;
+   checkModel(raw: unknown): { ok: true; selection: { instanceId: string; model: string } } | { ok: false; error: string };
+   threadBusy(botId: string, threadId: string): boolean;
+@@ -93,6 +95,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+   const saved = load(file);
+   const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);
+   const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
++  const personas = createPersonas(deps);
+ 
+   function liveState({ botId, threadId }: HostedRemoteThread): "running" | "queued" | "waiting-on-you" | null {
+     const task = store.taskByThread(botId, threadId);
+@@ -165,6 +168,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     saved.hosted.push(record);
+     unsettled.add(task.threadId);
+     save();
++    if (input.persona) personas.adopt(task.threadId, caller.id, input.persona);
+     const opened = await deps.openThread(helper.id, task.threadId, input.message, input.origin);
+     if (opened.state === "failed") {
+       record.reported = { messageId: "not-started", ok: false, result: opened.error, delivered: true };
+@@ -217,7 +221,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     const sentOrigin: WorkOrigin = origin.kind === "user" ? { kind: "user", request: origin.request } : origin;
+     let opened: z.output<typeof startRemoteThread.output>;
+     try {
+-      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, ...(body.modelSelection ? { modelSelection: body.modelSelection as { instanceId: string; model: string } } : {}) });
++      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, ...(body.plain === true ? {} : { persona: personas.snapshot(from) }), ...(body.modelSelection ? { modelSelection: body.modelSelection as { instanceId: string; model: string } } : {}) });
+     } catch (error) {
+       if (!(error instanceof DeviceLinkError)) throw error;
+       const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;
+@@ -265,5 +269,5 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+       return json(res, started.status, started.body);
+     };
+ 
+-  return { internalRoutes };
++  return { internalRoutes, personas };
+ }
