@@ -3,7 +3,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
+import { reorderStable } from "../../shared/bot-order.ts";
 import type { TokenApps } from "../app-tokens/service.ts";
+import { writeFileAtomicIfChanged } from "../atomic.ts";
 import type { TokenAccount } from "../app-tokens/store.ts";
 import type { ConnectorSync } from "../connector-sync.ts";
 import { LOGINS_FILE, type LoginStore } from "../login-store.ts";
@@ -186,4 +188,31 @@ export function sharedDocs(deps: SharedDocsDeps): SharedDoc[] {
   };
 
   return [vault, logins, sections, connectors, sidebar, appTokens];
+}
+
+const ranksFile = z.record(z.string(), z.object({ rank: z.number(), at: z.number() }));
+const byRank: Versions<{ rank: number; at: number }> = { version: (record) => `${record.rank}@${record.at}`, at: (record) => record.at };
+
+export function botOrder(deps: { dataDir: string; changed(): void }) {
+  const file = join(deps.dataDir, "bot-order.json");
+  let ranks = existsSync(file) ? ranksFile.parse(JSON.parse(readFileSync(file, "utf8"))) : {};
+  const save = (next: typeof ranks) => { ranks = next; writeFileAtomicIfChanged(file, `${JSON.stringify(ranks)}\n`); };
+  return {
+    sort: <T extends { id: string }>(bots: readonly T[]) => reorderStable(bots, bots.map((bot) => bot.id).filter((id) => ranks[id]).sort((a, b) => ranks[a]!.rank - ranks[b]!.rank || a.localeCompare(b))),
+    place(botIds: readonly string[]) {
+      const at = Date.now();
+      save({ ...ranks, ...Object.fromEntries(botIds.flatMap((id, rank) => ranks[id]?.rank === rank ? [] : [[id, { rank, at }]])) });
+    },
+    doc: {
+      name: "botOrder",
+      stamp: () => digest(JSON.stringify(ranks)),
+      read: () => ranks,
+      write(value) {
+        if (same(value, ranks)) return;
+        save(ranksFile.parse(value));
+        deps.changed();
+      },
+      ...keyed(ranksFile.parse, Object.entries, (_, kept) => Object.fromEntries(kept), byRank),
+    } satisfies SharedDoc,
+  };
 }

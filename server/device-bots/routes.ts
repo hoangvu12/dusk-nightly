@@ -9,7 +9,10 @@ import { onJsonBody } from "../harness/http.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
 import { PASS, type RouteContext, type RouteHandler } from "../routes/table.ts";
 import type { DeviceLink } from "../device-link/link.ts";
+import { reorderStable } from "../../shared/bot-order.ts";
 import { ON_DEVICE_PARAM } from "../../shared/device-link.ts";
+import { botOrder, type SharedDoc } from "../home/docs.ts";
+import type { Store } from "../store.ts";
 import { appEvents, appRequest, OWN_ONLY_HEADER, RELAYED_FIELD } from "./serve.ts";
 
 type Wire = Record<string, unknown> & { id: string };
@@ -47,8 +50,9 @@ function rawBody(req: IncomingMessage): Promise<Buffer> {
   });
 }
 
-export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string; broadcast: (payload: Record<string, unknown>) => void; here: (botId: string) => boolean }): RouteHandler {
-  const { link, broadcast, here } = deps;
+export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string; broadcast: (payload: Record<string, unknown>) => void; here: (botId: string) => boolean;
+  store: Pick<Store, "bots" | "reorderBots"> }): { routes: RouteHandler; botOrder: SharedDoc } {
+  const { link, broadcast, here, store } = deps;
   const file = join(deps.dataDir, "device-bots.json");
   const held = new Map<string, Held>(Object.entries(((): Record<string, Held> => {
     try { return JSON.parse(readFileSync(file, "utf8")) as Record<string, Held>; } catch { return {}; }
@@ -68,6 +72,15 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
   };
   const save = () => { index(); writeFileAtomicIfChanged(file, `${JSON.stringify(Object.fromEntries(held))}\n`); };
   index();
+
+  const everyBot = () => order.sort([...store.bots.filter((bot) => here(bot.id)).map((bot) => bot.id),
+    ...[...held.values()].flatMap((holding) => holding.bots.map((bot) => bot.id)).filter((id) => !here(id))].map((id) => ({ id })));
+  const order = botOrder({ dataDir: deps.dataDir, changed: () => showOrder(everyBot().map((bot) => bot.id)) });
+  const showOrder = (botIds: string[]) => {
+    const local = botIds.filter(here);
+    if (local.join() !== store.bots.filter((bot) => here(bot.id)).map((bot) => bot.id).join()) store.reorderBots(local);
+    broadcast({ kind: "bots.order", botIds });
+  };
 
   const shown = (bot: Wire, deviceId: string) => ({ ...bot, deviceOffline: !online.has(deviceId) });
   const upsert = (deviceId: string, kind: keyof Held, entry: Wire) => {
@@ -221,7 +234,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
       const runElsewhere = new Set(bots.map((bot) => bot.id));
       return {
         ...chat,
-        bots: [...chat.bots.filter((bot) => !runElsewhere.has(bot.id)), ...bots],
+        bots: order.sort([...chat.bots.filter((bot) => !runElsewhere.has(bot.id)), ...bots]),
         groups: [...(chat.groups ?? []), ...groups],
         sections: [...new Set([...(chat.sections ?? []), ...fromAnswers.flatMap((answer) => answer.sections ?? [])])],
         botQueuedMessages: Object.assign({}, chat.botQueuedMessages, ...fromAnswers.map((answer) => answer.botQueuedMessages)),
@@ -283,9 +296,26 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
     return PASS;
   }
 
-  return async (ctx) => {
+  async function reorder({ req, res, json, readBody }: RouteContext): Promise<void> {
+    const body = await readBody(req);
+    const botIds: unknown = body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).every((key) => key === "botIds")
+      ? (body as { botIds?: unknown }).botIds : undefined;
+    if (!Array.isArray(botIds) || !botIds.length || botIds.some((id) => typeof id !== "string" || !id) || new Set(botIds).size !== botIds.length) {
+      return json(res, 400, { error: "botIds must be a non-empty array of distinct bot ids" });
+    }
+    const bots = everyBot();
+    const unknown = botIds.find((id) => !bots.some((bot) => bot.id === id));
+    if (unknown) return json(res, 400, { error: `unknown bot: ${unknown}` });
+    const next = reorderStable(bots, botIds as string[]).map((bot) => bot.id);
+    order.place(next);
+    showOrder(next);
+    return json(res, 200, { botIds: next });
+  }
+
+  const routes: RouteHandler = async (ctx) => {
     const { req, path, method, auth } = ctx;
     if (!path.startsWith("/api/") || req.headers[OWN_ONLY_HEADER] || !ownerOrAdmin(auth)) return PASS;
+    if (path === "/api/bots/order" && method === "PUT") return reorder(ctx);
     const owned = /^\/api\/(bots|groups|threads)\/([^/]+)/.exec(path);
     const id = owned ? decodeURIComponent(owned[2]!) : undefined;
     const runsHere = id !== undefined && here(owned![1] === "threads" ? threadBots.get(id) ?? id : id);
@@ -300,4 +330,5 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
     if (path === "/api/needs-you" || path === "/api/today") return needsYou(ctx);
     return PASS;
   };
+  return { routes, botOrder: order.doc };
 }
