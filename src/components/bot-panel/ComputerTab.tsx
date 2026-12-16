@@ -31,6 +31,7 @@ import { queueComputerWake } from "./computer-wake-queue";
 import { computerLingering, LingeringScreen } from "./computer-linger";
 import { TabBoundary } from "./TabBoundary";
 import { LocalBrowserSection } from "./LocalBrowser";
+import { NoComputerHere } from "./NoComputerHere";
 import "./computer-tab.css";
 
 const ComputerPanel = lazy(() => import("../ComputerPanel").then((module) => ({ default: module.ComputerPanel })));
@@ -352,9 +353,9 @@ export function ComputerTab({ bot, derived, cloudFor }: {
           </LingeringScreen>
         </div>
         {!browserOnly && <>
-          <div className="mt-[5px] flex min-h-6 items-center justify-center">
+          {shown?.noComputer && !toCloud && !cloudOffer ? <NoComputerHere bot={bot} /> : <div className="mt-[5px] flex min-h-6 items-center justify-center">
             <span data-panel-screen-of="" className="min-w-0 truncate text-[12px] leading-4 tracking-normal text-ink/[0.56]">{screenOf}</span>
-          </div>
+          </div>}
           {detail && <Card><NoteRow data-sheet-row="problem-detail">{detail}</NoteRow></Card>}
           {toCloud && <CloudDesktopCta bots={cloudBots} stage={stage} label={cloudLabel} />}
           {cloudOffer}

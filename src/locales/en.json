@@ -9890,6 +9890,8 @@
   "botPanel.ui.sheetRowsFindMore": "Find more",
   "botPanel.ui.sheetRowsConnectApps": "Connect apps",
   "botPanel.ui.computerSimpleUsingNow": "Right now: {place}",
+  "botPanel.computer.noneHere": "{name} has no computer to use here yet.",
+  "botPanel.computer.chooseWhere": "Choose where it works",
   "botPanel.ui.botAccessAppsAllow": "Allow this bot to use connected apps",
   "botPanel.ui.sheetRowsWhichApps": "Which apps",
   "botPanel.ui.sheetRowsAllApps": "All apps",
