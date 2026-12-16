@@ -9,6 +9,7 @@ import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import type { AgreedVersions, SharedDoc } from "./docs.ts";
 import { createSealer } from "./seal.ts";
+import type { HomeState } from "./vault.ts";
 
 export const SYNC_MS = 2_000;
 
@@ -43,7 +44,7 @@ function load(file: string): State {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export function startHome(deps: { dataDir: string; link: DeviceLink; docs: SharedDoc[]; tookOver?(previousHome: string): Promise<void>; now?(): number }): { routes: RouteHandler; home(): string | null } {
+export function startHome(deps: { dataDir: string; link: DeviceLink; docs: SharedDoc[]; tookOver?(previousHome: string): Promise<void>; now?(): number }): { routes: RouteHandler; state(): HomeState; home(): string | null } {
   const { link, docs } = deps;
   const now = deps.now ?? Date.now;
   const file = join(deps.dataDir, "home.json");
@@ -64,7 +65,8 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
       if (isHome()) {
         state.versions[doc.name] = (state.versions[doc.name] ?? 0) + 1;
         state.agreed[doc.name] = stamp;
-      } else state.pending[doc.name] = { stamp };
+      } else if (doc.handToHome) delete state.pending[doc.name];
+      else state.pending[doc.name] = { stamp };
     }
   }
 
@@ -110,14 +112,15 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
   }
 
   async function sync(home: string): Promise<void> {
-    const answer = await link.call(home, homePull, { key: sealer.publicKey, versions: state.versions }, { timeoutMs: 10_000 }).catch(() => null);
+    const versions = { ...state.versions, ...Object.fromEntries(docs.filter((doc) => doc.handToHome).map((doc) => [doc.name, Number.MAX_SAFE_INTEGER])) };
+    const answer = await link.call(home, homePull, { key: sealer.publicKey, versions }, { timeoutMs: 10_000 }).catch(() => null);
     reachable = answer !== null;
     if (!answer || state.home !== home) return;
     if (answer.home !== home) return void (answer.home && await choose(answer.home, answer.at));
     notice();
     for (const doc of docs) {
       const sent = answer.docs[doc.name];
-      if (!sent || state.pending[doc.name] || !state.joinedHome.includes(doc.name)) continue;
+      if (!sent || doc.handToHome || state.pending[doc.name] || !state.joinedHome.includes(doc.name)) continue;
       try {
         const value = sealer.open(sent.sealed, answer.key);
         doc.write(value);
@@ -132,12 +135,14 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
     const outgoing: z.input<typeof homePush.input>["docs"] = {};
     const sentStamps: Record<string, string> = {};
     const sentSeen: Record<string, AgreedVersions> = {};
+    const handedOver = new Set<string>();
     for (const doc of docs) {
       const change = state.pending[doc.name];
-      const own = change && readOf(doc);
-      if (!change || !own) continue;
+      const own = (doc.handToHome ? doc.handToHome.heldHere() : change) && readOf(doc);
+      if (!own) continue;
       outgoing[doc.name] = { sealed: sealer.seal(own.value, answer.key), seen: state.joinedHome.includes(doc.name) ? state.seen[doc.name] ?? {} : null };
-      sentStamps[doc.name] = change.stamp;
+      if (doc.handToHome) { handedOver.add(doc.name); continue; }
+      sentStamps[doc.name] = change!.stamp;
       if (doc.seen) sentSeen[doc.name] = doc.seen(own.value);
     }
     if (Object.keys(outgoing).length) {
@@ -146,6 +151,10 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
       if (!pushed || state.home !== home) return;
       for (const [name, result] of Object.entries(pushed.docs)) {
         if (result.taken === "later") continue;
+        if (handedOver.has(name)) {
+          if (result.taken !== "refused") docs.find((doc) => doc.name === name)!.handToHome!.clearHere();
+          continue;
+        }
         if (state.pending[name]?.stamp === sentStamps[name]) delete state.pending[name];
         state.agreed[name] = sentStamps[name]!;
         if (!state.joinedHome.includes(name)) state.joinedHome.push(name);
@@ -224,6 +233,7 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
   });
 
   return {
+    state: () => ({ home: state.home, isHome: isHome() }),
     home: () => state.home,
     routes: async ({ req, res, path, method, json, readBody }) => {
       if (path !== "/api/home") return PASS;

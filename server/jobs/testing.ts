@@ -32,7 +32,7 @@ export async function jobsFixture(options: { root?: string; dataDir?: string; wr
   const port = (server.address() as AddressInfo).port;
   host = createJobsHost({
     dataDir, port, wrap: options.wrap ?? (() => null),
-    secret: (label) => options.secrets?.[label] ?? null,
+    secret: async (label) => options.secrets?.[label] ?? null,
     store: {
       bot: (id: string) => (id === "bot-a" ? { id, name: "Scout", notifications: false } : null) as never,
       appendMessage: ((threadId: string, message: { text?: string; card?: Record<string, unknown> }) => {

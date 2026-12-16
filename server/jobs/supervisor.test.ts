@@ -42,7 +42,7 @@ const spec = (command: string, patch: Partial<JobSpec> = {}): JobSpec => ({
 describe.skipIf(process.platform === "win32")("background job supervisor", () => {
   it("starts a job, captures its output, and stops its whole process group", async () => {
     const { supervisor } = harness();
-    const { job } = supervisor.start(spec("echo hello; sleep 30 & sleep 30"));
+    const { job } = await supervisor.start(spec("echo hello; sleep 30 & sleep 30"));
     expect(alive(job.pid)).toBe(true);
     await expect.poll(() => supervisor.logs(job.id, "bot-a")).toContain("hello");
     expect(supervisor.running()).toBe(1);
@@ -55,7 +55,7 @@ describe.skipIf(process.platform === "win32")("background job supervisor", () =>
 
   it("restarts a crashing job with a doubling pause and reports the streak once", async () => {
     const { supervisor, crashing } = harness();
-    const { job } = supervisor.start(spec("echo boom >&2; exit 3"));
+    const { job } = await supervisor.start(spec("echo boom >&2; exit 3"));
     await expect.poll(() => supervisor.get(job.id, "bot-a")!.starts, { timeout: 5_000 }).toBeGreaterThanOrEqual(CRASH_STREAK + 1);
     expect(crashing).toHaveLength(1);
     expect(crashing[0]!.tail).toContain("boom");
@@ -70,7 +70,7 @@ describe.skipIf(process.platform === "win32")("background job supervisor", () =>
   it("ends what a run left in its process group when its main process exits", async () => {
     const { supervisor, root } = harness();
     const marker = join(root, "child-alive");
-    const { job } = supervisor.start(spec(`(while true; do date > ${marker}; sleep 0.1; done) & sleep 0.3; exit 2`));
+    const { job } = await supervisor.start(spec(`(while true; do date > ${marker}; sleep 0.1; done) & sleep 0.3; exit 2`));
     await expect.poll(() => supervisor.get(job.id, "bot-a")!.starts, { timeout: 5_000 }).toBeGreaterThanOrEqual(2);
     supervisor.stop(job.id, "bot-a");
     await new Promise((resolve) => setTimeout(resolve, 400));
@@ -82,7 +82,7 @@ describe.skipIf(process.platform === "win32")("background job supervisor", () =>
 
   it("lets a job that ends cleanly stay done", async () => {
     const { supervisor } = harness();
-    const { job } = supervisor.start(spec("echo finished"));
+    const { job } = await supervisor.start(spec("echo finished"));
     await expect.poll(() => supervisor.get(job.id, "bot-a")!.state).toBe("done");
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(supervisor.get(job.id, "bot-a")!.starts).toBe(1);
@@ -91,8 +91,8 @@ describe.skipIf(process.platform === "win32")("background job supervisor", () =>
 
   it("survives a server restart: the next supervisor starts running jobs again and ends what the last one left", async () => {
     const first = harness();
-    const { job } = first.supervisor.start(spec("sleep 30"));
-    const stoppedJob = first.supervisor.start(spec("sleep 30", { label: "Other" })).job;
+    const { job } = await first.supervisor.start(spec("sleep 30"));
+    const stoppedJob = (await first.supervisor.start(spec("sleep 30", { label: "Other" }))).job;
     first.supervisor.stop(stoppedJob.id, "bot-a");
     first.supervisor.shutdown();
     await expect.poll(() => alive(job.pid)).toBe(false);
@@ -106,7 +106,7 @@ describe.skipIf(process.platform === "win32")("background job supervisor", () =>
     writeFileSync(first.options.file, JSON.stringify(saved));
 
     const second = harness({ stamp: (pid) => (pid === leftover.pid ? "stamp-1" : "other"), kill: (pid, signal) => { killed.push(pid); process.kill(-pid, signal); } }, first.root);
-    second.supervisor.restore();
+    await second.supervisor.restore();
     expect(killed).toContain(leftover.pid);
     const again = second.supervisor.get(job.id, "bot-a")!;
     expect(again).toMatchObject({ state: "running", starts: 2 });
@@ -117,7 +117,7 @@ describe.skipIf(process.platform === "win32")("background job supervisor", () =>
 
   it("caps the log, keeping the newest output, and never shows a secret", async () => {
     const { supervisor, root } = harness({ limits: { logBytes: 2_000, restartBaseMs: 20 } });
-    const { job } = supervisor.start(spec('i=0; while [ $i -lt 300 ]; do echo "line $i $SECRET"; i=$((i+1)); [ $((i % 30)) -eq 0 ] && sleep 0.05; done; sleep 30'));
+    const { job } = await supervisor.start(spec('i=0; while [ $i -lt 300 ]; do echo "line $i $SECRET"; i=$((i+1)); [ $((i % 30)) -eq 0 ] && sleep 0.05; done; sleep 30'));
     await expect.poll(() => supervisor.logs(job.id, "bot-a", 16_000), { timeout: 5_000 }).toContain("line 299");
     expect(statSync(join(root, "logs", `${job.id}.log`)).size).toBeLessThanOrEqual(2_000);
     expect(statSync(join(root, "logs", `${job.id}.log.1`)).size).toBeLessThanOrEqual(2_000);
@@ -129,7 +129,7 @@ describe.skipIf(process.platform === "win32")("background job supervisor", () =>
 
   it("hands a notify from the live run to the host, rate-limited, and refuses a stale token", async () => {
     const { supervisor, delivered, tokens } = harness({ limits: { notifiesPerHour: 2, restartBaseMs: 20 } });
-    const { job } = supervisor.start(spec("sleep 30"));
+    const { job } = await supervisor.start(spec("sleep 30"));
     const token = tokens.at(-1)!;
     expect(token.startsWith(JOB_TOKEN_PREFIX)).toBe(true);
     expect(supervisor.notify(token, { text: " deal with s3cr3t-value moved to contract ", tell: false })).toEqual({ ok: true });
@@ -145,7 +145,7 @@ describe.skipIf(process.platform === "win32")("background job supervisor", () =>
   it("ends a run that uses too much memory and starts it again", async () => {
     let rss = 10;
     const { supervisor } = harness({ usage: async (pids) => new Map(pids.map((pid) => [pid, { rssBytes: rss, cpuMs: 0 }])), limits: { memoryBytes: 1_000, restartBaseMs: 20 } });
-    const { job } = supervisor.start(spec("sleep 30"));
+    const { job } = await supervisor.start(spec("sleep 30"));
     await supervisor.sample();
     expect(alive(job.pid)).toBe(true);
     rss = 5_000;
@@ -155,12 +155,12 @@ describe.skipIf(process.platform === "win32")("background job supervisor", () =>
     expect(supervisor.logs(job.id, "bot-a")).toContain("stopped this run: memory");
   });
 
-  it("caps jobs per bot, replaces one with the same label, and removes a deleted bot's jobs", () => {
+  it("caps jobs per bot, replaces one with the same label, and removes a deleted bot's jobs", async () => {
     const { supervisor } = harness({ limits: { perBot: 2, restartBaseMs: 20 } });
-    const first = supervisor.start(spec("sleep 30", { label: "A" })).job;
-    supervisor.start(spec("sleep 30", { label: "B" }));
-    expect(() => supervisor.start(spec("sleep 30", { label: "C" }))).toThrow(/already run 2 background jobs/);
-    const replaced = supervisor.start(spec("sleep 31", { label: "a" }));
+    const first = (await supervisor.start(spec("sleep 30", { label: "A" }))).job;
+    await supervisor.start(spec("sleep 30", { label: "B" }));
+    await expect(supervisor.start(spec("sleep 30", { label: "C" }))).rejects.toThrow(/already run 2 background jobs/);
+    const replaced = await supervisor.start(spec("sleep 31", { label: "a" }));
     expect(replaced.replaced).toBe(true);
     expect(supervisor.get(first.id, "bot-a")).toBeNull();
     expect(supervisor.list("bot-a").map((job) => job.label).sort()).toEqual(["B", "a"]);
@@ -180,7 +180,7 @@ describe("background job CPU limit", () => {
       kill: (pid, signal) => { killed.push([pid, signal]); },
       usage: async (pids) => new Map(pids.map((pid) => [pid, { rssBytes: 10, cpuMs }])),
     });
-    const { job } = supervisor.start(spec("busy"));
+    const { job } = await supervisor.start(spec("busy"));
 
     for (let i = 0; i <= 10; i += 1) {
       await supervisor.sample();

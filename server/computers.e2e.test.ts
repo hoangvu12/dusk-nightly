@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -58,12 +58,22 @@ const sshCalls = () => readFileSync(sshLog, "utf8").split("\n").filter(Boolean).
 const passwordLogins = () => readFileSync(loginLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { to: string; typed: string; command: string });
 const callsTo = (server: LinkedServer, alias: string) => sshCalls().filter((call) => call.config?.startsWith(dirname(server.dataDir)) && call.args.at(-2) === alias);
 
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    const info = statSync(path, { throwIfNoEntry: false });
+    if (!info) return [];
+    return info.isDirectory() ? filesUnder(path) : [path];
+  });
+}
+
 async function neverStored(secret: string): Promise<void> {
   for (const server of [desktopD, serverA, laptopC]) {
     expect(JSON.stringify(await api(server, "/api/computers")).includes(secret)).toBe(false);
     expect(JSON.stringify(await api(server, "/api/saved-secrets")).includes(secret)).toBe(false);
-    expect(readFileSync(join(server.dataDir, "computers.json"), "utf8").includes(secret)).toBe(false);
-    expect(readFileSync(server.logPath, "utf8").includes(secret), server.logPath).toBe(false);
+    for (const path of [...filesUnder(dirname(server.dataDir)), server.logPath]) {
+      expect(readFileSync(path).toString("latin1").includes(secret), path).toBe(false);
+    }
   }
 }
 
@@ -163,14 +173,8 @@ describe.skipIf(process.platform === "win32")("Computers added once", () => {
     expect(new Set(ten.map((bot) => container(bot.id)!.Name)).size).toBe(10);
   }, 120_000);
 
-  it("never shows the key again and never writes it to a log", async () => {
-    for (const server of [desktopD, serverA, laptopC]) {
-      const listed = JSON.stringify(await api(server, "/api/computers"));
-      const vault = JSON.stringify(await api(server, "/api/saved-secrets"));
-      expect(listed.includes(KEY_BODY)).toBe(false);
-      expect(vault.includes(KEY_BODY)).toBe(false);
-      expect(readFileSync(server.logPath, "utf8").includes(KEY_BODY), server.logPath).toBe(false);
-    }
+  it("never shows the key again, and no Device keeps it on disk once its connections end", async () => {
+    await neverStored(KEY_BODY);
   });
 
   it("stops offering a removed box, and puts the bots that used it back on Auto with a note", async () => {

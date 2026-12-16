@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
 
 import { loginMatchesHost, loginPageCheck, loginPlace, loginSite, type LoginPlace } from "../shared/logins.ts";
+import type { Vault } from "./home/vault.ts";
 import type { FillCandidate } from "./login-fill.ts";
-import { receiveLoginHandoff, type ConnectionHandoffAnswer, type ConnectionHandoffWhat, type LoginHandoffResult } from "./login-handoff.ts";
-import type { LoginStore } from "./login-store.ts";
 import type { SecretVerdict } from "./secret-failure.ts";
-import type { OnePasswordLogins } from "./onepassword.ts";
 import type { TotpKey } from "./totp.ts";
 import type { LoginRouteDeps } from "./routes/logins.ts";
+import type { VaultOps } from "./vault-ops.ts";
 
 /** What the bot's browser shows while the person answers a sign-in card. */
 export interface ObservedPage {
@@ -50,17 +49,17 @@ export const ONCE_LOGIN_MS = 60 * 60_000;
 
 type OnceLogin = LoginPlace & { id: string; botId: string; username: string; password: string; totp: TotpKey | null; until: number };
 
-/** Saved logins, 1Password items, and logins given for one task only, as each bot may use them. */
+export type LoginVault = Pick<Vault<VaultOps>, "loginList" | "loginCreate" | "loginUpdate" | "loginRemove" | "loginSites" | "loginCandidates" | "loginSecrets"
+  | "loginUsed" | "loginRejected" | "onePasswordStatus" | "onePasswordList" | "onePasswordConnect" | "onePasswordRefresh" | "onePasswordDisconnect" | "onePasswordGrant">;
+
 export class BotLogins {
-  readonly store: LoginStore;
-  readonly onePassword: OnePasswordLogins;
+  readonly vault: LoginVault;
   // never written anywhere: gone once a fill used it, after an hour, or when the server stops
   private readonly once = new Map<string, OnceLogin>();
   private readonly now: () => number;
 
-  constructor(store: LoginStore, onePassword: OnePasswordLogins, now: () => number = Date.now) {
-    this.store = store;
-    this.onePassword = onePassword;
+  constructor(vault: LoginVault, now: () => number = Date.now) {
+    this.vault = vault;
     this.now = now;
   }
 
@@ -82,106 +81,72 @@ export class BotLogins {
   cardLogins(options: { vault: boolean }) {
     return {
       has: (botId: string, host: string) => this.has(botId, host),
-      keep: (login: { botId: string; host: string; username: string; password: string; totp: TotpKey | null; remember: boolean }) => {
+      keep: async (login: { botId: string; host: string; username: string; password: string; totp: TotpKey | null; remember: boolean }) => {
         const { botId, host, username, password, totp, remember } = login;
-        if (remember && options.vault) this.store.create({ ...loginPlace(host), username, password, totp, source: "card", bots: [botId] });
+        if (remember && options.vault) await this.vault.loginCreate({ ...loginPlace(host), username, password, totp, source: "card", bots: [botId] });
         else this.keepOnce(botId, host, { username, password, totp });
       },
     };
   }
 
   /** A login this bot may use fills on this host already. */
-  has(botId: string, host: string): boolean {
-    return this.store.usableFor(host, botId).length > 0 || this.onceFor(botId).some((login) => loginMatchesHost(login, host))
-      || this.onePassword.candidates(host, botId).length > 0;
-  }
-
-  /** The desktop main process's private ask for one login, for Send to My Cloud, or for a connection a move carries. */
-  receiveHandoff(message: unknown, post: (reply: LoginHandoffResult) => boolean, connections?: (what: ConnectionHandoffWhat) => Promise<ConnectionHandoffAnswer>): boolean {
-    return receiveLoginHandoff(message, this.store, post, () => this.onePassword.status().error, connections);
+  async has(botId: string, host: string): Promise<boolean> {
+    return this.onceFor(botId).some((login) => loginMatchesHost(login, host)) || (await this.vault.loginCandidates(botId, host)).length > 0;
   }
 
   /** Where each login the bot may use fills, with its username. */
-  sitesFor(botId: string): Array<LoginPlace & { username: string }> {
+  async sitesFor(botId: string): Promise<Array<LoginPlace & { username: string }>> {
     const once = this.onceFor(botId).map(({ site, hosts, exactHost, username }) => ({ site, hosts: [...hosts], exactHost, username }));
-    return [...this.store.sitesFor(botId), ...once, ...this.onePassword.sitesFor(botId)];
+    return [...await this.vault.loginSites(botId), ...once];
   }
 
   /** Secrets are read only when one is filled. */
   async candidates(botId: string, pageHost: string): Promise<FillCandidate[]> {
-    await this.onePassword.fresh();
     return [
-      ...this.store.usableFor(pageHost, botId).map((login): FillCandidate => ({
-        id: login.id, site: login.site, hosts: login.hosts, exactHost: login.exactHost, username: login.username, source: login.source,
-        secrets: async () => ({ password: login.password, totp: login.totp ?? null }),
+      ...(await this.vault.loginCandidates(botId, pageHost)).map((login): FillCandidate => ({
+        ...login, secrets: () => this.vault.loginSecrets(botId, pageHost, login.id),
       })),
       ...this.onceFor(botId).filter((login) => loginMatchesHost(login, pageHost)).map((login): FillCandidate => ({
         id: login.id, site: login.site, hosts: login.hosts, exactHost: login.exactHost, username: login.username, source: "card",
         secrets: async () => ({ password: login.password, totp: login.totp }),
       })),
-      ...this.onePassword.candidates(pageHost, botId),
     ];
   }
 
   /** A fill the site refused. invalid: a saved login is deleted, or only its 2FA key when a code was refused, and a
    * task-only one is forgotten; check: a saved one is marked for the person to look at. A 1Password login is never
    * changed here. Null when nothing changed. */
-  rejected(id: string, step: "login" | "code", verdict: SecretVerdict): { site: string; host: string; change: "removed" | "removedTotp" | "flagged" | "forgotten" } | null {
+  async rejected(id: string, step: "login" | "code", verdict: SecretVerdict): Promise<{ site: string; host: string; change: "removed" | "removedTotp" | "flagged" | "forgotten" } | null> {
     if (verdict === "transient") return null;
     const once = this.once.get(id);
-    if (once) {
-      if (verdict !== "invalid") return null;
-      this.once.delete(id);
-      return { site: once.site, host: once.hosts[0] ?? once.site, change: "forgotten" };
-    }
-    const saved = this.store.get(id);
-    if (!saved) return null;
-    const where = { site: saved.site, host: saved.hosts[0] ?? saved.site };
-    if (verdict === "check") return this.store.flag(id) ? { ...where, change: "flagged" } : null;
-    if (step === "code" && saved.totp) {
-      this.store.update(id, { totp: null });
-      return { ...where, change: "removedTotp" };
-    }
-    return this.store.remove(id) ? { ...where, change: "removed" } : null;
+    if (!once) return this.vault.loginRejected(id, step, verdict);
+    if (verdict !== "invalid") return null;
+    this.once.delete(id);
+    return { site: once.site, host: once.hosts[0] ?? once.site, change: "forgotten" };
   }
 
-  markUsed(id: string): void {
-    if (this.once.delete(id)) return;
-    this.store.markUsed(id);
-    this.onePassword.markUsed(id);
+  async markUsed(id: string): Promise<void> {
+    if (!this.once.delete(id)) await this.vault.loginUsed(id);
   }
 
-  /** The settings, plus whether a 1Password token is held: what a credential card's "configured" check reads. */
-  credentialConfig<T extends object>(config: T): T & { onePassword: { connected: boolean } } {
-    return { ...config, onePassword: { connected: Boolean(this.store.onePasswordToken()) } };
+  async credentialConfig<T extends object>(config: T): Promise<T & { onePassword: { connected: boolean } }> {
+    return { ...config, onePassword: { connected: (await this.vault.onePasswordStatus()).connected } };
   }
 
   routes(botExists: (id: string) => boolean): LoginRouteDeps {
     return {
-      list: () => this.store.list(),
-      create: (input) => this.store.create(input),
-      update: (id, patch) => this.store.update(id, patch),
-      remove: (id) => this.store.remove(id),
+      list: () => this.vault.loginList(),
+      create: (input) => this.vault.loginCreate(input),
+      update: (id, patch) => this.vault.loginUpdate(id, patch),
+      remove: (id) => this.vault.loginRemove(id),
       botExists,
       onePassword: {
-        status: () => this.onePassword.status(),
-        list: () => { void this.onePassword.fresh(); return this.onePassword.list(); },
-        connect: async (token) => {
-          const status = await this.onePassword.refresh(token);
-          this.store.setOnePasswordToken(token);
-          return status;
-        },
-        refresh: () => this.onePassword.refresh(),
-        disconnect: () => {
-          this.store.setOnePasswordToken(null);
-          this.onePassword.clear();
-          return this.onePassword.status();
-        },
-        grant: (vaultId, bots) => {
-          if (!this.onePassword.hasVault(vaultId)) return null;
-          this.store.setOnePasswordGrant(vaultId, bots);
-          return this.onePassword.status();
-        },
+        status: () => this.vault.onePasswordStatus(),
+        list: () => this.vault.onePasswordList(),
+        connect: (token) => this.vault.onePasswordConnect(token),
+        refresh: () => this.vault.onePasswordRefresh(),
+        disconnect: () => this.vault.onePasswordDisconnect(),
+        grant: (vaultId, bots) => this.vault.onePasswordGrant(vaultId, bots),
       },
     };
   }

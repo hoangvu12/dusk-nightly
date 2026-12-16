@@ -2,7 +2,7 @@
 // its environment. Neither file is ever backed up or exported. A saved login reaches only the person's own Cloud, each one
 // on its own and sealed for that Cloud's server (login-handoff.ts): with Also use on My Cloud, or when they move there.
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -160,6 +160,12 @@ export class LoginStore {
 
   exportAll(): DiskFile { const data = this.read(); return { ...data, logins: data.logins.map(toDisk) }; }
   importAll(data: unknown): void { const disk = fileSchema.parse(data); this.write({ ...disk, logins: disk.logins.map(fromDisk) }); }
+  clearHere(): void {
+    rmSync(this.file, { force: true });
+    rmSync(this.keyFile, { force: true });
+    this.cache = null;
+    this.version++;
+  }
 
   list(): LoginSummary[] {
     return this.read().logins.map(summarizeLogin).sort((a, b) => a.site.localeCompare(b.site) || a.username.localeCompare(b.username));

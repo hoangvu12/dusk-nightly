@@ -5,8 +5,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { localVault } from "./home/vault.ts";
 import { LoginStore } from "./login-store.ts";
 import type { OnePasswordLogins } from "./onepassword.ts";
+import type { SavedSecretStore } from "./saved-secrets.ts";
+import { vaultOps } from "./vault-ops.ts";
 import { FakeLoginPage, LOGIN_FORM } from "./testing/fake-login-page.ts";
 
 let page: FakeLoginPage | null = null;
@@ -52,30 +55,30 @@ describe("a login given for one task only", () => {
   function logins(clock: { now: number }) {
     const store = { usableFor: () => [], sitesFor: () => [], markUsed: () => {} } as unknown as LoginStore;
     const onePassword = { candidates: () => [], sitesFor: () => [], markUsed: () => {}, fresh: async () => {} } as unknown as OnePasswordLogins;
-    return new BotLogins(store, onePassword, () => clock.now);
+    return new BotLogins(localVault(vaultOps({ logins: store, onePassword, secrets: {} as SavedSecretStore })), () => clock.now);
   }
 
   it("fills for its bot on its site until a fill uses it, then is gone, and never for another bot", async () => {
     const clock = { now: 1_000 };
     const all = logins(clock);
     const id = all.keepOnce("b1", "the-internet.herokuapp.com", { username: "tomsmith", password: "fake-pass", totp: null });
-    expect(all.has("b1", "the-internet.herokuapp.com")).toBe(true);
-    expect(all.has("b2", "the-internet.herokuapp.com")).toBe(false);
-    expect(all.sitesFor("b1")).toEqual([{ site: "the-internet.herokuapp.com", hosts: ["the-internet.herokuapp.com"], exactHost: false, username: "tomsmith" }]);
+    expect(await all.has("b1", "the-internet.herokuapp.com")).toBe(true);
+    expect(await all.has("b2", "the-internet.herokuapp.com")).toBe(false);
+    expect(await all.sitesFor("b1")).toEqual([{ site: "the-internet.herokuapp.com", hosts: ["the-internet.herokuapp.com"], exactHost: false, username: "tomsmith" }]);
     const [candidate] = await all.candidates("b1", "the-internet.herokuapp.com");
     expect(candidate).toMatchObject({ id, username: "tomsmith", source: "card" });
     expect(await candidate!.secrets()).toEqual({ password: "fake-pass", totp: null });
     expect(await all.candidates("b1", "example.com")).toEqual([]);
-    all.markUsed(id);
-    expect(all.has("b1", "the-internet.herokuapp.com")).toBe(false);
+    await all.markUsed(id);
+    expect(await all.has("b1", "the-internet.herokuapp.com")).toBe(false);
   });
 
-  it("goes after an hour when no fill used it", () => {
+  it("goes after an hour when no fill used it", async () => {
     const clock = { now: 1_000 };
     const all = logins(clock);
     all.keepOnce("b1", "example.com", { username: "me", password: "fake-pass", totp: null });
     clock.now += ONCE_LOGIN_MS;
-    expect(all.sitesFor("b1")).toEqual([]);
+    expect(await all.sitesFor("b1")).toEqual([]);
   });
 });
 
@@ -89,34 +92,34 @@ describe("a saved login a site refused", () => {
     const onePassword = { candidates: () => [], sitesFor: () => [], markUsed: () => {}, fresh: async () => {} } as unknown as OnePasswordLogins;
     const login = store.create({ site: "instagram.com", hosts: ["www.instagram.com"], exactHost: false, username: "me", password: "fake-old-pass",
       totp: { secret: "JBSWY3DPEHPK3PXP", algorithm: "SHA1", digits: 6, period: 30 }, source: "card", bots: ["b1"] });
-    return { store, logins: new BotLogins(store, onePassword), id: login.id };
+    return { store, logins: new BotLogins(localVault(vaultOps({ logins: store, onePassword, secrets: {} as SavedSecretStore }))), id: login.id };
   }
 
-  it("is removed on a clear wrong-password signal, and only its 2FA key when a code was refused", () => {
+  it("is removed on a clear wrong-password signal, and only its 2FA key when a code was refused", async () => {
     const one = saved();
-    expect(one.logins.rejected(one.id, "code", "invalid")).toEqual({ site: "instagram.com", host: "www.instagram.com", change: "removedTotp" });
+    expect(await one.logins.rejected(one.id, "code", "invalid")).toEqual({ site: "instagram.com", host: "www.instagram.com", change: "removedTotp" });
     expect(one.store.list()).toMatchObject([{ hasTotp: false, username: "me" }]);
-    expect(one.logins.rejected(one.id, "login", "invalid")).toMatchObject({ change: "removed" });
+    expect(await one.logins.rejected(one.id, "login", "invalid")).toMatchObject({ change: "removed" });
     expect(one.store.list()).toEqual([]);
   });
 
-  it("is left alone on a temporary failure, marked once when unsure, and unmarked by a new password", () => {
+  it("is left alone on a temporary failure, marked once when unsure, and unmarked by a new password", async () => {
     const one = saved();
-    expect(one.logins.rejected(one.id, "login", "transient")).toBeNull();
+    expect(await one.logins.rejected(one.id, "login", "transient")).toBeNull();
     expect(one.store.list()[0]!.needsCheck).toBeUndefined();
-    expect(one.logins.rejected(one.id, "login", "check")).toMatchObject({ change: "flagged" });
-    expect(one.logins.rejected(one.id, "login", "check")).toBeNull();
+    expect(await one.logins.rejected(one.id, "login", "check")).toMatchObject({ change: "flagged" });
+    expect(await one.logins.rejected(one.id, "login", "check")).toBeNull();
     expect(one.store.list()[0]!.needsCheck).toBeTypeOf("number");
     one.store.update(one.id, { password: "fake-new-pass" });
     expect(one.store.list()[0]!.needsCheck).toBeUndefined();
   });
 
-  it("given for one task only, is forgotten when wrong, and an unknown id changes nothing", () => {
+  it("given for one task only, is forgotten when wrong, and an unknown id changes nothing", async () => {
     const one = saved();
     const once = one.logins.keepOnce("b1", "example.com", { username: "x", password: "fake-pass", totp: null });
-    expect(one.logins.rejected(once, "login", "check")).toBeNull();
-    expect(one.logins.rejected(once, "login", "invalid")).toMatchObject({ change: "forgotten" });
-    expect(one.logins.has("b1", "example.com")).toBe(false);
-    expect(one.logins.rejected("1password-item", "login", "invalid")).toBeNull();
+    expect(await one.logins.rejected(once, "login", "check")).toBeNull();
+    expect(await one.logins.rejected(once, "login", "invalid")).toMatchObject({ change: "forgotten" });
+    expect(await one.logins.has("b1", "example.com")).toBe(false);
+    expect(await one.logins.rejected("1password-item", "login", "invalid")).toBeNull();
   });
 });

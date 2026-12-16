@@ -12,11 +12,12 @@ import { installKeyWithPassword } from "./ssh-password.ts";
 import { createComputerChoice } from "./computer-choice.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
 import type { SharedDoc } from "../home/docs.ts";
+import type { HomeVault } from "../home/vault.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import { SavedSecretsUnavailable, type SavedSecretStore } from "../saved-secrets.ts";
 import { serverLine, type ServerLineKey } from "../server-lines.ts";
 import type { BotRecord, Store } from "../store.ts";
-import { VPS_COMPUTERS_CONFIG, VPS_SSH_DIR, sshConfigPath } from "../vps-ssh.ts";
+import { ONCE_PREFIX, VPS_COMPUTERS_CONFIG, VPS_SSH_DIR, serveSshLogins, sshConfigPath, type SshLogin } from "../vps-ssh.ts";
 
 const APPLY_MS = 2_000;
 const VAULT_OWNER = "computers";
@@ -56,6 +57,7 @@ const addressOf = (computer: Computer) => computer.kind === "e2b" ? "E2B" : `${c
 const wire = (computer: Computer): WireComputer => ({ id: computer.id, kind: computer.kind, name: computer.name, address: addressOf(computer), alias: aliasOf(computer) });
 
 type Made = { computer: Computer; secret: string; password?: string } | { error: string };
+type Answer = { status: number; body: Record<string, unknown> };
 type NewBody = z.infer<typeof newComputer>;
 
 function sshComputer(body: NewBody): Made {
@@ -88,7 +90,8 @@ function e2bComputer(body: NewBody): Made {
 
 export interface ComputersDeps {
   dataDir: string;
-  vault: Pick<SavedSecretStore, "adopt" | "find" | "list" | "remove">;
+  homeStore: Pick<SavedSecretStore, "adopt" | "find" | "list" | "remove">;
+  home: HomeVault;
   store: Pick<Store, "bots" | "bot" | "tasks" | "patchBot" | "patchTask" | "appendMessage">;
   language(): string | undefined;
   botChanged(bot: BotRecord): void;
@@ -101,7 +104,6 @@ const FELL_BACK: Record<Trouble, ServerLineKey> = {
 export function startComputers(deps: ComputersDeps) {
   const file = join(deps.dataDir, "computers.json");
   const sshDir = join(deps.dataDir, VPS_SSH_DIR);
-  const keysDir = join(sshDir, "keys");
 
   const load = (): List => {
     try {
@@ -111,6 +113,38 @@ export function startComputers(deps: ComputersDeps) {
     }
   };
   const save = (list: List) => writeFileAtomicIfChanged(file, `${JSON.stringify(list, null, 2)}\n`);
+  const secretOf = (computerId: string): string | null => {
+    try { return deps.homeStore.find(secretLabel({ id: computerId }), VAULT_OWNER)?.value ?? null; }
+    catch (error) { if (error instanceof SavedSecretsUnavailable) return null; throw error; }
+  };
+
+  const onHome = deps.home.runOnHome({
+    computerList: () => load(),
+    computerSecret: (computerId: string) => secretOf(computerId),
+    async computerAdd(computer: Computer, secret: string, password: string | null): Promise<Answer> {
+      const list = load();
+      if (list.computers.some((one) => one.name.toLowerCase() === computer.name.toLowerCase())) return { status: 409, body: { error: `A computer named ${computer.name} is already added.` } };
+      try {
+        if (password !== null) deps.homeStore.adopt({ label: passwordLabel(computer), bots: [VAULT_OWNER], value: password });
+        deps.homeStore.adopt({ label: secretLabel(computer), bots: [VAULT_OWNER], value: secret });
+      } catch (error) {
+        return { status: error instanceof SavedSecretsUnavailable ? 503 : 400, body: { error: (error as Error).message } };
+      }
+      save({ ...list, computers: [...list.computers, computer] });
+      return { status: 201, body: { computer: wire(computer) } };
+    },
+    computerRemove(computerId: string): Answer {
+      const list = load();
+      const computer = list.computers.find((one) => one.id === computerId);
+      if (!computer) return { status: 404, body: { error: "No such computer." } };
+      save({ computers: list.computers.filter((one) => one !== computer), removed: [...list.removed, { id: computer.id, kind: computer.kind, name: computer.name }] });
+      for (const secret of deps.homeStore.list().filter((one) => one.label === secretLabel(computer) || one.label === passwordLabel(computer))) deps.homeStore.remove(secret.id);
+      return { status: 200, body: { computers: load().computers.map(wire) } };
+    },
+  });
+
+  let known: List | null = null;
+  const current = (): List => known ?? listSchema.parse({});
 
   function moveBotsOffRemoved(list: List): void {
     for (const bot of deps.store.bots) {
@@ -124,63 +158,58 @@ export function startComputers(deps: ComputersDeps) {
     }
   }
 
+  const sshBlock = (computer: SshComputer, host: string, login: string) => [
+    `Host ${host}`,
+    `  HostName ${computer.host}`,
+    ...(computer.login === "token" ? [`  User ${login}`, "  IdentityFile none"] : [
+      ...(computer.user ? [`  User ${computer.user}`] : []),
+      `  IdentityFile ${sshConfigPath(login)}`,
+    ]),
+    ...(computer.port ? [`  Port ${computer.port}`] : []),
+    "  IdentitiesOnly yes",
+    `  HostKeyAlias ${aliasOf(computer)}`,
+    `  UserKnownHostsFile ${sshConfigPath(join(sshDir, "known_hosts"))}`,
+    "  StrictHostKeyChecking accept-new",
+    "",
+  ].join("\n");
+
+  function sshComputerFor(host: string, computers = current().computers): SshComputer | null {
+    const chosen = auto.choices().get([...auto.choices().keys()].find((botId) => autoHostName(botId) === host) ?? "")?.computerId;
+    const found = computers.find((computer) => aliasOf(computer) === host || computer.id === chosen);
+    return found?.kind === "ssh" ? found : null;
+  }
+
+  async function sshLogin(host: string): Promise<SshLogin | null> {
+    const computer = sshComputerFor(host) ?? (host.startsWith(COMPUTER_ALIAS_PREFIX) ? sshComputerFor(host, (await onHome.computerList()).computers) : null);
+    if (!computer) return null;
+    const secret = await onHome.computerSecret(computer.id);
+    if (!secret) throw new Error(`${computer.name}'s key is not in the Vault.`);
+    return computer.login === "token"
+      ? { kind: "token", block: () => sshBlock(computer, host, secret) }
+      : { kind: "key", privateKey: `${secret.replace(/\r\n/g, "\n").trim()}\n`, block: (keyFile) => sshBlock(computer, host, keyFile) };
+  }
+
   function writeSshHosts(list: List): void {
-    let keys: Array<{ computer: SshComputer; key: string }>;
-    try {
-      keys = list.computers.flatMap((computer) => {
-        if (computer.kind !== "ssh") return [];
-        const found = deps.vault.find(secretLabel(computer), VAULT_OWNER);
-        return found ? [{ computer, key: found.value }] : [];
-      });
-    } catch (error) {
-      if (error instanceof SavedSecretsUnavailable) return;
-      throw error;
-    }
-    mkdirSync(keysDir, { recursive: true, mode: 0o700 });
-    const sshBlock = ({ computer, key }: { computer: SshComputer; key: string }, host: string) => [
-      `Host ${host}`,
-      `  HostName ${computer.host}`,
-      ...(computer.login === "token" ? [`  User ${key}`, "  IdentityFile none"] : [
-        ...(computer.user ? [`  User ${computer.user}`] : []),
-        `  IdentityFile ${sshConfigPath(join(keysDir, computer.id))}`,
-      ]),
-      ...(computer.port ? [`  Port ${computer.port}`] : []),
-      "  IdentitiesOnly yes",
-      `  HostKeyAlias ${aliasOf(computer)}`,
-      `  UserKnownHostsFile ${sshConfigPath(join(sshDir, "known_hosts"))}`,
-      "  StrictHostKeyChecking accept-new",
-      "",
-    ].join("\n");
-    const blocks = keys.map((box) => {
-      if (box.computer.login !== "token") writeFileAtomicIfChanged(join(keysDir, box.computer.id), `${box.key.replace(/\r\n/g, "\n").trim()}\n`, { mode: 0o600 });
-      return sshBlock(box, aliasOf(box.computer));
-    });
-    const autoBlocks = [...auto.choices()].map(([botId, choice]) => {
-      const box = keys.find(({ computer }) => computer.id === choice.computerId);
-      if (box) return sshBlock(box, autoHostName(botId));
-      return list.computers.some((computer) => computer.id === choice.computerId) ? e2b.hostBlock(choice.computerId, botId, autoHostName(botId)) : "";
-    });
-    const kept = new Set(keys.filter(({ computer }) => computer.login !== "token").map(({ computer }) => computer.id));
-    for (const name of readdirSync(keysDir)) if (!kept.has(name)) rmSync(join(keysDir, name), { force: true });
+    const autoBlocks = [...auto.choices()].map(([botId, choice]) =>
+      list.computers.some((computer) => computer.id === choice.computerId && computer.kind === "e2b") ? e2b.hostBlock(choice.computerId, botId, autoHostName(botId)) : "");
     const config = join(sshDir, VPS_COMPUTERS_CONFIG);
-    const text = blocks.join("") + e2b.hostBlocks(e2bIds(list)) + autoBlocks.join("");
-    if (text) writeFileAtomicIfChanged(config, text, { mode: 0o600 });
-    else if (existsSync(config)) rmSync(config);
+    const text = e2b.hostBlocks(e2bIds(list)) + autoBlocks.join("");
+    if (text) {
+      mkdirSync(sshDir, { recursive: true, mode: 0o700 });
+      writeFileAtomicIfChanged(config, text, { mode: 0o600 });
+    } else if (existsSync(config)) rmSync(config);
   }
 
   const e2bIds = (list: List) => list.computers.filter((computer) => computer.kind === "e2b").map((computer) => computer.id);
   const e2b = createE2bComputers({
     dataDir: deps.dataDir,
-    apiKey(computerId) {
-      try { return deps.vault.find(secretLabel({ id: computerId }), VAULT_OWNER)?.value ?? null; }
-      catch (error) { if (error instanceof SavedSecretsUnavailable) return null; throw error; }
-    },
-    hostsChanged: () => writeSshHosts(load()),
+    apiKey: async (computerId) => await onHome.computerSecret(computerId) ?? "",
+    hostsChanged: () => writeSshHosts(current()),
   });
   const environmentId = loadEnvironmentId(deps.dataDir);
   const auto = createAutoComputer({
     file: join(deps.dataDir, "auto-computers.json"),
-    computers: () => load().computers.map(wire),
+    computers: () => current().computers.map(wire),
     probe: (boxAlias, botId) => probeBox(boxAlias, botId, environmentId),
     wakeE2b: (computerId, botId) => e2b.wake(computerId, botId),
     e2bActivity: (computerId, botId) => e2b.activity(computerId, botId),
@@ -191,27 +220,32 @@ export function startComputers(deps: ComputersDeps) {
       const line = serverLine(deps.language(), FELL_BACK[trouble], { box: box.name, e2b: sandbox.name });
       for (const threadId of busy.length ? busy : [bot.threadId]) deps.store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } });
     },
-    hostsChanged: () => writeSshHosts(load()),
+    hostsChanged: () => writeSshHosts(current()),
   });
-  const choice = createComputerChoice({ dataDir: deps.dataDir, computers: () => load().computers.map(wire) });
+  const choice = createComputerChoice({ dataDir: deps.dataDir, computers: () => current().computers.map(wire) });
+  serveSshLogins(sshLogin);
   serveComputerHosts({
     wake: (computerId, botId) => e2b.wake(computerId, botId),
     activity: (computerId, botId) => e2b.activity(computerId, botId),
-    ownerHasComputers: () => load().computers.length > 0,
+    ownerHasComputers: () => current().computers.length > 0,
     settleAuto: (botId) => auto.settle(botId),
     autoActivity: (botId) => auto.activity(botId),
     threadComputerAlias: (botId, threadId) => choice.alias(botId, threadId),
     label(host, owner) {
-      const computers = load().computers;
+      const computers = current().computers;
       const decided = owner?.kind === "auto" ? auto.choices().get(owner.botId)?.computerId : owner?.computerId;
       const named = computers.find((computer) => computer.id === decided || aliasOf(computer) === host);
       return named?.name ?? (owner?.kind === "auto" ? computers.find((computer) => computer.kind === "ssh")?.name ?? null : null);
     },
     inSshConfig(host) {
       const config = join(sshDir, VPS_COMPUTERS_CONFIG);
-      return existsSync(config) && readFileSync(config, "utf8").split("\n").includes(`Host ${host}`);
+      return sshComputerFor(host) !== null || (existsSync(config) && readFileSync(config, "utf8").split("\n").includes(`Host ${host}`));
     },
   });
+
+  for (const name of existsSync(sshDir) ? readdirSync(sshDir) : []) {
+    if (name === "keys" || name.startsWith(ONCE_PREFIX)) rmSync(join(sshDir, name), { recursive: true, force: true });
+  }
 
   let settling: Promise<void> | null = null;
   const sandboxPlan = (computerId: string, botId: string): SandboxPlan => {
@@ -223,8 +257,14 @@ export function startComputers(deps: ComputersDeps) {
     return onThisE2b || choice.chosenByThreadsOf(botId).has(computerId) ? "keep" : "pause";
   };
 
-  function apply(): void {
-    const list = load();
+  async function apply(): Promise<void> {
+    try {
+      known = await onHome.computerList();
+    } catch (error) {
+      known = null;
+      throw error;
+    }
+    const list = current();
     moveBotsOffRemoved(list);
     auto.keepOnly(new Set(deps.store.bots.map((bot) => bot.id)));
     writeSshHosts(list);
@@ -232,15 +272,11 @@ export function startComputers(deps: ComputersDeps) {
       .catch((error: unknown) => console.warn(`computers: ${(error as Error).message}`))
       .finally(() => { settling = null; });
   }
+  const applied = () => apply().catch((error: unknown) => console.warn(`computers: ${(error as Error).message}`));
 
-  const timer = setInterval(() => {
-    try {
-      apply();
-    } catch (error) {
-      console.warn(`computers: ${(error as Error).message}`);
-    }
-  }, APPLY_MS);
+  const timer = setInterval(() => void applied(), APPLY_MS);
   timer.unref();
+  void applied();
 
   const doc: SharedDoc = {
     name: "computers",
@@ -248,7 +284,7 @@ export function startComputers(deps: ComputersDeps) {
     read: () => load(),
     write(value) {
       save(listSchema.parse(value));
-      apply();
+      void applied();
     },
     merge(home, joining) {
       const [ours, theirs] = [listSchema.parse(home), listSchema.parse(joining)];
@@ -257,11 +293,12 @@ export function startComputers(deps: ComputersDeps) {
       const computers = [...new Map([...theirs.computers, ...ours.computers].map((one) => [one.id, one])).values()].filter((one) => !gone.has(one.id));
       return { computers, removed };
     },
+    handToHome: { heldHere: () => existsSync(file), clearHere: () => rmSync(file, { force: true }) },
   };
 
   const routes: RouteHandler = async ({ req, res, path, method, json, readBody }) => {
     if (path === "/api/computers") {
-      if (method === "GET") return json(res, 200, { computers: load().computers.map(wire) });
+      if (method === "GET") return json(res, 200, { computers: (await onHome.computerList()).computers.map(wire) });
       if (method !== "POST") return json(res, 405, { error: "method not allowed" });
       const body = newComputer.safeParse(await readBody(req, 64_000));
       if (!body.success) return json(res, 400, { error: "Send a name, an address and a key." });
@@ -269,8 +306,8 @@ export function startComputers(deps: ComputersDeps) {
       if ("error" in made) return json(res, 400, { error: made.error });
       const { computer, password } = made;
       let { secret } = made;
-      const list = load();
-      if (list.computers.some((one) => one.name.toLowerCase() === body.data.name.toLowerCase())) return json(res, 409, { error: `A computer named ${body.data.name} is already added.` });
+      const taken = (await onHome.computerList()).computers.some((one) => one.name.toLowerCase() === computer.name.toLowerCase());
+      if (taken) return json(res, 409, { error: `A computer named ${computer.name} is already added.` });
       if (password !== undefined && computer.kind === "ssh") {
         try {
           mkdirSync(sshDir, { recursive: true, mode: 0o700 });
@@ -279,21 +316,14 @@ export function startComputers(deps: ComputersDeps) {
           return json(res, 400, { error: (error as Error).message });
         }
       }
-      try {
-        if (password !== undefined) deps.vault.adopt({ label: passwordLabel(computer), bots: [VAULT_OWNER], value: password });
-        deps.vault.adopt({ label: secretLabel(computer), bots: [VAULT_OWNER], value: secret });
-      } catch (error) {
-        return json(res, error instanceof SavedSecretsUnavailable ? 503 : 400, { error: (error as Error).message });
-      }
-      save({ ...list, computers: [...list.computers, computer] });
-      apply();
-      return json(res, 201, { computer: wire(computer) });
+      const added = await onHome.computerAdd(computer, secret, password ?? null);
+      await applied();
+      return json(res, added.status, added.body);
     }
     const match = /^\/api\/computers\/([a-f0-9]{12})$/.exec(path);
     if (!match) return PASS;
     if (method !== "DELETE") return json(res, 405, { error: "method not allowed" });
-    const list = load();
-    const computer = list.computers.find((one) => one.id === match[1]);
+    const computer = (await onHome.computerList()).computers.find((one) => one.id === match[1]);
     if (!computer) return json(res, 404, { error: "No such computer." });
     if (computer.kind === "e2b") {
       try {
@@ -302,10 +332,9 @@ export function startComputers(deps: ComputersDeps) {
         return json(res, 502, { error: `${computer.name} is kept: its bots' sandboxes could not be removed from E2B (${(error as Error).message}).` });
       }
     }
-    save({ computers: list.computers.filter((one) => one !== computer), removed: [...list.removed, { id: computer.id, kind: computer.kind, name: computer.name }] });
-    for (const secret of deps.vault.list().filter((one) => one.label === secretLabel(computer) || one.label === passwordLabel(computer))) deps.vault.remove(secret.id);
-    apply();
-    return json(res, 200, { computers: load().computers.map(wire) });
+    const removed = await onHome.computerRemove(computer.id);
+    await applied();
+    return json(res, removed.status, removed.body);
   };
 
   return { doc, routes, choice: choice.route };

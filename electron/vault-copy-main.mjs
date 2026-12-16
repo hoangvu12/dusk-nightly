@@ -27,10 +27,24 @@ const ids = (value, pattern) => (Array.isArray(value) ? [...new Set(value.filter
  * }} deps
  */
 export function installVaultCopyMain({ ipcMain, isLocal, pageOrigin, localRequest, handoff, fetch: fetchImpl, environments, cloud, ownHome, log = () => {} }) {
-  const places = () => [
-    { key: "local", kind: "local", label: "This computer" },
-    ...ownRemotePlaces({ fetch: fetchImpl, environments, cloud, ownHome }).map((place) => ({ ...place, kind: "remote", shown: place.kind })),
-  ];
+  const homeOf = async (place) => {
+    try {
+      const body = place.kind === "local" ? await (await localRequest("/api/home")).json() : (await place.call("GET", "/api/home")).body;
+      return typeof body?.home === "string" ? body.home : null;
+    } catch {
+      return null;
+    }
+  };
+  const places = async () => {
+    const all = [
+      { key: "local", kind: "local", label: "This computer" },
+      ...ownRemotePlaces({ fetch: fetchImpl, environments, cloud, ownHome }).map((place) => ({ ...place, kind: "remote", shown: place.kind })),
+    ];
+    const homes = await Promise.all(all.map(homeOf));
+    return all.map((place, index) => ({ ...place, home: homes[index] }));
+  };
+  const sharesHomeVault = (here, place) => Boolean(here.home) && place.home === here.home;
+  const copiesTo = (here, place) => place.key !== here.key && !sharesHomeVault(here, place);
   /** The place whose page asks, or null for any page that is not one of the person's own. */
   const asking = (event, all) => {
     if (isLocal(event)) return all.find((place) => place.key === "local");
@@ -39,29 +53,30 @@ export function installVaultCopyMain({ ipcMain, isLocal, pageOrigin, localReques
     return all.find((place) => place.kind === "remote" && place.key.slice(place.key.indexOf(":") + 1) === origin) ?? null;
   };
 
-  ipcMain.handle("vault-copy:places", (event) => {
-    const all = places();
+  ipcMain.handle("vault-copy:places", async (event) => {
+    const all = await places();
     const here = asking(event, all);
     if (!here) return { here: null, places: [] };
-    return { here: here.key, places: all.filter((place) => place.key !== here.key).map((place) => ({ key: place.key, kind: place.shown ?? place.kind, label: place.label })) };
+    return { here: here.key, places: all.filter((place) => copiesTo(here, place)).map((place) => ({ key: place.key, kind: place.shown ?? place.kind, label: place.label })) };
   });
 
   ipcMain.handle("vault-copy:bots", async (event, key) => {
-    const all = places();
+    const all = await places();
     const here = asking(event, all);
     const dest = all.find((place) => place.key === key);
-    if (!here || !dest || dest.key === here.key) return [];
+    if (!here || !dest || !copiesTo(here, dest)) return [];
     return listBots(dest, localRequest);
   });
 
   ipcMain.handle("vault-copy:run", async (event, raw) => {
-    const all = places();
+    const all = await places();
     const source = asking(event, all);
     if (!source) throw new Error("Vault items can only be copied from a place of your own.");
     if (!record(raw) || typeof raw.dest !== "string") throw new Error("Choose a place to copy to.");
     const dest = all.find((place) => place.key === raw.dest);
     if (!dest) throw new Error("That place isn't available right now. Open it in this app, then try again.");
     if (dest.key === source.key) throw new Error("Pick a different place to copy to.");
+    if (!copiesTo(source, dest)) throw new Error(`${dest.label} already uses this Vault through Home.`);
     const secretLabels = Array.isArray(raw.secretLabels)
       ? [...new Set(raw.secretLabels.filter((label) => typeof label === "string" && label.trim() && label.length <= LABEL_MAX).map((label) => label.trim()))].slice(0, MAX_ITEMS)
       : [];

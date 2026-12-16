@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -58,20 +58,59 @@ export function vpsSshConfigText(controlDir: string | null, userConfig = join(ho
   ].join("\n");
 }
 
-export function prepareVpsSsh(dataDir: string, platform: NodeJS.Platform = process.platform): string | null {
+function configText(sshDir: string, computers: string, platform: NodeJS.Platform): string {
+  return platform === "win32"
+    ? vpsSshConfigText(null, undefined, join(process.env.PROGRAMDATA ?? "C:\\ProgramData", "ssh", "ssh_config"), computers)
+    : vpsSshConfigText(controlDirectory(sshDir), undefined, undefined, computers);
+}
+
+function privateSshDir(dataDir: string, platform: NodeJS.Platform): string {
   const sshDir = join(dataDir, VPS_SSH_DIR);
-  const computersFile = join(sshDir, VPS_COMPUTERS_CONFIG);
+  mkdirSync(sshDir, { recursive: true, mode: 0o700 });
+  if (platform !== "win32") chmodSync(sshDir, 0o700);
+  return sshDir;
+}
+
+export function prepareVpsSsh(dataDir: string, platform: NodeJS.Platform = process.platform): string | null {
+  const computersFile = join(dataDir, VPS_SSH_DIR, VPS_COMPUTERS_CONFIG);
   const computers = existsSync(computersFile) ? readFileSync(computersFile, "utf8") : "";
   const sshReadsOnlyPersonsFiles = platform === "win32" && !computers;
   if (sshReadsOnlyPersonsFiles) return null;
-  mkdirSync(sshDir, { recursive: true, mode: 0o700 });
-  if (platform !== "win32") chmodSync(sshDir, 0o700);
+  const sshDir = privateSshDir(dataDir, platform);
   const configPath = join(sshDir, "config");
-  const text = platform === "win32"
-    ? vpsSshConfigText(null, undefined, join(process.env.PROGRAMDATA ?? "C:\\ProgramData", "ssh", "ssh_config"), computers)
-    : vpsSshConfigText(controlDirectory(sshDir), undefined, undefined, computers);
-  writeIfChanged(configPath, text, 0o600);
+  writeIfChanged(configPath, configText(sshDir, computers, platform), 0o600);
   return configPath;
+}
+
+export type SshLogin = { kind: "key"; privateKey: string; block(keyFile: string): string } | { kind: "token"; block(): string };
+
+export const ONCE_PREFIX = "once-";
+let sshLogins: ((host: string) => Promise<SshLogin | null>) | null = null;
+
+export function serveSshLogins(next: (host: string) => Promise<SshLogin | null>): void {
+  sshLogins = next;
+}
+
+export function sshHostOf(dockerArgs: string[]): string | null {
+  const [flag, host] = dockerArgs;
+  return flag === "-H" && host?.startsWith("ssh://") ? host.slice("ssh://".length) : null;
+}
+
+export async function sshForConnection(dataDir: string, host: string | null, platform: NodeJS.Platform = process.platform): Promise<{ config: string | null; removeLogin(): void }> {
+  const login = host && sshLogins ? await sshLogins(host) : null;
+  if (!login) return { config: prepareVpsSsh(dataDir, platform), removeLogin: () => {} };
+  const dir = mkdtempSync(join(privateSshDir(dataDir, platform), ONCE_PREFIX));
+  const removeLogin = () => rmSync(dir, { recursive: true, force: true });
+  try {
+    const keyFile = join(dir, "key");
+    if (login.kind === "key") writeFileSync(keyFile, login.privateKey, { mode: 0o600 });
+    const config = join(dir, "config");
+    writeFileSync(config, configText(join(dataDir, VPS_SSH_DIR), login.block(keyFile), platform), { mode: 0o600 });
+    return { config, removeLogin };
+  } catch (error) {
+    removeLogin();
+    throw error;
+  }
 }
 
 /** ssh joins the remote command into one string for the box's login shell, so every word is quoted for POSIX sh. */

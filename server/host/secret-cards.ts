@@ -25,8 +25,9 @@ import type { AppConfig } from "../config.ts";
 import { perBotLocalVmTarget, poolLocalVmTarget, SHARED_LOCAL_VM_TARGET, VM_WORKSPACE_GUEST } from "../container-computer.ts";
 import { addHeldSecretScrubber } from "../redact.ts";
 import { CardSealError, createCardSealer, type CardSealer } from "../card-seal.ts";
-import { HeldSecrets } from "../login-store.ts";
-import { SavedSecretsUnavailable, type SavedSecretStore } from "../saved-secrets.ts";
+import { HomeOffline, type Vault } from "../home/vault.ts";
+import { SavedSecretsUnavailable } from "../saved-secrets.ts";
+import type { VaultOps } from "../vault-ops.ts";
 import type { SealedCardSecret } from "../../shared/saved-secrets.ts";
 import { SECRET_FILE_TTL_MS, SECRET_FOLDER, SECRET_VALUE_MAX_BYTES, SecretVault, type SavedSecret, type SecretFileHome } from "../secret-vault.ts";
 import type { HandedCardFile } from "../vault-move.ts";
@@ -88,14 +89,13 @@ export interface SecretCardsDeps {
     /** The person's own address, the likeliest mailbox when the bot names none. */
     profileAddress(): string | undefined;
   };
-  /** The Vault a card saves to when the person keeps Save on: the bot uses it again later without a card. */
-  savedSecrets?: SavedSecretStore;
+  savedSecrets?: Pick<Vault<VaultOps>, "secretLabels" | "secretFind" | "secretSave" | "secretUsed" | "secretFlag" | "secretRemove" | "secretForgetBot">;
   sealer?: CardSealer;
   /** Website logins typed into a login card: kept for fill_login, in the Vault or for this bot's next fills only. */
   logins?: {
     /** A saved login this bot may use already fills on this host. */
-    has(botId: string, host: string): boolean;
-    keep(login: { botId: string; host: string; username: string; password: string; totp: TotpKey | null; remember: boolean }): void;
+    has(botId: string, host: string): Promise<boolean>;
+    keep(login: { botId: string; host: string; username: string; password: string; totp: TotpKey | null; remember: boolean }): Promise<void>;
   };
 }
 
@@ -190,19 +190,14 @@ export function createSecretCards(deps: SecretCardsDeps) {
   addHeldSecretScrubber((text) => vault.scrub(text));
   const savedSecrets = deps.savedSecrets;
   const sealer = deps.sealer ?? createCardSealer();
-  // A value saved to the Vault is masked wherever text crosses to a bot, a transcript, an event or a log, for as long as it is kept.
-  if (savedSecrets) {
-    const held = new HeldSecrets(savedSecrets);
-    addHeldSecretScrubber((text) => held.scrub(text));
-  }
 
   const custom = (secret: SecretRequestCardData): boolean => secret.target === CUSTOM_SECRET_TARGET;
   // which Vault secrets were handed to which bot in which conversation, and when: only a use proven there can remove one
   const issued = new Map<string, number>();
   const issuedKey = (threadId: string, botId: string, secretId: string) => `${threadId}\n${botId}\n${secretId}`;
   /** Saved where the card says: a named key in the settings or Logins, a custom secret behind its card. */
-  const secretSaved = (secret: SecretRequestCardData): boolean =>
-    secret.target === CUSTOM_SECRET_TARGET ? secret.savedAt !== undefined : credentialIsConfigured(botLogins.credentialConfig(cfg), secret.target);
+  const secretSaved = async (secret: SecretRequestCardData): Promise<boolean> =>
+    secret.target === CUSTOM_SECRET_TARGET ? secret.savedAt !== undefined : credentialIsConfigured(await botLogins.credentialConfig(cfg), secret.target);
 
   function updateText(messageId: string, secret: SecretRequestCardData, outcome: "provided" | "dismissed"): string {
     if (!custom(secret)) return credentialUpdateText(secret.label, outcome);
@@ -238,20 +233,18 @@ export function createSecretCards(deps: SecretCardsDeps) {
   store.onChange((change) => {
     if (change.type === "thread.deleted" || change.type === "bot.deleted" || change.type === "group.deleted") sweep();
     if (change.type === "bot.deleted" && savedSecrets) {
-      try {
-        savedSecrets.forgetBot(change.botId);
-      } catch (error) {
+      savedSecrets.secretForgetBot(change.botId).catch((error: unknown) => {
         console.warn(`saved secrets: could not drop a deleted bot's access: ${error instanceof Error ? error.message : String(error)}`);
-      }
+      });
     }
   });
 
   /** Keeps a custom card's value where its delivery says, and marks when; never touches the card's other fields. */
-  function storeCustomSecret(message: Message, botId: string, threadId: string, value: string, remember: boolean): void {
+  async function storeCustomSecret(message: Message, botId: string, threadId: string, value: string, remember: boolean): Promise<void> {
     const secret = message.secret!;
     const owner = { botId, threadId };
     // The Vault first: a refused save leaves the card open and nothing kept.
-    const kept = remember && savedSecrets ? (savedSecrets.save({ label: secret.label, botId, value }), "vault" as const) : "once" as const;
+    const kept = remember && savedSecrets ? (await savedSecrets.secretSave({ label: secret.label, botId, value }), "vault" as const) : "once" as const;
     if (secret.delivery === "file") {
       const home = (secret.vm ? vmFileHome(botId, secret.vm) : null) ?? { host: deps.layerFolder(botId, threadId), shown: deps.layerFolder(botId, threadId) };
       vault.saveFile(owner, message.id, value, home);
@@ -262,7 +255,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
   }
 
   /** A value typed into a custom card in the app: kept, then the paused turn resumes. */
-  function saveCustomSecret(botId: string, threadId: string, messageId: string, raw: unknown, remember = false): { status: number; body: Record<string, unknown> } {
+  async function saveCustomSecret(botId: string, threadId: string, messageId: string, raw: unknown, remember = false): Promise<{ status: number; body: Record<string, unknown> }> {
     const message = secretMessage(botId, threadId, messageId);
     if (!message?.secret) return { status: 404, body: { error: "no such credential request" } };
     const secret = message.secret;
@@ -279,9 +272,9 @@ export function createSecretCards(deps: SecretCardsDeps) {
       return { status: 400, body: { error: `Enter the secret: up to ${SECRET_VALUE_MAX_BYTES} bytes.` } };
     }
     try {
-      storeCustomSecret(message, botId, threadId, value, remember);
+      await storeCustomSecret(message, botId, threadId, value, remember);
     } catch (error) {
-      if (error instanceof SavedSecretsUnavailable) return { status: 503, body: { error: error.message, code: "secret_store_failed" } };
+      if (error instanceof SavedSecretsUnavailable || error instanceof HomeOffline) return { status: 503, body: { error: error.message, code: "secret_store_failed" } };
       console.warn(`secret card: could not keep a secret: ${error instanceof Error ? error.name : "error"}`);
       return { status: 500, body: { error: "The secret could not be kept safely. Nothing was saved.", code: "secret_store_failed" } };
     }
@@ -382,7 +375,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
     }
     // Recording the winning operation precedes completing the card, so an exact retry repairs a crash without writing the credential again.
     if (message.secret.phoneOperationId === operationId && !message.secret.provided) {
-      if (!secretSaved(message.secret)) {
+      if (!await secretSaved(message.secret)) {
         throw new PhoneSecretError(`${message.secret.label} is no longer configured`, 409);
       }
       if (!resumeSecretCard(context.botId, context.threadId, context.messageId, "provided")) {
@@ -399,7 +392,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
           409,
         );
       }
-      if (!secretSaved(message.secret)) {
+      if (!await secretSaved(message.secret)) {
         throw new PhoneSecretError(`${message.secret.label} is no longer configured`, 409);
       }
       if (!message.secret.resumed && !resumeSecretCard(
@@ -444,11 +437,11 @@ export function createSecretCards(deps: SecretCardsDeps) {
           const answer = await deps.email.connect({ address: current.secret.address, password: opened });
           if (!answer.ok) throw new PhoneSecretError(answer.error, 400);
           store.patchMessage(context.threadId, current.id, { secret: { ...current.secret, savedAt: Date.now() } });
-        } else storeCustomSecret(current, context.botId, context.threadId, opened, true);
+        } else await storeCustomSecret(current, context.botId, context.threadId, opened, true);
       }
       const saved = secretMessage(context.botId, context.threadId, context.messageId) ?? current;
       // Electron acknowledges only after credentials.bin and the config update both commit; keep this assertion so no handler resumes first.
-      if (!saved.secret || !secretSaved(saved.secret)) {
+      if (!saved.secret || !await secretSaved(saved.secret)) {
         throw new PhoneSecretError(`${current.secret.label} was not saved yet`, 409);
       }
       // Persist the winning envelope id before completing the card, so a new sealed value is never reported as the saved one.
@@ -465,7 +458,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
   }
 
   /** request_credential's card: the id is the whole authority, and a newer request supersedes the pending ones. */
-  function requestCredential(from: BotRecord, fromThreadId: string, body: Record<string, unknown>): { status: number; body: Record<string, unknown> } {
+  async function requestCredential(from: BotRecord, fromThreadId: string, body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
     const owner = connectorThread(from.id, fromThreadId);
     if (!owner) return { status: 403, body: { error: "source conversation does not belong to sender" } };
     if (body.credentialId === undefined) return requestCustomSecret(from, fromThreadId, Boolean(owner.group), body);
@@ -476,7 +469,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
     }
     const credentialId: CredentialTargetId = body.credentialId;
     const target = CREDENTIAL_TARGETS[credentialId];
-    if (credentialIsConfigured(botLogins.credentialConfig(cfg), credentialId)) {
+    if (credentialIsConfigured(await botLogins.credentialConfig(cfg), credentialId)) {
       return { status: 200, body: { alreadyConfigured: true, label: target.label } };
     }
     // A later request supersedes pending cards; the fresh card is appended FIRST, so a failed save leaves the prior cards actionable.
@@ -542,12 +535,12 @@ export function createSecretCards(deps: SecretCardsDeps) {
 
   /** One card for a website's username, password and 2FA key, typed by the person and filled by fill_login. A login the bot
    * may use already fills there: no card. */
-  function requestLoginCard(from: BotRecord, threadId: string, room: boolean, body: Record<string, unknown>): { status: number; body: Record<string, unknown> } {
+  async function requestLoginCard(from: BotRecord, threadId: string, room: boolean, body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
     if (!deps.logins) return { status: 403, body: { error: "Logins can't be saved here. Call request_sign_in so the person signs in themselves." } };
     const target = normalizeSignInSite(body.site);
     if (!target) return { status: 400, body: { error: "site must be the login page's address or the site's domain, such as example.com" } };
     const host = new URL(target.url).hostname.toLowerCase();
-    if (deps.logins.has(from.id, host)) {
+    if (await deps.logins.has(from.id, host)) {
       return { status: 200, body: { site: target.site, text: `A saved login for ${target.site} is already yours to use, so no card was needed. Open its login page where you work and call fill_login.` } };
     }
     const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, CUSTOM_SECRET_REASON_MAX) : "";
@@ -604,7 +597,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
 
   /** A login card's answer: `value` is the sealed JSON of its password and 2FA key, opened for this card only. Kept before
    * the card settles, so a refused save leaves it open. */
-  function saveLoginSecret(botId: string, threadId: string, messageId: string, fields: Record<string, unknown>, remember: boolean): { status: number; body: Record<string, unknown> } {
+  async function saveLoginSecret(botId: string, threadId: string, messageId: string, fields: Record<string, unknown>, remember: boolean): Promise<{ status: number; body: Record<string, unknown> }> {
     const message = secretMessage(botId, threadId, messageId);
     if (!message?.secret || message.secret.delivery !== "login" || !message.secret.site) return { status: 404, body: { error: "no such credential request" } };
     const secret = message.secret;
@@ -620,7 +613,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
     const totp = parseTotpField(typeof opened.totp === "string" && opened.totp.trim() ? opened.totp : undefined);
     if (!totp.ok) return { status: 400, body: { error: totp.error } };
     try {
-      deps.logins.keep({ botId, host: secret.site!, username: parsed.value.username ?? "", password: parsed.value.password!, totp: totp.value ?? null, remember });
+      await deps.logins.keep({ botId, host: secret.site!, username: parsed.value.username ?? "", password: parsed.value.password!, totp: totp.value ?? null, remember });
     } catch (error) {
       console.warn(`login card: could not keep a login: ${error instanceof Error ? error.name : "error"}`);
       return { status: 500, body: { error: "The login could not be kept safely. Nothing was saved.", code: "secret_store_failed" } };
@@ -632,14 +625,14 @@ export function createSecretCards(deps: SecretCardsDeps) {
 
   /** A secret dusk bot does not keep: the same bot asking again for one already saved here gets it back, and a newer
    * card replaces its pending one with the same name. */
-  function requestCustomSecret(from: BotRecord, threadId: string, room: boolean, body: Record<string, unknown>): { status: number; body: Record<string, unknown> } {
+  async function requestCustomSecret(from: BotRecord, threadId: string, room: boolean, body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
     const asked = customRequest(body);
     if ("error" in asked) return { status: 400, body: asked };
     // oxlint-disable-next-line no-control-regex -- control characters are what this strips or refuses
     const failed = typeof body.failed === "string" ? body.failed.replace(/[\u0000-\u001f\u007f]/gu, " ").trim().slice(0, FAILED_MAX) : "";
     let vaulted: VaultFailure = {};
     if (failed) {
-      vaulted = savedSecretFailed(from, threadId, asked.label, failed);
+      vaulted = await savedSecretFailed(from, threadId, asked.label, failed);
       if (vaulted.answer) return vaulted.answer;
     }
     const path = store.activePath(threadId);
@@ -656,9 +649,9 @@ export function createSecretCards(deps: SecretCardsDeps) {
       return { status: 200, body: { label: asked.label, aiKey: provider.id, text: `That is the person's ${provider.label} key to chat with. Call connect_ai_key with provider "${provider.label}" now (add use_for if they asked which bots use it); it reads the key from their message. Nothing was saved here, and no card was shown.` } };
     }
     const pasted = failed ? null : pastedSecret(path, pastedAs ? [pastedAs, asked.label] : [asked.label]);
-    const fromMessage = pasted ? keepPasted(from, threadId, asked, pasted) : null;
+    const fromMessage = pasted ? await keepPasted(from, threadId, asked, pasted) : null;
     if (fromMessage) return fromMessage;
-    const fromVault = failed ? null : issueFromVault(from, threadId, asked);
+    const fromVault = failed ? null : await issueFromVault(from, threadId, asked);
     if (fromVault) return fromVault;
     // what to connect is a question for the chat, never a card: the answer comes back as pasted above
     if (namesLink(asked.label)) return { status: 200, body: { label: asked.label, missing: true, text: missingLinkText(asked.label) } };
@@ -690,14 +683,21 @@ export function createSecretCards(deps: SecretCardsDeps) {
     return { status: 201, body: { messageId: message.id, label: asked.label, delivery: asked.delivery, ...(mismatch ? { savedAs: mismatch } : {}), ...(vaulted.vault ? { vault: vaulted.vault } : {}) } };
   }
 
+  async function findSavedOrAlike(botId: string, label: string) {
+    const exact = await savedSecrets!.secretFind(label, botId);
+    if (exact) return exact;
+    const alike = (await savedSecrets!.secretLabels(botId)).find((saved) => sameSecretName(saved, label));
+    return alike ? savedSecrets!.secretFind(alike, botId) : null;
+  }
+
   type VaultFailure = { answer?: { status: number; body: Record<string, unknown> }; note?: string; vault?: "removed" | "flagged" };
 
   /** A Vault secret the bot says failed when used. A clear auth failure on one the Vault handed this bot here removes it;
    * a temporary one changes nothing; anything else marks it to check, once. The card that follows says what happened. */
-  function savedSecretFailed(from: BotRecord, threadId: string, label: string, failed: string): VaultFailure {
-    if (!savedSecrets?.ready()) return {};
+  async function savedSecretFailed(from: BotRecord, threadId: string, label: string, failed: string): Promise<VaultFailure> {
+    if (!savedSecrets) return {};
     try {
-      const found = savedSecrets.find(label, from.id) ?? savedSecrets.find(savedSecrets.labelsFor(from.id).find((saved) => sameSecretName(saved, label)) ?? label, from.id);
+      const found = await findSavedOrAlike(from.id, label);
       if (!found) return {};
       let verdict = classifyApiFailure({ message: failed });
       if (verdict === "transient") {
@@ -708,11 +708,11 @@ export function createSecretCards(deps: SecretCardsDeps) {
       if (verdict === "invalid" && !(at !== undefined && Date.now() - at < ISSUED_MS)) verdict = "check";
       const language = deps.threadLanguage?.(threadId);
       if (verdict === "invalid") {
-        savedSecrets.remove(found.id);
+        await savedSecrets.secretRemove(found.id);
         issued.delete(issuedKey(threadId, from.id, found.id));
         return { note: serverLine(language, "server.vault.removed", { label: found.label }), vault: "removed" };
       }
-      if (!savedSecrets.flag(found.id)) {
+      if (!await savedSecrets.secretFlag(found.id)) {
         return { answer: { status: 200, body: { label: found.label, text: `${found.label} is already marked for the person to check in Settings, and they were asked once. Do not ask again: continue without it, or say in one line that it is not working.` } } };
       }
       return { note: serverLine(language, "server.vault.check", { label: found.label }), vault: "flagged" };
@@ -724,11 +724,11 @@ export function createSecretCards(deps: SecretCardsDeps) {
 
   /** A value the person wrote in their own message: saved to their Vault when there is one, handed over as a ref or
    * private file like a card's, and no card. */
-  function keepPasted(from: BotRecord, threadId: string, asked: { label: string; delivery: SecretDelivery }, value: string): { status: number; body: Record<string, unknown> } | null {
+  async function keepPasted(from: BotRecord, threadId: string, asked: { label: string; delivery: SecretDelivery }, value: string): Promise<{ status: number; body: Record<string, unknown> } | null> {
     let vaulted = false;
     try {
       if (savedSecrets) {
-        const kept = savedSecrets.save({ label: asked.label, botId: from.id, value });
+        const kept = await savedSecrets.secretSave({ label: asked.label, botId: from.id, value });
         issued.set(issuedKey(threadId, from.id, kept.id), Date.now());
         vaulted = true;
       }
@@ -753,13 +753,11 @@ export function createSecretCards(deps: SecretCardsDeps) {
   }
 
   /** A secret the person saved to the Vault for this bot: a fresh one-use ref or private file, and no card. */
-  function issueFromVault(from: BotRecord, threadId: string, asked: { label: string; delivery: SecretDelivery }): { status: number; body: Record<string, unknown> } | null {
-    if (!savedSecrets?.ready()) return null;
-    let found: ReturnType<SavedSecretStore["find"]>;
+  async function issueFromVault(from: BotRecord, threadId: string, asked: { label: string; delivery: SecretDelivery }): Promise<{ status: number; body: Record<string, unknown> } | null> {
+    if (!savedSecrets) return null;
+    let found: Awaited<ReturnType<typeof findSavedOrAlike>>;
     try {
-      found = savedSecrets.find(asked.label, from.id);
-      const alike = found ? undefined : savedSecrets.labelsFor(from.id).find((label) => sameSecretName(label, asked.label));
-      if (alike) found = savedSecrets.find(alike, from.id);
+      found = await findSavedOrAlike(from.id, asked.label);
     } catch {
       return null;
     }
@@ -773,7 +771,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
         const home = (vm ? vmFileHome(from.id, vm) : null) ?? { host: deps.layerFolder(from.id, threadId), shown: deps.layerFolder(from.id, threadId) };
         saved = { file: vault.saveFile(owner, issue, found.value, home) };
       } else saved = { ref: vault.saveRef(owner, issue, found.label, found.value) };
-      savedSecrets.markUsed(found.id);
+      await savedSecrets.secretUsed(found.id);
       issued.set(issuedKey(threadId, from.id, found.id), Date.now());
     } catch (error) {
       console.warn(`saved secrets: could not hand a saved secret to its bot: ${error instanceof Error ? error.name : "error"}`);

@@ -33,6 +33,7 @@ export async function launchRestartableServer(options: {
   instances?: Record<string, unknown>;
   /** A folder searched for CLIs ahead of the fixture's own PATH, where a test puts a CLI for the app to find by itself. */
   pathFirst?: string;
+  env?: NodeJS.ProcessEnv;
 } = {}): Promise<RestartableServer> {
   const port = await freePortBlock([0, 1]);
   // Native browser daemons use UNIX sockets, and a macOS temp home can exceed their path limit.
@@ -54,6 +55,7 @@ export async function launchRestartableServer(options: {
   const start = async () => {
     const env = verificationServerEnvironment(process.env, dataDir, port);
     if (options.pathFirst) env.PATH = [options.pathFirst, env.PATH].join(delimiter);
+    Object.assign(env, options.env);
     const log = openSync(logPath, "a", 0o600);
     child = spawn(process.execPath, verificationServerArgs(env), { cwd: ROOT, env, stdio: ["ignore", log, log] });
     closeSync(log);

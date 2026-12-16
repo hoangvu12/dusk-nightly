@@ -38,7 +38,7 @@ import {
 import { DATA_DIR, isValidSshAlias, vpsSshAlias, type AppConfig } from "./config.ts";
 import { augmentedPath } from "./env-path.ts";
 import { killCliTree, spawnCli } from "./procs.ts";
-import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts"; import { awaitsFirstStart, prepareHostForDesktop } from "./computer-hosts.ts";
+import { sshForConnection, sshHostOf, vpsDockerCommand } from "./vps-ssh.ts"; import { awaitsFirstStart, prepareHostForDesktop } from "./computer-hosts.ts";
 import { boxChromeExecArgs, boxChromeRelay, forwardViewer, isThisServerVps } from "./vps-local.ts";
 import { sshViewer } from "./vps-viewer.ts";
 import { dockerUnreachableProblem, gateDockerHost, retryTransient } from "./vps-docker-transport.ts";
@@ -293,11 +293,20 @@ function tailCollector() {
   };
 }
 
-export function defaultRunner(args: string[], options: VpsCommandOptions = {}): Promise<{ stdout: string; stderr: string }> {
-  const cancelled = () => Object.assign(new Error("Docker-over-SSH command cancelled"), { name: "AbortError", status: 499 });
-  if (options.signal?.aborted) return Promise.reject(cancelled());
+export async function defaultRunner(args: string[], options: VpsCommandOptions = {}): Promise<{ stdout: string; stderr: string }> {
+  if (options.signal?.aborted) throw cancelledCommand();
+  const ssh = await sshForConnection(DATA_DIR, sshHostOf(args));
+  try {
+    return await runDocker(vpsDockerCommand(args, ssh.config), options);
+  } finally {
+    ssh.removeLogin();
+  }
+}
+
+const cancelledCommand = () => Object.assign(new Error("Docker-over-SSH command cancelled"), { name: "AbortError", status: 499 });
+
+function runDocker(docker: { command: string; args: string[] }, options: VpsCommandOptions): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const docker = vpsDockerCommand(args, prepareVpsSsh(DATA_DIR));
     const child = spawnCli(docker.command, docker.args, {
       shell: false,
       env: { ...process.env, PATH: augmentedPath(), ...(process.env.DOCKER_HOST ? { DOCKER_HOST: gateDockerHost(process.env.DOCKER_HOST) } : {}) },
@@ -328,7 +337,7 @@ export function defaultRunner(args: string[], options: VpsCommandOptions = {}): 
       };
       void killCliTree(child, COMMAND_TIMEOUT_TERM_GRACE_MS).then(cleaned, cleaned);
     };
-    const abort = () => fail(cancelled());
+    const abort = () => fail(cancelledCommand());
     timeout = setTimeout(() => fail(new Error("Docker-over-SSH command timed out")), options.timeoutMs ?? 120_000);
     timeout.unref?.();
 
@@ -1304,7 +1313,7 @@ export async function vpsComputerJoin(
 
   const link = isThisServerVps(alias)
     ? await forwardViewer(connection.privateIp, undefined, screen?.target.viewerPort)
-    : await sshViewer((localPort, configPath) => vpsSshTunnelArgs(alias, localPort, connection.privateIp, configPath, screen?.target.viewerPort), (gone) => {
+    : await sshViewer(alias, (localPort, configPath) => vpsSshTunnelArgs(alias, localPort, connection.privateIp, configPath, screen?.target.viewerPort), (gone) => {
       const active = desktopTunnels.get(tunnelKey);
       if (active?.link === gone) {
         invalidateVpsStatus(`${alias}:${vpsContainerName(botId)}`);
@@ -1340,13 +1349,15 @@ export async function vpsBoxChrome(cfg: AppConfig, botId: string, expectedContai
   boxChromes.delete(cacheKey);
   if (screen) await ensureVpsScreenBrowser(runner, alias, containerId, screen.target, { requireLive: () => requireLiveScreen(botId, screen) });
   const relayEnv = isThisServerVps(alias) ? process.env : { ...process.env, PATH: augmentedPath() };
-  const relayCommand = vpsDockerCommand(vpsDockerArgs(alias, boxChromeExecArgs(containerId, screen?.target)), prepareVpsSsh(DATA_DIR));
-  const relay = await boxChromeRelay(() => spawn(relayCommand.command, relayCommand.args, {
+  const ssh = await sshForConnection(DATA_DIR, alias);
+  const relayCommand = vpsDockerCommand(vpsDockerArgs(alias, boxChromeExecArgs(containerId, screen?.target)), ssh.config);
+  const opened = await boxChromeRelay(() => spawn(relayCommand.command, relayCommand.args, {
     shell: false, stdio: ["pipe", "pipe", "ignore"], windowsHide: true, env: relayEnv,
   }), () => {
     invalidateVpsStatus(`${alias}:${vpsContainerName(botId)}`);
     evictVpsBoxChrome(cacheKey, relay.url);
-  });
+  }).catch((error: unknown) => { ssh.removeLogin(); throw error; });
+  const relay = { url: opened.url, close: () => { opened.close(); ssh.removeLogin(); } };
   try { requireLiveScreen(botId, screen); } catch (error) { relay.close(); throw error; }
   const current = boxChromes.get(cacheKey);
   if (current && current.alias === alias && current.containerId === containerId) { relay.close(); return current.url; }

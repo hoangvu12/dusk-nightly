@@ -6,9 +6,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { BotLogins } from "../bot-logins.ts";
+import { localVault } from "../home/vault.ts";
 import { createCardSealer } from "../card-seal.ts";
 import { json, readBody } from "../harness/http.ts";
 import { LoginStore } from "../login-store.ts";
+import { SavedSecretStore } from "../saved-secrets.ts";
+import { vaultOps } from "../vault-ops.ts";
 import { ONE_PASSWORD_REFUSED, OnePasswordLogins, sdkOnePasswordClient } from "../onepassword.ts";
 import { fakeOnePasswordSdk } from "../testing/fake-onepassword.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
@@ -37,7 +40,8 @@ async function serve(auth: RequestAuth = { kind: "loopback", scopes: ["admin"] }
     { id: "i1", title: "Example", urls: ["https://vault.example.com"], username: "vault-user", password: VAULT_PASSWORD },
   ] } } });
   const onePassword = new OnePasswordLogins({ token: () => store.onePasswordToken(), grants: () => store.onePasswordGrants(), connect: (token) => sdkOnePasswordClient(sdk, token, "0.0.0") });
-  const logins = new BotLogins(store, onePassword);
+  const secrets = {} as SavedSecretStore;
+  const logins = new BotLogins(localVault(vaultOps({ logins: store, onePassword, secrets })));
   const routes = [createLoginRoutes(logins.routes((id) => ["pepper", "quill"].includes(id)), sealer)];
   const answers: string[] = [];
   const server = createServer(async (req, res) => {
@@ -141,7 +145,7 @@ describe("Settings → Logins routes", () => {
       .toMatchObject({ status: 200, body: { onePassword: { vaults: [{ id: "v1", bots: ["quill"] }] } } });
     expect(store.onePasswordGrants()).toEqual({ v1: ["quill"] });
     expect(await logins.candidates("pepper", "vault.example.com")).toEqual([]);
-    expect(logins.sitesFor("pepper")).toEqual([]);
+    expect(await logins.sitesFor("pepper")).toEqual([]);
     expect((await logins.candidates("quill", "vault.example.com")).map((login) => login.username)).toEqual(["vault-user"]);
     expect((await call("GET", "/api/logins")).body.logins[0].bots).toEqual(["quill"]);
     expect((await call("PATCH", "/api/logins/1password/vaults/v1", { bots: ["nobody"] })).body).toEqual({ error: LOGIN_ERRORS.bots });

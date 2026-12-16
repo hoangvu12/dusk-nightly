@@ -7,7 +7,8 @@
 import { CUSTOM_SECRET_TARGET, credentialResumeOutcome, isCredentialTargetId } from "../../shared/credential-request.ts";
 import { CardSealError, sealedCardSecret } from "../card-seal.ts";
 import { phoneSecretEnvelopeSchema, type SecretCards } from "../host/secret-cards.ts";
-import type { SavedSecretStore } from "../saved-secrets.ts";
+import type { Vault } from "../home/vault.ts";
+import type { VaultOps } from "../vault-ops.ts";
 import { SavedSecretsUnavailable } from "../saved-secrets.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -80,8 +81,8 @@ export function createSecretCardRoutes(deps: SecretCardRouteDeps): RouteHandler 
       const result = delivery === "email"
         ? await deps.cards.saveEmailSecret(m[1]!, threadId, m[2]!, { ...fields, value })
         : delivery === "login"
-          ? deps.cards.saveLoginSecret(m[1]!, threadId, m[2]!, { username: fields.username, value }, remember)
-          : deps.cards.saveCustomSecret(m[1]!, threadId, m[2]!, value, remember);
+          ? await deps.cards.saveLoginSecret(m[1]!, threadId, m[2]!, { username: fields.username, value }, remember)
+          : await deps.cards.saveCustomSecret(m[1]!, threadId, m[2]!, value, remember);
       return json(res, result.status, result.body);
     }
     // An HPKE envelope bound to the paired device, bot, task, card and target; only the embedded Electron server holds the key to open it.
@@ -130,7 +131,7 @@ export function createSecretCardRoutes(deps: SecretCardRouteDeps): RouteHandler 
       if (m[3] === "provided") {
         if (message.secret.dismissed) return json(res, 409, { error: "this credential request was dismissed" });
         if (message.secret.superseded) return json(res, 409, { error: "this credential request was superseded by a newer one" });
-        if (!secretSaved(message.secret)) {
+        if (!await secretSaved(message.secret)) {
           return json(res, 409, { error: `${message.secret.label} was not saved yet` });
         }
         if (!resumeSecretCard(m[1], threadId, message.id, "provided")) {
@@ -146,7 +147,7 @@ export function createSecretCardRoutes(deps: SecretCardRouteDeps): RouteHandler 
         if (!outcome) {
           return json(res, 409, { error: "this credential request is not ready to resume" });
         }
-        if (outcome === "provided" && !secretSaved(message.secret)) {
+        if (outcome === "provided" && !await secretSaved(message.secret)) {
           return json(res, 409, { error: `${message.secret.label} is no longer configured` });
         }
         if (!resumeSecretCard(m[1], threadId, message.id, outcome)) {
@@ -172,21 +173,21 @@ export function createSecretCardRoutes(deps: SecretCardRouteDeps): RouteHandler 
  * register this endpoint. */
 export function createInternalCredentialRequestRoutes(deps: {
   readBody(): ReturnType<RouteContext["readBody"]>;
-  request(body: Record<string, unknown>): { status: number; body: Record<string, unknown> };
+  request(body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }>;
 }): RouteHandler {
   return async ({ res, path, method, json }) => {
     if (method !== "POST" || path !== "/api/internal/request-credential") return PASS;
-    const result = deps.request(await deps.readBody());
+    const result = await deps.request(await deps.readBody());
     return json(res, result.status, result.body);
   };
 }
 
 /** The Vault's saved secrets: by label, bots and when last used. A value is never returned; one is only removed. */
-export function createSavedSecretRoutes(deps: { store: SavedSecretStore }): RouteHandler {
+export function createSavedSecretRoutes(deps: { vault: Pick<Vault<VaultOps>, "secretList" | "secretRemove"> }): RouteHandler {
   return async ({ res, path, method, json }) => {
     if (path === "/api/saved-secrets" && method === "GET") {
       try {
-        return json(res, 200, { secrets: deps.store.list() });
+        return json(res, 200, { secrets: await deps.vault.secretList() });
       } catch (error) {
         if (error instanceof SavedSecretsUnavailable) return json(res, 503, { error: error.message });
         throw error;
@@ -195,7 +196,7 @@ export function createSavedSecretRoutes(deps: { store: SavedSecretStore }): Rout
     const m = path.match(/^\/api\/saved-secrets\/([\w-]{1,128})$/);
     if (m && method === "DELETE") {
       try {
-        return deps.store.remove(m[1]!) ? json(res, 200, { removed: true }) : json(res, 404, { error: "no such saved secret" });
+        return await deps.vault.secretRemove(m[1]!) ? json(res, 200, { removed: true }) : json(res, 404, { error: "no such saved secret" });
       } catch (error) {
         if (error instanceof SavedSecretsUnavailable) return json(res, 503, { error: error.message });
         throw error;

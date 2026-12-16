@@ -5,7 +5,7 @@ import { createConnection, createServer, type AddressInfo } from "node:net";
 import { DATA_DIR } from "./config.ts";
 import { augmentedPath } from "./env-path.ts";
 import type { ViewerLink } from "./vps-local.ts";
-import { prepareVpsSsh } from "./vps-ssh.ts";
+import { sshForConnection } from "./vps-ssh.ts";
 
 function unusedLoopbackPort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -40,9 +40,10 @@ function loopbackAnswers(port: number): Promise<boolean> {
 }
 
 /** An SSH -L forward to a remote VPS container's noVNC, ready once its loopback port answers. */
-export async function sshViewer(args: (localPort: number, configPath: string | null) => string[], exited: (link: ViewerLink) => void): Promise<ViewerLink> {
+export async function sshViewer(host: string, args: (localPort: number, configPath: string | null) => string[], exited: (link: ViewerLink) => void): Promise<ViewerLink> {
   const localPort = await unusedLoopbackPort();
-  const child = spawn("ssh", args(localPort, prepareVpsSsh(DATA_DIR)), {
+  const ssh = await sshForConnection(DATA_DIR, host);
+  const child = spawn("ssh", args(localPort, ssh.config), {
     shell: false,
     env: { ...process.env, PATH: augmentedPath() },
     stdio: ["ignore", "ignore", "pipe"],
@@ -63,6 +64,7 @@ export async function sshViewer(args: (localPort: number, configPath: string | n
     failure = error.message;
   });
   child.once("close", (code) => {
+    ssh.removeLogin();
     exited(link);
     if (!failure) failure = stderr.trim() || `SSH viewer tunnel exited ${code ?? "without a status"}`;
   });

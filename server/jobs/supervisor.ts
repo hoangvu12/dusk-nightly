@@ -57,12 +57,14 @@ export interface JobUsage { rssBytes: number; cpuMs: number }
 
 export interface JobNote { text: string; tell: boolean }
 
+type Launched = { process: JobProcess; secrets: readonly string[] };
+
 export interface SupervisorOptions {
   file: string;
   logDir: string;
   /** Starts the job's process with this run's notify token; throws (with a message the bot can act on) when it can't.
    * `secrets`: the values it handed over, which the log and notes never carry. */
-  launch(job: JobRecord, token: string): { process: JobProcess; secrets: readonly string[] };
+  launch(job: JobRecord, token: string): Launched | Promise<Launched>;
   /** What the job reported, already rate-limited and size-checked. */
   deliver(job: JobRecord, note: JobNote): void;
   /** The job kept failing (CRASH_STREAK exits in a row): told once per streak. */
@@ -155,16 +157,19 @@ export class JobSupervisor {
   }
 
   /** Starts every job that was running when the server stopped, ending what an earlier server left behind first. */
-  restore(): void {
+  async restore(): Promise<void> {
+    const starting: Array<Promise<void>> = [];
     for (const job of this.jobs) {
       if (job.state !== "running") continue;
       if (job.pid && job.pidStamp && this.options.stamp?.(job.pid) === job.pidStamp) this.killGroup(job.pid, "SIGKILL");
       delete job.pid;
       delete job.pidStamp;
-      this.spawn(job);
+      starting.push(this.spawn(job));
     }
     this.save();
     this.startSampler();
+    await Promise.all(starting);
+    this.save();
   }
 
   list(botId?: string): JobRecord[] {
@@ -182,7 +187,7 @@ export class JobSupervisor {
   }
 
   /** Starts a job; one of this bot's with the same label is replaced. Throws a message for the bot when it can't. */
-  start(spec: JobSpec): { job: JobRecord; replaced: boolean } {
+  async start(spec: JobSpec): Promise<{ job: JobRecord; replaced: boolean }> {
     const earlier = this.jobs.find((job) => job.botId === spec.botId && sameLabel(job.label, spec.label));
     const others = this.jobs.filter((job) => job !== earlier && job.state === "running");
     if (others.filter((job) => job.botId === spec.botId).length >= this.limits.perBot) {
@@ -193,7 +198,7 @@ export class JobSupervisor {
     const job: JobRecord = { ...spec, id: randomUUID(), createdAt: this.now(), state: "running", starts: 0, crashes: 0 };
     this.jobs.push(job);
     try {
-      this.launchNow(job);
+      await this.launchNow(job);
     } catch (error) {
       this.jobs = this.jobs.filter((candidate) => candidate !== job);
       this.save();
@@ -308,9 +313,9 @@ export class JobSupervisor {
     this.sampler.unref?.();
   }
 
-  private spawn(job: JobRecord): void {
+  private async spawn(job: JobRecord): Promise<void> {
     try {
-      this.launchNow(job);
+      await this.launchNow(job);
     } catch (error) {
       // A start that failed (a secret gone from the Vault, a folder removed) is tried again like a crash.
       this.appendLog(job, `\n[dusk bot] could not start: ${error instanceof Error ? error.message : String(error)}\n`);
@@ -319,9 +324,13 @@ export class JobSupervisor {
     }
   }
 
-  private launchNow(job: JobRecord): void {
+  private async launchNow(job: JobRecord): Promise<void> {
     const token = JOB_TOKEN_PREFIX + randomBytes(24).toString("base64url");
-    const launched = this.options.launch(job, token), child = launched.process;
+    const launched = await this.options.launch(job, token), child = launched.process;
+    if (this.closed || job.state !== "running" || !this.jobs.includes(job)) {
+      if (child.pid) this.killGroup(child.pid, "SIGKILL");
+      return;
+    }
     const startedAt = this.now();
     const live: Live = { process: child, token, stopping: false, cpu: [], secrets: launched.secrets.filter((value) => value.length >= 6) };
     this.live.set(job.id, live);
@@ -378,8 +387,7 @@ export class JobSupervisor {
       this.timers.delete(job.id);
       if (this.closed || job.state !== "running" || !this.jobs.includes(job)) return;
       job.lastExit = undefined;
-      this.spawn(job);
-      this.save();
+      void this.spawn(job).then(() => this.save());
     }, delay);
     timer.unref?.();
     this.timers.set(job.id, timer);

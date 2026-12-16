@@ -20,8 +20,8 @@ function harness(over: Partial<FillLoginTurnDeps> & { at?: Surface | null } = {}
     myChrome: () => false,
     claim: () => true,
     withSecretInput: (_session, _spec, fill) => fill(),
-    logins: { sitesFor: () => [BANK], candidates: async () => [], markUsed: () => {} },
-    onePasswordTrouble: () => undefined,
+    logins: { sitesFor: async () => [BANK], candidates: async () => [], markUsed: async () => {} },
+    onePasswordTrouble: async () => undefined,
     loginInput: () => ({ engine: async () => null, insertText: async () => {}, press: async () => {}, click: async () => {} }),
     remember: () => {},
     stepContext: () => ({ botId: "b1", botName: "Statements", threadId: "t1", generation: "g1", turnId: () => null, record: false }),
@@ -60,8 +60,8 @@ describe("fill_login outside the bot's own browser", () => {
 
   it("never moves when the bot has no login to fill, and says 1Password could not be read", async () => {
     const { fill, moveToBrowser } = harness({
-      logins: { sitesFor: () => [], candidates: async () => [], markUsed: () => {} },
-      onePasswordTrouble: () => "Could not reach 1Password. Check the internet connection and try again.",
+      logins: { sitesFor: async () => [], candidates: async () => [], markUsed: async () => {} },
+      onePasswordTrouble: async () => "Could not reach 1Password. Check the internet connection and try again.",
     });
     const answer = await fill(bot, turn, undefined, undefined);
     expect(moveToBrowser).not.toHaveBeenCalled();
@@ -98,7 +98,7 @@ describe("fill_login in the bot's own browser", () => {
       at: "browser",
       target: async () => ({ session: "bot-b1", spec: { command: "agent-browser", env: {} }, env: {} }),
       loginInput: () => ({ engine: async () => ({ url: "https://bank.test/sign-in" }), insertText: async () => {}, press: async () => {}, click: async () => {} }),
-      onePasswordTrouble: () => "1Password is limiting requests right now. Try again in a few minutes.",
+      onePasswordTrouble: async () => "1Password is limiting requests right now. Try again in a few minutes.",
     });
     const answer = await fill(bot, turn, undefined, undefined);
     expect(answer.ok).toBe(false);
@@ -117,14 +117,14 @@ describe("fill_login on the bot's own VPS desktop", () => {
     page.answer = () => ({ navigate: { url: "https://bank.test/home", html: "<title>Home</title><h1>Signed in</h1>" } });
     const current = page;
     const finish = vi.fn();
-    const markUsed = vi.fn();
+    const markUsed = vi.fn(async () => {});
     const desktop = vi.fn(async () => ({
       input: { engine: (args: string[]) => current.engine(args), insertText: (text: string) => current.insertText(text), press: (key: string) => current.press(key), click: (selector: string) => current.click(selector) },
       finish,
     }));
     const h = harness({
       at: "cloud",
-      logins: { sitesFor: () => [BANK], candidates: async (_bot, host) => host === "bank.test" ? [{ ...BANK, id: "l1", source: "card", secrets: async () => ({ password: PASSWORD, totp: null }) }] : [], markUsed },
+      logins: { sitesFor: async () => [BANK], candidates: async (_bot, host) => host === "bank.test" ? [{ ...BANK, id: "l1", source: "card", secrets: async () => ({ password: PASSWORD, totp: null }) }] : [], markUsed },
       desktop,
       ...over,
     });
@@ -148,7 +148,7 @@ describe("fill_login on the bot's own VPS desktop", () => {
   });
 
   it("asks for a login on the sealed card when the bot has none, without opening the desktop", async () => {
-    const { fill, desktop } = onDesktop({ logins: { sitesFor: () => [], candidates: async () => [], markUsed: () => {} } });
+    const { fill, desktop } = onDesktop({ logins: { sitesFor: async () => [], candidates: async () => [], markUsed: async () => {} } });
     const answer = await fill(bot, turn, undefined, undefined);
     expect(desktop).not.toHaveBeenCalled();
     expect(answer.ok).toBe(false);
@@ -167,7 +167,7 @@ describe("fill_login on the bot's own VPS desktop", () => {
       input: { engine: (args: string[]) => shown.engine(args), insertText: async (text: string) => { if (++typed > 1) throw new Error(DESKTOP_TAKEN); await shown.insertText(text); }, press: (key: string) => shown.press(key), click: (selector: string) => shown.click(selector) },
       finish,
     });
-    const taken = harness({ at: "cloud", logins: { sitesFor: () => [BANK], candidates: async () => [{ ...BANK, id: "l1", source: "card", secrets: async () => ({ password: PASSWORD, totp: null }) }], markUsed: () => {} }, desktop });
+    const taken = harness({ at: "cloud", logins: { sitesFor: async () => [BANK], candidates: async () => [{ ...BANK, id: "l1", source: "card", secrets: async () => ({ password: PASSWORD, totp: null }) }], markUsed: async () => {} }, desktop });
     const answer = await taken.fill(bot, turn, undefined, undefined);
     expect(answer.ok).toBe(false);
     expect(answer.text).toContain("The person took control of your computer");
@@ -189,10 +189,10 @@ describe("fill_login with a login the site refuses", () => {
   const refused = (alert: string) => async () => ({ ok: false, text: "The site did not accept the login.", loginId: "l1", rejected: { step: "login" as const, alert } });
 
   it("removes a login the site calls wrong, and the bot hears the person was told", async () => {
-    const rejected = vi.fn(() => ({ site: "bank.test", host: "bank.test", change: "removed" as const }));
+    const rejected = vi.fn(async () => ({ site: "bank.test", host: "bank.test", change: "removed" as const }));
     const loginRejected = vi.fn(() => " Removed and the person was told.");
     const { fill } = harness({ at: "browser", target: browser, withSecretInput: refused("Incorrect password."),
-      logins: { sitesFor: () => [BANK], candidates: async () => [], markUsed: () => {}, rejected }, loginRejected });
+      logins: { sitesFor: async () => [BANK], candidates: async () => [], markUsed: async () => {}, rejected }, loginRejected });
     const answer = await fill(bot, turn, undefined, undefined);
     expect(rejected).toHaveBeenCalledWith("l1", "login", "invalid");
     expect(loginRejected).toHaveBeenCalledWith("b1", "t1", { site: "bank.test", host: "bank.test", change: "removed" });
@@ -200,9 +200,9 @@ describe("fill_login with a login the site refuses", () => {
   });
 
   it("passes on a temporary refusal as temporary, so nothing is removed", async () => {
-    const rejected = vi.fn(() => null);
+    const rejected = vi.fn(async () => null);
     const { fill } = harness({ at: "browser", target: browser, withSecretInput: refused("Too many attempts. Try again later."),
-      logins: { sitesFor: () => [BANK], candidates: async () => [], markUsed: () => {}, rejected }, loginRejected: () => null });
+      logins: { sitesFor: async () => [BANK], candidates: async () => [], markUsed: async () => {}, rejected }, loginRejected: () => null });
     const answer = await fill(bot, turn, undefined, undefined);
     expect(rejected).toHaveBeenCalledWith("l1", "login", "transient");
     expect(answer.text).toBe("The site did not accept the login.");

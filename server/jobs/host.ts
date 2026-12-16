@@ -76,7 +76,7 @@ export interface JobsHostDeps extends Omit<LaunchDeps, "secret"> {
   store: Pick<Store, "bot" | "appendMessage" | "patchTask" | "messagesFor" | "patchMessage">;
   /** Option cards a previous run left with this tool (message-db's index); none in tests. */
   openCards?(tool: string): Array<{ threadId: string; messageId: string }>;
-  secret(label: string, botId: string): string | null;
+  secret(label: string, botId: string): Promise<string | null>;
   /** A one-to-one chat this bot owns. */
   directChat(botId: string, threadId: string): boolean;
   mainThread(botId: string): string | undefined;
@@ -248,13 +248,12 @@ export function createJobsHost(deps: JobsHostDeps) {
     settleCard(spec.threadId, messageId, allowed ? "allow" : "deny", false);
     if (!allowed) return true;
     const job = { ...spec, id: "pending" } as JobRecord;
-    try {
-      supervisor.start(spec);
+    void supervisor.start(spec).then(() => {
       tell(job, serverLine(undefined, "server.jobs.started", { label: spec.label }));
-    } catch (error) {
+    }, (error: unknown) => {
       tell(job, serverLine(undefined, "server.jobs.couldNotStart", { label: spec.label, why: error instanceof JobRefusal ? error.message : serverLine(undefined, "server.jobs.tryAgain") }));
       if (!(error instanceof JobRefusal)) log(`jobs: an allowed start failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
+    });
     return true;
   }
 
@@ -287,7 +286,7 @@ export function createJobsHost(deps: JobsHostDeps) {
     }
     if (Object.keys(env).length + Object.keys(secrets).length > 24) return fail("At most 24 environment names.");
     for (const label of Object.values(secrets)) {
-      if (deps.secret(label, ctx.botId) === null) {
+      if (await deps.secret(label, ctx.botId) === null) {
         return fail(`${label} is not in the person's Vault for you. Ask for it with request_credential (label "${label}"), make sure they keep it in their Vault (a value they paste in chat is kept there), then start the job again. Never put a secret in env or the command.`);
       }
     }
@@ -303,7 +302,7 @@ export function createJobsHost(deps: JobsHostDeps) {
       return { status: 202, body: { text: [JOB_MESSAGES.asked, ...(telegram ? [TELEGRAM_NOTE] : [])].join(" "), requestId: asked } };
     }
     try {
-      const { job, replaced } = supervisor.start(spec);
+      const { job, replaced } = await supervisor.start(spec);
       ctx.started?.(job.id);
       const text = [
         `${replaced ? "Replaced and started" : "Started"} background job ${job.label} (id ${job.id}). It keeps running after this turn and starts again by itself if it stops with an error or this computer restarts.`,
@@ -369,7 +368,7 @@ export function createJobsHost(deps: JobsHostDeps) {
     internal,
     notifyRoute,
     ownCards,
-    start: () => { closeStaleCards(); supervisor.restore(); },
+    start: () => { closeStaleCards(); void supervisor.restore(); },
     /** A Cloud stays awake while a job should be running. */
     busy: () => supervisor.running() > 0,
     removeForBot: (botId: string) => supervisor.removeForBot(botId),

@@ -74,7 +74,7 @@ describe.skipIf(process.platform === "win32")("background jobs host", () => {
     expect(fixture.host.ownCards(String(asked.body.requestId), "allow")).toBe(true);
     expect(fixture.host.supervisor.list()).toMatchObject([{ label: "Deal watch", state: "running" }]);
     expect(fixture.cards[0]!.card.answered).toBe("allow");
-    expect(fixture.lines.at(-1)!.text).toContain("Started Deal watch");
+    await expect.poll(() => fixture.lines.at(-1)?.text).toContain("Started Deal watch");
     // the person set it up on the card, so a Stop on the chat never ends it
     expect(fixture.startedIds).toEqual([]);
     expect(fixture.host.ownCards(String(asked.body.requestId), "allow")).toBe(false);

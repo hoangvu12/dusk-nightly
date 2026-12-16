@@ -23,7 +23,7 @@ const controlUrl = process.env.DUSK_CONTROL_URL ?? "";
 const controlToken = process.env.DUSK_CONTROL_TOKEN ?? "";
 // spawned with no PATH (an MCP client passing only the config's env), docker would not be found
 if (!process.env.PATH) process.env.PATH = withSystemPath(process.env).PATH;
-const sshConfig = prepareVpsSsh(DATA_DIR);
+const sshConfig = process.env.DUSK_SSH_CONFIG || prepareVpsSsh(DATA_DIR);
 const session = createSandboxComputerSession();
 
 runMcpBridge({

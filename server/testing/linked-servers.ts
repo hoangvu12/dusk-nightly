@@ -39,7 +39,7 @@ async function devices(server: RestartableServer): Promise<DevicesView> {
 }
 
 /** One server per host name, owner's user, at 127.0.0.2, .3, …; resolves once every server lists every other online. */
-export async function launchLinkedServers(hosts: string[], options: { readyMs?: number; pathFirst?: string; scripted?: boolean } = {}): Promise<LinkedServers> {
+export async function launchLinkedServers(hosts: string[], options: { readyMs?: number; pathFirst?: string; scripted?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<LinkedServers> {
   const root = mkdtempSync(join(tmpdir(), "dusk-linked-"));
   const roots = hosts.map((host) => mkdtempSync(join(root, `${host.replace(/\W/g, "")}-`)));
   const addresses = hosts.map((_, index) => `127.0.0.${index + 2}`);
@@ -54,7 +54,7 @@ export async function launchLinkedServers(hosts: string[], options: { readyMs?: 
   const before = ENV_KEYS.map((key) => process.env[key]);
   process.env.DUSK_TAILSCALE_CLI = cli;
   process.env.DUSK_LINK_PORT = String(linkPort);
-  const started = await Promise.allSettled(roots.map((dataDirRoot) => launchRestartableServer({ dataDirRoot, pathFirst: options.pathFirst, scripted: options.scripted })));
+  const started = await Promise.allSettled(roots.map((dataDirRoot) => launchRestartableServer({ dataDirRoot, pathFirst: options.pathFirst, scripted: options.scripted, env: options.env })));
   const close = async () => {
     await Promise.all(started.map((outcome) => (outcome.status === "fulfilled" ? outcome.value.close() : undefined)));
     ENV_KEYS.forEach((key, index) => { if (before[index] === undefined) delete process.env[key]; else process.env[key] = before[index]; });

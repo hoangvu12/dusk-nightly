@@ -22,6 +22,7 @@ export interface SharedDoc {
   write(value: unknown): void;
   merge(home: unknown, theirs: unknown, seen?: AgreedVersions): unknown;
   seen?(value: unknown): AgreedVersions;
+  handToHome?: { heldHere(): boolean; clearHere(): void };
 }
 
 export const SIDEBAR_PREFS = ["duskbot.sidebarSectionOrder.v1", "duskbot.sidebarSectionOrder.simple.v1"] as const;
@@ -82,8 +83,8 @@ const loginParts = (file: z.infer<typeof loginsFile>) => ({
 
 export interface SharedDocsDeps {
   dataDir: string;
-  savedSecrets: Pick<SavedSecretStore, "exportAll" | "importAll">;
-  logins: Pick<LoginStore, "exportAll" | "importAll">;
+  savedSecrets: Pick<SavedSecretStore, "exportAll" | "importAll" | "clearHere">;
+  logins: Pick<LoginStore, "exportAll" | "importAll" | "clearHere">;
   store: Pick<Store, "sections" | "changeEmptySection">;
   connectors: Pick<ConnectorSync, "list" | "definition" | "put" | "remove">;
   settings: Pick<SettingsSync, "ui" | "setUi">;
@@ -100,6 +101,7 @@ export function sharedDocs(deps: SharedDocsDeps): SharedDoc[] {
     stamp: () => fileStamp(join(deps.dataDir, SAVED_SECRETS_FILE)),
     read: () => deps.savedSecrets.exportAll(),
     write: (value) => deps.savedSecrets.importAll(value),
+    handToHome: { heldHere: () => existsSync(join(deps.dataDir, SAVED_SECRETS_FILE)), clearHere: () => deps.savedSecrets.clearHere() },
     ...keyed(vaultFile.parse, secretEntries, (ours, kept) => ({ ...ours, secrets: kept.map(([, secret]) => secret) }), byUpdate),
   };
 
@@ -108,6 +110,7 @@ export function sharedDocs(deps: SharedDocsDeps): SharedDoc[] {
     stamp: () => fileStamp(join(deps.dataDir, LOGINS_FILE)),
     read: () => deps.logins.exportAll(),
     write: (value) => deps.logins.importAll(value),
+    handToHome: { heldHere: () => existsSync(join(deps.dataDir, LOGINS_FILE)), clearHere: () => deps.logins.clearHere() },
     merge(home, theirs, seen) {
       const file = loginsFile.parse(home);
       const [ours, mine] = [loginParts(file), loginParts(loginsFile.parse(theirs))];

@@ -34,7 +34,7 @@ export interface FillLoginInput {
   candidates(pageHost: string): Promise<FillCandidate[]>;
   available(): Promise<Array<LoginPlace & { username: string }>>;
   /** Why 1Password's logins may be missing just now. */
-  trouble?(): string | undefined;
+  trouble?(): Promise<string | undefined>;
 }
 
 export type FilledField = "username" | "password" | "code";
@@ -312,7 +312,7 @@ export async function fillLogin(input: FillLoginInput, deps: FillLoginDeps): Pro
   const pageHost = fillable.pageHost;
   const all = await input.candidates(pageHost);
   if (!all.length) {
-    const trouble = input.trouble?.();
+    const trouble = await input.trouble?.();
     const missing = trouble ? ` 1Password could not be read just now, so its logins may be missing: ${trouble}` : "";
     return { ok: false, host: pageHost, text: `No saved login for ${pageHost}. A login fills on its own site and the sign-in hosts saved with it, never on another site. ${listed(await input.available())}${missing} If this is the right site, ${NO_LOGIN_NEXT[0]!.toLowerCase()}${NO_LOGIN_NEXT.slice(1)}` };
   }

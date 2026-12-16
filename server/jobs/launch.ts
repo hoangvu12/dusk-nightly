@@ -39,7 +39,7 @@ export interface LaunchDeps {
   /** The box for a spawn, or null where turns run unboxed. Throws where the box is required and cannot start. */
   wrap(request: BoxRequest): WrappedSpawn | null;
   /** The value of a secret the person keeps in their Vault for this bot, or null. */
-  secret(label: string, botId: string): string | null;
+  secret(label: string, botId: string): Promise<string | null>;
   env?: NodeJS.ProcessEnv;
   execPath?: string;
 }
@@ -70,7 +70,7 @@ export function nodeScriptCommand(script: string, execPath = process.execPath): 
 export function createJobLauncher(deps: LaunchDeps) {
   const env = deps.env ?? process.env;
   const execPath = deps.execPath ?? process.execPath;
-  return (job: JobRecord, token: string): { process: JobProcess; secrets: string[] } => {
+  return async (job: JobRecord, token: string): Promise<{ process: JobProcess; secrets: string[] }> => {
     if (process.platform === "win32") throw new JobRefusal("Background jobs need a Mac or Linux computer; this one runs Windows.");
     if (!existsSync(job.cwd)) throw new JobRefusal(`The job's folder ${job.cwd} is gone.`);
     const folder = jobsFolder(deps.dataDir, job.botId), bin = join(folder, "bin"), home = join(folder, "home"), state = join(folder, "state", labelSlug(job.label));
@@ -81,7 +81,7 @@ export function createJobLauncher(deps: LaunchDeps) {
 
     const secrets: Record<string, string> = {};
     for (const [name, label] of Object.entries(job.secrets)) {
-      const value = deps.secret(label, job.botId);
+      const value = await deps.secret(label, job.botId);
       if (value === null) throw new JobRefusal(`${label} is not in the person's Vault for this bot any more. Ask for it again with request_credential, then start the job again.`);
       secrets[name] = value;
     }

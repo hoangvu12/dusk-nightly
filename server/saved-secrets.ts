@@ -5,7 +5,7 @@
 // backed up, exported or synced (workspace-backup-policy.ts); only a move to the person's own Cloud carries each secret,
 // sealed for that Cloud's server (vault-move.ts). Root on the machine can still read the key file.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { z } from "zod";
@@ -295,6 +295,11 @@ export class SavedSecretStore {
 
   exportAll(): SavedFile { return this.read(); }
   importAll(data: unknown): void { this.write(fileSchema.parse(data)); }
+  clearHere(): void {
+    rmSync(this.file, { force: true });
+    this.cache = null;
+    this.version++;
+  }
 
   markUsed(id: string): void {
     const data = this.read();

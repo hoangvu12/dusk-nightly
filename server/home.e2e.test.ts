@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -10,12 +10,11 @@ import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./te
 
 const PASSWORD = "plain-password-4f1c9e";
 const NEW_PASSWORD = "while-home-slept-77ab";
-const LAPTOP_PASSWORD = "on-the-laptop-c-meanwhile-5c8a";
 const LATER_PASSWORD = "after-the-move-3d0e";
 const SECRET = "vault-secret-value-9b2d";
 const COMPOSIO_KEY = "ak_composio-test-6e1f";
 const APP_TOKEN = "ntn_pasted-token-2c7d";
-const SECRETS = [PASSWORD, NEW_PASSWORD, LAPTOP_PASSWORD, LATER_PASSWORD, SECRET];
+const SECRETS = [PASSWORD, NEW_PASSWORD, LATER_PASSWORD, SECRET];
 const SETTLE_MS = 20_000;
 
 let linked: LinkedServers;
@@ -44,7 +43,7 @@ async function within<T>(read: () => Promise<T>, done: (value: T) => boolean, ms
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const home = (server: LinkedServer) => api<HomeView>(server, "/api/home").then((answer) => answer.body);
-const loginNames = (server: LinkedServer) => api<{ logins: Array<{ username: string }> }>(server, "/api/logins").then((answer) => answer.body.logins.map((login) => login.username).sort());
+const loginNames = (server: LinkedServer) => api<{ logins: Array<{ username: string }> }>(server, "/api/logins").then((answer) => (answer.body.logins ?? []).map((login) => login.username).sort());
 const vaultLabels = (server: LinkedServer) => api<{ secrets: Array<{ label: string }> }>(server, "/api/saved-secrets").then((answer) => answer.body.secrets.map((secret) => secret.label));
 const sections = (server: LinkedServer) => api<{ sections: string[] }>(server, "/api/sidebar-sections").then((answer) => answer.body.sections);
 const mcpServers = (server: LinkedServer) => api<{ servers: Array<{ name: string }> }>(server, "/api/mcp/servers").then((answer) => answer.body.servers.map((one) => one.name));
@@ -167,22 +166,24 @@ describe("Home and shared settings", () => {
     expect(before).not.toBe(3);
   }, 30_000);
 
-  it("works from each copy while Home is stopped, and keeps every Device's changes made meanwhile when it returns", async () => {
+  it("reads no login or secret on another Device while Home is stopped, and keeps no copy there", async () => {
+    for (const server of [desktopD, laptopC]) {
+      for (const name of ["logins.json.enc", "saved-secrets.json.enc", "computers.json"]) expect(existsSync(join(server.dataDir, name)), `${name} on ${server.host}`).toBe(false);
+    }
     await serverA.stop();
     expect(await within(() => home(desktopD), (view) => !view.reachable)).toMatchObject({ home: serverA.id, reachable: false });
-    expect(await within(() => home(laptopC), (view) => !view.reachable)).toMatchObject({ home: serverA.id, reachable: false });
-    expect(await loginNames(desktopD)).toEqual(["owner"]);
-    expect(await loginNames(laptopC)).toEqual(["owner"]);
-    expect((await addLogin(desktopD, "while-down", NEW_PASSWORD)).status).toBe(201);
-    expect((await addLogin(laptopC, "laptop-c-meanwhile", LAPTOP_PASSWORD)).status).toBe(201);
-    expect(await deleteLogin(laptopC, "owner")).toBe(200);
-    expect(await loginNames(desktopD)).toEqual(["owner", "while-down"]);
-    expect(await loginNames(laptopC)).toEqual(["laptop-c-meanwhile"]);
+    for (const server of [desktopD, laptopC]) {
+      for (const path of ["/api/logins", "/api/saved-secrets"]) {
+        expect(await api(server, path), `${path} on ${server.host}`).toEqual({ status: 503, body: { error: "Home is offline, so the Vault can't be read until it is back." } });
+      }
+    }
+    expect((await addLogin(desktopD, "while-down", NEW_PASSWORD)).status).toBe(503);
 
     await serverA.start();
-    const merged = ["laptop-c-meanwhile", "while-down"];
-    for (const server of [serverA, desktopD, laptopC]) expect(await within(() => loginNames(server), (names) => same(names, merged)), server.host).toEqual(merged);
-    expect((await home(desktopD)).reachable).toBe(true);
+    for (const server of [serverA, desktopD, laptopC]) expect(await within(() => loginNames(server), (names) => same(names, ["owner"])), server.host).toEqual(["owner"]);
+    expect((await addLogin(laptopC, "laptop-c-later", NEW_PASSWORD)).status).toBe(201);
+    expect(await deleteLogin(desktopD, "owner")).toBe(200);
+    expect(await loginNames(serverA)).toEqual(["laptop-c-later"]);
   }, 120_000);
 
   it("moves the shared settings to a new Home, which every Device follows, and works without the old one", async () => {
@@ -192,12 +193,12 @@ describe("Home and shared settings", () => {
 
     await serverA.stop();
     expect((await addLogin(desktopD, "after-move", LATER_PASSWORD)).status).toBe(201);
-    expect(await within(() => loginNames(laptopC), (names) => names.length === 3)).toEqual(["after-move", "laptop-c-meanwhile", "while-down"]);
+    expect(await within(() => loginNames(laptopC), (names) => names.length === 2)).toEqual(["after-move", "laptop-c-later"]);
     expect(await vaultLabels(laptopC)).toEqual(["Shop API key"]);
     expect(await home(desktopD)).toMatchObject({ home: laptopC.id, reachable: true });
     await serverA.start();
-    expect(await within(() => loginNames(serverA), (names) => names.length === 3)).toEqual(["after-move", "laptop-c-meanwhile", "while-down"]);
-    expect(await home(serverA)).toMatchObject({ home: laptopC.id, reachable: true });
+    expect(await within(() => loginNames(serverA), (names) => names.length === 2)).toEqual(["after-move", "laptop-c-later"]);
+    expect(await within(() => home(serverA), (view) => view.reachable)).toMatchObject({ home: laptopC.id, reachable: true });
   }, 120_000);
 
   it("never has a secret in plain text in a data folder or on the wire", async () => {

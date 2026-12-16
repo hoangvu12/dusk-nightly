@@ -44,7 +44,7 @@ export interface FillLoginTurnDeps<T extends Turn = Turn> {
   /** A saved login the site refused was removed or marked: the person is told once, and what the bot is told is returned. */
   loginRejected?(botId: string, threadId: string, rejection: LoginRejection | null): string | null;
   /** Why 1Password's logins may be missing just now. */
-  onePasswordTrouble(): string | undefined;
+  onePasswordTrouble(): Promise<string | undefined>;
   loginInput(session: string, spec: Spec, env: NodeJS.ProcessEnv): Pick<FillLoginDeps, "engine" | "insertText" | "press" | "click">;
   remember: FillLoginDeps["remember"];
   stepContext(bot: BotRecord, turn: Turn): StepContext;
@@ -57,7 +57,7 @@ const ONLY_IN_BROWSER = "fill_login types a password only into a page of your ow
 
 export function createFillLoginTurn<T extends Turn = Turn>(deps: FillLoginTurnDeps<T>) {
   // Security: on a screen the server cannot prove which site a focused box belongs to, so a secret is never typed there.
-  function elsewhere(bot: BotRecord, turn: Turn, place: Surface | null): Answer {
+  async function elsewhere(bot: BotRecord, turn: Turn, place: Surface | null): Promise<Answer> {
     const current = deps.current(bot, turn.threadId);
     const where = place ? surfaceLabel(place) : null;
     const notHere = where ? `; it never types one on the screen of ${where}` : "";
@@ -69,8 +69,8 @@ export function createFillLoginTurn<T extends Turn = Turn>(deps: FillLoginTurnDe
         : "your browser is not available here: it is not installed yet, or this AI model cannot use browser tools";
       return { ok: false, text: where ? `${ONLY_IN_BROWSER}${notHere}, and ${why}. ${signIn}` : `fill_login works in the built-in browser, and this conversation has none. ${signIn}` };
     }
-    if (!deps.logins.sitesFor(bot.id).length) {
-      const trouble = deps.onePasswordTrouble();
+    if (!(await deps.logins.sitesFor(bot.id)).length) {
+      const trouble = await deps.onePasswordTrouble();
       return { ok: false, text: `You have no saved logins to fill${trouble ? ` (1Password could not be read just now: ${trouble})` : ""}. ${noLogin}` };
     }
     if (!deps.moveToBrowser(turn)) {
@@ -81,12 +81,12 @@ export function createFillLoginTurn<T extends Turn = Turn>(deps: FillLoginTurnDe
   }
 
   // a clear "wrong password" or refused code removes a saved login; an unclear refusal marks it once; a temporary one does nothing
-  function answer(bot: BotRecord, threadId: string, outcome: FillLoginOutcome): Answer {
-    if (outcome.ok && outcome.loginId) deps.logins.markUsed(outcome.loginId);
+  async function answer(bot: BotRecord, threadId: string, outcome: FillLoginOutcome): Promise<Answer> {
+    if (outcome.ok && outcome.loginId) await deps.logins.markUsed(outcome.loginId).catch(() => {});
     if (outcome.ok || !outcome.rejected || !outcome.loginId) return { ok: outcome.ok, text: outcome.text };
     let extra: string | null = null;
     try {
-      const change = deps.logins.rejected?.(outcome.loginId, outcome.rejected.step, classifyLoginFailure(outcome.rejected)) ?? null;
+      const change = await deps.logins.rejected?.(outcome.loginId, outcome.rejected.step, classifyLoginFailure(outcome.rejected)) ?? null;
       extra = deps.loginRejected?.(bot.id, threadId, change) ?? null;
     } catch (error) {
       console.warn(`fill_login: could not record a refused login: ${error instanceof Error ? error.name : "error"}`);
@@ -99,7 +99,7 @@ export function createFillLoginTurn<T extends Turn = Turn>(deps: FillLoginTurnDe
       username: typeof rawUsername === "string" ? rawUsername.slice(0, 512) : undefined,
       submit: rawSubmit !== false,
       candidates: (host: string) => deps.logins.candidates(bot.id, host),
-      available: async () => deps.logins.sitesFor(bot.id),
+      available: () => deps.logins.sitesFor(bot.id),
       trouble: deps.onePasswordTrouble,
     };
   }
@@ -109,8 +109,8 @@ export function createFillLoginTurn<T extends Turn = Turn>(deps: FillLoginTurnDe
   async function onDesktop(bot: BotRecord, capability: T, rawUsername: unknown, rawSubmit: unknown): Promise<Answer | null> {
     if (!deps.desktop) return null;
     const current = deps.current(bot, capability.threadId);
-    if (!deps.logins.sitesFor(bot.id).length) {
-      const trouble = deps.onePasswordTrouble();
+    if (!(await deps.logins.sitesFor(bot.id)).length) {
+      const trouble = await deps.onePasswordTrouble();
       return { ok: false, text: `You have no saved logins to fill${trouble ? ` (1Password could not be read just now: ${trouble})` : ""}. ${NO_LOGIN_NEXT}` };
     }
     let opened: DesktopLogin | { refusal: string } | null;
@@ -160,7 +160,7 @@ export function createFillLoginTurn<T extends Turn = Turn>(deps: FillLoginTurnDe
         ...deps.loginInput(session, spec, env),
         remember: deps.remember,
       }), deps.stepContext(current, capability));
-      return answer(bot, threadId, outcome);
+      return await answer(bot, threadId, outcome);
     } catch (error) {
       if (error instanceof Error && error.message === BROWSER_CONTROL_REFUSAL) {
         return { ok: false, text: "The person is using this browser right now. Wait for them to hand it back, then call fill_login again." };

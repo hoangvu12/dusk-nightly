@@ -9,7 +9,7 @@ export type SandboxPlan = "keep" | "pause" | "leave" | "remove";
 
 export interface E2bComputersDeps {
   dataDir: string;
-  apiKey(computerId: string): string | null;
+  apiKey(computerId: string): Promise<string>;
   hostsChanged(): void;
 }
 
@@ -23,7 +23,7 @@ export function createE2bComputers(deps: E2bComputersDeps) {
     if (!found) {
       found = createE2bSandboxes({
         dir: dirOf(computerId),
-        apiKey: () => deps.apiKey(computerId) ?? "",
+        apiKey: () => deps.apiKey(computerId),
         hostFor: (botId) => e2bBotHost(`${E2B_COMPUTER_ALIAS_PREFIX}${computerId}`, botId),
         tags: { duskComputer: computerId },
         ...(fakeApi ? { endpoints: { apiUrl: fakeApi, sandboxUrl: fakeApi } } : {}),

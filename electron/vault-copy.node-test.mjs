@@ -98,3 +98,22 @@ test("only this computer's page and the person's own place's page may copy, and 
   await assert.rejects(main.run({ page: "local" }, { dest: "cloud:https://cloud.example.test", logins: ["../x"] }), /at least one/);
   assert.equal(main.copied.some((line) => line.includes("attacker")), false);
 });
+
+test("a Device linked to this computer's Home is no place to copy to, while a server with another Home still is", async () => {
+  const handlers = new Map();
+  const homeAt = { "https://linked.example.test": "home-1", "https://other.example.test": "home-2" };
+  installVaultCopyMain({
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+    isLocal: (event) => event.page === "local",
+    pageOrigin: (event) => event.origin ?? null,
+    localRequest: async (route) => reply(route === "/api/home" ? { home: "home-1" } : { bots: [] }),
+    handoff: async () => { throw new Error("unused"); },
+    fetch: async (url) => reply(new URL(url).pathname === "/api/home" ? { home: homeAt[new URL(url).origin] } : { bots: [] }),
+    environments: () => Object.keys(homeAt).map((origin, index) => ({ kind: "remote", origin, id: `s${index}`, name: origin.includes("linked") ? "Laptop C" : "VPS" })),
+    cloud: () => ({ origin: null, asleep: false }),
+    ownHome: { owns: () => true },
+  });
+  assert.deepEqual(await handlers.get("vault-copy:places")({ page: "local" }), { here: "local", places: [{ key: "server:https://other.example.test", kind: "server", label: "VPS" }] });
+  assert.deepEqual(await handlers.get("vault-copy:places")({ origin: "https://linked.example.test" }), { here: "server:https://linked.example.test", places: [{ key: "server:https://other.example.test", kind: "server", label: "VPS" }] });
+  await assert.rejects(handlers.get("vault-copy:run")({ page: "local" }, { dest: "server:https://linked.example.test", logins: ["l1"] }), /already uses this Vault through Home/);
+});
