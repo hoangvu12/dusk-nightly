@@ -134,7 +134,7 @@ const SMALL: Record<string, { open: string | null; run?: string; ready?: string;
   "panel-avatar": { open: `{ type: "toggleSettings", open: true, section: "overview", botId: window.__surfaceGallery.botId }`, ...click("[data-panel-avatar]"), scope: "#root" },
   "settings-select": { open: `{ type: "toggleAppSettings", open: true, section: "general" }`, ...click('[data-settings-select="theme"]'), scope: POPOVER },
   "settings-sending": { open: `{ type: "toggleAppSettings", open: true, section: "general" }`, ...click('[data-settings-select][aria-label="Sending while a bot works"]'), scope: POPOVER },
-  "place-add": { open: `{ type: "toggleAppSettings", open: true, section: "computer" }`, ...click('[data-settings-dialog] button, .settings-dialog button:not([data-settings-page])', 2), scope: "[role=dialog]" },
+  "place-add": { open: `{ type: "toggleAppSettings", open: true, section: "computer" }`, ...click('[data-settings-open="add-workspace"]'), scope: "[role=dialog]" },
   "tooltip-mic": { open: SELECT, hover: "[data-voice-mic]", scope: ".ui-tooltip" },
   "toast-done": { open: SELECT, query: "card=toast-done", scope: ".ui-toast" },
   "toast-error": { open: SELECT, query: "card=toast-error", scope: ".ui-toast" },
