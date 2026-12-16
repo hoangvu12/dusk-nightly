@@ -66,7 +66,7 @@ import {
   managedCompanionTunnelAccess,
   resolveManagedCompanionGuardian,
 } from "./managed-companion-tunnel.mjs";
-import { bundledOrDownloadedCloudflared } from "./cloudflared-on-demand.mjs";
+import { bundledOrDownloadedCloudflared, connectorOnceFound } from "./cloudflared-on-demand.mjs";
 import { createSecureCredentialState } from "./secure-credential-state.mjs";
 import {
   createPhoneSecretSaveCoordinator,
@@ -693,9 +693,12 @@ function companionLaunchOptions(hostedUrl = null) {
 }
 
 async function ensureManagedCompanionConnector() {
-  if (managedCompanionConnector) return managedCompanionConnector;
-  const binaryPath = await bundledOrDownloadedCloudflared({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath(), userData: app.getPath("userData"), log: slog });
-  managedCompanionConnector ??= createManagedCompanionTunnel({
+  managedCompanionConnector = await companionConnector();
+  return managedCompanionConnector;
+}
+const companionConnector = connectorOnceFound(
+  () => bundledOrDownloadedCloudflared({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath(), userData: app.getPath("userData"), log: slog }),
+  (binaryPath) => createManagedCompanionTunnel({
     binaryPath,
     guardianEntry: resolveManagedCompanionGuardian({ appPath: app.getAppPath() }),
     runtimeExecutable: process.execPath,
@@ -706,9 +709,8 @@ async function ensureManagedCompanionConnector() {
       void reconcileCompanionAdvertisement(status.ready ? status.endpoint : null);
     },
     log: slog,
-  });
-  return managedCompanionConnector;
-}
+  }),
+);
 
 function reconcileCompanionAdvertisement(
   endpoint,

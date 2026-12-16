@@ -5,6 +5,18 @@ import { resolveCloudflaredBinary } from "./managed-companion-tunnel.mjs";
 
 let download = null;
 
+export function connectorOnceFound(find, create) {
+  let kept = null;
+  return async () => {
+    if (kept) return kept;
+    const binaryPath = await find();
+    if (kept) return kept;
+    const connector = create(binaryPath);
+    if (binaryPath) kept = connector;
+    return connector;
+  };
+}
+
 export function bundledOrDownloadedCloudflared({ isPackaged, resourcesPath, appPath, userData, log }) {
   const found = resolveCloudflaredBinary({ isPackaged, resourcesPath, appPath });
   if (found || !isPackaged) return Promise.resolve(found);
