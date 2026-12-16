@@ -266,6 +266,12 @@ describe("Keeping a server to one bot", () => {
     expect(calls("PUT", `/api/mcp/servers/${name}`)[0]?.body, "an edit that leaves the choice alone sends none").not.toHaveProperty("bot");
     expect(host.querySelector("[data-mcp-own-bot]")?.textContent).toBe("Only for Frost Context");
 
+    await act(async () => root.render(createElement(() => McpServersPanel({ rows: true }))));
+    await settle();
+    expect(host.querySelector("[data-mcp-own-bot]")?.textContent, "the row Settings shows").toBe(" · Only for Frost Context");
+    await act(async () => root.render(createElement(() => McpServersPanel())));
+    await settle();
+
     await act(async () => host.querySelector<HTMLButtonElement>(`[aria-label='Edit ${name}']`)!.click());
     await settle();
     await choose("");
