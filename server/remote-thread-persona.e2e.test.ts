@@ -36,9 +36,9 @@ const memoryText = async (server: LinkedServer, botId: string): Promise<string> 
   ((await (await fetch(`${server.url}/api/bots/${botId}/memory?notes`)).json()) as { notes: Array<{ text: string }> }).notes.map((note) => note.text).join("\n");
 const json = (body: unknown) => ({ headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-async function desktopDTurn(calls: Array<Record<string, unknown>>): Promise<string[]> {
+async function desktopDTurn(calls: Array<Record<string, unknown>>, name = "start_thread"): Promise<string[]> {
   const { tools, results } = files();
-  writeFileSync(tools, JSON.stringify(calls.map((input) => ({ server: "agents", name: "start_thread", input }))));
+  writeFileSync(tools, JSON.stringify(calls.map((input) => ({ server: "agents", name, input }))));
   const count = () => existsSync(results) ? readFileSync(results, "utf8").split("\n").filter(Boolean).length : 0;
   const before = count();
   const main = (await bots(desktopD)).find((bot) => bot.id === nova)!.threadId;
@@ -86,7 +86,7 @@ beforeAll(async () => {
   const configs: Array<[LinkedServer, Record<string, unknown>]> = [
     [desktopD, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results }) }],
     [serverA, {
-      claude: fake({ FAKE_CLAUDE_TOOL_CALLS: "[]" }),
+      claude: onServerA([]),
       quiet: onServerA([]),
       writer: onServerA([remember(WRITTEN)]),
       writerA: onServerA(writerNotes("A").map(remember)),
@@ -152,6 +152,18 @@ describe("a bot's thread on another device", () => {
     const dump = await dumpOf("Count files");
     for (const carried of [INSTRUCTION, REMEMBERED, SKILL, "You are Nova"]) expect(dump).not.toContain(carried);
   }, 180_000);
+
+  it("coordinates as each named teammate on the other device", async () => {
+    const ids = [];
+    for (const name of ["Luna", "Sol"]) {
+      const created = await fetch(`${desktopD.url}/api/bots`, { method: "POST", ...json({ name }) });
+      ids.push(((await created.json()) as { bot: Bot }).bot.id);
+    }
+    const [receipt] = await desktopDTurn([{ bot_ids: ids, device: "server-a", message: "Review the garden." }], "coordinate_bots");
+    expect(receipt?.match(/Started thread/g)).toHaveLength(2);
+    await expect.poll(() => readdirSync(files().serverADumps).map((name) => readFileSync(join(files().serverADumps, name), "utf8"))
+      .filter((dump) => dump.includes("Review the garden.")).map((dump) => /You are (Luna|Sol|Nova)/.exec(dump)?.[1]).sort(), { timeout: 15_000 }).toEqual(["Luna", "Sol"]);
+  }, 90_000);
 
   it("with the bot's device offline, runs from its copy and reports its memory note as not saved", async () => {
     await desktopDTurn([startOnServerA("Tidy the shed", "away")]);

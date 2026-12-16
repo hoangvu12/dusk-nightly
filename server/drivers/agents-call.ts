@@ -47,7 +47,7 @@ import { STATUS_TOOL } from "../../shared/turn-progress.ts";
 import { callStatusTool } from "./agents-status-tool.ts";
 import { callSendMessageTool, SEND_MESSAGE_TOOL } from "./agents-send-message-tool.ts";
 import { recallLink } from "./recall-link.ts";
-import { callRemoteThread, remoteThreadLines } from "./agents-remote-threads.ts"; import { callMessageThread, MESSAGE_THREAD_TOOL } from "./agents-thread-messages.ts";
+import { callRemoteThread, coordinateRemoteBots, remoteThreadLines } from "./agents-remote-threads.ts"; import { callMessageThread, MESSAGE_THREAD_TOOL } from "./agents-thread-messages.ts";
 
 /** What a turn with no computer still does: most "use your computer" asks are reads a page fetch answers. */
 export const NO_COMPUTER_NOTE = "\nNo computer is available here, but reading pages and searching the web need none: do every part of the task you can with those and your other tools, and say in one line only what setup would let you do the rest.";
@@ -295,11 +295,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
         isError: true,
       };
     }
-    if (typeof canonical.device === "string" && canonical.device.trim()) {
-      const title = typeof canonical.title === "string" && canonical.title.trim() ? canonical.title.trim() : (canonical.message as string).trim().split("\n")[0]!.slice(0, 80);
-      const results = await Promise.all((ids as string[]).map(() => callRemoteThread({ device: canonical.device as string, title, message: peerBrief(canonical.message as string, canonical), plain: canonical.plain === true }, context)));
-      return { text: results.map((result) => result.text).join("\n"), ...(results.some((result) => result.isError) ? { isError: true } : {}) };
-    }
+    if (typeof canonical.device === "string" && canonical.device.trim()) return coordinateRemoteBots(canonical.device, ids, canonical, context);
     const r = await api("/api/internal/coordinate-bots", { method: "POST", body: JSON.stringify({
       groupId: canonical.group_id, botIds: ids, message: canonical.answers === undefined ? peerBrief(canonical.message as string, canonical) : canonical.message,
       reason: typeof canonical.reason === "string" && canonical.reason.trim() ? canonical.reason.trim() : undefined,

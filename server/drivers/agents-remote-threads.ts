@@ -1,3 +1,4 @@
+import { peerBrief } from "../peer-brief.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { CatalogProfile } from "./agents-catalog-profile.ts";
 
@@ -20,12 +21,20 @@ export function withDeviceOption<T extends CatalogTool>(profile: Pick<CatalogPro
   return tools.map((tool) => tool.name !== "start_thread" && tool.name !== "coordinate_bots" ? tool : {
     ...tool,
     description: tool.name === "start_thread" ? `${tool.description}${START_THREAD_ON_A_DEVICE}` : tool.description,
-    inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, device: DEVICE_PROPERTY, plain: PLAIN_PROPERTY } },
+    inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, device: tool.name === "coordinate_bots" ? { type: "string", description: "Run each named teammate's work on this other device, with its own instructions and memory." } : DEVICE_PROPERTY, plain: PLAIN_PROPERTY } },
   });
 }
 
+export async function coordinateRemoteBots(device: string, ids: string[], args: Record<string, unknown>, context: ToolCallContext): Promise<ToolCallResult> {
+  if (ids.length > 4 || new Set(ids).size !== ids.length) return { text: "Choose 1-4 distinct teammates.", isError: true };
+  const message = String(args.message);
+  const title = typeof args.title === "string" && args.title.trim() ? args.title.trim() : message.trim().split("\n")[0]!.slice(0, 80);
+  const results = await Promise.all(ids.map((teammate) => callRemoteThread({ device, teammate, title, message: peerBrief(message, args), plain: args.plain === true }, context)));
+  return { text: results.map((result, i) => `${ids[i]}: ${result.text}`).join("\n"), ...(results.some((result) => result.isError) ? { isError: true } : {}) };
+}
+
 export async function callRemoteThread(
-  request: { device: string; title: string; message: string; plain: boolean; modelSelection?: { instanceId: string; model: string } },
+  request: { device: string; teammate?: string; title: string; message: string; plain: boolean; modelSelection?: { instanceId: string; model: string } },
   context: ToolCallContext,
 ): Promise<ToolCallResult> {
   const { ok, body } = await context.client.apiResponse(PATH, { method: "POST", body: JSON.stringify(request) });
@@ -33,7 +42,7 @@ export async function callRemoteThread(
   const opened = `Started thread #${String(body.title)} on ${String(body.device)} [thread id: ${String(body.threadId)}].`;
   if (body.state === "failed") return { text: `${opened} It could not start there: ${String(body.error ?? "unknown reason")}.`, isError: true };
   const timing = body.state === "queued"
-    ? ` That device's helper is running all the threads it may at once, so this one waits in line (number ${Number(body.position) || 1}) and starts by itself when one ends.`
+    ? ` This bot is running all the threads it may at once on that device, so this one waits in line (number ${Number(body.position) || 1}) and starts by itself when one ends.`
     : " It is running now.";
   return { text: `${opened}${timing} Its result resumes you here automatically: end your turn, and do not wait for it or check on it in this turn.` };
 }

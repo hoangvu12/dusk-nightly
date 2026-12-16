@@ -7,6 +7,7 @@ import { viewersDefaultBot } from "../../shared/default-bot.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
 import type { DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
+import { canReach } from "../peer-roster.ts";
 import { workOrigin, workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
@@ -223,11 +224,13 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     if (!device) return { status: 404, body: { error: `No device is named "${wanted.trim()}". ${others.length ? `Your other devices: ${others.join(", ")}.` : "This device sees no other devices."}` } };
     if (device.self) return { status: 400, body: { error: `${device.name} is this device: leave device out to start a thread here.` } };
     if (!device.online) return { status: 503, body: { error: `${device.name} is offline, so the thread was not started there.` } };
+    const worker = body.teammate === undefined ? from : store.bots.find((bot) => bot.id === body.teammate && canReach(from, bot));
+    if (!worker) return { status: 403, body: { error: "That teammate is not available to you." } };
     const parent = { botId: from.id, botName: from.name, threadId: fromThreadId };
     const sentOrigin: WorkOrigin = origin.kind === "user" ? { kind: "user", request: origin.request } : origin;
     let opened: z.output<typeof startRemoteThread.output>;
     try {
-      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, ...(body.plain === true ? {} : { persona: personas.snapshot(from) }), ...(body.modelSelection ? { modelSelection: body.modelSelection as { instanceId: string; model: string } } : {}) });
+      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, ...(body.plain === true ? {} : { persona: personas.snapshot(worker) }), ...(body.modelSelection ? { modelSelection: body.modelSelection as { instanceId: string; model: string } } : {}) });
     } catch (error) {
       if (!(error instanceof DeviceLinkError)) throw error;
       const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;
