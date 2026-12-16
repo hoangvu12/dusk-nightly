@@ -1,4 +1,4 @@
-From 2b7994db27d92c651d0122eb4ae1e631aebfed2b Mon Sep 17 00:00:00 2001
+From 0226e2d8cdc0e735239339979fba59d3047a2c72 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 03:06:28 +0000
 Subject: [PATCH] Computer tab: say when a bot has no computer here and offer

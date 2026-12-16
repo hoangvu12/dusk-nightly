@@ -1,4 +1,4 @@
-From f64ad98caaa226ff19534610da05aff8389e3f73 Mon Sep 17 00:00:00 2001
+From b856a60a2374a0f8e1ea4a54422a25a12a72cfc3 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 09:20:18 +0700
 Subject: [PATCH] Computers: add E2B once in Settings, and each bot set to it
@@ -11,21 +11,21 @@ An E2B computer joins the Computers list on Home with its API key in the vault. 
  server/computers/computers.ts        |  80 +++++++--
  server/computers/e2b-computers.ts    |  53 ++++++
  server/e2b-api.ts                    | 107 ++++++++++++
- server/e2b-computers.e2e.test.ts     | 108 ++++++++++++
+ server/e2b-computers.e2e.test.ts     | 110 ++++++++++++
  server/e2b-hosts.test.ts             |  23 +++
  server/e2b-hosts.ts                  |  35 ++++
  server/e2b-sandboxes.test.ts         | 174 +++++++++++++++++++
  server/e2b-sandboxes.ts              | 248 +++++++++++++++++++++++++++
  server/e2b-ssh-bridge.ts             |  17 ++
  server/proxy-paths.ts                |   1 +
- server/testing/fake-e2b.ts           | 132 ++++++++++++++
+ server/testing/fake-e2b.ts           | 134 +++++++++++++++
  server/vps-computer.ts               |   8 +-
  server/vps-hosts.ts                  |  10 +-
  server/vps-lifecycle-host.ts         |   3 +-
  shared/computers.ts                  |  10 +-
  src/components/ComputersSettings.tsx |  18 +-
  src/locales/en.json                  |   5 +
- 19 files changed, 999 insertions(+), 36 deletions(-)
+ 19 files changed, 1003 insertions(+), 36 deletions(-)
  create mode 100644 server/computers/e2b-computers.ts
  create mode 100644 server/e2b-api.ts
  create mode 100644 server/e2b-computers.e2e.test.ts
@@ -396,13 +396,13 @@ index 0000000000000000000000000000000000000000..696cd8581568b999170610ab0042165c
 +}
 diff --git a/server/e2b-computers.e2e.test.ts b/server/e2b-computers.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a21af41dbc676417b9a3c4a65c64a7850bed13bb
+index 0000000000000000000000000000000000000000..9cb4a3c35cc74aff10b6a953b5bc1d6c7c1d7ff4
 --- /dev/null
 +++ b/server/e2b-computers.e2e.test.ts
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,110 @@
 +import { execFileSync } from "node:child_process";
 +import { randomBytes } from "node:crypto";
-+import { createServer, type AddressInfo, type Server } from "node:net";
++import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
 +import { dirname } from "node:path";
 +import { afterAll, beforeAll, describe, expect, it } from "vitest";
 +
@@ -416,6 +416,7 @@ index 0000000000000000000000000000000000000000..a21af41dbc676417b9a3c4a65c64a785
 +let fake: Awaited<ReturnType<typeof startFakeE2b>>;
 +let sshd: Server;
 +let sshdConnections = 0;
++const sshdSockets = new Set<Socket>();
 +let server: RestartableServer;
 +let computer: WireComputer;
 +const envBefore = { DUSK_E2B_API_URL: process.env.DUSK_E2B_API_URL, DUSK_VERIFY_HOME_OUTSIDE: process.env.DUSK_VERIFY_HOME_OUTSIDE };
@@ -442,7 +443,7 @@ index 0000000000000000000000000000000000000000..a21af41dbc676417b9a3c4a65c64a785
 +
 +describe("E2B added once in Computers", () => {
 +  beforeAll(async () => {
-+    sshd = createServer((socket) => { sshdConnections++; socket.on("error", () => socket.destroy()).end(`${SSHD_BANNER}\r\n`); });
++    sshd = createServer((socket) => { sshdConnections++; sshdSockets.add(socket); socket.on("error", () => socket.destroy()).end(`${SSHD_BANNER}\r\n`); });
 +    await new Promise<void>((resolve) => sshd.listen(0, "127.0.0.1", resolve));
 +    fake = await startFakeE2b({ apiKey: KEY, sshd: { host: "127.0.0.1", port: (sshd.address() as AddressInfo).port } });
 +    Object.assign(process.env, { DUSK_E2B_API_URL: fake.endpoints.apiUrl, DUSK_VERIFY_HOME_OUTSIDE: "1" });
@@ -452,6 +453,7 @@ index 0000000000000000000000000000000000000000..a21af41dbc676417b9a3c4a65c64a785
 +  afterAll(async () => {
 +    await server?.close();
 +    await fake?.close();
++    for (const socket of sshdSockets) socket.destroy();
 +    await new Promise((resolve) => sshd?.close(resolve));
 +    for (const [key, value] of Object.entries(envBefore)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
 +  }, 60_000);
@@ -1049,14 +1051,14 @@ index 2b0bd40fa78d5426537af150f115e4b9bd49afd5..1d06b5a69fc86f5da3b2ef792aa1b3bc
    connectors: resolveProxy("connector-proxy"),
 diff --git a/server/testing/fake-e2b.ts b/server/testing/fake-e2b.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..af911c3c136f9965825ace198a88ffce28036fee
+index 0000000000000000000000000000000000000000..324f5de34e8ebc29e003ff6940ac750b06b454e7
 --- /dev/null
 +++ b/server/testing/fake-e2b.ts
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,134 @@
 +// Modelled on E2B's spec/openapi.yml and spec/envd/envd.yaml (github.com/e2b-dev/E2B).
 +import { randomUUID } from "node:crypto";
 +import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-+import { connect } from "node:net";
++import { connect, type Socket } from "node:net";
 +import type { AddressInfo } from "node:net";
 +import { createWebSocketStream, WebSocketServer } from "ws";
 +
@@ -1156,6 +1158,8 @@ index 0000000000000000000000000000000000000000..af911c3c136f9965825ace198a88ffce
 +      : Promise.resolve(error(response, 502, "sandbox not running"));
 +    handled.catch((failure: unknown) => error(response, 500, String(failure)));
 +  });
++  const sockets = new Set<Socket>();
++  server.on("connection", (socket) => { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
 +  const bridge = new WebSocketServer({ noServer: true });
 +  server.on("upgrade", (request, socket, head) => {
 +    socket.on("error", () => socket.destroy());
@@ -1182,7 +1186,7 @@ index 0000000000000000000000000000000000000000..af911c3c136f9965825ace198a88ffce
 +    sandboxes,
 +    requests,
 +    refuseCreates(status: number, body: Record<string, unknown>) { refuseCreate = { status, body }; },
-+    close: () => new Promise<void>((resolve) => { for (const client of bridge.clients) client.terminate(); bridge.close(); server.closeAllConnections(); server.close(() => resolve()); }),
++    close: () => new Promise<void>((resolve) => { bridge.close(); for (const socket of sockets) socket.destroy(); server.close(() => resolve()); }),
 +  };
 +}
 diff --git a/server/vps-computer.ts b/server/vps-computer.ts
