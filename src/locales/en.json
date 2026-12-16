@@ -9918,7 +9918,7 @@
   "botPanel.ui.sheetRowsFindMore": "Find more",
   "botPanel.ui.sheetRowsConnectApps": "Connect apps",
   "botPanel.ui.computerSimpleUsingNow": "Right now: {place}",
-  "botPanel.ui.thisComputerNotHere": "{name} was set to this computer, but the desktop app didn't start this server, so it can't offer one. {name} chooses for itself until you pick another place.",
+  "botPanel.ui.thisComputerNotHere": "{name} was set to this computer, but dusk bot isn't running in the desktop app here, so it can't offer one. {name} chooses for itself until you pick another place.",
   "botPanel.computer.noneHere": "{name} has no computer to use here yet.",
   "botPanel.computer.chooseWhere": "Choose where it works",
   "botPanel.ui.botAccessAppsAllow": "Allow this bot to use connected apps",

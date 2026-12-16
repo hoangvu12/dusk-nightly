@@ -73,7 +73,7 @@ describe("where a bot works", () => {
     headlessServer();
     expect(choices({ ...bot, computer: "local" })).toEqual(["auto", "cloud", "off"]);
     expect(checked()).toBe("auto");
-    expect(document.querySelector("[data-panel-this-computer-gone]")?.textContent).toContain("the desktop app didn't start this server");
+    expect(document.querySelector("[data-panel-this-computer-gone]")?.textContent).toContain("dusk bot isn't running in the desktop app here");
     flushSync(() => (document.querySelector('[data-panel-choice="auto"]') as HTMLElement).click());
     expect(patch).toHaveBeenCalledWith({ computer: null });
   });
