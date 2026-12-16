@@ -298,6 +298,8 @@ export function ComputerPanel({
   const [decodedDesktop, setDecodedDesktop] = useState<{ key: string; ready: boolean } | null>(null);
   const [screenAspect, setScreenAspect] = useState(COMPUTER_SCREEN_ASPECT);
   const desktopDecoded = decodedDesktop?.key === viewerConnectionKey && decodedDesktop.ready;
+  const liveDesktopShown = useRef(desktopDecoded);
+  liveDesktopShown.current = desktopDecoded;
   /** The live view failed for this computer and has not shown a frame since; its automatic retries keep it set. */
   const [liveDownKey, setLiveDownKey] = useState<string | null>(null);
   // a dropped live watch comes back by itself, sooner after a blip and less often while it stays down
@@ -567,6 +569,7 @@ export function ComputerPanel({
           setPhase("vps-stopped");
           return;
         }
+        if (liveDesktopShown.current && status.container === "running") return;
         if ((status.state === "starting" || (status.container === "running" && status.managed && (status.imageMatches || status.outdated))) && vpsReadinessAttempts.current < STARTING_POLLS) {
           vpsReadinessAttempts.current++;
           setError(null);
