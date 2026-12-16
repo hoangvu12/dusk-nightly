@@ -14,6 +14,7 @@ const PLACE_LINE: Partial<Record<PlaceChoice, (name: string) => string>> = {
   local: () => "Your apps, files and screen, right here",
   cloud: () => "A desktop in the cloud that runs while yours sleeps",
   vm: () => t("computer.dest.vmDesc"),
+  off: (name) => `${name} works with no computer`,
 };
 
 // steps choosing the cloud row carries out by itself
@@ -27,17 +28,18 @@ export function WhereModal({ bot, derived, onClose }: {
   onClose: () => void;
 }) {
   const { dispatch } = useStore();
-  const { options, current, usingNow, choosePlace, warning, cloudDesktop } = usePlacePicker(bot, derived);
+  const { options, current, usingNow, thisComputerGone, choosePlace, warning, cloudDesktop } = usePlacePicker(bot, derived);
   const cloud = usePlaceViews(bot).cloud;
   const title = t("botPanel.ui.computerSimpleWhereWorks", { name: bot.name });
   const editable = bot.yourAccess !== "view";
-  const rows = options.filter((option) => option.value === "local" || option.value === "vm" || option.value === "cloud" || option.value.startsWith("computer:") || option.value === current);
+  const rows = options.filter((option) => option.value === "local" || option.value === "vm" || option.value === "cloud" || option.value.startsWith("computer:") || option.value === "off" || option.value === current);
   const setup = cloud.policy && (!cloud.reachable || placeHasIssue(cloud.view)) && cloud.view.action && !ON_CHOOSE.has(cloud.view.action.id)
     ? cloud.view.action : null;
 
   return (
     <SheetPane data-panel-modal="where" title={title}>
-      <Card data-sheet-group="where" footnote={usingNow ? <span data-panel-using-now>{t("botPanel.ui.computerSimpleUsingNow", { place: usingNow })}</span>
+      <Card data-sheet-group="where" footnote={thisComputerGone ? <span data-panel-this-computer-gone>{t("botPanel.ui.thisComputerNotHere", { name: bot.name })}</span>
+        : usingNow ? <span data-panel-using-now>{t("botPanel.ui.computerSimpleUsingNow", { place: usingNow })}</span>
         : !editable ? `only people who can edit ${bot.name} can change this.` : undefined}>
         <div role="radiogroup" aria-label={title} className="contents">
           {rows.map((option) => (

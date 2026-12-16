@@ -107,6 +107,28 @@ describe("E2B added once in Computers", () => {
     expect(sandbox.state, "the bot's next screen action resumes it").toBe("running");
   }, 120_000);
 
+  it("answers a plain message from a bot set to E2B without resuming its paused sandbox", async () => {
+    const bot = await botOnE2b("Plain chat");
+    const existing = new Set(fake.sandboxes.keys());
+    await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
+    const sandbox = [...fake.sandboxes.values()].find((one) => !existing.has(one.id))!;
+    await server.stop();
+    sandbox.state = "paused";
+    await server.start();
+    const connects = fake.requests.filter((request) => request.path.endsWith("/connect")).length;
+    const replies = async () => (await api<{ messages: Array<{ role: string; kind: string }> }>(`/api/threads/${bot.threadId}/messages`)).body.messages
+      .filter((line) => line.role === "bot" && line.kind === "text").length;
+    const before = await replies();
+
+    expect((await api(`/api/bots/${bot.id}/messages`, { method: "POST", body: { text: "what is 2 + 2" } })).status).toBeLessThan(300);
+    const deadline = Date.now() + 30_000;
+    while (await replies() === before && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(await replies()).toBeGreaterThan(before);
+    expect(sandbox.state).toBe("paused");
+    expect(fake.requests.filter((request) => request.path.endsWith("/connect")).length).toBe(connects);
+    expect(fake.sandboxes.size).toBe(existing.size + 1);
+  }, 120_000);
+
   it("pauses a bot's sandbox when the bot is switched to another computer", async () => {
     const bot = await botOnE2b("Switches off");
     const existing = new Set(fake.sandboxes.keys());

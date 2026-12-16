@@ -36,6 +36,8 @@ export async function vpsComputerAction(action, cfg, ownerId) {
   if (!before.daemonUp) throw new Error(before.problem);
   if (action === 'provision' && before.ready) return before;
   const state = read();
+  // failStart: the VPS answers, but its desktop won't start
+  if (state.failStart && action === 'provision') throw new Error(state.failStart);
   const operation = action === 'provision' ? before.container === 'missing' ? 'create' : 'start' : action;
   state.containers = { ...state.containers, [ownerId]: operation === 'stop' ? 'stopped' : operation === 'remove' ? 'missing' : 'running' };
   state.actions = [...(state.actions ?? []), { action: operation, ownerId }];

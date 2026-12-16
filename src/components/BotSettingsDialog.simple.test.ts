@@ -969,11 +969,11 @@ describe("the Where it works page", () => {
     .map((node) => [node.props["data-panel-choice"], node.props.title, Boolean(node.props.disabled), node.props.checked]);
   const choose = (rendered: Rendered, value: string) => click(find(rendered, "data-panel-choice", value));
 
-  it("offers Let it choose, this computer, the bot's browser, the Cloud desktop and the Private desktop, with the chosen one checked", () => {
+  it("offers Let it choose, this computer, the bot's browser, the Cloud desktop, the Private desktop and Off, with the chosen one checked", () => {
     // The tests run on no platform in particular, so it reads This computer; a Mac says This Mac and Windows This PC.
     expect(choices(where(makeBot()))).toEqual([
       ["auto", "Let it choose", false, true], ["local", "This computer", false, false], ["browser", "Browser", false, false], ["cloud", "Cloud desktop", false, false],
-      ["vm", "Private desktop", false, false],
+      ["vm", "Private desktop", false, false], ["off", "Off", false, false],
     ]);
     expect(where(makeBot()).html).toContain('role="radiogroup"');
   });
@@ -988,6 +988,8 @@ describe("the Where it works page", () => {
     expect(patch).toHaveBeenLastCalledWith({ computer: "browser", browser: true });
     choose(rendered, "vm");
     expect(patch).toHaveBeenLastCalledWith({ computer: "vm" });
+    choose(rendered, "off");
+    expect(patch).toHaveBeenLastCalledWith({ computer: "off" });
     choose(where(makeBot({ computer: "cloud" })), "auto");
     expect(patch).toHaveBeenLastCalledWith({ computer: null });
     patch.mockReset();
@@ -995,9 +997,9 @@ describe("the Where it works page", () => {
     expect(patch).not.toHaveBeenCalled();
   });
 
-  it("shows a bot kept Off as a last, checked choice it cannot pick again", () => {
+  it("shows a bot kept Off as a last, checked choice", () => {
     const rendered = where(makeBot({ computer: "off" }));
-    expect(choices(rendered).at(-1)).toEqual(["off", "Off", true, true]);
+    expect(choices(rendered).at(-1)).toEqual(["off", "Off", false, true]);
     choose(rendered, "off");
     expect(patch).not.toHaveBeenCalled();
     choose(rendered, "auto");
@@ -1008,12 +1010,12 @@ describe("the Where it works page", () => {
     fixture.places.cloud = [true, false, "not ready"];
     expect(find(where(makeBot()), "data-panel-choice", "cloud").props).toMatchObject({ disabled: true, hint: "not ready." });
     fixture.places.cloud = [false, false, "Not offered"];
-    expect(choices(where(makeBot())).map(([value]) => value)).toEqual(["auto", "local", "browser", "vm"]);
+    expect(choices(where(makeBot())).map(([value]) => value)).toEqual(["auto", "local", "browser", "vm", "off"]);
     fixture.places.local = [false, false, "Not offered"];
     fixture.places.browser = [false, false, "Not offered"];
     fixture.places.vm = [false, false, "Not offered"];
-    expect(choices(where(makeBot())).map(([value]) => value)).toEqual(["auto"]);
-    expect(choices(where(makeBot({ computer: "browser" }))).map(([value, , disabled]) => [value, disabled])).toEqual([["auto", false], ["browser", true]]);
+    expect(choices(where(makeBot())).map(([value]) => value)).toEqual(["auto", "off"]);
+    expect(choices(where(makeBot({ computer: "browser" }))).map(([value, , disabled]) => [value, disabled])).toEqual([["auto", false], ["browser", true], ["off", false]]);
   });
 
   it("holds the Private desktop with the reason when the bot's model cannot use it, and keeps a bot already on it checked when it is not offered", () => {
@@ -1021,7 +1023,7 @@ describe("the Where it works page", () => {
     expect(find(where(makeBot()), "data-panel-choice", "vm").props).toMatchObject({ disabled: true, hint: "Not with this model." });
     fixture.places.vm = [false, false, "Not offered"];
     expect(choices(where(makeBot())).map(([value]) => value)).not.toContain("vm");
-    expect(choices(where(makeBot({ computer: "vm" }))).at(-1)).toEqual(["vm", "Private desktop", true, true]);
+    expect(choices(where(makeBot({ computer: "vm" }))).find(([value]) => value === "vm")).toEqual(["vm", "Private desktop", true, true]);
   });
 
   it("names the browser My Chrome when the bot's profile is the person's own Chrome", () => {
@@ -1067,9 +1069,9 @@ describe("the Where it works sheet", () => {
   const rows = (rendered: Rendered) => rendered.nodes.filter((node) => node.props["data-panel-choice"] !== undefined)
     .map((node) => [node.props["data-panel-choice"], node.props.title, node.props.checked]);
 
-  it("lists the chosen place, this computer, the Cloud desktop and the Private desktop, and saves the Private desktop through the bot patch", () => {
+  it("lists the chosen place, this computer, the Cloud desktop, the Private desktop and Off, and saves the Private desktop through the bot patch", () => {
     expect(rows(sheet(makeBot()))).toEqual([
-      ["auto", "Let it choose", true], ["local", "This computer", false], ["cloud", "Cloud desktop", false], ["vm", "Private desktop", false],
+      ["auto", "Let it choose", true], ["local", "This computer", false], ["cloud", "Cloud desktop", false], ["vm", "Private desktop", false], ["off", "Off", false],
     ]);
     expect(find(sheet(makeBot()), "data-panel-choice", "vm").props.hint).toBe("Isolated local desktop");
     click(find(sheet(makeBot()), "data-panel-choice", "vm"));

@@ -9,10 +9,11 @@ export function vpsTurnStartPlan(input: {
   /** the person chose this computer (Works on, their own pin, a routine), rather than Auto or the bot's own earlier pick */
   chosen?: boolean;
   computerSelectionContinuation?: boolean;
-}): "start" | "lazy" | "wakes-on-call" | "inspect" {
+}): "start" | "chosen" | "lazy" | "wakes-on-call" | "inspect" {
   if (!input.autoStart || !vpsStartsForTurn(input)) return "inspect";
+  if (input.computerSelectionContinuation) return "start";
   const onAuto = input.wants === undefined || (input.wants === "cloud" && !input.chosen);
-  if (!onAuto || input.computerSelectionContinuation) return "start";
+  if (!onAuto) return "chosen";
   return input.canSelect && !input.automationSource ? "lazy" : "wakes-on-call";
 }
 

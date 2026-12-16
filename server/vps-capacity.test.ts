@@ -145,13 +145,14 @@ describe("waking a bot's own desktop at turn start", () => {
     expect(vpsTurnStartPlan({ ...base, wants: undefined, canSelect: true })).toBe("lazy");
     expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: true, chosen: false })).toBe("lazy");
   });
-  it("starts it when the person chose this computer, whatever started the turn", () => {
-    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: true, chosen: true })).toBe("start");
-    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: true })).toBe("start");
-    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: true, automationSource: "schedule" })).toBe("start");
+  it("leaves the computer the person chose asleep until a computer tool is called, whatever started the turn", () => {
+    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: true, chosen: true })).toBe("chosen");
+    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: true })).toBe("chosen");
+    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: true, automationSource: "schedule" })).toBe("chosen");
   });
-  it("starts it for the turn that continues the bot's own pick of it", () => {
+  it("starts it for the turn that continues a pick of it", () => {
     expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: false, computerSelectionContinuation: true })).toBe("start");
+    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: true, computerSelectionContinuation: true })).toBe("start");
   });
   it("leaves it asleep until a computer tool is called on Auto turns that cannot pick: a schedule, a handoff, a teammate's ask", () => {
     expect(vpsTurnStartPlan({ ...base, wants: undefined, canSelect: true, automationSource: "routine" })).toBe("wakes-on-call");

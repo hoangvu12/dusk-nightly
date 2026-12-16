@@ -342,7 +342,7 @@ describe("surface pin provenance against the real server", () => {
     await stop();
   });
 
-  it("clears a select_computer pin to a cloud computer that fails, and keeps a person's pin", async () => {
+  it("clears a select_computer pin to a cloud computer that fails, and keeps a person's pin, answering without it", async () => {
     await start();
     const { bot } = await apiOk("POST", "/api/bots", { name: "Failed place bot" });
     const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, {});
@@ -377,9 +377,12 @@ describe("surface pin provenance against the real server", () => {
     await apiOk("PATCH", `/api/bots/${bot.id}/tasks/${task.threadId}`, { surface: "cloud" });
     resetTurn();
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Use the cloud computer.", threadId: task.threadId });
-    await until(() => lastRow(), row => row.startsWith("error:"));
+    const pinned = await dump();
+    expect(mountedComputer(pinned)).toBeUndefined();
+    expect(pinned.systemPrompt).toContain("Your computer is not answering right now");
+    writeFileSync(finishFile, "finish");
     await idle(bot.id, task.threadId);
-    expect(await lastRow()).toBe("error: The fixture VPS does not answer. Clear this conversation's place in the composer to continue.");
+    expect(await lastRow()).not.toMatch(/^error:/);
     expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "cloud", surfaceSource: "user" });
     await apiOk("DELETE", `/api/bots/${bot.id}`);
     await stop();

@@ -65,7 +65,8 @@ export function usePlaceChoices(bot: Bot) {
   const placeViews = usePlaceViews(bot);
   const [computers] = useComputers();
   const onComputer = bot.computer === "cloud" ? computers?.find((computer) => computer.alias === bot.vpsAlias) : undefined;
-  const current: PlaceChoice = onComputer ? `computer:${onComputer.id}` : bot.computer ?? "auto";
+  const thisComputerGone = bot.computer === "local" && !placeViews.local.policy;
+  const current: PlaceChoice = onComputer ? `computer:${onComputer.id}` : thisComputerGone ? "auto" : bot.computer ?? "auto";
   const myChrome = state.config?.browserEngine?.myChrome === true
     && (state.config?.browserProfiles ?? []).some((profile) => profile.id === bot.browserProfile && profile.browser === "chrome");
   const placeLabel = (place: Place) => (place === "browser" && myChrome ? t("botPanel.ui.settingsProfilesMyChrome")
@@ -81,27 +82,27 @@ export function usePlaceChoices(bot: Bot) {
     ...(placeViews.cloud.policy && (!computers?.length || state.config?.vps?.configured || current === "cloud") ? [choice("cloud")] : []),
     ...(placeViews.cloud.policy ? (computers ?? []).map((computer): PlaceOption => ({ value: `computer:${computer.id}`, label: computer.name, hint: computer.address })) : []),
     ...(placeViews.vm.policy || current === "vm" ? [choice("vm")] : []),
-    ...(current === "off" ? [{ value: current, label: t("botPanel.place.off"), disabled: true }] : []),
+    { value: "off", label: t("botPanel.place.off") },
   ];
   const liveSurface = bot.tasks?.find((task) => task.threadId === bot.threadId)?.surface;
   const usingNow = liveSurface && liveSurface !== current ? placeLabel(liveSurface) : null;
   const currentLabel = options.find((option) => option.value === current)?.label
     ?? onComputer?.name ?? (bot.computer && bot.computer !== "off" ? placeLabel(bot.computer) : undefined);
-  return { options, current, currentLabel, usingNow, liveSurface, computers };
+  return { options, current, currentLabel, usingNow, liveSurface, computers, thisComputerGone };
 }
 
-/** Choosing where a bot works, as the panel and its dialog both do: a place it cannot use, or Off, is never chosen; this
+/** Choosing where a bot works, as the panel and its dialog both do: a place it cannot use is never chosen; this
  * computer for a bot that decides alone asks first, through `warning`. `cloudDesktop`: the cloud desktop row beside the choices, in
  * the desktop app only; choosing it runs its own step and never changes the bot's place (its confirm is in `warning`). */
 export function usePlacePicker(bot: Bot, derived: Derived) {
   const { dispatch } = useStore();
   const choices = usePlaceChoices(bot);
-  const { current, computers } = choices;
+  const { current, computers, thisComputerGone } = choices;
   const [localAutoWarning, setLocalAutoWarning] = useState<{ botId: string; patch: BotPatch } | null>(null);
   const cloudDesktop = useCloudDesktop();
   const { patch, approvalMode } = derived;
   const choosePlace = (value: PlaceChoice) => {
-    if (value === current || value === "off") return;
+    if (value === current && !thisComputerGone) return;
     if (isComputerChoice(value)) {
       const computer = computers?.find((one) => value === `computer:${one.id}`);
       if (computer) patch({ computer: "cloud", vpsAlias: computer.alias });
@@ -132,7 +133,7 @@ export function usePlacePicker(bot: Bot, derived: Derived) {
 }
 
 export function WherePage({ bot, derived }: { bot: Bot; derived: Derived }) {
-  const { options, current, usingNow, choosePlace, warning, cloudDesktop } = usePlacePicker(bot, derived);
+  const { options, current, usingNow, thisComputerGone, choosePlace, warning, cloudDesktop } = usePlacePicker(bot, derived);
 
   return (
     <>
@@ -152,6 +153,7 @@ export function WherePage({ bot, derived }: { bot: Bot; derived: Derived }) {
         </div>
       </Card>
       {cloudDesktop && <Card><CloudDesktopListRow cloudDesktop={cloudDesktop} /></Card>}
+      {thisComputerGone && <p data-panel-this-computer-gone className="mx-1 text-[13px] text-ink-secondary">{t("botPanel.ui.thisComputerNotHere", { name: bot.name })}</p>}
       {usingNow && <p data-panel-using-now className="mx-1 text-[13px] text-ink-secondary">{t("botPanel.ui.computerSimpleUsingNow", { place: usingNow })}</p>}
       <BotServerField bot={bot} />
       {warning}

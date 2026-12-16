@@ -674,7 +674,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
 import { createWebhookRoutes } from "./routes/webhooks.ts";
 import { withBrowserFallback, withScopeHint } from "./connector-scope-hint.ts";
 import { connectorRequestItems } from "./connector-request-items.ts";
-import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts"; import { serveIndexOnHome } from "./home-index/on-home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { offersThisComputer, winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts";
+import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts"; import { serveIndexOnHome } from "./home-index/on-home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts";
 import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
 
 let recheckRemoteViewers = () => {};
@@ -774,6 +774,7 @@ const onePassword = new OnePasswordLogins({
 if (logins.onePasswordToken()) void onePassword.refresh();
 const botLogins = new BotLogins(logins, onePassword);
 const SESSION_COOKIE = sessionCookieName(PORT, ENVIRONMENT_ID), DESKTOP_MANAGED = process.env.DUSK_DESKTOP_PARENT === "1";
+const thisComputerHere = () => DESKTOP_MANAGED || desktopComputer.granted();
 const LOOPBACK = resolveLoopbackTrust({ desktopManaged: DESKTOP_MANAGED, cloudHome: Boolean(CLOUD_HOME), fromSource: import.meta.url.endsWith(".ts") });
 // The CLI's per-launch secret comes on stdin, never an env var: every engine this server starts inherits its environment.
 let cliOwnerToken: string | undefined;
@@ -6544,7 +6545,7 @@ function announceDesktopBuild(threadId: string): (step: BotDesktopProgress) => v
 async function mountBotVps(
   bot: BotRecord,
   owner: TurnOwner,
-  opts: { start: boolean; lazy?: boolean; wakesOnCall?: boolean; onClaimed: (capture: () => Promise<{ png: string; format: string }>) => void; onRejected?: (failure: string) => void },
+  opts: { start: boolean; lazy?: boolean; wakesOnCall?: boolean; chosen?: boolean; onClaimed: (capture: () => Promise<{ png: string; format: string }>) => void; onRejected?: (failure: string) => void },
 ) {
   const botVpsConfig = vpsConfigForBot(cfg, bot), alias = vpsSshAlias(botVpsConfig)!, current = () => activeInternalGenerationByThread.get(owner.threadId) === owner.generation, vpsResource = `computer:vps:${vpsSshAliasForBot(cfg, bot)}:${bot.id}`;
   const provision = () => vps.vpsComputerAction("provision", botVpsConfig, bot.id, undefined, { stillAllowed: current, onStarting: () => computerStateChanged(bot.id, alias, "starting"), onProgress: announceDesktopBuild(owner.threadId) });
@@ -6566,14 +6567,15 @@ async function mountBotVps(
     return (await attach(remote, remote.sshAlias, true)).bridge;
   }).catch((error: unknown) => { if (turnVpsTargets.get(owner.threadId)?.generation !== owner.generation) vpsThreadEnded(bot.id, owner.threadId); throw error; });
   return prepareVpsTurn(owner, bot.id, alias, async () => {
-    let remote = await (opts.start && !opts.wakesOnCall ? provision() : vps.inspectVpsForAuto(botVpsConfig, bot.id));
+    const onCall = opts.wakesOnCall || opts.chosen;
+    let remote = await (opts.start && !onCall ? provision() : vps.inspectVpsForAuto(botVpsConfig, bot.id));
     // an outdated desktop that updates itself is asleep: the first call wakes it, which updates it on its home volume
-    const asleep = Boolean((opts.lazy || opts.wakesOnCall) && !remote?.ready && remote?.daemonUp && (!vpsDesktopOutdated(remote) || vpsDesktopSelfUpdates(remote))
-      && (!opts.start || computerRelay.knowsTools(vpsToolsKey(remote)))); if (!asleep && opts.start && opts.wakesOnCall && !remote?.ready) remote = await provision();
+    const asleep = Boolean((opts.lazy || onCall) && !remote?.ready && remote?.daemonUp && (!vpsDesktopOutdated(remote) || vpsDesktopSelfUpdates(remote))
+      && (!opts.start || opts.lazy || computerRelay.knowsTools(vpsToolsKey(remote)))); if (!asleep && opts.start && onCall && !remote?.ready && remote?.daemonUp) remote = await provision();
     if (asleep && !computerRelay.knowsTools(vpsToolsKey(remote))) { computerRelay.open(owner, { bridge: () => attached?.bridge ?? null, wake, toolsKey: vpsToolsKey(remote) }); return { asleep: true as const }; }
     if (!asleep && (!remote?.ready || !remote.sshAlias)) return { problem: remote?.problem ?? null, reachable: remote?.daemonUp === true, outdated: vpsDesktopOutdated(remote) && !vpsDesktopSelfUpdates(remote) };
     if (asleep) vpsThreadEnded(bot.id, owner.threadId); else await attach(remote, remote.sshAlias!, opts.start, botBox.enabled());
-    autoVmClaims.set(owner.threadId, { owner, lazy: true, label: "the VPS computer", onRejected: opts.onRejected, ...(asleep ? { startsComputer: true as const } : {}),
+    autoVmClaims.set(owner.threadId, { owner, lazy: true, label: "the VPS computer", ...(asleep ? { startsComputer: true as const } : { onRejected: opts.onRejected }),
       claim: async () => (attached ?? (await computerRelay.wake(owner), attached!)).claim() });
     return { integration: asleep || botBox.enabled() ? relayedComputer(owner, bot.id, { bridge: () => attached?.bridge ?? null, wake, toolsKey: vpsToolsKey(remote) }) : attached!.bridge, ...(asleep ? { asleep: true as const } : {}) };
   });
@@ -6627,9 +6629,11 @@ function turnSurfacePlan(bot: BotRecord, runOn?: RoutineRunOn, threadId?: string
   const shared = inheritedTeamComputer(bot);
   const instance = registry.get(bot.modelSelection.instanceId), forcedRemote = runOn === "cloud" || Boolean(shared && shared.scope !== "workspace");
   const task = forcedRemote || !threadId ? undefined : store.taskByThread(bot.id, threadId);
+  const worksOn = bot.computer === "local" && !thisComputerHere() ? undefined : bot.computer;
+  const pin = chosen ? chosenPin(task) : followedPin(task, worksOn, Boolean(vpsSshAliasForBot(cfg, bot)));
   return resolveSurface({
-    destination: threadId && (proactive.fence.confines(threadId) || botApiThread(threadId)) ? "off" : forcedRemote ? "cloud" : bot.computer,
-    pinnedSurface: chosen ? chosenPin(task) : followedPin(task, bot.computer, Boolean(vpsSshAliasForBot(cfg, bot))), botOpened: Boolean(task?.openedBy),
+    destination: threadId && (proactive.fence.confines(threadId) || botApiThread(threadId)) ? "off" : forcedRemote ? "cloud" : worksOn,
+    pinnedSurface: pin === "local" && !thisComputerHere() ? null : pin, botOpened: Boolean(task?.openedBy),
     browserOn: builtInBrowserEnabled(cfg) && bot.browser !== false && instance?.adapter.capabilities.browserMcp === true, engineShell: Boolean(instance && supportsWorkspaceFiles(instance.driverKind)),
   });
 }
@@ -6678,7 +6682,7 @@ async function selectableComputers(bot: BotRecord) {
   const shared = inheritedTeamComputer(bot);
   const remoteTarget = shared ? teamComputerVpsTarget(cfg, shared) : { ownerId: bot.id, config: vpsConfigForBot(cfg, bot) };
   const toolsLeaveOut = computerToolsRefusal(bot.toolScope, "works-on", bot.name)?.message;
-  const surfaces = (["cloud", "vm", "local", "browser"] as const).filter(surface => (!(shared || (bot.computer === undefined && vpsSshAliasForBot(cfg, bot))) || surface === "cloud") && (!CLOUD_HOME || cloudHomeOffersPlace(surface)) && (surface !== "local" || offersThisComputer(desktopComputer.granted())) && buildOffersPlace(surface, builtInBrowserEnabled(cfg)));
+  const surfaces = (["cloud", "vm", "local", "browser"] as const).filter(surface => (!(shared || (bot.computer === undefined && vpsSshAliasForBot(cfg, bot))) || surface === "cloud") && (!CLOUD_HOME || cloudHomeOffersPlace(surface)) && (surface !== "local" || thisComputerHere()) && buildOffersPlace(surface, builtInBrowserEnabled(cfg)));
   let ownDesktopAwaitsUpdate = false;
   return withoutHostWhileUpdating(await Promise.all(surfaces.map(async surface => {
     let ready = false;
@@ -9253,7 +9257,6 @@ async function beginTurn(
           return false;
         }
       };
-      // An explicit place that cannot be attached fails the turn; it never quietly moves the work elsewhere.
       try {
         if (wants === "vm") {
           if (await attachLocalVm(true)) computerKind = "vm";
@@ -9270,8 +9273,9 @@ async function beginTurn(
             canWorkOnCloud(cloudEngine(instance))) {
           vpsThreadStarted(bot.id, threadId);
           const vpsStart = vpsTurnStartPlan({ wants, autoStart: vpsDefaults().autoStart, autoStartVps: bot.autoStartVps ?? true, automationSource: opts?.automationSource, canSelect: canSelectComputer, chosen: placeSource !== undefined && placeSource !== "auto-pin", computerSelectionContinuation: opts?.computerSelectionContinuation });
-          const prewakeInput = { botId: bot.id, place: wants, ownComputer: true, enabled: vpsStart !== "inspect", personMessage: personLine ? resolvedImages.text : "", personChoseComputer: vpsStart === "start", history: store.activePath(threadId), currentMessageId: userMessage.id };
-          const mounted = await mountBotVps(bot, resourceOwner, { start: vpsStart === "start" || vpsStart === "wakes-on-call", lazy: vpsStart === "lazy", wakesOnCall: computerLikely(prewakeInput) || vpsStart === "wakes-on-call",
+          const prewakeInput = { botId: bot.id, place: wants, ownComputer: true, enabled: vpsStart !== "inspect", personMessage: personLine ? resolvedImages.text : "", personChoseComputer: vpsStart === "start" || vpsStart === "chosen", history: store.activePath(threadId), currentMessageId: userMessage.id };
+          const mounted = await mountBotVps(bot, resourceOwner, { start: vpsStart === "start" || vpsStart === "wakes-on-call" || vpsStart === "chosen", lazy: vpsStart === "lazy" || (vpsStart === "chosen" && canSelectComputer),
+            wakesOnCall: computerLikely(prewakeInput) || vpsStart === "wakes-on-call", chosen: vpsStart === "chosen",
             onClaimed: (vpsCapture) => {
               pinAutoSurface("cloud");
               adoptClaimedCapture(vpsCapture);
@@ -9307,7 +9311,7 @@ async function beginTurn(
         const failedPlace = namedPlace ?? (teamComputer ? "cloud" as const : undefined), from = placeSource ?? (plan.pinned ? pinSource(plan.pinned, dispatchTask, bot.computer) : "works-on");
         const failure = !failedPlace ? error : await asPlaceFailure(error, failedPlace, from, bot);
         if (failure instanceof PlaceUnavailableError) clearFailedAutoPin(bot.id, threadId, failure.place);
-        skipComputer(failure, wantedKind === "vps" && from !== "pin" && from !== "auto-pin", (error as { code?: unknown } | null)?.code === "computer-gone");
+        skipComputer(failure, (wantedKind === "vps" || wantedKind === "thisComputer") && from !== "auto-pin", (error as { code?: unknown } | null)?.code === "computer-gone");
       }
 
       // a bot whose Local VM awaits its update goes through attachLocalVm, which waits for it or bars this computer
@@ -12959,7 +12963,7 @@ function configStatus() {
     live: liveSettingsFor(cfg),
     profile: CLOUD_TEAM ? NOBODY_PROFILE : { name: cfg.profile?.name ?? "", email: cfg.profile?.email ?? "", aboutMe: cfg.profile?.aboutMe ?? "", ...(cfg.profile?.avatarUrl ? { avatarUrl: cfg.profile.avatarUrl } : {}),
       ...(cfg.profile?.accountName ? { accountName: cfg.profile.accountName } : {}), ...(cfg.profile?.accountFace ? { accountFace: cfg.profile.accountFace } : {}) },
-    managedPolicy: managedPolicy.summary(), offersThisComputer: offersThisComputer(desktopComputer.granted()),
+    managedPolicy: managedPolicy.summary(), offersThisComputer: thisComputerHere(),
     ...(winuseRunsThisComputer({ cloudHome: Boolean(CLOUD_HOME), driverGranted: desktopComputer.driverWorkingOrStarting() }) ? { thisComputerWinuse: { installed: Boolean(winuseExe()) } } : {}),
     ...(CLOUD_HOME ? { cloudHome: true } : {}), ...(CLOUD_TEAM ? { team: { id: CLOUD_TEAM.id, name: CLOUD_TEAM.name, ...(CLOUD_HOME ? { cloudPage: `${CLOUD_HOME.adminOrigin}/cloud` } : {}) } } : {}),
     language: appLanguage() ?? "", computerName: cfg.computerName ?? "", talkingStyle: talkingStyleOf(cfg.talkingStyle), spokenProgress: spokenProgressOf(cfg.spokenProgress), voiceInput: cfg.voiceInput ?? null,

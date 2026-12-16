@@ -34,27 +34,48 @@ const bot = {
   id: "scout", threadId: "thread-scout", name: "Scout", title: "", description: "", color: "green", notifications: true,
   unread: false, messages: [], modelSelection: { instanceId: "claude", model: "claude-opus-5-5" },
 } as Bot;
-const derived = { patch: vi.fn(), approvalMode: "ask" } as never;
+const patch = vi.fn();
+const derived = { patch, approvalMode: "ask" } as never;
 
 let root: Root | undefined;
-afterEach(() => { flushSync(() => root?.unmount()); root = undefined; document.body.innerHTML = ""; });
+afterEach(() => { flushSync(() => root?.unmount()); root = undefined; document.body.innerHTML = ""; patch.mockReset(); });
 
-function choices(): string[] {
+function choices(shown: Bot = bot): string[] {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  flushSync(() => root!.render(createElement(WhereModal, { bot, derived, onClose: () => {} })));
+  flushSync(() => root!.render(createElement(WhereModal, { bot: shown, derived, onClose: () => {} })));
   return [...host.querySelectorAll("[data-panel-choice]")].map((row) => row.getAttribute("data-panel-choice")!);
 }
+const headlessServer = () => {
+  fixture.server = { offersThisComputer: false };
+  fixture.capabilities = {
+    dictation: { available: false },
+    host: { packaged: false, platform: "other", label: "browser" },
+    localComputer: { available: false, support: "unsupported", enabled: false, status: "unavailable" },
+  };
+};
+const checked = () => document.querySelector('[data-panel-choice][aria-checked="true"]')?.getAttribute("data-panel-choice");
 
 describe("where a bot works", () => {
-  it("offers no This computer in a browser tab on a Linux server the desktop app did not launch", () => {
-    fixture.server = { offersThisComputer: false };
-    fixture.capabilities = {
-      dictation: { available: false },
-      host: { packaged: false, platform: "other", label: "browser" },
-      localComputer: { available: false, support: "unsupported", enabled: false, status: "unavailable" },
-    };
-    expect(choices()).toEqual(["auto", "cloud"]);
+  it("offers no This computer, and offers Off, in a browser tab on a server the desktop app did not launch", () => {
+    headlessServer();
+    expect(choices()).toEqual(["auto", "cloud", "off"]);
+  });
+
+  it("saves Off as no computer at all", () => {
+    headlessServer();
+    choices();
+    flushSync(() => (document.querySelector('[data-panel-choice="off"]') as HTMLElement).click());
+    expect(patch).toHaveBeenCalledWith({ computer: "off" });
+  });
+
+  it("shows a bot set to This computer on a server without one as choosing for itself, and says why", () => {
+    headlessServer();
+    expect(choices({ ...bot, computer: "local" })).toEqual(["auto", "cloud", "off"]);
+    expect(checked()).toBe("auto");
+    expect(document.querySelector("[data-panel-this-computer-gone]")?.textContent).toContain("the desktop app didn't start this server");
+    flushSync(() => (document.querySelector('[data-panel-choice="auto"]') as HTMLElement).click());
+    expect(patch).toHaveBeenCalledWith({ computer: null });
   });
 
   it("offers This PC in the Windows desktop app", () => {
@@ -65,7 +86,7 @@ describe("where a bot works", () => {
       localComputer: { available: true, support: "supported", enabled: true, status: "enabled" },
     };
     const host = document.body;
-    expect(choices()).toEqual(["auto", "local", "cloud"]);
+    expect(choices()).toEqual(["auto", "local", "cloud", "off"]);
     expect(host.querySelector('[data-panel-choice="local"]')?.textContent).toContain("This PC");
   });
 });

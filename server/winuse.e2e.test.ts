@@ -160,10 +160,10 @@ describe("winuse as this PC's computer, on a server the app did not launch", { t
     expect(prompt).not.toContain(NOT_INSTALLED);
   });
 
-  it("tells the app this computer is no place for bots on a Linux server the desktop app did not launch", async () => {
+  it("tells the app this computer is no place for bots on a server the desktop app did not launch", async () => {
     const config = await server.api("GET", "/api/config");
     expect(config.status).toBe(200);
-    expect(config.body.offersThisComputer).toBe(process.platform !== "linux");
+    expect(config.body.offersThisComputer).toBe(false);
   });
 
   it.runIf(!WINDOWS)("never gives winuse to a bot off Windows", async () => {
@@ -195,5 +195,9 @@ describe("winuse as this PC's computer, in the app's own server when the app's d
     const config = await server.api("GET", "/api/config");
     expect(config.status).toBe(200);
     expect(config.body.thisComputerWinuse).toBeUndefined();
+  });
+
+  it("offers this computer to the app that launched it", async () => {
+    expect((await server.api("GET", "/api/config")).body.offersThisComputer).toBe(true);
   });
 });
