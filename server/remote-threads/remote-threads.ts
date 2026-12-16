@@ -125,7 +125,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     } catch (error) {
       if (!(error instanceof DeviceLinkError) || error.status >= 500) return;
       if (error.status === 409 && record.reported === reported && !reported.delivered) {
-        const line = store.appendMessage(record.threadId, { role: "bot", kind: "activity", tool: { name: `Result not sent: ${error.message}`, ok: false } });
+        const line = store.appendMessage(record.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(conversationLanguage(record.threadId), "server.teammates.sendFailed", { detail: error.message }), ok: false } });
         reported.messageId = line.id;
       }
     }
