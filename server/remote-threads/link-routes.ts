@@ -3,7 +3,6 @@ import { z } from "zod";
 import { APPROVAL_MODES } from "../../shared/approval-mode.ts";
 import { workOriginSchema } from "../peer-provenance.ts";
 import { linkRoute } from "../device-link/route.ts";
-import { carriedPersona } from "./persona.ts";
 
 export const remoteScope = z.object({ allow: z.array(z.string()).optional(), deny: z.array(z.string()).optional() });
 const modelSelection = z.object({ instanceId: z.string().min(1), model: z.string().min(1) });
@@ -18,9 +17,10 @@ export const startRemoteThread = linkRoute("remote-thread-start",
     parent: remoteParent,
     title: z.string().trim().min(1).max(80),
     message: z.string().trim().min(1).max(100_000),
-    modelSelection: modelSelection.optional(),
+    modelSelection,
     origin: workOriginSchema,
-    persona: carriedPersona.optional(),
+    botId: z.string().min(1),
+    plain: z.boolean(),
     approvalMode: z.enum(APPROVAL_MODES),
     toolScope: remoteScope.optional(),
   }),

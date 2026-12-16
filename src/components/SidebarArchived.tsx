@@ -35,7 +35,7 @@ function saveOpen(open: boolean) {
 }
 
 export function archivedSidebarBots(bots: readonly Bot[]): Bot[] {
-  return bots.filter((bot) => bot.hidden && !bot.movedTo);
+  return bots.filter((bot) => bot.hidden && !bot.movedTo && !bot.hostsThreads);
 }
 
 export function useUnarchiveBot() {

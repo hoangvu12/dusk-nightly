@@ -70,7 +70,8 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
       for (const group of groups) { owners.groups.set(group.id, deviceId); for (const id of threadIds(group)) owners.threads.set(id, deviceId); }
     }
   };
-  const save = () => { index(); writeFileAtomicIfChanged(file, `${JSON.stringify(Object.fromEntries(held))}\n`); };
+  const withoutSouls = (holding: Held): Held => ({ ...holding, bots: holding.bots.map(({ soul: _soul, ...bot }) => bot as Wire) });
+  const save = () => { index(); writeFileAtomicIfChanged(file, `${JSON.stringify(Object.fromEntries([...held].map(([deviceId, holding]) => [deviceId, withoutSouls(holding)])))}\n`); };
   index();
 
   const everyBot = () => order.sort([...store.bots.filter((bot) => here(bot.id)).map((bot) => bot.id),

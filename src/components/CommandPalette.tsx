@@ -194,7 +194,7 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
     .map((target, index) => [target.kind === "bot" ? target.bot.id : target.group.id, index + 1]));
   const bots = q ? ranked(liveBots, (bot) => bot.name, q) : liveBots;
   const rooms = ranked(state.groups, (group) => group.name, q);
-  const archived = q ? ranked(state.bots.filter((b) => b.hidden), (bot) => bot.name, q) : [];
+  const archived = q ? ranked(state.bots.filter((b) => b.hidden && !b.hostsThreads), (bot) => bot.name, q) : [];
   const entries: PaletteEntry[] = [
     ...bots.map((bot): PaletteEntry => ({ kind: "bot", bot })),
     ...archived.map((bot): PaletteEntry => ({ kind: "archived", bot })),

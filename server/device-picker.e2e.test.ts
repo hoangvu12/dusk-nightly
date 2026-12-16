@@ -10,7 +10,7 @@ let linked: LinkedServers;
 let laptopC: LinkedServer;
 let serverA: LinkedServer;
 
-type ListedBot = { id: string; name: string; threadId: string; description?: string; deviceOffline?: boolean; defaultBot?: unknown; tasks?: Array<{ threadId: string; title: string }> };
+type ListedBot = { id: string; name: string; threadId: string; description?: string; deviceOffline?: boolean; defaultBot?: unknown; hostsThreads?: true; tasks?: Array<{ threadId: string; title: string }> };
 type Line = { role: string; kind: string; text?: string; tool?: { name: string } };
 
 async function api(server: LinkedServer, method: string, path: string, body?: unknown): Promise<any> {
@@ -62,8 +62,8 @@ describe("choosing the Device for a new bot or thread", () => {
     const started = await api(laptopC, "POST", `/api/bots/${stays.id}/device-threads`, { device: serverA.id, threadId: stays.threadId, message: "Count the files\nin the downloads folder." });
     expect(started).toMatchObject({ status: 201, device: "server-a", title: "Count the files" });
 
-    const helper = (await bots(serverA)).find((bot) => bot.defaultBot)!;
-    expect(helper.tasks!.find((task) => task.threadId === started.threadId)).toMatchObject({ title: "Count the files" });
+    const holder = (await bots(serverA)).find((bot) => bot.hostsThreads)!;
+    expect(holder.tasks!.find((task) => task.threadId === started.threadId)).toMatchObject({ title: "Count the files" });
     expect((await lines(serverA, started.threadId)).filter((line) => line.role === "user").map((line) => line.text)).toEqual(["Count the files\nin the downloads folder."]);
 
     await expect.poll(async () => (await lines(laptopC, stays.threadId)).some((line) => line.role === "user" && line.text?.startsWith(`#Count the files on server-a finished [thread id: ${started.threadId}]:`)), POLL).toBe(true);

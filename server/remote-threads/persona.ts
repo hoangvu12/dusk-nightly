@@ -1,8 +1,5 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { z } from "zod";
 
-import { writeFileAtomicIfChanged } from "../atomic.ts";
 import { botMoveRefusal } from "../bot-moves.ts";
 import type { DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
@@ -14,14 +11,8 @@ import { appendMemoryLog, loadMemory } from "../workspace.ts";
 
 const SKILLS_MAX_CHARS = 16_000;
 
-export const carriedPersona = z.object({
-  botId: z.string().min(1),
-  persona: z.string(),
-  soul: z.string(),
-  memory: z.string(),
-  skills: z.array(z.object({ name: z.string(), text: z.string() })),
-});
-export type CarriedPersona = z.infer<typeof carriedPersona>;
+export const hostedBot = z.object({ ownerDeviceId: z.string().min(1), botId: z.string().min(1) });
+export type HostedBot = z.infer<typeof hostedBot>;
 
 const writeTrust = z.union([
   z.object({ from: z.literal("person") }),
@@ -32,82 +23,95 @@ const saveForPersona = linkRoute("remote-persona-memory",
   z.object({ botId: z.string().min(1), log: z.boolean(), body: z.record(z.string(), z.unknown()), trust: writeTrust, source: z.string() }),
   z.record(z.string(), z.unknown()));
 
-const adoptedSchema = z.record(z.string(), z.object({ ownerDeviceId: z.string(), persona: carriedPersona }));
-type Adopted = z.infer<typeof adoptedSchema>;
+const readPersona = linkRoute("remote-persona-read",
+  z.object({ botId: z.string().min(1) }),
+  z.object({ name: z.string(), persona: z.string(), soul: z.string(), memory: z.string(), skills: z.array(z.object({ name: z.string(), text: z.string() })) }));
+
+type ReadPersona = z.output<typeof readPersona.output>;
+export interface TurnPersona { name?: string; persona: string; soul: string; memory: string; skills: string }
 
 export interface PersonasDeps {
-  dataDir: string;
   link: DeviceLink;
-  store: Pick<Store, "bot" | "botByThread">;
+  store: Pick<Store, "bot">;
   skills: { listBotSkills(bot: BotRecord): Array<{ name: string; enabled: boolean }>; readBotSkillFile(bot: BotRecord, name: string): string | null };
 }
 
-function load(file: string): Adopted {
-  try {
-    return adoptedSchema.parse(JSON.parse(readFileSync(file, "utf8")));
-  } catch {
-    return {};
-  }
-}
+const PLAIN: TurnPersona = { persona: "You run one task another device sent here.", soul: "", memory: "", skills: "" };
 
 const statusOf = (result: Record<string, unknown>) => result.ok === true ? 200 : result.code === "conflict" || result.code === "ambiguous" ? 409 : 400;
 
-export function createPersonas({ dataDir, link, store, skills }: PersonasDeps) {
-  const file = join(dataDir, "remote-personas.json");
-  const adopted = load(file);
-  const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(adopted)}\n`);
+export function createPersonas({ link, store, skills }: PersonasDeps, hosted: (threadId: string) => { bot?: HostedBot; plain?: boolean } | undefined) {
   const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
+  const thisTurn = new Map<string, TurnPersona>();
 
-  link.handle(saveForPersona, async ({ botId, log, body, trust, source }, caller) => {
+  function ownBot(botId: string): BotRecord {
     const bot = store.bot(botId);
     if (!bot) throw new DeviceLinkError(404, "That bot is no longer on its device.");
     const moved = botMoveRefusal(bot);
     if (moved) throw new DeviceLinkError(409, moved);
+    return bot;
+  }
+
+  link.handle(saveForPersona, async ({ botId, log, body, trust, source }, caller) => {
+    const bot = ownBot(botId);
     if (bot.memoryEnabled === false) throw new DeviceLinkError(403, "Memory is turned off for this bot.");
     const from = `${source} on ${deviceName(caller.id)}`;
     return log ? appendMemoryLog(bot.id, String(body.text ?? ""), { source: from }) : botMemoryUpdate(bot.id, body, { source: from, aboutMe: null, trust });
   });
 
-  function snapshot(bot: BotRecord): CarriedPersona {
+  link.handle(readPersona, async ({ botId }) => {
+    const bot = ownBot(botId);
     let room = SKILLS_MAX_CHARS;
-    const carried = skills.listBotSkills(bot).filter((skill) => skill.enabled).flatMap((skill) => {
+    const enabled = skills.listBotSkills(bot).filter((skill) => skill.enabled).flatMap((skill) => {
       const text = skills.readBotSkillFile(bot, skill.name);
       if (text === null || text.length > room) return [];
       room -= text.length;
       return [{ name: skill.name, text }];
     });
-    return { botId: bot.id, persona: botPersona(bot), soul: bot.soul ?? "", memory: bot.memoryEnabled === false ? "" : loadMemory(bot.id)?.text ?? "", skills: carried };
-  }
+    return { name: bot.name, persona: botPersona(bot), soul: bot.soul ?? "", memory: bot.memoryEnabled === false ? "" : loadMemory(bot.id)?.text ?? "", skills: enabled };
+  });
 
-  function adopt(threadId: string, ownerDeviceId: string, persona: CarriedPersona): void {
-    for (const id of Object.keys(adopted)) if (!store.botByThread(id)) delete adopted[id];
-    adopted[threadId] = { ownerDeviceId, persona };
-    save();
-  }
-
-  function of(threadId: string): { persona: string; soul: string; memory: string; skills: string } | undefined {
-    const held = adopted[threadId];
-    if (!held) return undefined;
-    const owner = deviceName(held.ownerDeviceId);
-    const { persona, soul, memory, skills: carried } = held.persona;
+  function shown(owner: string, { name, persona, soul, memory, skills: enabled }: ReadPersona): TurnPersona {
     return {
-      persona: `${persona} You started this thread from ${owner}, where you live, and it runs on this device for you.`,
+      name,
+      persona: `${persona} This thread runs on this device for you; you live on ${owner}.`,
       soul,
       memory: ` Your memory lives on ${owner}. memory_update and memory_log save there; when ${owner} is offline they report the note as not saved, so put it in your result instead.` +
-        (memory ? `\n\nYour memory (MEMORY.md, as it was when this thread started; older and topic notes stay on ${owner}):\n${memory}` : ""),
-      skills: carried.length ? `\n\nYour skills (from ${owner}). If one fits the task, follow it:\n${carried.map((skill) => `<skill name=${JSON.stringify(skill.name)}>\n${skill.text.trim()}\n</skill>`).join("\n")}` : "",
+        (memory ? `\n\nYour memory (MEMORY.md; older and topic notes stay on ${owner}):\n${memory}` : ""),
+      skills: enabled.length ? `\n\nYour skills (from ${owner}). If one fits the task, follow it:\n${enabled.map((skill) => `<skill name=${JSON.stringify(skill.name)}>\n${skill.text.trim()}\n</skill>`).join("\n")}` : "",
     };
+  }
+
+  async function read(threadId: string): Promise<void> {
+    const record = hosted(threadId);
+    if (!record?.bot || record.plain) return;
+    const { bot } = record;
+    const owner = deviceName(bot.ownerDeviceId);
+    try {
+      thisTurn.set(threadId, shown(owner, await link.call(bot.ownerDeviceId, readPersona, { botId: bot.botId })));
+    } catch (error) {
+      if (!(error instanceof DeviceLinkError)) throw error;
+      const why = error.status === 504 || error.status === 503 ? `${owner} is offline` : `${owner} refused it: ${error.message.replace(/\.$/, "")}`;
+      throw Object.assign(new Error(`the bot's instructions and memory can't be read: ${why}`), { status: 409 });
+    }
+  }
+
+  function of(threadId: string): TurnPersona | undefined {
+    const record = hosted(threadId);
+    if (!record?.bot) return undefined;
+    return record.plain ? PLAIN : thisTurn.get(threadId);
   }
 
   const memoryRoutes = (scope: { threadId: string; trust(): WriteTrust; source(): string; readBody(): Promise<Record<string, unknown>> }): RouteHandler =>
     async ({ res, path, method, json }) => {
-      const held = adopted[scope.threadId];
-      if (!held || method !== "POST" || (path !== "/api/internal/memory" && path !== "/api/internal/memory/log")) return PASS;
+      const record = hosted(scope.threadId);
+      if (!record?.bot || method !== "POST" || (path !== "/api/internal/memory" && path !== "/api/internal/memory/log")) return PASS;
+      if (record.plain) return json(res, 400, { error: "Not saved: a plain thread keeps no memory. Put this in your result instead." });
       const body = await scope.readBody();
       if (typeof body.forBotId === "string" && body.forBotId.trim()) return json(res, 400, { error: "From a thread on another device you can save only to your own memory." });
-      const owner = deviceName(held.ownerDeviceId);
+      const owner = deviceName(record.bot.ownerDeviceId);
       try {
-        const result = await link.call(held.ownerDeviceId, saveForPersona, { botId: held.persona.botId, log: path.endsWith("/log"), body, trust: scope.trust(), source: scope.source() });
+        const result = await link.call(record.bot.ownerDeviceId, saveForPersona, { botId: record.bot.botId, log: path.endsWith("/log"), body, trust: scope.trust(), source: scope.source() });
         return json(res, statusOf(result), result);
       } catch (error) {
         if (!(error instanceof DeviceLinkError)) throw error;
@@ -116,7 +120,5 @@ export function createPersonas({ dataDir, link, store, skills }: PersonasDeps) {
       }
     };
 
-  return { snapshot, adopt, of, memoryRoutes };
+  return { read, of, memoryRoutes };
 }
-
-export type Personas = ReturnType<typeof createPersonas>;

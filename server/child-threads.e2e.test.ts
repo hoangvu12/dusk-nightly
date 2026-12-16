@@ -13,7 +13,7 @@ const QUIET = { instanceId: "quiet", model: "claude-opus-5" };
 const POLL = { timeout: 30_000, interval: 250 };
 
 type Task = { threadId: string; title: string; parent?: { botId: string; threadId: string }; openedBy?: { botId: string; threadId?: string } };
-type Bot = { id: string; name: string; threadId: string; mainThreadId?: string; defaultBot?: unknown; sidebarHidden?: boolean; tasks: Task[] };
+type Bot = { id: string; name: string; threadId: string; mainThreadId?: string; defaultBot?: unknown; hostsThreads?: true; hidden?: boolean; tasks: Task[] };
 type Child = { botId: string; threadId: string; title: string };
 
 let linked: LinkedServers;
@@ -85,24 +85,24 @@ describe("child threads", () => {
       { tool: "start_thread", arguments: { title: "Count files", message: "Do Count files.", device: "server-a" } },
     ]);
     const remote = /thread id: ([\w-]+)/.exec(said[2]!)![1]!;
-    const serverAHelper = (await bots(serverA)).find((bot) => bot.defaultBot)!.id;
+    const serverAHolder = (await bots(serverA)).find((bot) => bot.hostsThreads)!.id;
 
     await expect.poll(async () => (await childrenOf(desktopD, parent)).map((child) => [child.title, child.botId]), POLL)
-      .toEqual([["Changelog", helper.id], ["Count files", serverAHelper], ["Release notes", helper.id]]);
+      .toEqual([["Changelog", helper.id], ["Count files", serverAHolder], ["Release notes", helper.id]]);
     const tree = await childrenOf(desktopD, parent);
-    expect(tree).toContainEqual({ botId: serverAHelper, threadId: remote, title: "Count files" });
+    expect(tree).toContainEqual({ botId: serverAHolder, threadId: remote, title: "Count files" });
     await expect.poll(() => childrenOf(serverA, parent), POLL).toEqual(tree);
 
-    const listedOnDesktopD = (await bots(desktopD)).find((bot) => bot.id === serverAHelper)!;
-    expect(listedOnDesktopD).toMatchObject({ sidebarHidden: true });
+    const listedOnDesktopD = (await bots(desktopD)).find((bot) => bot.id === serverAHolder)!;
+    expect(listedOnDesktopD).toMatchObject({ hidden: true, hostsThreads: true });
     expect(listedOnDesktopD.defaultBot).toBeUndefined();
     expect((await bots(desktopD)).filter((bot) => bot.defaultBot).map((bot) => bot.id)).toEqual([helper.id]);
 
     const chip = (await messages(desktopD, parent)).find((message) => message.threadRef?.threadId === remote);
-    expect(chip).toMatchObject({ kind: "activity", threadRef: { botId: serverAHelper, title: "Count files", device: "server-a" }, from: { botId: helper.id } });
-    expect((await fetch(`${desktopD.url}/api/bots/${serverAHelper}/tasks/${remote}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(200);
-    await expect.poll(async () => (await bots(serverA)).find((bot) => bot.id === serverAHelper)!.threadId, POLL).toBe(remote);
-    expect((await bots(serverA)).find((bot) => bot.id === serverAHelper)!.mainThreadId).not.toBe(remote);
+    expect(chip).toMatchObject({ kind: "activity", threadRef: { botId: serverAHolder, title: "Count files", device: "server-a" }, from: { botId: helper.id } });
+    expect((await fetch(`${desktopD.url}/api/bots/${serverAHolder}/tasks/${remote}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(200);
+    await expect.poll(async () => (await bots(serverA)).find((bot) => bot.id === serverAHolder)!.threadId, POLL).toBe(remote);
+    expect((await bots(serverA)).find((bot) => bot.id === serverAHolder)!.mainThreadId).not.toBe(remote);
     expect((await messages(desktopD, remote)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Do Count files."]);
 
     await Promise.all([desktopD.stop(), serverA.stop()]);

@@ -17,16 +17,16 @@ let desktopD: LinkedServer;
 let serverA: LinkedServer;
 let scratch: string;
 let desktopDBot: string;
-let serverABot: string;
 const files = () => ({
   tools: join(scratch, "desktop-d-tools.json"), results: join(scratch, "desktop-d-results.jsonl"), desktopDDumps: join(scratch, "desktop-d-dumps"),
   release: join(scratch, "server-a-release"), serverADumps: join(scratch, "server-a-dumps"),
 });
 
-type Bot = { id: string; name: string; threadId: string; tasks: Array<{ threadId: string; title: string; busy?: boolean; modelSelection?: { instanceId: string; model: string } }> };
+type Bot = { id: string; name: string; threadId: string; hostsThreads?: true; tasks: Array<{ threadId: string; title: string; busy?: boolean; modelSelection?: { instanceId: string; model: string } }> };
 
 const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
-const serverATasks = async () => (await bots(serverA)).find((bot) => bot.id === serverABot)!.tasks;
+const serverAHolder = async () => (await bots(serverA)).find((bot) => bot.hostsThreads)!;
+const serverATasks = async () => (await serverAHolder()).tasks;
 const messages = async (server: LinkedServer, botId: string, threadId: string): Promise<Array<{ role: string; kind: string; text?: string }>> =>
   ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: never[] }).messages;
 
@@ -73,7 +73,7 @@ beforeAll(async () => {
   await bothOnline();
   const patched = await fetch(`${serverA.url}/api/config`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ threads: { maxConcurrentPerBot: 16 } }) });
   expect(patched.status).toBe(200);
-  [desktopDBot, serverABot] = await Promise.all([desktopD, serverA].map(async (server) => (await bots(server))[0]!.id));
+  desktopDBot = (await bots(desktopD))[0]!.id;
 }, 180_000);
 
 afterAll(async () => {
@@ -82,7 +82,7 @@ afterAll(async () => {
 }, 60_000);
 
 describe("threads on another device", () => {
-  it("runs on the other Device's helper bot with the chosen harness and model, is listed with its Device and state, and resumes its starter with the result", async () => {
+  it("runs on the other Device with the chosen harness and model, is listed with its Device and state, and resumes its starter with the result", async () => {
     const [started] = await desktopDTurn([startOnServerA("Count files")]);
     expect(started).toMatch(/^Started thread #Count files on server-a \[thread id: [\w-]+\]\. It is running now\./);
     const threadId = /thread id: ([\w-]+)/.exec(started!)![1]!;
@@ -92,7 +92,7 @@ describe("threads on another device", () => {
     await expect.poll(() => existsSync(files().serverADumps) ? readdirSync(files().serverADumps).length : 0, { timeout: 30_000 }).toBeGreaterThan(0);
     const dump = JSON.parse(readFileSync(join(files().serverADumps, readdirSync(files().serverADumps)[0]!), "utf8")) as { argv: string[] };
     expect(dump.argv[dump.argv.indexOf("--model") + 1]).toBe(CHOSEN.model);
-    expect((await messages(serverA, serverABot, threadId)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Do Count files."]);
+    expect((await messages(serverA, (await serverAHolder()).id, threadId)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Do Count files."]);
 
     expect((await desktopDTurn([{ tool: "list_threads" }]))[0]).toContain(`#Count files (on device server-a, running) [thread id: ${threadId}]`);
 
@@ -124,7 +124,7 @@ describe("threads on another device", () => {
     await expect.poll(async () => (await batch()).filter((task) => task.busy).length, { timeout: 60_000 }).toBe(0);
     for (const title of queued) {
       const task = (await batch()).find((one) => one.title === title)!;
-      expect((await messages(serverA, serverABot, task.threadId)).some((message) => message.role === "bot" && message.text === "released")).toBe(true);
+      expect((await messages(serverA, (await serverAHolder()).id, task.threadId)).some((message) => message.role === "bot" && message.text === "released")).toBe(true);
     }
     await expect.poll(async () => ((await desktopDTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device server-a, done\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
   }, 300_000);

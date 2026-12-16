@@ -362,6 +362,8 @@ export interface WireBot extends DefaultBotFields, BotAccessFields, SessionSetti
   rewound?: boolean;
   pinned?: boolean;
   hidden?: boolean;
+  /** Not a bot: the hidden holder of the Threads other Devices' bots run on this one. Each Thread acts as its own bot. */
+  hostsThreads?: true;
   /** On My Cloud, a bot its person moved into one of their teams: `moving` while it goes (no turns, its routines off),
    * `moved` once it lives there (archived here, shown as a line that opens the team). */
   movedTo?: BotMovedTo;
