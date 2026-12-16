@@ -60,7 +60,7 @@ describe.skipIf(!LIVE)("E2B sandboxes against the real E2B", () => {
       hostFor: host,
       template: process.env.DUSK_E2B_TEMPLATE || E2B_TEMPLATE,
       now: () => clock,
-      runTag: RUN,
+      tags: { duskRun: RUN },
     });
   });
 

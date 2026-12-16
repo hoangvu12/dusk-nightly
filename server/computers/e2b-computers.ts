@@ -23,6 +23,7 @@ export function createE2bComputers(deps: E2bComputersDeps) {
         dir: dirOf(computerId),
         apiKey: () => deps.apiKey(computerId) ?? "",
         hostFor: (botId) => e2bBotHost(`${E2B_COMPUTER_ALIAS_PREFIX}${computerId}`, botId),
+        tags: { duskComputer: computerId },
         ...(fakeApi ? { endpoints: { apiUrl: fakeApi, sandboxUrl: fakeApi } } : {}),
       });
       found.start();
@@ -44,7 +45,7 @@ export function createE2bComputers(deps: E2bComputersDeps) {
     hostBlocks: (computerIds: string[]) => computerIds.map((id) => of(id).hostBlocks()).join(""),
     async remove(computerId: string): Promise<void> {
       const gone = of(computerId);
-      await Promise.all(gone.bots().map((botId) => gone.remove(botId)));
+      await gone.removeEverywhere();
       gone.stop();
       sandboxes.delete(computerId);
       rmSync(dirOf(computerId), { recursive: true, force: true });

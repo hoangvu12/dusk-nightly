@@ -51,7 +51,7 @@ export function sandboxAddress(endpoints: E2bEndpoints, sandbox: E2bSandbox, por
 }
 
 export function createE2bApi(endpoints: E2bEndpoints, apiKey: string) {
-  const call = async <T>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T }> => {
+  const call = async <T>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T; nextToken: string | null }> => {
     const response = await fetch(new URL(path, endpoints.apiUrl), {
       method,
       headers: { "X-API-Key": apiKey, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
@@ -63,7 +63,7 @@ export function createE2bApi(endpoints: E2bEndpoints, apiKey: string) {
       const error = parseError(text);
       throw new E2bApiError(response.status, error.message || `HTTP ${response.status}`, error.error_code);
     }
-    return { status: response.status, body: (text ? JSON.parse(text) : undefined) as T };
+    return { status: response.status, body: (text ? JSON.parse(text) : undefined) as T, nextToken: response.headers.get("x-next-token") };
   };
   return {
     create: async (request: E2bCreate) => (await call<E2bSandbox>("POST", "/sandboxes", request)).body,
@@ -74,6 +74,17 @@ export function createE2bApi(endpoints: E2bEndpoints, apiKey: string) {
     },
     pause: async (sandboxId: string) => { await call("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/pause`, {}); },
     kill: async (sandboxId: string) => { await call("DELETE", `/sandboxes/${encodeURIComponent(sandboxId)}`); },
+    async list(tags: Record<string, string>): Promise<string[]> {
+      const ids: string[] = [];
+      let nextToken: string | null = null;
+      do {
+        const query = new URLSearchParams({ metadata: new URLSearchParams(tags).toString(), state: "running,paused", limit: "100", ...(nextToken ? { nextToken } : {}) });
+        const page: { body: Array<{ sandboxID: string }>; nextToken: string | null } = await call("GET", `/v2/sandboxes?${query}`);
+        ids.push(...page.body.map((sandbox) => sandbox.sandboxID));
+        nextToken = page.nextToken;
+      } while (nextToken);
+      return ids;
+    },
     uploadFile: async (sandbox: E2bSandbox, path: string, user: string, content: string) => {
       const address = sandboxAddress(endpoints, sandbox, ENVD_PORT, "https");
       const url = new URL("files", address.url);

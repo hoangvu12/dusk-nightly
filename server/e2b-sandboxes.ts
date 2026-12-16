@@ -11,6 +11,7 @@ import { sshConfigPath } from "./vps-ssh.ts";
 export const E2B_TEMPLATE = "dusk-desktop";
 export const SSH_BRIDGE_PORT = 8081;
 const SANDBOX_USER = "user";
+const SANDBOX_TAG = { dusk: "bot-desktop" };
 const IDLE_PAUSE_MS = 15 * 60_000;
 // E2B Hobby ends a run after one hour and loses it unless paused first.
 const RUN_PAUSE_MS = 55 * 60_000;
@@ -36,7 +37,7 @@ export interface E2bSandboxesOptions {
   template?: string;
   endpoints?: E2bEndpoints;
   now?: () => number;
-  runTag?: string;
+  tags?: Record<string, string>;
 }
 
 export function createE2bSandboxes(options: E2bSandboxesOptions) {
@@ -82,7 +83,7 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
         timeout: E2B_TIMEOUT_SECONDS,
         autoPause: true,
         network: { allowPublicTraffic: false },
-        metadata: { dusk: "bot-desktop", duskBot: botHash(botId), ...(options.runTag ? { duskRun: options.runTag } : {}) },
+        metadata: { ...SANDBOX_TAG, duskBot: botHash(botId), ...options.tags },
       });
     } catch (error) {
       const message = createRefusal(error);
@@ -156,6 +157,13 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
       await Promise.all(due.map(([botId]) => pause(botId).catch(() => undefined)));
     },
     bots: (): string[] => Object.keys(readRecords()),
+    async removeEverywhere(): Promise<void> {
+      const { api: e2b } = await api();
+      const ids = new Set([...Object.values(readRecords()).map((record) => record.sandboxId), ...await e2b.list({ ...SANDBOX_TAG, ...options.tags })]);
+      for (const id of ids) await e2b.kill(id).catch((error: unknown) => { if (!(error instanceof E2bApiError && error.status === 404)) throw error; });
+      running.clear();
+      writeRecords({});
+    },
     async remove(botId: string): Promise<void> {
       const record = readRecords()[botId];
       running.delete(botId);
