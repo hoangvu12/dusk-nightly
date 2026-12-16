@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { blocksSources, createAppUpdater, DESKTOP_MANIFEST_URL, DOWNLOAD_PAGE, installerIn, installerUrl, justUpdated, LOOKUP_BACKOFF_MS, OFFLINE_CHECKS_BEFORE_FAILED, POLICY_SOURCES, SLOW_UNPACKS_BEFORE_FAILED, quietNow, RELEASE_KEYS, SKEWED_IDLE_MS, storedBucket, sumsUrl, updatePlace, verifiedRelease, zipIn, zipUrl } from "./app-update.mjs";
+import { blocksSources, createAppUpdater, DESKTOP_MANIFEST_URL, DOWNLOAD_PAGE, installerIn, installerUrl, justUpdated, LOOKUP_BACKOFF_MS, OFFLINE_CHECKS_BEFORE_FAILED, SLOW_UNPACKS_BEFORE_FAILED, quietNow, RELEASE_KEYS, SKEWED_IDLE_MS, storedBucket, sumsUrl, updatePlace, verifiedRelease, zipIn, zipUrl } from "./app-update.mjs";
 import { blockMap } from "./app-update-blocks.mjs";
 import { failReason, resumableDownload, UpdateError } from "./app-update-download.mjs";
 import { updateFailStage } from "./experience-relay.mjs";
@@ -19,6 +19,7 @@ function manifest(version, sums, kid = "test-desk", key = privateKey) {
 }
 const IDLE = { ready: null, available: null, progress: null, checking: false, failed: false, retrying: false, blocked: null, manual: null };
 const noWait = { wait: async () => {} };
+const POLICY = "https://policy.test/update-policy.json";
 
 /** a Response for `body`, honouring a Range header like GitHub and dusk.bot do */
 function served(body, init = {}) {
@@ -58,7 +59,7 @@ function world({ version = "1.1.0", current = "1.0.0", signed = true, zip = Buff
     },
     installer: { prepare: async (file, v) => { w.prepared.push({ file, v, bytes: readFileSync(file) }); await prepare(); }, install: () => { w.installed += 1; } },
     quiet: async () => w.quiet, fallback: { check: async () => { w.told += 1; return null; } }, onState: (s) => w.states.push(s), onFailed: (m, info) => w.failures.push({ m, ...info }),
-    timers: { setTimeout: (fn) => { w.timers.push(fn); return w.timers.length; }, clearTimeout: () => {} }, ...options,
+    timers: { setTimeout: (fn) => { w.timers.push(fn); return w.timers.length; }, clearTimeout: () => {} }, policySources: [POLICY], ...options,
   });
   return w;
 }
@@ -91,32 +92,32 @@ function policyDoc(policy, key = privateKey) {
 }
 
 test("the signed update policy holds a paused, blocked or staged version back, and a newer policy lets it in", async () => {
-  const paused = world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }) } });
+  const paused = world({ extra: { [POLICY]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }) } });
   assert.equal(await paused.updater.check(), null);
   assert.equal(paused.prepared.length, 0);
   assert.equal(paused.told, 0);
-  paused.routes.set(POLICY_SOURCES[0], policyDoc({ serial: 3, floor: null, blocked: [] }));
+  paused.routes.set(POLICY, policyDoc({ serial: 3, floor: null, blocked: [] }));
   assert.equal(await paused.updater.check(), "1.1.0");
   done(paused);
 
-  const forged = world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }, generateKeyPairSync("ed25519").privateKey) } });
+  const forged = world({ extra: { [POLICY]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }, generateKeyPairSync("ed25519").privateKey) } });
   assert.equal(await forged.updater.check(), "1.1.0", "a policy no pinned key signed holds nothing back");
   done(forged);
 
-  const staged = (bucket) => world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => bucket } });
+  const staged = (bucket) => world({ extra: { [POLICY]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => bucket } });
   const inside = staged(19), outside = staged(20);
   assert.equal(await inside.updater.check(), "1.1.0");
   assert.equal(await outside.updater.check(), null);
   done(inside); done(outside);
 
-  const linked = (server) => world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => 80, serverRuns: () => server } });
+  const linked = (server) => world({ extra: { [POLICY]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => 80, serverRuns: () => server } });
   const runsIt = linked("1.1.0"), runsNewer = linked("1.2.0"), runsOlder = linked("1.0.0"), none = linked(null);
   assert.equal(await runsIt.updater.check(), "1.1.0", "the own server already runs it");
   assert.equal(await runsNewer.updater.check(), "1.1.0");
   assert.equal(await runsOlder.updater.check(), null);
   assert.equal(await none.updater.check(), null);
   done(runsIt); done(runsNewer); done(runsOlder); done(none);
-  const pausedLinked = world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }) }, options: { serverRuns: () => "1.1.0" } });
+  const pausedLinked = world({ extra: { [POLICY]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }) }, options: { serverRuns: () => "1.1.0" } });
   assert.equal(await pausedLinked.updater.check(), null, "a pause still holds");
   done(pausedLinked);
 });
@@ -124,7 +125,7 @@ test("the signed update policy holds a paused, blocked or staged version back, a
 test("a policy that pauses after the download keeps the quiet restart from happening", async () => {
   const w = world();
   await w.updater.check();
-  w.routes.set(POLICY_SOURCES[0], policyDoc({ serial: 5, floor: null, blocked: [], paused: true }));
+  w.routes.set(POLICY, policyDoc({ serial: 5, floor: null, blocked: [], paused: true }));
   await w.updater.check();
   w.quiet = true;
   await w.timers.shift()();

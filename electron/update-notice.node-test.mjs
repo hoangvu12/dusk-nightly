@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { createHash, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
 import test from "node:test";
 
-import { createPolicyGuard, POLICY_SOURCES } from "./app-update.mjs";
+import { createPolicyGuard } from "./app-update.mjs";
 import { createUpdateNotice } from "./update-notice.mjs";
+
+const POLICY = "https://policy.test/update-policy.json";
 
 function setup(answer, extra = {}) {
   const notes = [], opened = [];
@@ -56,19 +58,19 @@ test("a failing server is logged, never thrown", async () => {
 });
 
 test("a release the signed policy holds back from this install is not told, and is told once the rollout reaches it", async () => {
-  const routes = new Map([[POLICY_SOURCES[0], policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "0.1.150": 20 } })]]);
+  const routes = new Map([[POLICY, policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "0.1.150": 20 } })]]);
   const fetchImpl = async url => routes.has(url) ? new Response(routes.get(url), { status: 200 }) : new Response("no", { status: 404 });
   const answer = { current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://github.com/hoangvu12/dusk-nightly/releases" };
   const lines = [];
-  const outside = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, bucket: () => 80 }).held, log: line => lines.push(line) });
+  const outside = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, sources: [POLICY], bucket: () => 80 }).held, log: line => lines.push(line) });
   assert.equal(await outside.notice.check(), null);
   assert.equal(await outside.notice.check(), null);
   assert.equal(outside.notes.length, 0);
   assert.equal(outside.opened.length, 0);
   assert.deepEqual(lines, ["update notice: 0.1.150 is held back (rollout)"]);
-  const inside = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, bucket: () => 5 }).held });
+  const inside = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, sources: [POLICY], bucket: () => 5 }).held });
   assert.equal(await inside.notice.check(), "0.1.150");
-  routes.set(POLICY_SOURCES[0], policyDoc({ serial: 2, floor: null, blocked: [] }));
+  routes.set(POLICY, policyDoc({ serial: 2, floor: null, blocked: [] }));
   assert.equal(await outside.notice.check(), "0.1.150");
   assert.equal(outside.notes.length, 1);
 });
@@ -76,8 +78,8 @@ test("a release the signed policy holds back from this install is not told, and 
 test("a paused or blocked release is not told, and a policy no source gives holds nothing back", async () => {
   const answer = { current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://github.com/hoangvu12/dusk-nightly/releases" };
   for (const policy of [{ serial: 3, floor: null, blocked: [], paused: true }, { serial: 3, floor: null, blocked: ["0.1.150"] }]) {
-    const fetchImpl = async url => url === POLICY_SOURCES[0] ? new Response(policyDoc(policy), { status: 200 }) : new Response("no", { status: 404 });
-    const { notice, notes } = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, bucket: () => 0 }).held });
+    const fetchImpl = async url => url === POLICY ? new Response(policyDoc(policy), { status: 200 }) : new Response("no", { status: 404 });
+    const { notice, notes } = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, sources: [POLICY], bucket: () => 0 }).held });
     assert.equal(await notice.check(), null);
     assert.equal(notes.length, 0);
   }

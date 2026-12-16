@@ -56,7 +56,7 @@ test("a windows install takes the next nightly's installer from the fork's relea
   assert.equal(await w.updater.check(), NEXT);
   assert.deepEqual(w.prepared, [{ version: NEXT, bytes: "next setup bytes" }]);
   assert.deepEqual(w.fetched.filter((url) => !url.startsWith(FORK)), []);
-  assert.deepEqual(w.fetched.slice(0, 2), [`${FORK}/download/feed/latest.json`, `${FORK}/download/v${NEXT}/SHA256SUMS`]);
+  assert.deepEqual(w.fetched, [`${FORK}/download/feed/latest.json`, `${FORK}/download/v${NEXT}/SHA256SUMS`, `${FORK}/download/v${NEXT}/${SETUP}`]);
   rmSync(w.dir, { recursive: true, force: true });
 });
 

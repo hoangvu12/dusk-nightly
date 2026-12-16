@@ -8,8 +8,6 @@
 // and an AppImage by replacing its own file (app-update-linux.mjs); a .deb is shown a link to its own installer.
 // a downloaded update installs when the app quits, or at a quiet moment (locked, or no window focused and nobody touched
 // the mac for QUIET_IDLE_MS, with no turn, call or dictation running), and the app shows "restart to update" while it waits.
-// the signed update policy (POLICY_SOURCES) may hold a version back: paused, blocked, below the floor, or outside its staged
-// rollout share for this install's fixed bucket; a version held back is neither downloaded nor restarted into.
 import { execFile } from "node:child_process";
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import { accessSync, constants, createReadStream, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -42,7 +40,7 @@ const slowUnpack = (error) => error instanceof UpdateError && error.stage === "i
 export const RELEASE_KEYS = Object.freeze([{ kid: "nightly-2026-12", x: "YoWj-lmUhEIsImxR8izZQK3mQ2mMr6HvuloIYwmMprQ" }]);
 const CHECK_EVERY_MS = 30 * 60_000;
 const JITTER_MS = 10 * 60_000;
-export const POLICY_SOURCES = Object.freeze([`${RELEASES}/download/feed/update-policy.json`]);
+export const POLICY_SOURCES = Object.freeze([]);
 const SEMVER = /^\d+\.\d+\.\d+$/;
 const RELEASE_VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-nightly\.(\d+))?$/;
 const AFTER_EVERY_NIGHTLY = Infinity;
