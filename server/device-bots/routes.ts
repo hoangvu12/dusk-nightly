@@ -214,7 +214,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
         const answer = answers.get(deviceId);
         if (!answer) return holding.bots.map((bot) => ({ ...shown(bot, deviceId), messages: [], hasMore: false, activeLeafId: null }));
         return (answer.bots ?? []).map((bot) => ({ ...elsewhere(bot), chiefOfStaff: undefined, deviceOffline: false }));
-      }).filter((bot) => !here(bot.id));
+      }).filter((bot) => !here(bot.id) && (bot.movedTo as { state?: string } | undefined)?.state !== "moved");
       const groups = [...held].flatMap(([deviceId, holding]): Wire[] => answers.get(deviceId)?.groups?.map((group) => ({ ...group, deviceOffline: false }))
         ?? holding.groups.map((group) => ({ ...shown(group, deviceId), messages: [], hasMore: false })));
       const fromAnswers = [...answers.values()];
