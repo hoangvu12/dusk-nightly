@@ -747,7 +747,7 @@ export type Action =
   | { type: "renameTask"; botId: string; threadId: string; title: string }
   | { type: "regenerateTaskTitle"; botId: string; threadId: string; onSettled?: (ok: boolean) => void }
   | { type: "deleteTask"; botId: string; threadId: string }
-  | { type: "newBot"; section?: string; preserveSelection?: boolean; onCreated?: (bot: Bot) => void; onError?: (message: string) => void;
+  | { type: "newBot"; section?: string; device?: string; preserveSelection?: boolean; onCreated?: (bot: Bot) => void; onError?: (message: string) => void;
       /** Create New Bot's choices: the name, the shape and the colour, over the New bot defaults. */
       look?: { name: string; color: MausColor; mascotBody: BotBodyId } }
   | { type: "botCreationPending"; on: boolean }

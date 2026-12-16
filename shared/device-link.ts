@@ -23,3 +23,5 @@ export interface DeviceSettings {
   name?: string;
   alwaysOn?: boolean;
 }
+
+export const ON_DEVICE_PARAM = "onDevice";

@@ -7,7 +7,8 @@ import { viewersDefaultBot } from "../../shared/default-bot.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
 import type { DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
-import { workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
+import { workOrigin, workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
+import { ownerOrAdmin } from "../request-auth.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import { hasQueuedSteeredMessages, queuedThreadPosition, queueSteeredMessage } from "../steer-queue.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
@@ -280,5 +281,20 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
       return json(res, started.status, started.body);
     };
 
-  return { internalRoutes, personas };
+  const routes: RouteHandler = async ({ req, res, path, method, auth, json, readBody }) => {
+    const asked = /^\/api\/bots\/([^/]+)\/(devices|device-threads)$/.exec(path);
+    const bot = asked && ownerOrAdmin(auth) ? store.bot(decodeURIComponent(asked[1]!)) : undefined;
+    if (!bot) return PASS;
+    if (asked![2] === "devices") return method === "GET" ? json(res, 200, { devices: link.devices() }) : PASS;
+    if (method !== "POST") return PASS;
+    const body = await readBody(req, 200_000);
+    const threadId = typeof body.threadId === "string" ? body.threadId : "";
+    if (!store.taskByThread(bot.id, threadId) && bot.threadId !== threadId) return json(res, 404, { error: "That conversation is not this bot's." });
+    const message = typeof body.message === "string" ? body.message.trim() : "";
+    const started = await start(bot, threadId, workOrigin({ role: "user", kind: "text", text: message }),
+      { device: body.device, title: message.split("\n", 1)[0]!.trim().slice(0, 80), message });
+    return json(res, started.status, started.body);
+  };
+
+  return { internalRoutes, personas, routes };
 }

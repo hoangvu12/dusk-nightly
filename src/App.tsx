@@ -68,6 +68,7 @@ import { cloudFirstRun, cloudWelcomeVisible, useCloudWelcome } from "@/lib/cloud
 import { engineReady } from "@/components/EngineLibrary";
 import { CommandPalette } from "@/components/CommandPalette";
 import { CreateBotDialog, openCreateBot } from "@/components/CreateBotDialog";
+import { NewDeviceThreadDialog } from "@/components/DeviceMenu";
 import { PANEL_DOCKS_AT, PanelSlot } from "@/components/PanelSlot";
 import { PanelPlaceholder } from "@/components/bot-panel/PanelPlaceholder";
 import { TitleTooltips } from "@/components/TitleTooltips";
@@ -426,6 +427,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       </AnimatePresence>
       {/* After the modals: same z-50 tier, so DOM order keeps the palette on top. */}
       <CreateBotDialog />
+      <NewDeviceThreadDialog />
       <CommandPalette onOpenChange={setPaletteOpen} />
       <TitleTooltips />
       {/* Blink resolves -webkit-app-region in DOM order, so this no-drag twin after the headers cuts the drawer button back out. */}

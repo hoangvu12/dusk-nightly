@@ -7,8 +7,11 @@ import { t } from "@/lib/i18n";
 import { openBotThread } from "@/state/thread-navigation";
 import { useStore, type Bot } from "@/state/store";
 import { confirmConversationDelete, ConversationRows } from "./ConversationRows";
+import { useNewDeviceThread } from "./DeviceMenu";
 import { MENU_ITEM_SEPARATOR, MENU_LABEL, MENU_SHEET } from "./menu-recipe";
 import { useMenuMotion } from "./MenuMotion";
+
+const NEW_ITEM = "flex min-h-[34px] w-full items-center gap-2 rounded-[10px] px-2 py-1 text-left text-[13px] leading-[18px] text-ink hover:bg-ink/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus touch:min-h-11";
 
 /** The small menu under a header crumb: the bot's conversations, main first, and New conversation at the bottom. `anchor`
  * holds the crumb and the menu, so a press outside it closes the menu and one on the crumb does not reopen it. */
@@ -20,6 +23,7 @@ export function ConversationSwitcher({ bot, open, onClose, anchor }: {
 }) {
   const { dispatch } = useStore();
   const motion = useMenuMotion(open);
+  const newOnDevice = useNewDeviceThread();
   const menuRef = useRef<HTMLDivElement>(null);
   const canEdit = bot.yourAccess !== "view";
   const [query, setQuery] = useState("");
@@ -121,11 +125,17 @@ export function ConversationSwitcher({ bot, open, onClose, anchor }: {
                 dispatch({ type: "newTask", botId: bot.id });
                 onClose(false);
               }}
-              className="flex min-h-[34px] w-full items-center gap-2 rounded-[10px] px-2 py-1 text-left text-[13px] leading-[18px] text-ink hover:bg-ink/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus touch:min-h-11"
+              className={NEW_ITEM}
             >
               <SquarePen size={14} aria-hidden="true" className="shrink-0 text-ink-secondary" />
               <span className="truncate">{t("botPanel.conversations.new")}</span>
             </button>
+            {newOnDevice && (
+              <button type="button" role="menuitem" data-conversation-new-on-device="" onClick={() => { onClose(false); newOnDevice(bot.id); }} className={NEW_ITEM}>
+                <SquarePen size={14} aria-hidden="true" className="shrink-0 text-ink-secondary" />
+                <span className="truncate">{t("deviceMenu.newThread")}</span>
+              </button>
+            )}
           </>
         )}
       </div>

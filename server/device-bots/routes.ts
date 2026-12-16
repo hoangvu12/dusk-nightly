@@ -7,6 +7,7 @@ import { onJsonBody } from "../harness/http.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
 import { PASS, type RouteContext, type RouteHandler } from "../routes/table.ts";
 import type { DeviceLink } from "../device-link/link.ts";
+import { ON_DEVICE_PARAM } from "../../shared/device-link.ts";
 import { appEvents, appRequest, OWN_ONLY_HEADER, RELAYED_FIELD } from "./serve.ts";
 
 type Wire = Record<string, unknown> & { id: string };
@@ -232,8 +233,8 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
     const { req, path, method, auth } = ctx;
     if (!path.startsWith("/api/") || req.headers[OWN_ONLY_HEADER] || !ownerOrAdmin(auth)) return PASS;
     const owned = /^\/api\/(bots|groups|threads)\/([^/]+)/.exec(path);
-    const deviceId = owned ? owners[owned[1] as keyof typeof owners].get(decodeURIComponent(owned[2]!)) : undefined;
-    if (deviceId) return forward(deviceId, ctx);
+    const deviceId = (owned ? owners[owned[1] as keyof typeof owners].get(decodeURIComponent(owned[2]!)) : undefined) ?? ctx.url.searchParams.get(ON_DEVICE_PARAM);
+    if (deviceId && deviceId !== link.id) return forward(deviceId, ctx);
     if (method !== "GET") return PASS;
     if (path === "/api/bots") return mergedChat(ctx);
     if (path === "/api/transcripts") return transcripts(ctx);

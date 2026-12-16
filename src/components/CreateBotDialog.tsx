@@ -18,6 +18,7 @@ import { focusComposerWhenShown } from "./AskCard";
 import { Icon } from "./Icon";
 import { hoverGaze } from "./mascot-engine";
 import { BodyRing } from "./mascot-view";
+import { NewBotDevice } from "./DeviceMenu";
 import { SIMPLE_BUTTONS, SIMPLE_CARD, SettingsGroup } from "./SettingsPrimitives";
 import { compactBackdropStyle, compactSheetStyle } from "./compact-settings-sheet";
 import "../styles/settings.css";
@@ -53,6 +54,7 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () => 
   // the dialog opens on a shape and colour of its own choosing, a new one each time
   const [body, setBody] = useState<DuskBodyId>(() => pick(DUSK_BODY_IDS));
   const [color, setColor] = useState<MausColor>(() => pick(PICKER_COLORS));
+  const [device, setDevice] = useState<string>();
   const dialog = useRef<HTMLDivElement>(null);
   const played = useDialogMotion();
   const mascot = useRef<MausAvatarHandle>(null);
@@ -100,7 +102,7 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () => 
     started.current = false;
     setError(null);
     setCreating(true);
-    dispatch({ type: "newBot", section, look: { name: name.trim(), color, mascotBody: body },
+    dispatch({ type: "newBot", section, device, look: { name: name.trim(), color, mascotBody: body },
       // the new chat's box takes the keyboard from this closing dialog, however long the bot took to make
       onCreated: () => { if (dialog.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); onClose(); focusComposerWhenShown(); }, onError: (message) => { setCreating(false); setError(message); } });
   };
@@ -205,6 +207,7 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () => 
                   </div>
                 </div>
               </SettingsGroup>
+              <NewBotDevice device={device} disabled={creating} onChange={setDevice} />
             </div>
           </div>
           {error && <p role="alert" data-create-bot-error="" className="m-0 shrink-0 px-6 pb-2 text-[13px] leading-[18px] text-danger">{error}</p>}

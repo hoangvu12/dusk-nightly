@@ -1,3 +1,4 @@
+import { useNewDeviceThread } from "./DeviceMenu";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, useStore, type Bot } from "@/state/store";
@@ -70,6 +71,7 @@ export function BotContextMenu({
   const more = moreIntent.current;
   const shown = motion.value;
   const { state, dispatch } = useStore();
+  const newOnDevice = useNewDeviceThread();
   const admin = useOwnerOrAdmin();
   const member = admin === false;
   const mayMove = useMayMoveBots();
@@ -260,7 +262,7 @@ export function BotContextMenu({
   const remove = member ? null : <BotDeleteMenuItem key="delete" deleting={deleting} className={cn(GROK_MENU_ITEM, GROK_ROW_FILL, "text-ink hover:bg-transparent")} labelClassName={cn(GROK_LABEL, GROK_DANGER)} icon={deleting ? undefined : <GrokMenuIcon name="trash" danger />} label={t("sidebar.grok.delete")} onClick={() => { onClose(); onDelete(bot); }} />;
   const groups = [
     [remoteClient ? null : grokItem(bot.pinned ? "pin-slash" : "pin", bot.pinned ? t("sidebar.bot.unpin") : t("sidebar.bot.pin"), () => dispatch({ type: "updateBot", botId: bot.id, patch: { pinned: !bot.pinned } })), moveTo, readState],
-    [rename],
+    [rename, newOnDevice && !member ? grokItem("pencil-square", t("deviceMenu.newThread"), () => newOnDevice(bot.id)) : null],
     [copyId],
     [settings],
     [hide, remove],

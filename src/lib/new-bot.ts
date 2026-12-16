@@ -8,6 +8,7 @@ import { BotCreationDraft } from "./bot-creation-draft";
 import { isBotLimitRefusal } from "./bot-limit";
 import { createConfiguredBot } from "./create-configured-bot";
 import { t } from "./i18n";
+import { onDevice } from "./on-device";
 import { botCreated } from "./product-events";
 import { readBotDefaults, type BotDefaultsAnswer } from "./bot-defaults-prefetch";
 
@@ -81,8 +82,9 @@ async function createNewBot(section: string | undefined, bots: readonly Bot[], t
 
 /** New bot: a bot made at once from the New bot defaults, with its chat open and ready for the first message. */
 export async function makeNewBot(action: Extract<Action, { type: "newBot" }>, bots: readonly Bot[], dispatch: (action: Action) => void,
-  request: typeof api = api): Promise<void> {
+  here: typeof api = api): Promise<void> {
   if (currentTeamPeople()?.admin === false) return;
+  const request = action.device ? onDevice(here, action.device) : here;
   let made: Awaited<ReturnType<typeof createNewBot>>;
   try {
     made = await createNewBot(action.section, bots, currentTeamPeople(), request, action.look);
