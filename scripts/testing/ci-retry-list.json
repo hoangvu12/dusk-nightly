@@ -203,6 +203,27 @@
       "owner": "hoangvu12",
       "reason": "A 3 s wall-clock bound; took 3.12 s in dusk-nightly's ubuntu shard 7/8 (run 49652739412) with 4 files at once. Passes locally.",
       "since": "2026-12-15"
+    },
+    {
+      "file": "server/vps-routing.test.ts",
+      "test": "VPS turn routing e2e (fake ACP fleet + fake docker over SSH) > keeps each bot on its own SSH alias: per-bot routing, a merged inventory, and the move guards",
+      "owner": "hoangvu12",
+      "reason": "dusk-nightly: a move guard answered 409 in nightly run 49700757499; locally it failed only while other test jobs shared the machine and passed 10 of 10 runs alone.",
+      "since": "2026-12-16"
+    },
+    {
+      "file": "server/cloud-mac.e2e.test.ts",
+      "test": "a dusk cloud's bot uses the person's screen through the Mac's computer control only once they allow it, and Stop stops it",
+      "owner": "hoangvu12",
+      "reason": "dusk-nightly: the prompt dump was still empty when read in nightly run 49698521650; passed when the job was rerun.",
+      "since": "2026-12-16"
+    },
+    {
+      "file": "server/index.test.ts",
+      "test": "harness HTTP API > refuses a second live server that shares the same data directory",
+      "owner": "hoangvu12",
+      "reason": "dusk-nightly: the competing server did not exit in time in nightly run 49700757499; passes locally.",
+      "since": "2026-12-16"
     }
   ]
 }
