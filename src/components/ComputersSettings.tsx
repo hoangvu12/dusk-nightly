@@ -5,13 +5,16 @@ import { useComputers } from "@/lib/computers";
 import { t } from "@/lib/i18n";
 import { friendlyError } from "@/lib/plain-error";
 import { api } from "@/state/store";
-import type { ComputersView, NewComputer, WireComputer } from "../../shared/computers";
+import type { ComputersView, NewComputer, SshLogin, WireComputer } from "../../shared/computers";
+import { Segmented } from "./bot-panel/rows";
 import { FormDialog, FormField, NavRow, NoteRow } from "./ListRows";
 import { SettingsGroup, SettingsRows } from "./SettingsPrimitives";
-import { textAreaCls, textFieldCls } from "./ui/GrokDialog";
+import { fieldLabelCls, textAreaCls, textFieldCls } from "./ui/GrokDialog";
 
 const POLL_MS = 3_000;
-const EMPTY: NewComputer = { kind: "ssh", name: "", address: "", secret: "" };
+const EMPTY: NewComputer = { kind: "ssh", login: "key", name: "", address: "", secret: "" };
+const LOGINS: readonly SshLogin[] = ["key", "token", "password"];
+const LOGIN_LABEL = { key: "settings.computers.loginKey", token: "settings.computers.loginToken", password: "settings.computers.loginPassword" } as const;
 const EMPTY_E2B: NewComputer = { kind: "e2b", name: "E2B", address: "", secret: "" };
 
 export function ComputersGroup() {
@@ -75,10 +78,24 @@ export function ComputersGroup() {
             saveLabel={t("settings.computers.save")} busy={busy} error={error ?? undefined}
             canSave={Boolean(adding.name.trim() && adding.address.trim() && adding.secret.trim())} onSave={add} onClose={() => open({})}>
             <FormField label={t("settings.computers.name")}><input autoFocus maxLength={60} {...field("name")} /></FormField>
-            <FormField label={t("settings.computers.address")}><input placeholder="ubuntu@203.0.113.7:22" spellCheck={false} {...field("address")} /></FormField>
-            <FormField label={t("settings.computers.key")}>
-              <textarea rows={5} spellCheck={false} autoComplete="off" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" {...field("secret")} className={`${textAreaCls} font-mono text-[12px]`} />
+            <div className="flex flex-col gap-1">
+              <span className={fieldLabelCls}>{t("settings.computers.login")}</span>
+              <Segmented attr="data-computer-login" label={t("settings.computers.login")} value={adding.login ?? "key"}
+                onChange={(login) => setAdding({ ...adding, login, secret: "" })}
+                options={LOGINS.map((value) => ({ value, label: t(LOGIN_LABEL[value]), disabled: busy }))} />
+            </div>
+            <FormField label={t("settings.computers.address")}>
+              <input placeholder={adding.login === "token" ? "203.0.113.7:2222" : "ubuntu@203.0.113.7:22"} spellCheck={false} {...field("address")} />
             </FormField>
+            {adding.login === "token" || adding.login === "password" ? (
+              <FormField label={t(adding.login === "token" ? "settings.computers.token" : "settings.computers.password")}>
+                <input type="password" spellCheck={false} autoComplete="off" {...field("secret")} />
+              </FormField>
+            ) : (
+              <FormField label={t("settings.computers.key")}>
+                <textarea rows={5} spellCheck={false} autoComplete="off" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" {...field("secret")} className={`${textAreaCls} font-mono text-[12px]`} />
+              </FormField>
+            )}
           </FormDialog>
         )}
       </AnimatePresence>

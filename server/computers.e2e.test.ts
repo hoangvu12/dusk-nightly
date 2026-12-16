@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -12,6 +13,8 @@ import { vpsContainerName } from "./vps-computer.ts";
 const KEY_BODY = randomBytes(48).toString("base64");
 const KEY = `-----BEGIN OPENSSH PRIVATE KEY-----\n${KEY_BODY}\n-----END OPENSSH PRIVATE KEY-----`;
 const SETTLE_MS = 20_000;
+const TOKEN = `tok_${randomBytes(16).toString("hex")}`;
+const PASSWORD = `pass ${randomBytes(12).toString("hex")}`;
 
 type Bot = { id: string; threadId: string; computer?: string; vpsAlias?: string };
 type SshCall = { args: string[]; config: string | null; block: string[]; identity: string | null };
@@ -23,6 +26,7 @@ let laptopC: LinkedServer;
 let box: Awaited<ReturnType<typeof createTeamVpsFixture>>;
 let directory: string;
 let sshLog: string;
+let loginLog: string;
 let computer: WireComputer;
 const envBefore = { DUSK_VERIFY_HOME_OUTSIDE: process.env.DUSK_VERIFY_HOME_OUTSIDE, DUSK_VPS_DESKTOP: process.env.DUSK_VPS_DESKTOP };
 
@@ -51,6 +55,17 @@ const container = (botId: string) => readdirSync(box.records).filter((file) => f
   .map((file) => JSON.parse(readFileSync(join(box.records, file), "utf8")) as { Name: string; State: { Running: boolean } })
   .find((row) => row.Name === `/${vpsContainerName(botId)}`) ?? null;
 const sshCalls = () => readFileSync(sshLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as SshCall);
+const passwordLogins = () => readFileSync(loginLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { to: string; typed: string; command: string });
+const callsTo = (server: LinkedServer, alias: string) => sshCalls().filter((call) => call.config?.startsWith(dirname(server.dataDir)) && call.args.at(-2) === alias);
+
+async function neverStored(secret: string): Promise<void> {
+  for (const server of [desktopD, serverA, laptopC]) {
+    expect(JSON.stringify(await api(server, "/api/computers")).includes(secret)).toBe(false);
+    expect(JSON.stringify(await api(server, "/api/saved-secrets")).includes(secret)).toBe(false);
+    expect(readFileSync(join(server.dataDir, "computers.json"), "utf8").includes(secret)).toBe(false);
+    expect(readFileSync(server.logPath, "utf8").includes(secret), server.logPath).toBe(false);
+  }
+}
 
 async function botOnBox(server: LinkedServer, name: string): Promise<Bot> {
   const bot = (await api<{ bot: Bot }>(server, "/api/bots", { method: "POST", body: { name } })).body.bot;
@@ -67,6 +82,8 @@ describe.skipIf(process.platform === "win32")("Computers added once", () => {
     mkdirSync(here);
     sshLog = join(directory, "ssh.jsonl");
     writeFileSync(sshLog, "");
+    loginLog = join(directory, "password-logins.jsonl");
+    writeFileSync(loginLog, "");
     writeFileSync(join(here, "ssh"), `#!${process.execPath}
   const { spawn, spawnSync } = require('node:child_process');
   const fs = require('node:fs');
@@ -76,8 +93,14 @@ describe.skipIf(process.platform === "win32")("Computers added once", () => {
   const lines = config ? fs.readFileSync(config, 'utf8').split('\\n') : [];
   const start = lines.indexOf('Host ' + host);
   const block = start < 0 ? [] : lines.slice(start + 1, lines.findIndex((line, index) => index > start && line.startsWith('Host '))).map((line) => line.trim()).filter(Boolean);
-  const identity = block.find((line) => line.startsWith('IdentityFile '));
+  const identity = block.find((line) => line.startsWith('IdentityFile ') && line !== 'IdentityFile none');
   fs.appendFileSync(${JSON.stringify(sshLog)}, JSON.stringify({ args, config, block, identity: identity ? fs.readFileSync(JSON.parse(identity.slice(13)), 'utf8') : null }) + '\\n');
+  if (args.includes('PubkeyAuthentication=no')) {
+    const typed = spawnSync(process.env.SSH_ASKPASS, ['password: '], { encoding: 'utf8' }).stdout.replace(/\\n$/, '');
+    fs.appendFileSync(${JSON.stringify(loginLog)}, JSON.stringify({ to: args.at(-2), typed, command: args.at(-1) }) + '\\n');
+    if (typed !== ${JSON.stringify(PASSWORD)}) { process.stderr.write('u@box.example.test: Permission denied (password).\\n'); process.exit(255); }
+    process.exit(0);
+  }
   if (args.includes('-N')) {
     const tunnel = spawn(${JSON.stringify(join(box.localVm.binDir, "ssh"))}, args, { stdio: 'inherit' });
     process.on('SIGTERM', () => tunnel.kill('SIGTERM'));
@@ -88,7 +111,8 @@ describe.skipIf(process.platform === "win32")("Computers added once", () => {
   }
   `, { mode: 0o700 });
     Object.assign(process.env, { DUSK_VERIFY_HOME_OUTSIDE: "1", DUSK_VPS_DESKTOP: "cua" });
-    linked = await launchLinkedServers(["desktop-d", "server-a", "laptop-c"], { pathFirst: here });
+    const sshKeygenDir = dirname(execFileSync("which", ["ssh-keygen"], { encoding: "utf8" }).trim());
+    linked = await launchLinkedServers(["desktop-d", "server-a", "laptop-c"], { pathFirst: `${here}:${sshKeygenDir}` });
     [desktopD, serverA, laptopC] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
     expect((await api(desktopD, "/api/home", { method: "PUT", body: { home: serverA.id } })).status).toBe(200);
   }, 120_000);
@@ -164,4 +188,50 @@ describe.skipIf(process.platform === "win32")("Computers added once", () => {
     expect(notes).toContain("Studio box was removed from your computers, so this bot is back on auto.");
     expect((await api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} })).status).not.toBe(200);
   }, 60_000);
+
+  it("adds a box that signs in with a token as its user name, keeping the token only in the vault", async () => {
+    expect((await api(desktopD, "/api/computers", { method: "POST", body: { login: "token", name: "Token box", address: "ubuntu@box.example.test:2222", secret: TOKEN } })).status).toBe(400);
+    const added = await api<{ computer: WireComputer }>(desktopD, "/api/computers", { method: "POST", body: { login: "token", name: "Token box", address: "box.example.test:2222", secret: TOKEN } });
+    expect(added.status, JSON.stringify(added.body)).toBe(201);
+    computer = added.body.computer;
+    expect(computer).toMatchObject({ kind: "ssh", name: "Token box", address: "box.example.test:2222" });
+    await within(() => computers(laptopC), (list) => list.some((one) => one.id === computer.id));
+
+    const bot = await botOnBox(laptopC, "Token worker");
+    const provisioned = await within(() => api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} }), (answer) => answer.status === 200);
+    expect(provisioned.status, JSON.stringify(provisioned.body)).toBe(200);
+    expect(container(bot.id)).toMatchObject({ State: { Running: true } });
+    const calls = callsTo(laptopC, computer.alias);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) {
+      expect(call.block).toEqual(expect.arrayContaining(["HostName box.example.test", `User ${TOKEN}`, "IdentityFile none", "Port 2222"]));
+      expect(call.identity).toBeNull();
+    }
+    await neverStored(TOKEN);
+  }, 90_000);
+
+  it("adds a box that signs in with a password by installing a key of its own there once", async () => {
+    const refused = await api<{ error: string }>(desktopD, "/api/computers", { method: "POST", body: { login: "password", name: "Password box", address: "u@box.example.test", secret: "wrong" } });
+    expect(refused).toMatchObject({ status: 400, body: { error: "The box refused that user name and password." } });
+    const added = await api<{ computer: WireComputer }>(desktopD, "/api/computers", { method: "POST", body: { login: "password", name: "Password box", address: "u@box.example.test", secret: PASSWORD } });
+    expect(added.status, JSON.stringify(added.body)).toBe(201);
+    computer = added.body.computer;
+    const login = passwordLogins().at(-1)!;
+    expect(login).toMatchObject({ to: "u@box.example.test", typed: PASSWORD });
+    const installed = /ssh-ed25519 [A-Za-z0-9+/=]+/.exec(login.command)?.[0];
+    expect(installed).toBeDefined();
+    expect(sshCalls().some((call) => call.args.some((arg) => arg.includes(PASSWORD)))).toBe(false);
+    await within(() => computers(laptopC), (list) => list.some((one) => one.id === computer.id));
+
+    const bot = await botOnBox(laptopC, "Password worker");
+    const provisioned = await within(() => api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} }), (answer) => answer.status === 200);
+    expect(provisioned.status, JSON.stringify(provisioned.body)).toBe(200);
+    const calls = callsTo(laptopC, computer.alias);
+    expect(calls.length).toBeGreaterThan(0);
+    const keyFile = join(directory, "password-box-key");
+    writeFileSync(keyFile, calls[0]!.identity!, { mode: 0o600 });
+    expect(execFileSync("ssh-keygen", ["-y", "-f", keyFile], { encoding: "utf8" })).toContain(installed);
+    for (const call of calls) expect(call.block).toEqual(expect.arrayContaining(["User u", "IdentitiesOnly yes"]));
+    await neverStored(PASSWORD);
+  }, 90_000);
 });

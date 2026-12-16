@@ -17,9 +17,15 @@ export interface ComputersView {
   computers: WireComputer[];
 }
 
-/** `POST /api/computers`. `secret` is the SSH private key, or the E2B API key when `kind` is `e2b` (then `address` is unused). */
+/** How dusk bot signs in to an SSH box: a private key, a token used as the user name with no key, or a password, with which it
+ * installs a key of its own on the box once. */
+export type SshLogin = "key" | "token" | "password";
+
+/** `POST /api/computers`. `secret` is the SSH private key, token or password for `login`, or the E2B API key when `kind` is
+ * `e2b` (then `address` is unused). */
 export interface NewComputer {
   kind?: ComputerKind;
+  login?: SshLogin;
   name: string;
   address: string;
   secret: string;

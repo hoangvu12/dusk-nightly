@@ -32,7 +32,7 @@ export function dockerUnreachableProblem(
   where: { thisServer: boolean; alias: string | null },
   repairable: () => boolean = () => existsSync(SERVER_REPAIR_SCRIPT),
 ): string {
-  console.warn(`vps computer: docker could not be asked on ${where.thisServer ? "this server" : where.alias ?? "the VPS"}: ${message.replace(/\s+/g, " ").trim().slice(0, 400)}`);
+  console.warn(`vps computer: docker could not be asked on ${where.thisServer ? "this server" : where.alias ?? "the VPS"}: ${message.replace(/[^\s@]+@/g, "").replace(/\s+/g, " ").trim().slice(0, 400)}`);
   if (where.thisServer) {
     return repairable() ? `${COMPUTER_UNREACHABLE} If it keeps happening, run ${SERVER_REPAIR_COMMAND} on the server.` : COMPUTER_UNREACHABLE;
   }
