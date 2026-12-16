@@ -4,24 +4,31 @@ import type { CatalogProfile } from "./agents-catalog-profile.ts";
 
 const PATH = "/api/internal/remote-threads";
 
-const DEVICE_PROPERTY = {
-  type: "string",
-  description: "Optional: another of your devices, by name, to run this as a new thread there on that device's helper bot, acting as you: your instructions, skills and a copy of your memory go with it, and its memory notes are saved to your memory here. Its result resumes you here. A refusal lists your devices.",
-};
+const ON_A_DEVICE = "of your devices, by name, to run this as a new thread there on that device's helper bot, acting as you: your instructions, skills and a copy of your memory go with it, and its memory notes are saved to your memory here. Its result resumes you here. A refusal lists your devices.";
+const DEVICE_PROPERTY = { type: "string", description: `Optional: another ${ON_A_DEVICE}` };
 const PLAIN_PROPERTY = {
   type: "boolean",
   description: "With device: true sends only the message, without your instructions, skills or memory. Use it for many threads at once that need no persona.",
 };
 const START_THREAD_ON_A_DEVICE = " With device, the thread runs on another of your devices instead, from any conversation, and its result resumes you.";
+const COORDINATE_ON_A_DEVICE = { type: "string", description: "Run each named teammate's work on this other device, with its own instructions and memory." };
+const START_THREAD_ELSEWHERE = {
+  description: "Start a thread on another of your devices: one conversation with its own history and its own run, working apart from this conversation; its result resumes you here. The title names the thread, so make it short and specific, and write it as #Title when you mention it to the person; give complete instructions, since the run will not see this conversation. If a call is refused, do not retry it: say what you still wanted started.",
+  device: { type: "string", description: `Another ${ON_A_DEVICE}` },
+};
 
-type CatalogTool = { name: string; description: string; inputSchema: { properties: Record<string, unknown> } };
+type CatalogTool = { name: string; description: string; inputSchema: { properties: Record<string, unknown>; required?: readonly string[] } };
 
-export function withDeviceOption<T extends CatalogTool>(profile: Pick<CatalogProfile, "devices">, tools: readonly T[]): T[] {
+export function withDeviceOption<T extends CatalogTool>(profile: Pick<CatalogProfile, "devices" | "room">, tools: readonly T[]): T[] {
   if (profile.devices !== true) return [...tools];
-  return tools.map((tool) => tool.name !== "start_thread" && tool.name !== "coordinate_bots" ? tool : {
-    ...tool,
-    description: tool.name === "start_thread" ? `${tool.description}${START_THREAD_ON_A_DEVICE}` : tool.description,
-    inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, device: tool.name === "coordinate_bots" ? { type: "string", description: "Run each named teammate's work on this other device, with its own instructions and memory." } : DEVICE_PROPERTY, plain: PLAIN_PROPERTY } },
+  return tools.map((tool) => {
+    if (tool.name !== "start_thread" && tool.name !== "coordinate_bots") return tool;
+    const properties = { ...tool.inputSchema.properties, device: DEVICE_PROPERTY, plain: PLAIN_PROPERTY };
+    if (tool.name === "coordinate_bots") return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...properties, device: COORDINATE_ON_A_DEVICE } } };
+    if (profile.room === true) return { ...tool, description: `${tool.description}${START_THREAD_ON_A_DEVICE}`, inputSchema: { ...tool.inputSchema, properties } };
+    return { ...tool, description: START_THREAD_ELSEWHERE.description, inputSchema: {
+      ...tool.inputSchema, properties: { ...properties, device: START_THREAD_ELSEWHERE.device }, required: [...(tool.inputSchema.required ?? []), "device"],
+    } };
   });
 }
 
