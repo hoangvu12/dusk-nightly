@@ -34,25 +34,30 @@ const notFamily = (threadId: string) =>
 
 export interface ThreadMessagesDeps {
   link: DeviceLink;
-  store: Pick<Store, "bot" | "taskByThread" | "appendMessage">;
+  store: Pick<Store, "bot" | "taskByThread" | "appendMessage" | "groupByThread">;
+  roomReply(groupId: string, threadId: string, botId: string, text: string): boolean;
   families: ThreadFamilies;
   threadBusy(botId: string, threadId: string): boolean;
   drainQueue(): void;
 }
 
-export function createThreadMessages({ link, store, families, threadBusy, drainQueue }: ThreadMessagesDeps) {
+export function createThreadMessages({ link, store, families, threadBusy, drainQueue, roomReply }: ThreadMessagesDeps) {
   const here = () => link.devices()[0]!.name;
   const label = (botId: string, threadId: string) => {
+    const room = store.groupByThread(threadId);
+    if (room) return `#${room.name}`;
     const task = store.taskByThread(botId, threadId);
     return task ? `#${task.title}` : `@${store.bot(botId)?.name ?? botId}`;
   };
 
   function deliver(botId: string, threadId: string, relation: Relation, input: z.output<typeof threadMessage.input>): Sent {
     const bot = store.bot(botId);
-    if (!bot || (!store.taskByThread(botId, threadId) && bot.threadId !== threadId)) throw new DeviceLinkError(404, `Thread ${threadId} was deleted.`);
-    const running = threadBusy(botId, threadId);
+    const room = store.groupByThread(threadId);
+    if (!bot || (!room?.memberIds.includes(botId) && !store.taskByThread(botId, threadId) && bot.threadId !== threadId)) throw new DeviceLinkError(404, `Thread ${threadId} was deleted.`);
     const { from } = input;
     const text = `From ${FROM[relation]} ${from.label} on ${from.device} [thread id: ${from.threadId}]:\n\n${input.text}`;
+    if (room) return { label: `#${room.name}`, device: here(), running: roomReply(room.id, threadId, botId, text) };
+    const running = threadBusy(botId, threadId);
     queueSteeredMessage(botId, threadId, text, {
       peerAsk: { botId: from.botId, name: from.botName },
       origin: input.origin,

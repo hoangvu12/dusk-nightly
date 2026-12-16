@@ -66,6 +66,7 @@ export interface RemoteThreadsDeps {
   threadBusy(botId: string, threadId: string): boolean;
   awaitingAnswer(threadId: string): boolean;
   drainQueue(): void;
+  roomReply(groupId: string, threadId: string, botId: string, text: string): boolean;
 }
 
 function load(file: string): z.infer<typeof savedSchema> {
@@ -192,9 +193,14 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     record.state = input.ok ? "done" : "failed";
     save();
     const parent = store.bot(record.parent.botId);
-    if (!parent || (!store.taskByThread(parent.id, record.parent.threadId) && parent.threadId !== record.parent.threadId)) return { delivered: true };
+    const room = store.groupByThread(record.parent.threadId);
+    if (!parent || (!room?.memberIds.includes(parent.id) && !store.taskByThread(parent.id, record.parent.threadId) && parent.threadId !== record.parent.threadId)) return { delivered: true };
     const where = `#${record.title} on ${deviceName(record.deviceId)}`;
     const text = `${input.ok ? `${where} finished` : `${where} failed`} [thread id: ${record.threadId}]:\n\n${input.result}`;
+    if (room) {
+      deps.roomReply(room.id, record.parent.threadId, parent.id, text);
+      return { delivered: true };
+    }
     queueSteeredMessage(parent.id, record.parent.threadId, text, {
       peerAsk: { botId: parent.id, name: parent.name },
       origin: record.origin,
@@ -265,7 +271,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     }));
   }
 
-  const messages = createThreadMessages({ link, store, families: saved, threadBusy: deps.threadBusy, drainQueue: deps.drainQueue });
+  const messages = createThreadMessages({ ...deps, families: saved });
   const internalRoutes = (scope: {
     from: BotRecord; fromThreadId: string; origin: () => WorkOrigin;
     ownsThread: (botId: string, threadId: string) => boolean; startRefusal: () => string | null;
