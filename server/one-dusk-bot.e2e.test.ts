@@ -99,4 +99,21 @@ describe("one dusk bot, on Home", () => {
     await expect.poll(() => texts(home, nova.id, threadId), POLL).toContain(reply);
     expect((await ownRecords(home)).find((bot) => bot.id === nova.id)?.tasks?.map((task) => task.threadId)).not.toContain(threadId);
   }, 180_000);
+
+  it("moves the dusk bot, with its chats, to a cleaned-up Device chosen as the new Home", async () => {
+    const homeChat = `Water the basil ${Date.now()}`;
+    const ownThread = (await ownRecords(home)).find((bot) => bot.id === homeDusk)!.threadId;
+    expect((await api(home, "POST", `/api/bots/${homeDusk}/messages`, { text: homeChat, threadId: ownThread })).status).toBeLessThan(300);
+    await expect.poll(() => texts(home, homeDusk, ownThread), POLL).toContain(homeChat);
+
+    expect((await api(home, "PUT", "/api/home", { home: laptopC.id })).status).toBe(200);
+
+    await expect.poll(async () => (await ownRecords(laptopC)).filter((bot) => bot.defaultBot).map((bot) => bot.id), { ...POLL, timeout: 90_000 }).toEqual([homeDusk]);
+    for (const server of [home, laptopC, serverA]) {
+      await expect.poll(async () => (await duskBots(server)).map((bot) => bot.id), POLL).toEqual([homeDusk]);
+      expect(await texts(server, homeDusk, ownThread)).toContain(homeChat);
+      expect(await texts(server, homeDusk, oldThread)).toContain(OLD_CHAT);
+    }
+    expect((await ownRecords(home)).find((bot) => bot.id === homeDusk)).toMatchObject({ movedTo: { state: "moved", team: { id: laptopC.id } } });
+  }, 180_000);
 });

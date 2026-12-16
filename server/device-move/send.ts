@@ -35,13 +35,13 @@ export type MoveView = { state: "moving" | "moved" | "failed"; device: { id: str
 const held = (bot: BotRecord | null | undefined) => (bot as (BotRecord & { movedTo?: BotMovedTo & { held?: string[] } }) | null | undefined)?.movedTo;
 const sentence = (error: unknown) => (error instanceof Error && error.message.trim() ? error.message.trim().slice(0, 300) : "The move stopped.");
 
-export function createDeviceMoveSender(deps: SendDeps): RouteHandler {
+export function createDeviceMoveSender(deps: SendDeps): { routes: RouteHandler; moveDuskTo(bot: string, deviceId: string): void } {
   const file = join(deps.dataDir, "device-moves-out.json");
   const journal: Journal = (() => { try { return journalSchema.parse(JSON.parse(readFileSync(file, "utf8"))); } catch { return {}; } })();
   const save = () => writeFileAtomic(file, `${JSON.stringify(journal)}\n`, { mode: 0o600 });
   const outcomes = new Map<string, MoveView>();
   const running = new Set<string>();
-  const moves = createBotMoves(deps);
+  const moves = createBotMoves({ ...deps, duskMoves: true });
 
   function failFastSession(to: string, bot: string): CloudSendSession & { lost(): DeviceLinkError | null } {
     let lost: DeviceLinkError | null = null;
@@ -189,7 +189,19 @@ export function createDeviceMoveSender(deps: SendDeps): RouteHandler {
     return move && move.phase !== "abandon" ? { state: "moving", device: { id: move.to, name: move.name } } : outcomes.get(bot) ?? null;
   };
 
-  return async ({ req, res, path, method, json, readBody }) => {
+  const begin = (bot: string, device: { id: string; name: string }) => {
+    journal[bot] = { to: device.id, name: device.name, phase: "copy" };
+    save();
+    outcomes.delete(bot);
+    go(bot, () => run(bot));
+  };
+
+  const moveDuskTo = (bot: string, deviceId: string) => {
+    const device = deps.link.devices().find((candidate) => candidate.id === deviceId && candidate.online);
+    if (device && !journal[bot] && !running.has(bot)) begin(bot, device);
+  };
+
+  const routes: RouteHandler = async ({ req, res, path, method, json, readBody }) => {
     const bot = /^\/api\/device-moves\/([\w-]{1,128})$/u.exec(path)?.[1];
     if (!bot) return PASS;
     if (method === "GET") return json(res, 200, { move: view(bot) });
@@ -205,10 +217,8 @@ export function createDeviceMoveSender(deps: SendDeps): RouteHandler {
     if (record.defaultBot) return json(res, 409, { error: `${record.name} is this device's own bot, so it stays here.` });
     const refusal = journal[bot] && journal[bot].phase !== "abandon" ? `${record.name} is moving to ${journal[bot].name}.` : botMoveRefusal(held(record) ? { name: record.name, movedTo: held(record) } : null);
     if (refusal) return json(res, 409, { error: refusal });
-    journal[bot] = { to: device.id, name: device.name, phase: "copy" };
-    save();
-    outcomes.delete(bot);
-    go(bot, () => run(bot));
+    begin(bot, device);
     return json(res, 202, { move: view(bot) });
   };
+  return { routes, moveDuskTo };
 }
