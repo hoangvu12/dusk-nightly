@@ -69,11 +69,12 @@ function where(draft: McpDraft): string {
 
 /** Add: one box for a link, a setup command or a config block, and the form only for what it couldn't fill. Edit: the
  * form, or with `fixKeys` only the header values, typed again. */
-export function McpServerEditor({ server, fixKeys = false, taken, team, busy, onCancel, onSubmit }: {
+export function McpServerEditor({ server, fixKeys = false, taken, team, botChoices, busy, onCancel, onSubmit }: {
   server?: McpServerListing;
   fixKeys?: boolean;
   taken: readonly string[];
   team: boolean;
+  botChoices: ReadonlyArray<{ id: string; name: string }>;
   busy: boolean;
   onCancel: () => void;
   onSubmit: (items: McpServerSubmission[]) => void;
@@ -85,6 +86,8 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
   const keysOnly = fixKeys && server !== undefined && isRemoteMcpListing(server);
   const [details, setDetails] = useState(!adding && !keysOnly);
   const [onlyMe, setOnlyMe] = useState(false);
+  const [onlyBot, setOnlyBot] = useState(server?.bot ?? "");
+  const choices = onlyBot && !botChoices.some((bot) => bot.id === onlyBot) ? [...botChoices, { id: onlyBot, name: onlyBot }] : botChoices;
   const [error, setError] = useState<McpMessage | null>(null);
   const draft = drafts.length === 1 ? drafts[0]! : null;
   const setDraft = (update: (current: McpDraft) => McpDraft) => setDrafts((current) => current.length === 1 ? [update(current[0]!)] : current);
@@ -106,7 +109,8 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
       const prepared = withResultBudget(each.resultBudget, () => draftBody(each, server));
       if (!prepared.ok) { setError(prepared.error); return; }
       const ownKey = canKeepOwn && onlyMe ? soleKey(each) : null;
-      items.push({ name: each.name.trim(), body: prepared.body, ...(ownKey ? { ownKey } : {}) });
+      const changedBot = onlyBot === (server?.bot ?? "") ? {} : { bot: onlyBot || null };
+      items.push({ name: each.name.trim(), body: { ...prepared.body, ...changedBot }, ...(ownKey ? { ownKey } : {}) });
     }
     setError(null);
     onSubmit(items);
@@ -245,6 +249,15 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
             <McpResultBudgetField value={draft.resultBudget} onChange={(resultBudget) => setDraft((current) => ({ ...current, resultBudget }))} />
           </div>
         </div>
+      )}
+      {!keysOnly && choices.length > 0 && (
+        <label data-mcp-bots className="mt-4 block sm:w-1/2 sm:pr-2">
+          <span className={LABEL}>{t("mcp.field.bots")}</span>
+          <Select className="mt-1.5 w-full" value={onlyBot} onChange={(event) => setOnlyBot(event.target.value)}>
+            <option value="">{t("mcp.bots.every")}</option>
+            {choices.map((bot) => <option key={bot.id} value={bot.id}>{t("mcp.bots.only", { bot: bot.name })}</option>)}
+          </Select>
+        </label>
       )}
       {team && adding && drafts.length > 0 && (
         <div data-mcp-team-scope className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg bg-raised/50 px-3 py-2 text-[12px]">

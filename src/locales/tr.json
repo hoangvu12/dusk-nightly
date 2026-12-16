@@ -4257,7 +4257,6 @@
   "approval.status.timedOut": "Zamanında yanıt yok — çalıştırılmadı",
   "secretCard.ref": "Gizli. Botun bunu asla görmez.",
   "secretCard.file": "Gizli. Botunun komutları bunu 24 saat boyunca kullanabilir.",
-  "mcp.ownBot": "Yalnızca {bot} için: dosyaları {bot} botunun kendi klasöründe.",
   "mcp.offFor": "{bots} için kapalı, çünkü onlarda başlamıyor. Kendiliğinden yeniden denetlenir.",
   "botPanel.backups.title": "Yedek yapay zekâlar",
   "botPanel.backupModel": "Yedek model",

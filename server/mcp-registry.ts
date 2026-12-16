@@ -20,8 +20,6 @@ export interface StoredStdioMcpServer extends StdioMcpSpec {
   /** Characters of one tool result allowed into context; 0 = never trim, absent = DUSK_MCP_RESULT_BUDGET, else 8,000. */
   resultBudget?: number;
   runsOn?: McpRunsOn;
-  /** The id of the bot whose own server this is: its program or files are in that bot's folder, so it starts only for
-   * that bot. Absent: every bot's. */
   bot?: string;
   /** "Show its apps in chat": stored only as `false`; on by default. */
   apps?: false;
@@ -37,6 +35,7 @@ export interface StoredRemoteMcpServer extends RemoteMcpSpec {
   oauth?: McpOAuthClientConfig;
   resultBudget?: number;
   runsOn?: McpRunsOn;
+  bot?: string;
   /** "Show its apps in chat": stored only as `false`; on by default. */
   apps?: false;
   /** Which of the person's accounts this entry signs in as, when one app has more than one ("work"). */
@@ -67,6 +66,7 @@ export interface RemoteMcpServerListing {
   oauth?: { clientId: string; scopes: string[]; clientSecretConfigured: boolean };
   runsOn?: McpRunsOn;
   account?: string;
+  bot?: string;
 }
 export type McpServerListing = StdioMcpServerListing | RemoteMcpServerListing;
 
@@ -135,7 +135,8 @@ function urlError(value: string): string | null {
   return null;
 }
 
-const BOT_ID = /^[A-Za-z0-9_-]{1,128}$/u;
+const botSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u);
+const clearedByNullKeptWhenLeftOut = <T extends z.ZodType>(schema: T) => schema.nullable().optional();
 
 const runsOnSchema = z.object({
   environmentId: z.string().regex(/^[\w-]{1,128}$/u),
@@ -150,13 +151,13 @@ const stdioEntrySchema = z.object({
   resultBudget: resultBudgetSchema.optional(),
   runsOn: runsOnSchema.optional(),
   apps: z.boolean().optional(),
-  bot: z.string().regex(BOT_ID).optional(),
+  bot: botSchema.optional(),
 }).strict();
 
-/** `runsOn: null` says it runs here after all; left out, an edit keeps the computer it runs on and the bot it is for. */
 const stdioMutationSchema = stdioEntrySchema.extend({
   env: z.record(z.string(), z.union([z.string().max(16_384), z.literal(true)])).optional(),
-  runsOn: runsOnSchema.nullable().optional(),
+  runsOn: clearedByNullKeptWhenLeftOut(runsOnSchema),
+  bot: clearedByNullKeptWhenLeftOut(botSchema),
 });
 
 /** RFC 6749 §A: a client id is visible ASCII; a scope is one token without spaces, quotes or backslashes. */
@@ -182,11 +183,13 @@ const remoteEntrySchema = z.object({
   runsOn: runsOnSchema.optional(),
   apps: z.boolean().optional(),
   account: z.string().trim().min(1).max(64).optional(),
+  bot: botSchema.optional(),
 }).strict();
 
 const remoteMutationSchema = remoteEntrySchema.extend({
   headers: z.record(z.string(), z.union([z.string().max(16_384), z.literal(true)])).optional(),
-  runsOn: runsOnSchema.nullable().optional(),
+  runsOn: clearedByNullKeptWhenLeftOut(runsOnSchema),
+  bot: clearedByNullKeptWhenLeftOut(botSchema),
   oauth: oauthClientSchema.extend({
     clientSecret: z.union([z.string().min(1).max(CLIENT_SECRET_MAX).regex(CLIENT_ID, "A client secret is printable text on one line."), z.literal(true)]).optional(),
   }).optional(),
@@ -276,8 +279,8 @@ function parseStdio(raw: unknown, mutation: boolean, existing?: StoredMcpServer)
   };
 }
 
-function botFor(value: string | undefined, mutation: boolean, existing?: StoredMcpServer): { bot?: string } {
-  const bot = value ?? (mutation && existing && !isRemoteMcpServer(existing) ? existing.bot : undefined);
+function botFor(value: string | null | undefined, mutation: boolean, existing?: StoredMcpServer): { bot?: string } {
+  const bot = value === null ? undefined : value ?? (mutation ? existing?.bot : undefined);
   return bot ? { bot } : {};
 }
 
@@ -310,6 +313,7 @@ function parseRemote(raw: unknown, mutation: boolean, existing?: StoredMcpServer
       ...runsOnFor(parsed.data.runsOn, mutation, existing),
       ...appsFor(parsed.data.apps, mutation, existing),
       ...accountFor(parsed.data.account, mutation, existing),
+      ...botFor(parsed.data.bot, mutation, existing),
     },
   };
 }
@@ -364,7 +368,7 @@ export function mcpServerBody(body: unknown): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (!body || typeof body !== "object") return out;
   const record = body as Record<string, unknown>;
-  for (const key of ["command", "args", "env", "type", "url", "headers", "oauth", "enabled", "resultBudget", "runsOn", "account"]) {
+  for (const key of ["command", "args", "env", "type", "url", "headers", "oauth", "enabled", "resultBudget", "runsOn", "account", "bot"]) {
     if (record[key] !== undefined) out[key] = record[key];
   }
   return out;
@@ -415,6 +419,7 @@ export function listMcpServers(raw: Record<string, unknown> | undefined): McpSer
         } : {}),
         ...(server.runsOn ? { runsOn: server.runsOn } : {}),
         ...(server.account ? { account: server.account } : {}),
+        ...(server.bot ? { bot: server.bot } : {}),
       }];
     }
     return [{

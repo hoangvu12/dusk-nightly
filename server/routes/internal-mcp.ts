@@ -7,7 +7,7 @@ import type { AppConfig } from "../config.ts";
 import { SERVER_PREFIXES } from "../drivers/agents-bridge.ts";
 import { MCP_CONFIG_BUSY, runsElsewhere, type McpConfig, type McpConfigRefusal } from "../host/mcp-config.ts";
 import { MCP_KEY_EXPIRED, type McpApplied, type McpCardAction, type McpUpdateFields } from "../host/mcp-requests.ts";
-import type { BotKept, BotMcpServerAdd } from "../mcp-bot-servers.ts";
+import { MCP_AUDIENCES, type BotKept, type BotMcpServerAdd, type McpAudience } from "../mcp-bot-servers.ts";
 import { BOT_STRIPPED_KEYS, botChangeLines, botListing, botMayChange, botServerTarget, isSecretRef, mcpOwner, mergeBotUpdate } from "../mcp-bot-rules.ts";
 import type { McpAuthState, McpOAuthManager } from "../mcp-oauth.ts";
 import type { McpProbeResult } from "../mcp-probe.ts";
@@ -38,7 +38,7 @@ type Applied = "full-access" | "level";
  * register this endpoint. */
 export interface InternalMcpDeps {
   readBody(): Promise<Record<string, unknown>>;
-  sender: { id: string; mcpServers?: string[] };
+  sender: { id: string; name: string; mcpServers?: string[] };
   threadId: string;
   fullAccess(): boolean;
   /** Refuses every action, list included. */
@@ -60,7 +60,7 @@ export interface InternalMcpDeps {
   testAs(name: string, url: string): { oauth: McpOAuthManager; key?: { header: string; value: string } } | null;
   redeem(body: Record<string, unknown>): { ok: true; value: Record<string, unknown>; commit(): void } | { ok: false; error: string };
   addToBotList(name: string): void;
-  botAdd(current: Record<string, unknown>, body: unknown): BotMcpServerAdd;
+  botAdd(current: Record<string, unknown>, body: unknown, audience: McpAudience): BotMcpServerAdd;
   /** The add path's folder rules for a command server the bot changes. */
   botKeep(server: StoredStdioMcpServer): BotKept;
   ownCwd(): string;
@@ -139,12 +139,15 @@ export function showMcpActivity(
 
 async function act(deps: Ctx, body: unknown, signal: AbortSignal): Promise<Outcome> {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { status: 400, error: "request body must be a JSON object" };
-  const { action, name, ...rest } = body as Record<string, unknown>;
+  const { action, name, for: audience, ...rest } = body as Record<string, unknown>;
   if (!ACTIONS.includes(action as McpAction)) return { status: 400, error: `mcp_server needs action: one of ${ACTIONS.join(", ")}.` };
   if (action === "list") return list(deps);
   if (typeof name !== "string" || !name) return { status: 400, error: `mcp_server ${String(action)} needs name.` };
+  if (audience !== undefined && (action !== "add" || !MCP_AUDIENCES.includes(audience as McpAudience))) {
+    return { status: 400, error: action === "add" ? `for is one of ${MCP_AUDIENCES.join(", ")}.` : ONLY_AT_ADD };
+  }
   const fields = Object.fromEntries(Object.entries(rest).filter(([key]) => !BOT_STRIPPED_KEYS.includes(key)));
-  if (action === "add") return add(deps, name, fields, signal);
+  if (action === "add") return add(deps, name, fields, (audience as McpAudience | undefined) ?? "me", signal);
 
   const servers = deps.cfg().mcpServers ?? {};
   if (!Object.hasOwn(servers, name)) {
@@ -155,10 +158,10 @@ async function act(deps: Ctx, body: unknown, signal: AbortSignal): Promise<Outco
   const server = parsed.server;
   const owner = mcpOwner(name, server, deps.sender.id, deps.personal());
   const may = botMayChange(owner, server);
+  if (owner === "theirs" && !may.ok) return { status: 403, error: may.error };
   if (action === "sign_in") return signIn(deps, name, server, owner);
   if (action === "test") {
     if (server.runsOn) return { status: 409, error: runsElsewhere(server.runsOn) };
-    if (owner === "theirs" && !may.ok) return { status: 403, error: may.error };
     return test(deps, name, server, signal);
   }
 
@@ -176,7 +179,10 @@ async function act(deps: Ctx, body: unknown, signal: AbortSignal): Promise<Outco
   return remove(deps, name, server);
 }
 
-const SHARED_NOTE = "owner \"shared\": every bot's already, and each server connected later joins every bot that has servers. There is no setting or preference that shares connections with other bots, so never save one. forThisBot false on a server that is on: your own server selection leaves it out; call mcp_server with action enable and its name, which asks the person to add it for you.";
+const ONLY_AT_ADD = "Which bots get a server is chosen when it is added. After that the person changes it in Settings, under MCP.";
+
+const OWN_NOTE = "A server you add is yours alone (owner \"own\"): no other bot gets it, so adding one for yourself gives nothing to any other bot. Add with for \"every_bot\" only when the person wants every bot to have it. You can't add one for another bot or take over a shared one; the person does that in Settings, under MCP.";
+const SHARED_NOTE = "owner \"shared\": every bot's already, and each shared server connected later joins every bot that has servers. There is no setting or preference that shares connections with other bots, so never save one. forThisBot false on a server that is on: your own server selection leaves it out; call mcp_server with action enable and its name, which asks the person to add it for you.";
 
 function list(deps: Deps): Outcome {
   const personal = deps.personal();
@@ -195,23 +201,23 @@ function list(deps: Deps): Outcome {
   });
   say(deps, { action: "list" }, ["server.mcp.listed"]);
   const note = rows.some((row) => row.owner === "shared") ? ` ${SHARED_NOTE}` : "";
-  return { status: 200, text: `MCP servers you can see (${rows.length}):${note}\n${JSON.stringify(rows)}` };
+  return { status: 200, text: `MCP servers you can see (${rows.length}): ${OWN_NOTE}${note}\n${JSON.stringify(rows)}` };
 }
 
-async function add(deps: Deps, name: string, fields: Record<string, unknown>, signal: AbortSignal): Promise<Outcome> {
+async function add(deps: Deps, name: string, fields: Record<string, unknown>, audience: McpAudience, signal: AbortSignal): Promise<Outcome> {
   const managed = deps.addRefusal?.();
   if (managed) return { status: 403, error: managed };
   if (!deps.teamAdmin()) return { status: 403, error: ASK_ADMIN };
   if (Object.hasOwn(deps.cfg().mcpServers ?? {}, name)) return { status: 409, error: `${name} already exists. Use update, or pick another name.` };
   const redeemed = deps.redeem(trimmedRefs({ name, ...fields }));
   if (!redeemed.ok) return { status: 400, error: redeemed.error };
-  const added = deps.botAdd(deps.cfg().mcpServers ?? {}, redeemed.value);
+  const added = deps.botAdd(deps.cfg().mcpServers ?? {}, redeemed.value, audience);
   if (!added.ok) return { status: added.status, error: added.error };
   const saved = deps.config.add(name, added.server);
   if ("error" in saved) return refused(saved);
   redeemed.commit();
   const server = added.server;
-  const where = folderText(deps, server, added.moved ?? []);
+  const where = whoseText(server, audience) + movedText(deps, added.moved ?? []);
 
   if (!deps.fullAccess()) {
     say(deps, { action: "add", name }, ["server.mcp.added", { name }], ["server.mcp.switchedOff"]);
@@ -266,7 +272,7 @@ async function update(deps: Ctx, name: string, existing: StoredMcpServer, fields
   const cleared = dropped.length
     ? ` The destination or OAuth client id changed, so these saved values were cleared: ${dropped.join(", ")}. If it still needs them, ask again with request_credential (delivery ref) and send the secretRef with action update.`
     : "";
-  const where = folderText(deps, server, moved);
+  const where = (server.bot && !existing.bot ? OWN_FOLDER : "") + movedText(deps, moved);
   const changed: Line[] = [["server.mcp.changed", { name }], ...(dropped.length ? [["server.mcp.keysCleared"] as Line] : [])];
   if (!server.enabled) {
     say(deps, { action: "update", name }, ...changed);
@@ -397,7 +403,11 @@ function ask(deps: Deps, proposal: Parameters<Deps["requestApproval"]>[0]): Outc
 }
 
 function turnOnText(deps: Deps, server: StoredMcpServer): string {
-  return `${botServerTarget(server)}\n${serverLine(deps.language(), isRemoteMcpServer(server) ? "server.mcp.card.internet" : "server.mcp.card.local")}`;
+  const remote = isRemoteMcpServer(server);
+  const line = server.bot
+    ? serverLine(deps.language(), remote ? "server.mcp.card.internetOwn" : "server.mcp.card.localOwn", { bot: deps.sender.name })
+    : serverLine(deps.language(), remote ? "server.mcp.card.internet" : "server.mcp.card.local");
+  return `${botServerTarget(server)}\n${line}`;
 }
 
 const when = (deps: Ctx) => (deps.approved ? WHEN.approved : WHEN.live);
@@ -459,10 +469,15 @@ function selection(deps: Deps, name: string): string {
   return deps.canUse(name) ? "" : ` Your tool selection leaves ${name} out. The person can change that in your settings.`;
 }
 
-function folderText(deps: Deps, server: StoredMcpServer, moved: ReadonlyArray<{ to: string }>): string {
-  if (isRemoteMcpServer(server)) return "";
-  return (server.bot ? " It uses files in your own folder, so it works only for you, not for other bots." : "")
-    + (moved.length ? ` Its files were in this conversation's temporary folder, so they were copied to ${moved.map(({ to }) => relative(deps.ownCwd(), to)).join(", ")} in your own folder, and it runs from there: change them there.` : "");
+const OWN_FOLDER = " It uses files in your own folder, so it works only for you, not for other bots.";
+
+function whoseText(server: StoredMcpServer, audience: McpAudience): string {
+  if (!server.bot) return " It is every bot's.";
+  return audience === "me" ? " It is yours alone: no other bot gets it." : OWN_FOLDER;
+}
+
+function movedText(deps: Deps, moved: ReadonlyArray<{ to: string }>): string {
+  return moved.length ? ` Its files were in this conversation's temporary folder, so they were copied to ${moved.map(({ to }) => relative(deps.ownCwd(), to)).join(", ")} in your own folder, and it runs from there: change them there.` : "";
 }
 
 /** A secretRef with spaces around it counts as a resupplied key, so it must redeem to the bare value. */

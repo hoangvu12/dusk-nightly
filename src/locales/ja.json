@@ -4112,7 +4112,6 @@
   "mcp.auth.signedIn": "サインイン済み",
   "mcp.auth.needsSignIn": "サインインが必要",
   "mcp.runsOn": "{computer}で動くため、ここでは起動しません。",
-  "mcp.ownBot": "{bot} 専用です。ファイルが {bot} 自身のフォルダーにあります。",
   "mcp.offFor": "{bots} では起動しないため、オフになっています。自動で再確認されます。",
   "mcp.auth.signIn": "サインイン",
   "mcp.auth.signOut": "サインアウト",

@@ -8,9 +8,7 @@ import { launchVerificationServer } from "../scripts/control-dusk.ts";
 
 const FAKE_MCP = fileURLToPath(new URL("./testing/fake-mcp-server.ts", import.meta.url));
 
-// This fixture runs bots unboxed, as a desktop does, so a server a bot adds stays every bot's; where bots are boxed it is
-// that bot's own (server/host/mcp-servers-host.test.ts).
-it("a bot's server from a conversation folder is kept in its own folder, and a server that doesn't start rides along on no bot's turns", async () => {
+it("a server a bot adds is its own and kept in its own folder, one the person keeps to a bot starts only for that bot, and a server that doesn't start rides along on no bot's turns", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "dusk-own-mcp-"));
   const gate = join(scratch, "finish");
   const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate });
@@ -49,11 +47,13 @@ it("a bot's server from a conversation folder is kept in its own folder, and a s
     mkdirSync(chatFolder, { recursive: true });
     copyFileSync(FAKE_MCP, join(chatFolder, "server.ts"));
     const added = await api("POST", "/api/internal/mcp-servers", { action: "add", name: "sketch", command: process.execPath, args: ["--experimental-strip-types", "--no-warnings", join(chatFolder, "server.ts")] }, 201, token);
-    expect(added.text).toBe(`Added MCP server sketch and turned it on. Test: it started and listed its tools: read_notes. That does not show what they return: call one to check. Its files were in this conversation's temporary folder, so they were copied to ${join("tools", "sketch")} in your own folder, and it runs from there: change them there. The new tools arrive on your next turn.`);
+    expect(added.text).toBe(`Added MCP server sketch and turned it on. Test: it started and listed its tools: read_notes. That does not show what they return: call one to check. It is yours alone: no other bot gets it. Its files were in this conversation's temporary folder, so they were copied to ${join("tools", "sketch")} in your own folder, and it runs from there: change them there. The new tools arrive on your next turn.`);
     const kept = join(fixture.info.dataDir, "workspaces", iris.id, "tools", "sketch", "server.ts");
     const stored = JSON.parse(readFileSync(join(fixture.info.dataDir, "config.json"), "utf8")).mcpServers.sketch;
     expect(stored).toMatchObject({ args: ["--experimental-strip-types", "--no-warnings", kept] });
-    expect(stored.bot).toBeUndefined();
+    expect(stored.bot).toBe(iris.id);
+    const shared = await api("POST", "/api/internal/mcp-servers", { action: "add", name: "shared", for: "every_bot", command: process.execPath, args: ["--experimental-strip-types", "--no-warnings", FAKE_MCP] }, 201, token);
+    expect(shared.text).toContain("It is every bot's.");
     writeFileSync(gate, "");
     await first.settled();
 
@@ -61,21 +61,30 @@ it("a bot's server from a conversation folder is kept in its own folder, and a s
     await api("POST", "/api/mcp/servers", { name: "broken", command: process.execPath, args: ["-e", "process.exit(1)"] }, 201);
     await api("PATCH", "/api/mcp/servers/broken", { enabled: true });
 
+    const forPaul = await api("POST", "/api/mcp/servers", { name: "pauls", command: process.execPath, args: ["--experimental-strip-types", "--no-warnings", FAKE_MCP], bot: paul.id }, 201);
+    expect(forPaul.servers.find((server: any) => server.name === "pauls")).toMatchObject({ bot: paul.id });
+    await api("PATCH", "/api/mcp/servers/pauls", { enabled: true });
+
     let listed: any[] = [];
     await expect.poll(async () => {
       listed = (await api("GET", "/api/mcp/servers")).servers;
       return listed.find((server) => server.name === "broken")?.offFor?.length ?? 0;
     }, { timeout: 20_000 }).toBe(3);
-    expect(listed.find((server) => server.name === "sketch")).toMatchObject({ enabled: true });
+    expect(listed.find((server) => server.name === "sketch")).toMatchObject({ enabled: true, bot: iris.id });
     expect(listed.find((server) => server.name === "sketch").offFor).toBeUndefined();
 
     const pauls = (await turnOf(paul)).mounts;
     expect(pauls.agents).toBeDefined();
-    expect(JSON.stringify(pauls.sketch), "every bot reaches Iris's folder here").toContain(JSON.stringify(kept).slice(1, -1));
+    expect(pauls.sketch, "Iris's own server, though Paul uses every server").toBeUndefined();
+    expect(pauls.shared, "the one Iris added for every bot").toBeDefined();
+    expect(pauls.pauls, "the one the person kept to Paul").toBeDefined();
     expect(pauls.broken, "a server that doesn't start for Paul").toBeUndefined();
     const iriss = (await turnOf(iris)).mounts;
     expect(JSON.stringify(iriss.sketch), "Iris's turn starts it from its own folder").toContain(JSON.stringify(kept).slice(1, -1));
+    expect(iriss.shared).toBeDefined();
+    expect(iriss.pauls, "Paul's own server").toBeUndefined();
     expect(iriss.broken).toBeUndefined();
+    expect((await api("GET", `/api/bots/${iris.id}/mcp-servers`)).servers.map((server: any) => server.name)).toEqual(["sketch", "shared", "broken"]);
 
     const notices = (await api("GET", "/api/notifications")).notifications.filter((entry: any) => entry.kind === "notice");
     expect(notices.map((entry: any) => entry.body)).toEqual(["The Broken tool doesn't start, so it's off for now. It comes back on its own once it starts."]);

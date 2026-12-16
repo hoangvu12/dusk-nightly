@@ -5690,7 +5690,6 @@
   "mcp.auth.signedIn": "Sesión iniciada",
   "mcp.auth.needsSignIn": "Requiere iniciar sesión",
   "mcp.runsOn": "Se ejecuta en {computer}, así que no se inicia aquí.",
-  "mcp.ownBot": "Solo para {bot}: sus archivos están en la carpeta propia de {bot}.",
   "mcp.offFor": "Apagado para {bots}, porque no arranca para ellos. Se vuelve a comprobar solo.",
   "mcp.auth.signIn": "Iniciar sesión",
   "mcp.auth.signOut": "Cerrar sesión",

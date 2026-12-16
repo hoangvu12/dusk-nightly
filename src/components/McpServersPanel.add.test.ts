@@ -10,6 +10,7 @@ import { setLocale } from "@/lib/i18n";
 const fixture = vi.hoisted(() => ({
   api: vi.fn(),
   config: null as null | { team?: { id: string; name: string } },
+  bots: [] as Array<{ id: string; name: string; hidden?: boolean }>,
   servers: [] as Array<Record<string, unknown>>,
   sharedHeaders: {} as Record<string, Record<string, string>>,
   personalMcp: [] as string[],
@@ -18,7 +19,7 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock("@/state/store", () => ({
   api: fixture.api,
-  useStore: () => ({ state: { config: fixture.config, bots: [] }, dispatch: vi.fn() }),
+  useStore: () => ({ state: { config: fixture.config, bots: fixture.bots }, dispatch: vi.fn() }),
 }));
 vi.mock("@/lib/app-links", () => ({ openExternalLink: vi.fn(async () => {}) }));
 vi.mock("@/lib/mcp-servers", () => ({ updateMcpServers: vi.fn() }));
@@ -53,6 +54,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   setLocale("en");
   fixture.config = null;
+  fixture.bots = [];
   fixture.servers = [];
   fixture.sharedHeaders = {};
   fixture.personalMcp = [];
@@ -65,7 +67,7 @@ beforeEach(async () => {
     if (method === "GET" && path === "/api/team/my-connections") return { mcp: fixture.personalMcp.map((name) => ({ name })) };
     if (method === "POST" && path === "/api/mcp/servers") {
       fixture.sharedHeaders[body.name] = body.headers ?? {};
-      fixture.servers = [...fixture.servers, { name: body.name, type: body.type, url: body.url, headerKeys: Object.keys(body.headers ?? {}), enabled: false }];
+      fixture.servers = [...fixture.servers, { name: body.name, type: body.type, url: body.url, headerKeys: Object.keys(body.headers ?? {}), enabled: false, ...(body.bot ? { bot: body.bot } : {}) }];
       return { servers: fixture.servers };
     }
     if (method === "POST" && path.endsWith("/test")) return fixture.test;
@@ -77,7 +79,9 @@ beforeEach(async () => {
     if (method === "PUT" && path.startsWith("/api/mcp/servers/")) {
       const name = decodeURIComponent(path.split("/").at(-1)!);
       fixture.sharedHeaders[name] = body.headers ?? {};
-      fixture.servers = fixture.servers.map((server) => server.name === name ? { ...server, headerKeys: Object.keys(body.headers ?? {}), enabled: body.enabled } : server);
+      fixture.servers = fixture.servers.map(({ bot, ...server }) => server.name === name
+        ? { ...server, headerKeys: Object.keys(body.headers ?? {}), enabled: body.enabled, ...((body.bot === undefined ? bot : body.bot) ? { bot: body.bot ?? bot } : {}) }
+        : { ...server, ...(bot ? { bot } : {}) });
       return { servers: fixture.servers };
     }
     if (method === "PUT" && path === "/api/team/connection-scopes") {
@@ -230,6 +234,44 @@ describe("Adding an MCP server from one paste box", () => {
       type: "http", url: "https://mcp.example.com/route", headers: { "CF-Access-Client-Id": true, "CF-Access-Client-Secret": "rotated-secret" }, enabled: false,
     });
     expect(calls("PATCH", "/api/mcp/servers/gate")).toEqual([{ url: "/api/mcp/servers/gate", body: { enabled: true } }]);
+  });
+});
+
+describe("Keeping a server to one bot", () => {
+  const choose = async (botId: string) => {
+    const select = host.querySelector<HTMLSelectElement>("[data-mcp-bots] select")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, botId);
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await settle();
+  };
+
+  it("adds a server for the one bot chosen, says so on its row, and an edit gives it back to every bot", async () => {
+    fixture.bots = [{ id: "frost", name: "Frost Context" }, { id: "lead", name: "Frost Lead" }, { id: "ghost", name: "Ghost", hidden: true }];
+    await click("Add server");
+    await type("textarea[aria-label='Server link or setup command']", "https://mcp.example.com/mcp");
+    expect([...host.querySelectorAll("[data-mcp-bots] option")].map((option) => option.textContent)).toEqual(["Every bot", "Only Frost Context", "Only Frost Lead"]);
+    await choose("frost");
+    await click("Add");
+
+    expect(calls("POST", "/api/mcp/servers")[0]?.body).toMatchObject({ url: "https://mcp.example.com/mcp", bot: "frost" });
+    expect(host.querySelector("[data-mcp-own-bot]")?.textContent).toBe("Only for Frost Context");
+
+    const name = String(fixture.servers[0]!.name);
+    await act(async () => host.querySelector<HTMLButtonElement>(`[aria-label='Edit ${name}']`)!.click());
+    await settle();
+    expect(host.querySelector<HTMLSelectElement>("[data-mcp-bots] select")!.value).toBe("frost");
+    await click("Save");
+    expect(calls("PUT", `/api/mcp/servers/${name}`)[0]?.body, "an edit that leaves the choice alone sends none").not.toHaveProperty("bot");
+    expect(host.querySelector("[data-mcp-own-bot]")?.textContent).toBe("Only for Frost Context");
+
+    await act(async () => host.querySelector<HTMLButtonElement>(`[aria-label='Edit ${name}']`)!.click());
+    await settle();
+    await choose("");
+    await click("Save");
+    expect(calls("PUT", `/api/mcp/servers/${name}`)[1]?.body).toMatchObject({ bot: null });
+    expect(host.querySelector("[data-mcp-own-bot]")).toBeNull();
   });
 });
 

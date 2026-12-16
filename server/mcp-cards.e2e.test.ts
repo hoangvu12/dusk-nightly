@@ -55,7 +55,8 @@ async function onAsk(run: (f: {
 it("a bot on Ask adds a server switched off, the person taps Turn on, and the bot resumes with the test result and the server's tools", () => onAsk(async ({ api, dump, config, iris, card, parkOnCard, idle }) => {
   const shown = await parkOnCard();
   expect(shown.card).toMatchObject({ options: ["Turn on", "Cancel"], tool: "mcp_server", mcpRequest: { action: "enable", name: "notes" } });
-  expect(shown.card.subtitle).toMatch(/fake-mcp-server\.ts\nRuns on this computer\.$/u);
+  expect(shown.card.subtitle).toMatch(/fake-mcp-server\.ts\nRuns on this computer\. Once on, only Iris can use its tools\.$/u);
+  expect(config().mcpServers.notes.bot).toBe(iris.id);
 
   const answered = await api("POST", `/api/threads/${iris.threadId}/respond`, { requestId: shown.card.requestId, behavior: "allow" });
   expect(answered).toMatchObject({ ok: true, alreadySettled: false, result: { state: "applied" } });

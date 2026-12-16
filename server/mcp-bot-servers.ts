@@ -142,14 +142,17 @@ export function keepForBot(server: StoredStdioMcpServer, botId: string, dataDir:
   return { ok: true, server: boxed ? { ...kept.server, bot: botId } : kept.server, moved: kept.moved };
 }
 
-/** A bot's mcp_server add: saved off first, its files kept as keepForBot says. */
-export function addBotMcpServer(current: Record<string, unknown>, body: unknown, botId: string, dataDir: string, boxed: boolean): BotMcpServerAdd {
+export const MCP_AUDIENCES = ["me", "every_bot"] as const;
+export type McpAudience = (typeof MCP_AUDIENCES)[number];
+
+export function addBotMcpServer(current: Record<string, unknown>, body: unknown, botId: string, dataDir: string, boxed: boolean, audience: McpAudience): BotMcpServerAdd {
   const added = addDisabledMcpServer(current, body);
-  if (!added.ok || isRemoteMcpServer(added.server)) return added;
-  const kept = keepForBot(added.server, botId, dataDir, boxed);
+  if (!added.ok) return added;
+  const kept = isRemoteMcpServer(added.server) ? { ok: true as const, server: added.server, moved: [] } : keepForBot(added.server, botId, dataDir, boxed);
   if (!kept.ok) return kept;
-  if (kept.server === added.server) return added;
-  return { ...added, server: kept.server, next: { ...current, [added.name]: kept.server }, moved: kept.moved };
+  const server = audience === "me" ? { ...kept.server, bot: botId } : kept.server;
+  if (server === added.server) return added;
+  return { ...added, server, next: { ...current, [added.name]: server }, moved: kept.moved };
 }
 
 export interface ClaimedMcpServers {
@@ -181,7 +184,7 @@ export function claimBotMcpServers(raw: Record<string, unknown> | undefined, dat
 export function withoutBotMcpServers(raw: Record<string, unknown> | undefined, botId: string): Record<string, unknown> | null {
   const kept = Object.entries(raw ?? {}).filter(([name, value]) => {
     const parsed = parseStoredMcpServer(name, value);
-    return !(parsed.ok && !isRemoteMcpServer(parsed.server) && parsed.server.bot === botId);
+    return !(parsed.ok && parsed.server.bot === botId);
   });
   return kept.length === Object.keys(raw ?? {}).length ? null : Object.fromEntries(kept);
 }

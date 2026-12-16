@@ -4395,7 +4395,6 @@
   "mcp.auth.signedIn": "로그인됨",
   "mcp.auth.needsSignIn": "로그인 필요",
   "mcp.runsOn": "{computer}에서 실행되므로 여기서는 시작하지 않아요.",
-  "mcp.ownBot": "{bot} 전용: 파일이 {bot}의 자체 폴더에 있어요.",
   "mcp.offFor": "{bots}에서는 시작되지 않아서 꺼져 있어요. 알아서 다시 확인해요.",
   "mcp.auth.signIn": "로그인",
   "mcp.auth.signOut": "로그아웃",

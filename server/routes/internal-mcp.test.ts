@@ -6,12 +6,13 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { AppConfig } from "../config.ts";
+import { customMcpServers, type AppConfig } from "../config.ts";
 import { createMcpConfig } from "../host/mcp-config.ts";
 import type { TeamConnectionsHost } from "../host/team-connections-host.ts";
 import { addBotMcpServer, keepForBot } from "../mcp-bot-servers.ts";
 import { botListing, mcpOwner } from "../mcp-bot-rules.ts";
 import { McpOAuthManager } from "../mcp-oauth.ts";
+import { sharedServerJoins } from "../mcp-shared-join.ts";
 import * as probeModule from "../mcp-probe.ts";
 import { listMcpServers, parseStoredMcpServer, type StoredMcpServer } from "../mcp-registry.ts";
 import { SecretVault } from "../secret-vault.ts";
@@ -67,7 +68,7 @@ function fixture(options: Options = {}) {
   let clock = Date.now();
   const vault = new SecretVault(() => clock);
   const owner = { botId: BOT, threadId: THREAD };
-  const sender = { id: BOT, ...(options.mcpServers ? { mcpServers: [...options.mcpServers] } : {}), toolScope: undefined as unknown };
+  const sender = { id: BOT, name: "Kiwi", ...(options.mcpServers ? { mcpServers: [...options.mcpServers] } : {}), toolScope: undefined as unknown };
   const listedOn: Array<{ bot: string; name: string }> = [];
   const decided: Array<{ summary: string; applied: string }> = [];
   const lines: string[] = [];
@@ -104,7 +105,7 @@ function fixture(options: Options = {}) {
     testAs: () => null,
     redeem: (raw) => vault.redeem(raw, owner, mcpSecretField, MCP_SECRET_FIELDS),
     addToBotList: (name) => { listedOn.push({ bot: sender.id, name }); },
-    botAdd: (current, raw) => addBotMcpServer(current, raw, BOT, dataDir, options.boxed ?? false),
+    botAdd: (current, raw, audience) => addBotMcpServer(current, raw, BOT, dataDir, options.boxed ?? false, audience),
     botKeep: (server) => keepForBot(server, BOT, dataDir, options.boxed ?? false),
     ownCwd: () => dataDir,
     decide: (summary, applied) => { decided.push({ summary, applied }); },
@@ -375,6 +376,19 @@ describe("internal mcp_server route, Full access", () => {
     expect(probe).not.toHaveBeenCalled();
   });
 
+  it("refuses another bot's own URL server the same way, sign_in included, and never lists it", async () => {
+    const probe = probeWith({ ok: true, tools: [] });
+    const { post, call, stored, signIns } = fixture({ servers: { linear: { ...linear, bot: "scout" } } });
+    for (const action of ["update", "enable", "disable", "sign_in", "sign_out", "remove", "test"]) {
+      const out = await post({ action, name: "linear", url: "https://elsewhere.example/mcp" });
+      expect(out, action).toEqual({ status: 403, body: { error: "That server belongs to another bot." } });
+    }
+    expect(stored("linear")).toMatchObject({ url: linear.url, enabled: true, bot: "scout" });
+    expect(signIns).toEqual([]);
+    expect(probe).not.toHaveBeenCalled();
+    expect((await call("GET")).body.text).toMatch(/^MCP servers you can see \(0\):/u);
+  });
+
   it("refuses a Team Cloud personal server for changes", async () => {
     const { post, stored } = fixture({ servers: { linear }, personal: ["linear"] });
     for (const action of ["update", "enable", "disable", "remove"]) {
@@ -451,8 +465,7 @@ describe("internal mcp_server route, Full access", () => {
     const added = await ask.post({ action: "add", name: "notes", command: "notes-mcp", bot: "scout", runsOn: MAC, apps: false, enabled: true });
     expect(added.status).toBe(201);
     const saved = ask.cfg.mcpServers?.notes as Record<string, unknown>;
-    expect(saved).toMatchObject({ command: "notes-mcp", enabled: false });
-    expect(saved).not.toHaveProperty("bot");
+    expect(saved, "naming another bot gives it to no one but the bot that asked").toMatchObject({ command: "notes-mcp", enabled: false, bot: BOT });
     expect(saved).not.toHaveProperty("runsOn");
     expect(saved).not.toHaveProperty("apps");
 
@@ -619,6 +632,85 @@ describe("internal mcp_server route, Full access", () => {
   });
 });
 
+describe("a server a bot adds for itself alone", () => {
+  const WHATSAPP = { action: "add", name: "whatsapp", command: "ssh", args: ["-i", "/home/ada/.ssh/whatsapp_ed25519", "-o", "BatchMode=yes", "ada@wa.example.com"] };
+  const mounts = (cfg: Pick<AppConfig, "mcpServers">, botId: string, selection?: string[]) => Object.keys(customMcpServers(cfg as AppConfig, selection, botId));
+
+  it("Frost Context lists, adds whatsapp for itself, the person turns it on, and only Frost Context's turns start it", async () => {
+    const probe = probeWith({ ok: true, tools: [{ name: "send_message" }] });
+    const frost = fixture({ full: false, mcpServers: ["notes"], servers: { notes } });
+    const before = structuredClone(frost.cfg.mcpServers);
+
+    const listed = await frost.call("GET");
+    expect(listed.body.text).toContain("A server you add is yours alone (owner \"own\"): no other bot gets it");
+
+    const added = await frost.post(WHATSAPP);
+    expect(added).toEqual({ status: 201, body: { text: "Saved MCP server whatsapp switched off. It is yours alone: no other bot gets it. A card is now visible to the person. End this turn and wait for the decision." } });
+    expect(frost.stored("whatsapp")).toMatchObject({ command: "ssh", args: WHATSAPP.args, enabled: false, bot: BOT });
+    expect(probe).not.toHaveBeenCalled();
+    expect(frost.card()).toMatchObject({
+      title: "Turn on whatsapp?", options: ["Turn on", "Cancel"],
+      subtitle: "ssh -i /home/ada/.ssh/whatsapp_ed25519 -o BatchMode=yes ada@wa.example.com\nRuns on this computer. Once on, only Kiwi can use its tools.",
+    });
+
+    expect(await frost.respond("allow")).toMatchObject({ status: 200, body: { ok: true, result: { state: "applied" } } });
+    expect(frost.stored("whatsapp")).toMatchObject({ enabled: true, bot: BOT });
+    expect(frost.listedOn).toEqual([{ bot: BOT, name: "whatsapp" }]);
+    expect(frost.answers[0]).toContain("Turned on MCP server whatsapp. Test: it started and listed its tools: send_message.");
+
+    expect(mounts(frost.cfg, BOT)).toEqual(["notes", "whatsapp"]);
+    expect(mounts(frost.cfg, "lead"), "a bot that uses every server").toEqual(["notes"]);
+    expect(mounts(frost.cfg, "lead", ["notes", "whatsapp"]), "a bot whose own selection names it").toEqual(["notes"]);
+    const bots = [{ id: BOT, mcpServers: ["notes"] }, { id: "lead", mcpServers: ["notes"] }, { id: "scout" }];
+    expect(sharedServerJoins(before, frost.cfg.mcpServers!, bots)).toEqual([{ botId: BOT, mcpServers: ["notes", "whatsapp"] }]);
+
+    const rows = JSON.parse((await frost.call("GET")).body.text!.split("\n")[1]!) as Array<Record<string, unknown>>;
+    expect(rows.find((row) => row.name === "whatsapp")).toMatchObject({ owner: "own", enabled: true });
+  });
+
+  it("at Full access it is added on, as its own, with no card", async () => {
+    probeWith({ ok: true, tools: [{ name: "send_message" }] });
+    const { post, stored, chat } = fixture();
+    const { status, body } = await post(WHATSAPP);
+    expect(status).toBe(201);
+    expect(body.text).toBe("Added MCP server whatsapp and turned it on. Test: it started and listed its tools: send_message. That does not show what they return: call one to check. It is yours alone: no other bot gets it. The new tools arrive on your next turn.");
+    expect(stored("whatsapp")).toMatchObject({ enabled: true, bot: BOT });
+    expect(chat).toEqual([]);
+  });
+
+  it("a URL server is its own too, and for every_bot makes either kind every bot's", async () => {
+    probeWith({ ok: true, tools: [] });
+    const { post, stored, cfg } = fixture();
+    await post({ action: "add", name: "linear", url: "https://mcp.linear.app/mcp" });
+    expect(stored("linear")).toMatchObject({ bot: BOT });
+    expect(mounts(cfg, "lead")).toEqual([]);
+
+    const shared = await post({ ...WHATSAPP, for: "every_bot" });
+    expect(shared.body.text).toContain("It is every bot's.");
+    expect(stored("whatsapp")).not.toHaveProperty("bot");
+    expect(mounts(cfg, "lead")).toEqual(["whatsapp"]);
+  });
+
+  it("refuses any other answer to who gets it, and a change of it after the add", async () => {
+    probeWith({ ok: true, tools: [] });
+    const { post, stored } = fixture({ servers: { notes, mine: { ...notes, bot: BOT } } });
+    expect(await post({ ...WHATSAPP, for: "scout" })).toEqual({ status: 400, body: { error: "for is one of me, every_bot." } });
+    expect(stored("whatsapp")).toBeUndefined();
+    const AFTER = { status: 400, body: { error: "Which bots get a server is chosen when it is added. After that the person changes it in Settings, under MCP." } };
+    expect(await post({ action: "update", name: "notes", for: "me" }), "taking over a shared server").toEqual(AFTER);
+    expect(await post({ action: "update", name: "mine", for: "every_bot" })).toEqual(AFTER);
+    expect(stored("notes")).not.toHaveProperty("bot");
+    expect(stored("mine")).toMatchObject({ bot: BOT });
+  });
+
+  it("a change to its own URL server keeps it its own", async () => {
+    probeWith({ ok: true, tools: [] });
+    const { post, stored } = fixture({ servers: { linear: { ...linear, bot: BOT } } });
+    expect((await post({ action: "update", name: "linear", resultBudget: 4000 })).status).toBe(200);
+    expect(stored("linear")).toMatchObject({ resultBudget: 4000, bot: BOT });
+  });
+});
+
 describe("internal mcp_server route, below Full access", () => {
   const PROPOSED = "A card is now visible to the person. End this turn and wait for the decision.";
 
@@ -634,10 +726,17 @@ describe("internal mcp_server route, below Full access", () => {
     expect(chat).toHaveLength(1);
     expect(card()).toEqual({
       title: "Turn on linear?",
-      subtitle: "https://mcp.linear.app/mcp\nReached over the internet. Once on, your bots can use its tools.",
+      subtitle: "https://mcp.linear.app/mcp\nReached over the internet. Once on, only Kiwi can use its tools.",
       options: ["Turn on", "Cancel"], requestId: expect.any(String), tool: "mcp_server", fixedOptions: true,
       mcpRequest: { requestId: card()!.requestId, botId: BOT, threadId: THREAD, action: "enable", name: "linear", targetHash: expect.stringMatching(/^[0-9a-f]{64}$/) },
     });
+  });
+
+  it("a non-Full add for every bot says on its card that every bot can use it", async () => {
+    const { post, stored, card } = fixture({ full: false });
+    expect((await post({ action: "add", name: "linear", url: "https://mcp.linear.app/mcp", for: "every_bot" })).status).toBe(201);
+    expect(stored("linear")).not.toHaveProperty("bot");
+    expect(card()?.subtitle).toBe("https://mcp.linear.app/mcp\nReached over the internet. Once on, your bots can use its tools.");
   });
 
   it("a Turn on card for a command server shows its command with secrets hidden and says it runs on this computer", async () => {

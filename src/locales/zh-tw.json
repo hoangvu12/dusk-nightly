@@ -3600,7 +3600,6 @@
   "mcp.removeAria": "移除 {name}",
   "mcp.auth.signedIn": "已登入",
   "mcp.auth.needsSignIn": "需要登入",
-  "mcp.ownBot": "僅限 {bot}：它的檔案在 {bot} 自己的資料夾中。",
   "mcp.offFor": "已為 {bots} 關閉，因為它在他們那裡無法啟動。會自動再檢查。",
   "mcp.auth.signIn": "登入",
   "mcp.auth.signOut": "登出",

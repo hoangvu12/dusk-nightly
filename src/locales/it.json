@@ -3955,7 +3955,6 @@
   "mcp.auth.signedIn": "Accesso effettuato",
   "mcp.auth.needsSignIn": "Accesso necessario",
   "mcp.runsOn": "Gira su {computer}, quindi qui non viene avviato.",
-  "mcp.ownBot": "Solo per {bot}: i suoi file sono nella cartella di {bot}.",
   "mcp.offFor": "Spento per {bots}, perché per loro non si avvia. Viene ricontrollato da solo.",
   "mcp.auth.signIn": "Accedi",
   "mcp.auth.signOut": "Esci",

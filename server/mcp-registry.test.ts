@@ -4,6 +4,7 @@ import {
   addDisabledMcpServer,
   listMcpServers,
   MAX_MCP_SERVERS,
+  mcpServerBody,
   mcpServerNameError,
   parseMcpServerMutation,
   parseMcpServersImport,
@@ -357,6 +358,46 @@ describe("a server of another computer's", () => {
     const { customMcpServers } = await import("./config.ts");
     const servers = customMcpServers({ mcpServers: { notes: { command: "notes-mcp", runsOn: MAC }, dodo: { command: "npx", args: ["dodo"] } } } as never);
     expect(Object.keys(servers)).toEqual(["dodo"]);
+  });
+});
+
+describe("a server for one bot", () => {
+  const LINEAR = { type: "http", url: "https://mcp.linear.app/mcp" };
+
+  it("is stored and listed with its bot, a command or a URL server alike", () => {
+    expect(parseStoredMcpServer("linear", { ...LINEAR, bot: "frost" })).toEqual({ ok: true, server: { type: "http", url: LINEAR.url, headers: {}, enabled: true, bot: "frost" } });
+    expect(parseStoredMcpServer("linear", { ...LINEAR, bot: "no spaces" }).ok).toBe(false);
+    expect(listMcpServers({ linear: { ...LINEAR, bot: "frost" }, notes: { command: "npx", bot: "frost" }, open: LINEAR }).map((server) => [server.name, server.bot]))
+      .toEqual([["linear", "frost"], ["notes", "frost"], ["open", undefined]]);
+  });
+
+  it("an edit keeps the bot unless it names another or says null, across a switch between command and URL too", () => {
+    const stored = parseStoredMcpServer("linear", { ...LINEAR, bot: "frost" });
+    if (!stored.ok) throw new Error("unreachable");
+    expect(parseMcpServerMutation("linear", { ...LINEAR, headers: {} }, stored.server)).toMatchObject({ ok: true, server: { bot: "frost" } });
+    expect(parseMcpServerMutation("linear", { command: "npx" }, stored.server)).toMatchObject({ ok: true, server: { command: "npx", bot: "frost" } });
+    expect(parseMcpServerMutation("linear", { ...LINEAR, bot: "lead" }, stored.server)).toMatchObject({ ok: true, server: { bot: "lead" } });
+    for (const body of [{ ...LINEAR, bot: null }, { command: "npx", bot: null }]) {
+      const cleared = parseMcpServerMutation("linear", body, stored.server);
+      expect(cleared.ok && "bot" in cleared.server).toBe(false);
+    }
+  });
+
+  it("is set by Add server in Settings, and never by a bot's own fields or a pasted config block", () => {
+    expect(parseMcpServerMutation("linear", mcpServerBody({ ...LINEAR, bot: "frost", name: "linear" }))).toMatchObject({ ok: true, server: { bot: "frost", enabled: false } });
+    const added = addDisabledMcpServer({}, { name: "linear", ...LINEAR, bot: "frost" });
+    expect(added.ok && "bot" in added.server).toBe(false);
+    const pasted = parseMcpServersImport(JSON.stringify({ mcpServers: { linear: { ...LINEAR, bot: "frost" } } }));
+    expect(pasted.ok && "bot" in pasted.servers.linear!).toBe(false);
+  });
+
+  it("starts only for that bot, whatever another bot's selection says", async () => {
+    const { customMcpServers } = await import("./config.ts");
+    const cfg = { mcpServers: { linear: { ...LINEAR, bot: "frost" }, whatsapp: { command: "ssh", bot: "frost" }, dodo: { command: "npx", args: ["dodo"] } } } as never;
+    expect(Object.keys(customMcpServers(cfg, undefined, "frost"))).toEqual(["linear", "whatsapp", "dodo"]);
+    expect(Object.keys(customMcpServers(cfg, undefined, "lead"))).toEqual(["dodo"]);
+    expect(Object.keys(customMcpServers(cfg, ["linear", "whatsapp", "dodo"], "lead"))).toEqual(["dodo"]);
+    expect(Object.keys(customMcpServers(cfg, ["dodo"], "frost"))).toEqual(["dodo"]);
   });
 });
 

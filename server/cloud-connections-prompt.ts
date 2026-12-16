@@ -5,7 +5,7 @@
 import type { ConnectorToolGrant } from "../shared/wire.ts";
 import { toolkitName } from "./activity.ts";
 import type { McpAuthState } from "./mcp-oauth.ts";
-import { isRemoteMcpServer, parseStoredMcpServer } from "./mcp-registry.ts";
+import { isRemoteMcpServer, mcpServerServes, parseStoredMcpServer } from "./mcp-registry.ts";
 import { stayedConnectors, stayedWhyText } from "./cloud-connections-stayed.ts";
 
 const COMPOSIO_TTL_MS = 20_000;
@@ -22,7 +22,7 @@ export interface ConnectionPromptSources {
   programs?(): readonly string[];
 }
 
-export type ConnectionPromptBot = { mcpServers?: string[]; composio?: boolean; connectorTools?: Record<string, ConnectorToolGrant> };
+export type ConnectionPromptBot = { id: string; mcpServers?: string[]; composio?: boolean; connectorTools?: Record<string, ConnectorToolGrant> };
 
 /** `origin`: My Cloud's public address, where `/?connect=<id>` opens the page that connects it; null on the person's own
  * computer, where the same lines name what is not connected right now without a link or a move. */
@@ -51,13 +51,13 @@ export function createConnectionPrompt(sources: ConnectionPromptSources, origin:
     const toConnect: string[] = [];
     const elsewhere = new Map<string, string[]>();
     for (const stayed of local ? [] : stayedConnectors(sources.mcpServers(), sources.programs?.() ?? [])) {
-      if (bot.mcpServers !== undefined && !bot.mcpServers.includes(stayed.name)) continue;
+      if (!mcpServerServes(stayed, bot.id) || (bot.mcpServers !== undefined && !bot.mcpServers.includes(stayed.name))) continue;
       elsewhere.set(stayed.computer, [...elsewhere.get(stayed.computer) ?? [], `${stayed.name} (${stayedWhyText(stayed)})`]);
     }
     for (const [name, raw] of Object.entries(sources.mcpServers() ?? {})) {
       if (bot.mcpServers !== undefined && !bot.mcpServers.includes(name)) continue;
       const parsed = parseStoredMcpServer(name, raw);
-      if (!parsed.ok || !parsed.server.enabled) continue;
+      if (!parsed.ok || !parsed.server.enabled || !mcpServerServes(parsed.server, bot.id)) continue;
       const server = parsed.server;
       if (!server.runsOn && isRemoteMcpServer(server)) {
         const auth = sources.mcpAuth(name, server.url);

@@ -272,7 +272,7 @@ export function createConnectorSync(deps: ConnectorSyncDeps) {
       if (!here || !syncable(here)) return refuse(404, "This server is not here.");
       const { runsOn: _runsOn, ...server } = here;
       const times = read();
-      return okay({ server, addedAt: times.added[here.url] ?? now(), editedAt: times.edited[here.url] ?? 0 });
+      return okay({ server: { ...server, bot: server.bot ?? null }, addedAt: times.added[here.url] ?? now(), editedAt: times.edited[here.url] ?? 0 });
     },
 
     /** The sign-in this place holds, for the place that will hold it next. */

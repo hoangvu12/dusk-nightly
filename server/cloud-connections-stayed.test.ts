@@ -95,6 +95,15 @@ describe("what stayed on the person's computer", () => {
     expect(said).toEqual([]);
   });
 
+  it("a URL connector that is one bot's own is said only to that bot", () => {
+    const servers = { own: { type: "http", url: "http://127.0.0.1:9/mcp", headers: {}, enabled: true, runsOn: MAC, bot: "a" } };
+    const { notices, said } = fixture([{ id: "b", name: "Bea", threadId: "t-b" }, { id: "a", name: "Ada", threadId: "t-a" }], servers);
+    notices.personTurn({ id: "b", name: "Bea", threadId: "t-b" }, "t-b");
+    expect(said).toEqual([]);
+    notices.personTurn({ id: "a", name: "Ada", threadId: "t-a" }, "t-a");
+    expect(said.map((line) => line.threadId)).toEqual(["t-a"]);
+  });
+
   it("a mail connector left behind isn't mentioned once a mailbox is connected here", () => {
     const { notices, said } = fixture([{ id: "a", name: "Ada", threadId: "t-a" }], { easy: SERVERS.easy, fetch: SERVERS.fetch }, undefined, () => true);
     notices.personTurn({ id: "a", name: "Ada", threadId: "t-a" }, "t-a");

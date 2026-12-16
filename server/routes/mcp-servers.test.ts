@@ -86,6 +86,33 @@ it("says when a server is added, imported or removed on purpose, so a Cloud home
   expect(changes).toEqual(["added", "added", "removed"]);
 });
 
+it("Add server and Edit keep a server to one bot, a URL server too, and the list the app reads says which", async () => {
+  const { cfg, post, get, base } = await serve({ bots: [{ id: "frost" }, { id: "lead" }] });
+  const put = (name: string, body: unknown) => fetch(`${base}/api/mcp/servers/${name}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const ofBot = async (id: string) => ((await (await fetch(`${base}/api/bots/${id}/mcp-servers`)).json()) as { servers: Array<{ name: string }> }).servers.map((server) => server.name);
+
+  const url = await post("/api/mcp/servers", { name: "linear", url: "https://mcp.linear.app/mcp", bot: "frost" });
+  expect(url.status, await url.clone().text()).toBe(201);
+  const command = await post("/api/mcp/servers", { name: "whatsapp", command: "ssh", args: ["ada@wa.example.com"], bot: "frost" });
+  expect(command.status, await command.clone().text()).toBe(201);
+  expect(await command.json()).toMatchObject({ servers: [{ name: "linear", bot: "frost" }, { name: "whatsapp", bot: "frost" }] });
+  expect(await ofBot("frost")).toEqual(["linear", "whatsapp"]);
+  expect(await ofBot("lead")).toEqual([]);
+
+  const kept = await put("linear", { type: "http", url: "https://mcp.linear.app/mcp", headers: {}, enabled: false });
+  expect(await kept.json()).toMatchObject({ servers: [{ name: "linear", bot: "frost" }, { name: "whatsapp", bot: "frost" }] });
+  const moved = await put("whatsapp", { command: "ssh", args: ["ada@wa.example.com"], env: {}, enabled: false, bot: "lead" });
+  expect(moved.status).toBe(200);
+  expect(await ofBot("lead")).toEqual(["whatsapp"]);
+
+  const everyBot = await put("linear", { type: "http", url: "https://mcp.linear.app/mcp", headers: {}, enabled: false, bot: null });
+  expect(everyBot.status).toBe(200);
+  expect(cfg.mcpServers?.linear).not.toHaveProperty("bot");
+  const listed = (await (await get()).json() as { servers: Array<{ name: string; bot?: string }> }).servers;
+  expect(listed.map((server) => [server.name, server.bot])).toEqual([["linear", undefined], ["whatsapp", "lead"]]);
+  expect(await ofBot("frost")).toEqual(["linear"]);
+});
+
 it.each([["private", "person"], ["public", "team"]])("lists the scope of %s in reads and mutation responses", async (name, scope) => {
   const { post, get } = await serve();
   const response = await post("/api/mcp/servers", { name, url: "https://mail.example.com/mcp", headers: { Authorization: "" } });

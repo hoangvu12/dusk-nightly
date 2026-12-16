@@ -4257,7 +4257,6 @@
   "approval.status.timedOut": "Không có câu trả lời kịp thời — không chạy",
   "secretCard.ref": "Riêng tư. Bot của bạn không bao giờ thấy thông tin này.",
   "secretCard.file": "Riêng tư. Các lệnh của bot có thể sử dụng thông tin này trong 24 giờ.",
-  "mcp.ownBot": "Chỉ dành cho {bot}: các tệp của nó nằm trong thư mục riêng của {bot}.",
   "mcp.offFor": "Đã tắt cho {bots} vì nó không khởi động được với họ. Nó sẽ tự được kiểm tra lại.",
   "botPanel.backups.title": "AI dự phòng",
   "botPanel.backupModel": "Mô hình dự phòng",

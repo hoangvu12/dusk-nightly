@@ -4054,7 +4054,6 @@
   "mcp.auth.signedIn": "Zalogowano",
   "mcp.auth.needsSignIn": "Wymaga logowania",
   "mcp.runsOn": "Działa na komputerze {computer}, więc nie jest uruchamiany tutaj.",
-  "mcp.ownBot": "Tylko dla bota {bot}: jego pliki są w folderze bota {bot}.",
   "mcp.offFor": "Wyłączony dla: {bots}, bo się dla nich nie uruchamia. Jest sprawdzany ponownie automatycznie.",
   "mcp.auth.signIn": "Zaloguj się",
   "mcp.auth.signOut": "Wyloguj się",

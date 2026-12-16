@@ -2,22 +2,24 @@ import { parseStoredMcpServer } from "./mcp-registry.ts";
 
 type ListedBot = { id: string; mcpServers?: string[] };
 
-/** The bot lists a new shared server joins: a server no bot owns is every bot's, so a bot whose own selection names some
- * servers gets it too. A bot whose selection is empty was given no servers on purpose and stays without. */
 export function sharedServerJoins(
   before: Readonly<Record<string, unknown>> | undefined,
   after: Readonly<Record<string, unknown>>,
   bots: readonly ListedBot[],
 ): Array<{ botId: string; mcpServers: string[] }> {
-  const added = Object.entries(after).flatMap(([name, raw]) => {
-    if (before && Object.hasOwn(before, name)) return [];
+  const joining = Object.entries(after).flatMap(([name, raw]) => {
     const parsed = parseStoredMcpServer(name, raw);
-    return parsed.ok && !("bot" in parsed.server && parsed.server.bot) ? [name] : [];
+    if (!parsed.ok) return [];
+    if (before && Object.hasOwn(before, name)) {
+      const was = parseStoredMcpServer(name, before[name]);
+      if (!was.ok || was.server.bot === parsed.server.bot) return [];
+    }
+    return [{ name, bot: parsed.server.bot }];
   });
-  if (!added.length) return [];
   return bots.flatMap((bot) => {
-    if (!bot.mcpServers?.length) return [];
-    const missing = added.filter((name) => !bot.mcpServers!.includes(name));
-    return missing.length ? [{ botId: bot.id, mcpServers: [...bot.mcpServers, ...missing] }] : [];
+    const listed = bot.mcpServers;
+    if (!listed) return [];
+    const missing = joining.filter((server) => (server.bot ? server.bot === bot.id : listed.length > 0) && !listed.includes(server.name)).map((server) => server.name);
+    return missing.length ? [{ botId: bot.id, mcpServers: [...listed, ...missing] }] : [];
   });
 }

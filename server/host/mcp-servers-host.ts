@@ -10,7 +10,7 @@ import { withoutComposioConnect } from "../composio-connect.ts";
 import { customMcpServers } from "../config.ts";
 import { readAccountChoices } from "../connector-account-choice.ts";
 import type { McpServerSpec, RemoteMcpSpec, StdioMcpSpec } from "../contracts.ts";
-import { addBotMcpServer, claimBotMcpServers, keepForBot, withoutBotMcpServers, type BotKept, type BotMcpServerAdd } from "../mcp-bot-servers.ts";
+import { addBotMcpServer, claimBotMcpServers, keepForBot, withoutBotMcpServers, type BotKept, type BotMcpServerAdd, type McpAudience } from "../mcp-bot-servers.ts";
 import { withChosenAppAccounts } from "../mcp-app-accounts.ts";
 import { MCP_RESTART_ENV } from "../mcp-app-catalog.ts";
 import { createMcpHealth, nameList, toolLabel, type McpHealthDeps } from "../mcp-health.ts";
@@ -147,7 +147,7 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
       const offFor = health.offFor(server.name);
       return offFor.length ? { ...server, offFor } : server;
     },
-    botAdd: (current: Record<string, unknown>, body: unknown, botId: string): BotMcpServerAdd => addBotMcpServer(current, body, botId, deps.dataDir, deps.boxed()),
+    botAdd: (current: Record<string, unknown>, body: unknown, botId: string, audience: McpAudience): BotMcpServerAdd => addBotMcpServer(current, body, botId, deps.dataDir, deps.boxed(), audience),
     botKeep: (server: StoredStdioMcpServer, botId: string): BotKept => keepForBot(server, botId, deps.dataDir, deps.boxed()),
     botDeleted(botId: string): void {
       const next = withoutBotMcpServers(deps.cfg().mcpServers, botId);

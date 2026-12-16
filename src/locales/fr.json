@@ -2355,7 +2355,6 @@
   "approval.status.timedOut": "Pas de réponse à temps ; rien n’a été exécuté",
   "secretCard.ref": "Privé. Votre bot n'y a jamais accès.",
   "secretCard.file": "Privé. Les commandes de votre bot peuvent l'utiliser pendant 24 heures.",
-  "mcp.ownBot": "Uniquement pour {bot} : ses fichiers sont dans le dossier de {bot}.",
   "mcp.offFor": "Désactivé pour {bots}, car il ne démarre pas pour eux. Il est revérifié automatiquement.",
   "botPanel.backups.title": "IA de secours",
   "botPanel.backupModel": "Modèle de secours",

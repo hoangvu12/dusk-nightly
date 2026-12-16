@@ -99,7 +99,7 @@ export function createMcpChat(deps: McpChatDeps) {
       },
       redeem: (body) => deps.secretCards().redeemMcpServer(body, sender.id, threadId),
       addToBotList: (name) => { const bot = store.bot(sender.id); if (bot?.mcpServers) store.patchBot(bot.id, { mcpServers: [...new Set([...bot.mcpServers, name])] }); },
-      botAdd: (current, body) => mcpServersHost.botAdd(current, body, sender.id),
+      botAdd: (current, body, audience) => mcpServersHost.botAdd(current, body, sender.id, audience),
       botKeep: (server) => mcpServersHost.botKeep(server, sender.id),
       ownCwd: () => (existsSync(workspaceDir(sender.id)) ? workspaceDir(sender.id) : DATA_DIR),
       decide: (summary, applied) => appendDecision(DATA_DIR, { threadId, botId: sender.id, botName: sender.name, tool: "mcp_server", summary, decision: "auto-approved", source: applied }),

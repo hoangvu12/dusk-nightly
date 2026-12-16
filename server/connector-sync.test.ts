@@ -77,3 +77,30 @@ describe("connector sync: a sign-in made after the one held here", () => {
     expect(sync.list().servers[0]!.signIn.signedInAt).toBe(1_000);
   });
 });
+
+describe("connector sync: a server kept to one bot", () => {
+  it("is handed to another place with its bot, and with none once it is every bot's again", () => {
+    const servers: Record<string, unknown> = { notion: { type: "http", url: URL, headers: {}, enabled: true, bot: "frost" } };
+    const there: Record<string, unknown> = {};
+    const place = (mcpServers: Record<string, unknown>, id: string) => createConnectorSync({
+      dataDir: mkdtempSync(join(dir, id)),
+      config: () => ({ mcpServers }) as never,
+      mcpConfig: {
+        add: (name: string, server: unknown) => { mcpServers[name] = server; return { status: 201, body: {} }; },
+        replace: (name: string, server: unknown) => { mcpServers[name] = server; return { status: 200, body: {} }; },
+      } as never,
+      mcpOAuth: { syncRole: () => ({ role: "none" }) } as never,
+      place: { id, label: id },
+      now: () => clock,
+    });
+    const here = place(servers, "here"), other = place(there, "there");
+    const definition = () => { const answer = here.definition("notion"); if (!answer.ok) throw new Error(answer.error); return answer.body.server; };
+
+    expect(other.put("notion", definition(), 1_000)).toMatchObject({ ok: true });
+    expect(there.notion).toMatchObject({ url: URL, bot: "frost" });
+
+    servers.notion = { type: "http", url: URL, headers: {}, enabled: true };
+    expect(other.put("notion", definition(), 1_000, 2_000)).toMatchObject({ ok: true });
+    expect(there.notion).not.toHaveProperty("bot");
+  });
+});

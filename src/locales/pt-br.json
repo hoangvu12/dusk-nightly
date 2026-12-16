@@ -3919,7 +3919,6 @@
   "mcp.auth.signedIn": "Conectado",
   "mcp.auth.needsSignIn": "Precisa de login",
   "mcp.runsOn": "Roda em {computer}, então não é iniciado aqui.",
-  "mcp.ownBot": "Só para {bot}: os arquivos estão na pasta do próprio {bot}.",
   "mcp.offFor": "Desligado para {bots}, porque não inicia para eles. É verificado de novo sozinho.",
   "mcp.auth.signIn": "Entrar",
   "mcp.auth.signOut": "Sair",

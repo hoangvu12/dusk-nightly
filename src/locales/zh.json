@@ -4739,7 +4739,6 @@
   "mcp.auth.signedIn": "已登录",
   "mcp.auth.needsSignIn": "需要登录",
   "mcp.runsOn": "它运行在 {computer} 上，因此不会在这里启动。",
-  "mcp.ownBot": "仅限 {bot}：它的文件在 {bot} 自己的文件夹中。",
   "mcp.offFor": "已为 {bots} 关闭，因为它在他们那里无法启动。会自动再次检查。",
   "mcp.auth.signIn": "登录",
   "mcp.auth.signOut": "退出登录",
