@@ -14,12 +14,16 @@ on:
         description: Build even if upstream and the patch list are unchanged
         type: boolean
         default: false
+      publish:
+        description: Publish the release; off tests a check/* branch without releasing
+        type: boolean
+        default: true
 
 permissions:
   contents: write
 
 concurrency:
-  group: nightly
+  group: ${{ github.ref == 'refs/heads/main' && 'nightly' || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -252,6 +256,7 @@ jobs:
 
   publish:
     needs: [assemble, static, vitest, node-tests, windows, linux-server]
+    if: github.ref == 'refs/heads/main' && inputs.publish != false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
