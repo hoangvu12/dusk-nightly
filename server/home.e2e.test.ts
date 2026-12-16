@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -12,6 +12,7 @@ const NEW_PASSWORD = "while-home-slept-77ab";
 const LAPTOP_PASSWORD = "on-the-laptop-c-meanwhile-5c8a";
 const LATER_PASSWORD = "after-the-move-3d0e";
 const SECRET = "vault-secret-value-9b2d";
+const COMPOSIO_KEY = "ak_composio-test-6e1f";
 const SECRETS = [PASSWORD, NEW_PASSWORD, LAPTOP_PASSWORD, LATER_PASSWORD, SECRET];
 const SETTLE_MS = 20_000;
 
@@ -46,6 +47,7 @@ const vaultLabels = (server: LinkedServer) => api<{ secrets: Array<{ label: stri
 const sections = (server: LinkedServer) => api<{ sections: string[] }>(server, "/api/sidebar-sections").then((answer) => answer.body.sections);
 const mcpServers = (server: LinkedServer) => api<{ servers: Array<{ name: string }> }>(server, "/api/mcp/servers").then((answer) => answer.body.servers.map((one) => one.name));
 const sidebarOrder = (server: LinkedServer) => api<{ prefs: Record<string, { value: string | null }> }>(server, "/api/settings-sync/ui").then((answer) => answer.body.prefs["duskbot.sidebarSectionOrder.v1"]?.value);
+const composioMode = (server: LinkedServer) => api(server, "/api/config").then((answer) => answer.body.composio?.mode);
 const threadLimit =(server: LinkedServer) => api(server, "/api/config").then((answer) => answer.body.threads?.maxConcurrentPerBot);
 const addLogin = (server: LinkedServer, username: string, password: string) =>
   api(server, "/api/logins", { method: "POST", body: { site: "example.com", username, password, bots: "all" } });
@@ -122,6 +124,20 @@ describe("Home and shared settings", () => {
     expect(await within(() => sidebarOrder(laptopC), (value) => value === order)).toBe(order);
     expect(await loginNames(serverA)).toEqual(["owner"]);
   }, 60_000);
+
+  it("uses a Composio key saved on one Device on every other, never in plain text there, and drops it everywhere when cleared", async () => {
+    await desktopD.stop();
+    const file = join(desktopD.dataDir, "config.json");
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), composio: { apiKey: COMPOSIO_KEY } }));
+    await desktopD.start();
+    for (const server of [laptopC, serverA]) expect(await within(() => composioMode(server), (mode) => mode === "self-hosted"), server.host).toBe("self-hosted");
+    for (const path of [laptopC, serverA].flatMap((server) => [...filesUnder(dirname(server.dataDir)), server.logPath])) {
+      expect(readFileSync(path).toString("latin1").includes(COMPOSIO_KEY), path).toBe(false);
+    }
+
+    expect((await api(desktopD, "/api/config", { method: "PATCH", body: { composio: { apiKey: "" } } })).status).toBe(200);
+    for (const server of [laptopC, serverA]) expect(await within(() => composioMode(server), (mode) => mode !== "self-hosted"), server.host).not.toBe("self-hosted");
+  }, 90_000);
 
   it("keeps a per-Device setting on its own Device", async () => {
     const before = await threadLimit(laptopC);
