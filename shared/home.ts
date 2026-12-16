@@ -1,7 +1,7 @@
 import type { WireDevice } from "./device-link.ts";
 
-/** Why `GET /api/bots` lists only this Device's bots: no Home is chosen, or Home does not answer. Null when it lists every Device's. */
-export type SharedListGap = "no-home" | "home-unreachable" | null;
+/** Why `GET /api/bots` lists only this Device's bots: the Device keeping the shared list does not answer. Null when it lists every Device's. */
+export type SharedListGap = "home-unreachable" | null;
 
 /** `GET /api/home`: the Device that holds the shared settings, and this Device's list of Devices. */
 export interface HomeView {

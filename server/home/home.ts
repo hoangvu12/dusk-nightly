@@ -43,7 +43,7 @@ function load(file: string): State {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export function startHome(deps: { dataDir: string; link: DeviceLink; docs: SharedDoc[]; now?(): number }): { routes: RouteHandler; home(): string | null; isHome(): boolean } {
+export function startHome(deps: { dataDir: string; link: DeviceLink; docs: SharedDoc[]; now?(): number }): { routes: RouteHandler; home(): string | null } {
   const { link, docs } = deps;
   const now = deps.now ?? Date.now;
   const file = join(deps.dataDir, "home.json");
@@ -224,7 +224,6 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
 
   return {
     home: () => state.home,
-    isHome,
     routes: async ({ req, res, path, method, json, readBody }) => {
       if (path !== "/api/home") return PASS;
       if (method === "GET") return json(res, 200, view());

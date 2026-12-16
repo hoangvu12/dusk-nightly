@@ -1948,7 +1948,6 @@
   "sidebar.bot.unpin": "Unpin",
   "sidebar.bot.offline": "Offline",
   "sidebar.sharedList.home-unreachable": "Home can't be reached, so only this device's bots are listed.",
-  "sidebar.sharedList.no-home": "Choose a Home in Settings to list your other devices' bots here.",
   "sidebar.bot.makeChief": "Make chief of staff",
   "sidebar.bot.removeChief": "Remove chief of staff",
   "sidebar.bot.chiefNeedsEngine": "Choose Claude or an ACP model provider first",

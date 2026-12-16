@@ -7,6 +7,13 @@ const WATCH_WAIT_MS = 15_000;
 const READ_TIMEOUT_MS = 2_500;
 const RETRY_MS = 2_000;
 
+export function indexHome(link: Pick<DeviceLink, "devices">, chosen: string | null): string | null {
+  const devices = link.devices();
+  if (chosen) return chosen;
+  if (!devices.some((device) => !device.self)) return null;
+  return devices.filter((device) => device.online).map((device) => device.id).sort()[0] ?? null;
+}
+
 export interface HomeIndex {
   lastRead(): IndexView | null;
   gap(): SharedListGap;
@@ -79,8 +86,7 @@ export function startHomeIndex(deps: {
     lastRead: () => mirror,
     gap() {
       const home = deps.home();
-      if (!home) return "no-home";
-      return reachedHome === home ? null : "home-unreachable";
+      return !home || reachedHome === home ? null : "home-unreachable";
     },
     writeOwnRowsSoon,
     async placeBotsKeepingOthers(botIds) {
