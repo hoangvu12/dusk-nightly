@@ -6029,6 +6029,7 @@
   "mcp.claude.desc": "Claude bots also get the servers from your own Claude Code setup. Uses more tokens per message.",
   "mcp.claude.aria": "Use my Claude Code MCP servers",
   "mcp.claude.error": "Could not save this setting. Try again.",
+  "mcp.claude.homeUnavailable": "Home is unavailable, so this stays off until it's back.",
   "mcp.claudeSkills.title": "Also use my Claude Code skills",
   "mcp.claudeSkills.desc": "Claude bots also load the skills in ~/.claude/skills. Your hooks and other settings stay out.",
   "mcp.claudeSkills.aria": "Use my Claude Code skills",

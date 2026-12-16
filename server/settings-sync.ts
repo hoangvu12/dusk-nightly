@@ -55,7 +55,7 @@ export const SYNCED_SECRETS = [
 /** What stays on one computer, for the inventory and Settings' "This computer only". */
 export const MACHINE_SETTINGS = [
   "customDomain", "signIn", "cliStartup", "vps", "localVm", "browserEngine", "browserProfiles", "instances", "computerName", "helper",
-  "tts.baseUrl", "features.claudeUserMcp", "features.claudeUserSkills", "threads", "decisions",
+  "tts.baseUrl", "threads", "decisions",
   "onboarding.completedAt", "onboarding.version", "onboarding.firstTurnAt", "mcpServers", "composio",
 ] as const;
 

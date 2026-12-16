@@ -1,27 +1,29 @@
-import { useState } from "react";
-import { claudeUserMcpEnabled, claudeUserSkillsEnabled } from "@/lib/feature-flags";
+import { useEffect, useState } from "react";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { api, useStore, type ConfigStatus } from "@/state/store";
+import { api } from "@/state/store";
+import type { AppSettings, AppSettingsView } from "../../shared/app-settings";
 import { Switch } from "./SettingsPrimitives";
 
-type Feature = "claudeUserMcp" | "claudeUserSkills";
+const POLL_MS = 3_000;
 
-function ClaudeConfigSwitch({ feature, enabled, prefix }: { feature: Feature; enabled: boolean; prefix: "mcp.claude" | "mcp.claudeSkills" }) {
-  const { dispatch } = useStore();
+function ClaudeConfigSwitch({ feature, view, saved, prefix }: {
+  feature: keyof AppSettings;
+  view: AppSettingsView | null;
+  saved(view: AppSettingsView): void;
+  prefix: "mcp.claude" | "mcp.claudeSkills";
+}) {
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const enabled = view?.settings[feature] === true;
+  const unavailable = view?.available === false;
 
   const toggle = async () => {
     if (saving) return;
     setSaving(true);
     setFailed(false);
     try {
-      const config: ConfigStatus = await api("/api/config", {
-        method: "PATCH",
-        body: JSON.stringify({ features: { [feature]: !enabled } }),
-      });
-      dispatch({ type: "configStatus", config });
+      saved(await api<AppSettingsView>("/api/app-settings", { method: "PATCH", body: JSON.stringify({ [feature]: !enabled }) }));
     } catch {
       setFailed(true);
     } finally {
@@ -34,12 +36,13 @@ function ClaudeConfigSwitch({ feature, enabled, prefix }: { feature: Feature; en
       <div className="min-w-0">
         <div className="text-[14px] font-medium text-ink in-data-[settings-look=simple]:text-[13px] in-data-[settings-look=simple]:leading-[18px] in-data-[settings-look=simple]:font-normal in-data-[connect-apps]:text-[13px] in-data-[connect-apps]:leading-[18px] in-data-[connect-apps]:font-normal">{t(`${prefix}.title` as LocaleKey)}</div>
         <p className="mt-1 text-[12px] leading-relaxed text-ink-secondary in-data-[settings-look=simple]:hidden in-data-[connect-apps]:mt-0 in-data-[connect-apps]:leading-4 in-data-[connect-apps]:text-ink/[0.56]">{t(`${prefix}.desc` as LocaleKey)}</p>
-        {failed && <p role="alert" className="mt-1 text-[12px] text-danger">{t("mcp.claude.error")}</p>}
+        {unavailable && <p role="status" className="mt-1 text-[12px] text-ink-secondary">{t("mcp.claude.homeUnavailable")}</p>}
+        {failed && !unavailable && <p role="alert" className="mt-1 text-[12px] text-danger">{t("mcp.claude.error")}</p>}
       </div>
       <Switch
         checked={enabled}
         aria-label={t(`${prefix}.aria` as LocaleKey)}
-        disabled={saving}
+        disabled={saving || !view || unavailable}
         onClick={() => void toggle()}
         className="mt-0.5 shrink-0 disabled:opacity-50 in-data-[settings-look=simple]:mt-0"
       />
@@ -47,13 +50,19 @@ function ClaudeConfigSwitch({ feature, enabled, prefix }: { feature: Feature; en
   );
 }
 
-/** What Claude bots take from this machine's own Claude Code setup: its MCP servers, and its skills. */
 export function ClaudeCodeSwitches() {
-  const { state } = useStore();
+  const [view, setView] = useState<AppSettingsView | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () => void api<AppSettingsView>("/api/app-settings", { background: true }).then((next) => { if (live) setView(next); }, () => {});
+    read();
+    const timer = setInterval(read, POLL_MS);
+    return () => { live = false; clearInterval(timer); };
+  }, []);
   return (
     <>
-      <ClaudeConfigSwitch feature="claudeUserMcp" enabled={claudeUserMcpEnabled(state.config)} prefix="mcp.claude" />
-      <ClaudeConfigSwitch feature="claudeUserSkills" enabled={claudeUserSkillsEnabled(state.config)} prefix="mcp.claudeSkills" />
+      <ClaudeConfigSwitch feature="claudeUserMcp" view={view} saved={setView} prefix="mcp.claude" />
+      <ClaudeConfigSwitch feature="claudeUserSkills" view={view} saved={setView} prefix="mcp.claudeSkills" />
     </>
   );
 }

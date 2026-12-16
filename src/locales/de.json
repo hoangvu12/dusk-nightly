@@ -5773,6 +5773,7 @@
   "mcp.claude.desc": "Claude-Bots erhalten außerdem die Server aus deiner eigenen Claude Code-Einrichtung. Verbraucht mehr Tokens pro Nachricht.",
   "mcp.claude.aria": "Meine Claude Code-MCP-Server verwenden",
   "mcp.claude.error": "Diese Einstellung konnte nicht gespeichert werden. Versuch es erneut.",
+  "mcp.claude.homeUnavailable": "Home ist nicht erreichbar, deshalb bleibt das aus, bis es wieder da ist.",
   "mcp.claudeSkills.title": "Auch meine Claude Code-Skills verwenden",
   "mcp.claudeSkills.desc": "Claude-Bots laden außerdem die Skills aus ~/.claude/skills. Deine Hooks und anderen Einstellungen bleiben außen vor.",
   "mcp.claudeSkills.aria": "Meine Claude Code-Skills verwenden",

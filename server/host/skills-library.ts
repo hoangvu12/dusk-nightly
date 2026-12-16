@@ -27,7 +27,6 @@ import {
 } from "../skill-share.ts";
 import { enabledSkillFiles, listSkills, readSkillFile, readSkillReferences, resolveBotSkills, skillsSystemPrompt, type SkillListing } from "../skills.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
-import { claudeUserSkillsEnabled } from "../turn-settings.ts";
 import { typedWords } from "../typed-sends.ts";
 import { supportsWorkspaceFiles, TASK_WORKSPACES_DIR } from "../workspace.ts";
 
@@ -52,6 +51,7 @@ type ReceiptArgs = {
 export interface SkillsLibraryHostDeps {
   store: Store;
   cfg: AppConfig;
+  claudeUserSkills(): boolean;
   appendSkillRequestCard(args: ReceiptArgs): { requestId: string; summary: string };
   /** An engine instance's saved config and environment: they decide which skill folders it loads by itself. */
   engineConfig?(instanceId: string): { config?: unknown; environment?: Record<string, string> } | undefined;
@@ -134,7 +134,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
    * engine already loads from the same folder. */
   const importsFor = (bot: BotRecord, assigned: readonly string[] | undefined, instance: TurnInstance | undefined): ImportedSkillView[] =>
     importedSkillsFor(bot.id, new Set(resolveBotSkills(bot.id, assigned).map((skill) => skill.name)),
-      nativeSkillFolders(engineOf(instance), { claudeUserSkills: claudeUserSkillsEnabled(cfg) }));
+      nativeSkillFolders(engineOf(instance), { claudeUserSkills: deps.claudeUserSkills() }));
 
   /** The folder a thread's turns run in, as the store pins it on its first turn; null for a thread pinned to none. */
   const threadFolder = (bot: BotRecord, threadId: string): string | null => {
@@ -144,7 +144,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   /** Outside a turn, what the bot's main conversation would load. */
   const nativesFor = (bot: BotRecord, threadId = bot.threadId, instance = deps.instanceOf?.(bot.modelSelection.instanceId)) => {
     const engine = engineOf(instance);
-    return engine ? nativeSkills(engine, { claudeUserSkills: claudeUserSkillsEnabled(cfg), cwd: threadFolder(bot, threadId) }) : [];
+    return engine ? nativeSkills(engine, { claudeUserSkills: deps.claudeUserSkills(), cwd: threadFolder(bot, threadId) }) : [];
   };
 
   const readingFor = (instance: TurnInstance | undefined): SkillReading => (instance && !supportsWorkspaceFiles(instance.driverKind) ? "tool" : "files");

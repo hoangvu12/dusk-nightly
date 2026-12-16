@@ -137,6 +137,7 @@ describe("skills library store", () => {
       const hostWith = (cfg: AppConfig) => createSkillsLibraryHost({
         store: { bot: () => record, messagesFor: () => [], taskByThread: () => undefined } as unknown as import("./store.ts").Store,
         cfg,
+        claudeUserSkills: () => false,
         appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
       });
       const on = hostWith({ features: { skillsLibrary: true } } as AppConfig);
@@ -162,7 +163,7 @@ describe("skills library store", () => {
     const hidden = `sibling-${Math.random().toString(36).slice(2, 10)}`;
     for (const skill of [name, hidden]) library.installLibrarySkill({ name: skill, instructions: SKILL(skill), source: "local-import", reviewState: "approved" });
     store.patchBot(record.id, { assignedSkills: [name] });
-    const host = createSkillsLibraryHost({ store, cfg: { features: { skillsLibrary: true } } as AppConfig, appendSkillRequestCard: () => ({ requestId: "", summary: "" }) });
+    const host = createSkillsLibraryHost({ store, cfg: { features: { skillsLibrary: true } } as AppConfig, claudeUserSkills: () => false, appendSkillRequestCard: () => ({ requestId: "", summary: "" }) });
     const folder = library.librarySkillDirectory(library.skillsLibraryRoot(), name);
     expect(host.readOnlyLibraryFolders(record)).toEqual([folder]);
     expect(host.readOnlyLibraryFolders(record)).not.toContain(library.librarySkillDirectory(library.skillsLibraryRoot(), hidden));

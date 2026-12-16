@@ -133,7 +133,7 @@ describe("bringing in another AI tool's setup through the desktop app's own serv
   });
 
   it("with Also use my Claude Code skills on, a Claude turn sees each Claude Code skill once, from its own folder", async () => {
-    expect((await api("PATCH", "/api/config", { features: { claudeUserSkills: true } })).status).toBe(200);
+    expect((await api("PATCH", "/api/app-settings", { claudeUserSkills: true })).status).toBe(200);
     const starter = (JSON.parse((await api("GET", "/api/bots")).text) as { bots: Array<{ id: string; threadId: string; name: string }> }).bots
       .find((bot) => bot.name !== "Later Bot")!;
     const told = await turn(starter, "Write them again");

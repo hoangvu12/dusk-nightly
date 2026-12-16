@@ -33,6 +33,7 @@ function botWith(...skills: Array<{ name: string; references?: Array<{ path: str
 const host = () => createSkillsLibraryHost({
   store: { bot: () => undefined, messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
   cfg: {} as AppConfig,
+  claudeUserSkills: () => false,
   appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
 });
 const API = { instanceId: "api", driverKind: "openai-compat" };

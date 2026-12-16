@@ -45,12 +45,13 @@ function fixtureHome() {
 
 type Connect = (botId: string, platform: "telegram" | "discord", token: string, allowed: string[]) => Promise<{ platform: "telegram" | "discord"; state: "online"; handle: string; allowed: []; knocked: [] }>;
 async function serve({ local = true, home = fixtureHome(), dataDir, connectChannel }: { local?: boolean; home?: string; dataDir?: string; connectChannel?: Connect } = {}) {
-  const cfg = { mcpServers: {} } as Pick<AppConfig, "mcpServers" | "features">;
+  const cfg = { mcpServers: {} } as Pick<AppConfig, "mcpServers">;
   const bot = { id: `bot-${randomUUID().slice(0, 8)}` };
   let busy = false;
   const routes = [createSetupImportRoutes({
     local,
     cfg,
+    claudeUserMcp: async () => false,
     mcpConfigBusy: { get: () => busy, set: (value) => { busy = value; } },
     mcpPolicyRefusal: () => undefined,
     persistMcpServers: (next) => { cfg.mcpServers = next; },

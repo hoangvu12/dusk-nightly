@@ -16,6 +16,7 @@ const SKILL = (name: string) =>
 const host = createSkillsLibraryHost({
   store: { bot: () => undefined, messagesFor: () => [] } as unknown as Store,
   cfg: {} as AppConfig,
+  claudeUserSkills: () => false,
   appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
 });
 type Line = { sendId?: string; text?: string };

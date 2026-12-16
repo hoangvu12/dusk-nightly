@@ -29,7 +29,7 @@ function plant(root: string, name: string): string {
   return join(root, name, "SKILL.md");
 }
 
-function hostFor(driverKind: string, options: { cfg?: AppConfig; cwd?: string; threadCwd?: string | null; environment?: Record<string, string> } = {}) {
+function hostFor(driverKind: string, options: { claudeUserSkills?: boolean; cwd?: string; threadCwd?: string | null; environment?: Record<string, string> } = {}) {
   const id = `bot-${randomUUID().slice(0, 8)}`;
   const bot = { id, threadId: "main", modelSelection: { instanceId: "engine", model: "m" }, ...(options.cwd ? { cwd: options.cwd } : {}) } as BotRecord;
   const host = createSkillsLibraryHost({
@@ -38,7 +38,8 @@ function hostFor(driverKind: string, options: { cfg?: AppConfig; cwd?: string; t
       messagesFor: () => [],
       taskByThread: (_botId: string, threadId: string) => (threadId === "pinned" ? { cwd: options.threadCwd } : undefined),
     } as unknown as Store,
-    cfg: options.cfg ?? ({} as AppConfig),
+    cfg: {} as AppConfig,
+    claudeUserSkills: () => options.claudeUserSkills === true,
     appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
     instanceOf: (instanceId) => ({ instanceId, driverKind }),
     ...(options.environment ? { engineConfig: () => ({ environment: options.environment }) } : {}),
@@ -95,7 +96,7 @@ describe("skills the engine loads by itself", () => {
   });
 
   it("stay out of a bot or team package, which carries only the bot's own, library and imported skills", () => {
-    const { host, bot } = hostFor("claudeAgent", { cfg: { features: { claudeUserSkills: true } } as AppConfig });
+    const { host, bot } = hostFor("claudeAgent", { claudeUserSkills: true });
     plant(USER_SKILLS, "personal-notes");
     plant(SHARED, "growth-data-expert");
     installSkill(bot.id, "local", [{ path: "SKILL.md", content: skillMd("mine") }]);
@@ -147,10 +148,10 @@ describe("skills the engine loads by itself", () => {
     const personal = plant(USER_SKILLS, "both");
     const off = hostFor("claudeAgent");
     expect(listed(off.host.listBotSkills(off.bot))).toEqual(["both:native", "shared-one:native"]);
-    const on = hostFor("claudeAgent", { cfg: { features: { claudeUserSkills: true } } as AppConfig });
+    const on = hostFor("claudeAgent", { claudeUserSkills: true });
     expect(listed(on.host.listBotSkills(on.bot))).toEqual(["both:native", "personal-one:native", "shared-one:native"]);
     expect(on.host.expandSkillCommand(on.bot, "main", "/both", undefined, [], true)).toContain(`Read ${JSON.stringify(personal)}`);
-    const other = hostFor("geminiAgent", { cfg: { features: { claudeUserSkills: true } } as AppConfig });
+    const other = hostFor("geminiAgent", { claudeUserSkills: true });
     expect(listed(other.host.listBotSkills(other.bot))).toEqual([]);
     expect(other.host.expandSkillCommand(other.bot, "main", "/shared-one", undefined, [], true)).toBe("/shared-one");
   });

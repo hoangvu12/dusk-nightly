@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { claudeUserMcpEnabled, DATA_DIR, type AppConfig } from "../config.ts";
+import { DATA_DIR, type AppConfig } from "../config.ts";
 import { channelLinks, lookForBots } from "../bot-move-local.ts";
 import type { MessengerStatus } from "../../shared/messengers.ts";
 import { lookForGrokBot, lookForNotes, removeOldCursorSignIn } from "../grok-local.ts";
@@ -14,7 +14,8 @@ export interface SetupImportRouteDeps {
    * among them, is the owner's loopback; nor on a Cloud home or a hosted organization server, whose files are not the
    * person's own. */
   local: boolean;
-  cfg: Pick<AppConfig, "mcpServers" | "features">;
+  cfg: Pick<AppConfig, "mcpServers">;
+  claudeUserMcp(): Promise<boolean>;
   mcpConfigBusy: BusyFlag;
   mcpPolicyRefusal(name: string, server: object): string | undefined;
   persistMcpServers(next: Record<string, unknown>): void;
@@ -48,13 +49,13 @@ const requestSchema = z.object({
 export function createSetupImportRoutes(deps: SetupImportRouteDeps): RouteHandler {
   removeOldCursorSignIn(deps.dataDir ?? DATA_DIR);
   const machine = deps.machine ?? thisMachine;
-  const host: SetupHost = {
+  const hostWith = (userMcp: boolean): SetupHost => ({
     mcpServers: () => deps.cfg.mcpServers ?? {},
     mcpPolicyRefusal: deps.mcpPolicyRefusal,
     persistMcpServers: deps.persistMcpServers,
     mcpConfigBusy: deps.mcpConfigBusy,
-    claudeUserMcp: () => claudeUserMcpEnabled(deps.cfg),
-  };
+    claudeUserMcp: () => userMcp,
+  });
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (path === NOTES_LOOK_PATH) {
       if (method !== "GET") return json(res, 405, { error: "method not allowed" });
@@ -95,6 +96,7 @@ export function createSetupImportRoutes(deps: SetupImportRouteDeps): RouteHandle
     if (method !== "GET" && method !== "POST") return json(res, 405, { error: "method not allowed" });
     if (!deps.local || auth.kind !== "loopback" || auth.trust === "service") return json(res, 403, { error: LOCAL_ONLY });
     res.setHeader("Cache-Control", "no-store");
+    const host = hostWith(await deps.claudeUserMcp());
     if (method === "GET") return json(res, 200, detectSetup(machine(), host));
     if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
       return json(res, 415, { error: "content-type must be application/json" });

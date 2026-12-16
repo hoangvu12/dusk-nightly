@@ -1,12 +1,9 @@
 import { lstatSync, mkdirSync, readlinkSync, rmdirSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { claudeUserMcpEnabled, mcpCallTimeoutMinutes, type AppConfig } from "./config.ts";
+import type { AppSettings } from "../shared/app-settings.ts";
+import { mcpCallTimeoutMinutes, type AppConfig } from "./config.ts";
 import { correctiveRounds } from "./host/loop-guard.ts";
-
-export function claudeUserSkillsEnabled(cfg: AppConfig): boolean {
-  return cfg.features?.claudeUserSkills === true;
-}
 
 /** A folder whose `.claude/skills` links to the person's own `~/.claude/skills`, for Claude Code's `--add-dir`: each skill
  * loads as it is on disk, scripts and references included, and edits arrive live. Null when there is nothing to link. */
@@ -56,17 +53,17 @@ export function forgetClaudeUserSkillsDir(dataDir: string): void {
 }
 
 /** The fields of an engine turn that come from Settings. */
-export function settingsTurnFields(cfg: AppConfig, dataDir: string, restrictsMcp: boolean, home = homedir()): {
+export function settingsTurnFields(cfg: AppConfig, shared: AppSettings, dataDir: string, restrictsMcp: boolean, home = homedir()): {
   mcpFromUserConfig: boolean;
   userSkillsDir?: string;
   mcpCallTimeoutMs: number;
   toolErrorCorrectiveRounds?: number;
 } {
-  const userSkillsDir = claudeUserSkillsEnabled(cfg) ? claudeUserSkillsDir(dataDir, home) : null;
-  if (!claudeUserSkillsEnabled(cfg)) forgetClaudeUserSkillsDir(dataDir);
+  const userSkillsDir = shared.claudeUserSkills ? claudeUserSkillsDir(dataDir, home) : null;
+  if (!shared.claudeUserSkills) forgetClaudeUserSkillsDir(dataDir);
   const rounds = correctiveRounds(cfg);
   return {
-    mcpFromUserConfig: claudeUserMcpEnabled(cfg) && !restrictsMcp,
+    mcpFromUserConfig: shared.claudeUserMcp && !restrictsMcp,
     ...(userSkillsDir ? { userSkillsDir } : {}),
     mcpCallTimeoutMs: mcpCallTimeoutMinutes(cfg) * 60_000,
     ...(rounds === undefined ? {} : { toolErrorCorrectiveRounds: rounds }),

@@ -5,6 +5,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AppConfig } from "./config.ts";
 import { claudeUserSkillsDir, settingsTurnFields } from "./turn-settings.ts";
 
+const OFF = { claudeUserMcp: false, claudeUserSkills: false };
+const SKILLS = { ...OFF, claudeUserSkills: true };
+const MCP = { ...OFF, claudeUserMcp: true };
+
 const dirs: string[] = [];
 const temp = () => {
   const dir = mkdtempSync(join(tmpdir(), "dusk-turn-settings-"));
@@ -47,25 +51,26 @@ describe("turn fields from Settings", () => {
   it("adds the skills folder only when its switch is on", () => {
     const data = temp(), home = temp();
     mkdirSync(join(home, ".claude", "skills"), { recursive: true });
-    expect(settingsTurnFields({} as AppConfig, data, false, home)).not.toHaveProperty("userSkillsDir");
-    expect(settingsTurnFields({ features: { claudeUserSkills: true } } as AppConfig, data, false, home).userSkillsDir).toBe(join(data, "claude-user-skills"));
+    expect(settingsTurnFields({} as AppConfig, OFF, data, false, home)).not.toHaveProperty("userSkillsDir");
+    expect(settingsTurnFields({} as AppConfig, SKILLS, data, false, home).userSkillsDir).toBe(join(data, "claude-user-skills"));
   });
 
   it("takes the link away once the switch is off, never what it points to", () => {
     const data = temp(), home = temp();
     mkdirSync(join(home, ".claude", "skills", "deploy"), { recursive: true });
     writeFileSync(join(home, ".claude", "skills", "deploy", "SKILL.md"), "mine");
-    settingsTurnFields({ features: { claudeUserSkills: true } } as AppConfig, data, false, home);
+    settingsTurnFields({} as AppConfig, SKILLS, data, false, home);
     expect(existsSync(join(data, "claude-user-skills", ".claude", "skills"))).toBe(true);
-    settingsTurnFields({} as AppConfig, data, false, home);
+    settingsTurnFields({} as AppConfig, OFF, data, false, home);
     expect(existsSync(join(data, "claude-user-skills"))).toBe(false);
     expect(readFileSync(join(home, ".claude", "skills", "deploy", "SKILL.md"), "utf8")).toBe("mine");
   });
 
   it("keeps the MCP switch its own, and an organization's MCP limit wins", () => {
-    const on = { features: { claudeUserMcp: true } } as AppConfig;
-    expect(settingsTurnFields(on, temp(), false, temp()).mcpFromUserConfig).toBe(true);
-    expect(settingsTurnFields(on, temp(), true, temp()).mcpFromUserConfig).toBe(false);
-    expect(settingsTurnFields(on, temp(), false, temp())).not.toHaveProperty("userSkillsDir");
+    const cfg = {} as AppConfig;
+    expect(settingsTurnFields(cfg, MCP, temp(), false, temp()).mcpFromUserConfig).toBe(true);
+    expect(settingsTurnFields(cfg, OFF, temp(), false, temp()).mcpFromUserConfig).toBe(false);
+    expect(settingsTurnFields(cfg, MCP, temp(), true, temp()).mcpFromUserConfig).toBe(false);
+    expect(settingsTurnFields(cfg, MCP, temp(), false, temp())).not.toHaveProperty("userSkillsDir");
   });
 });

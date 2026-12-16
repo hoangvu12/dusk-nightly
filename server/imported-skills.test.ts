@@ -213,6 +213,7 @@ describe("skills brought in from this computer", () => {
     const host = createSkillsLibraryHost({
       store: { bot: () => undefined, messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
       cfg: {} as AppConfig,
+      claudeUserSkills: () => false,
       appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
     });
     const record = { id: bot } as BotRecord;
