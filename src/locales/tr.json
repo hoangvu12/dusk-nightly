@@ -4625,6 +4625,7 @@
   "server.botDesktop.strict": "Bu sunucuda gVisor veya kullanıcı ad alanı yeniden eşlemesi yok, bu yüzden bilgisayar katı modda çalışır: sudo yok ve yalnızca ana klasörü değişebilir.",
   "server.computers.removed": "{name} bilgisayarlardan kaldırıldı, bu yüzden bu bot yeniden “Otomatik” ayarında.",
   "server.computers.autoUnreachable": "{box} erişilemiyor, bu yüzden bu botun masaüstü {e2b} üzerinde çalışıyor.",
+  "server.computers.autoE2bUnusable": "{e2b} şu anda kullanılamıyor, bu yüzden bu botun masaüstü {box} üzerinde çalışıyor.",
   "server.computers.autoCooldown": "{box} bekleme süresinde, bu yüzden bu botun masaüstü {e2b} üzerinde çalışıyor.",
   "server.computers.autoFull": "{box} üzerinde başka bir masaüstü için yer yok, bu yüzden bu botun masaüstü {e2b} üzerinde çalışıyor.",
   "server.removedPlaces.vm": "Bu bot “Özel masaüstü” üzerinde çalışıyordu; dusk bot'un bu sürümünde bulunmadığı için artık “Otomatik” seçili.",

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { COMPUTER_ALIAS_PREFIX, E2B_COMPUTER_ALIAS_PREFIX, type WireComputer } from "../../shared/computers.ts";
 import { autoHostName, serveComputerHosts } from "../computer-hosts.ts";
 import { loadEnvironmentId } from "../environment.ts";
-import { createAutoComputer, probeBox, type BoxTrouble } from "./auto-computer.ts";
+import { createAutoComputer, probeBox, type Trouble } from "./auto-computer.ts";
 import { createE2bComputers } from "./e2b-computers.ts";
 import { installKeyWithPassword } from "./ssh-password.ts";
 import { createComputerChoice } from "./computer-choice.ts";
@@ -94,7 +94,9 @@ export interface ComputersDeps {
   botChanged(bot: BotRecord): void;
 }
 
-const FELL_BACK: Record<BoxTrouble, ServerLineKey> = { unreachable: "server.computers.autoUnreachable", cooldown: "server.computers.autoCooldown", full: "server.computers.autoFull" };
+const FELL_BACK: Record<Trouble, ServerLineKey> = {
+  unreachable: "server.computers.autoUnreachable", cooldown: "server.computers.autoCooldown", full: "server.computers.autoFull", e2bUnusable: "server.computers.autoE2bUnusable",
+};
 
 export function startComputers(deps: ComputersDeps) {
   const file = join(deps.dataDir, "computers.json");
@@ -177,6 +179,7 @@ export function startComputers(deps: ComputersDeps) {
   });
   const environmentId = loadEnvironmentId(deps.dataDir);
   const auto = createAutoComputer({
+    file: join(deps.dataDir, "auto-computers.json"),
     computers: () => load().computers.map(wire),
     probe: (boxAlias, botId) => probeBox(boxAlias, botId, environmentId),
     wakeE2b: (computerId, botId) => e2b.wake(computerId, botId),
@@ -217,6 +220,7 @@ export function startComputers(deps: ComputersDeps) {
   function apply(): void {
     const list = load();
     moveBotsOffRemoved(list);
+    auto.keepOnly(new Set(deps.store.bots.map((bot) => bot.id)));
     writeSshHosts(list);
     forgetting ??= e2b.forgetBots(usesSandboxOf, e2bIds(list))
       .catch((error: unknown) => console.warn(`computers: ${(error as Error).message}`))

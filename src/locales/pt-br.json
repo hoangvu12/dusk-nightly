@@ -5512,6 +5512,7 @@
   "server.botDesktop.strict": "Esta máquina não tem gVisor nem remapeamento de namespaces de usuário, então o computador roda no modo estrito: sem sudo, e só a pasta pessoal dele pode mudar.",
   "server.computers.removed": "{name} foi removido dos computadores, então este bot voltou para “Automático”.",
   "server.computers.autoUnreachable": "Não foi possível acessar {box}, então a área de trabalho deste bot roda em {e2b}.",
+  "server.computers.autoE2bUnusable": "Não é possível usar {e2b} agora, então a área de trabalho deste bot roda em {box}.",
   "server.computers.autoCooldown": "{box} está em um período de espera, então a área de trabalho deste bot roda em {e2b}.",
   "server.computers.autoFull": "{box} não tem espaço para outra área de trabalho, então a área de trabalho deste bot roda em {e2b}.",
   "server.removedPlaces.vm": "Este bot trabalhava em “Desktop privado”, que esta versão do dusk bot não inclui, então agora está em “Automático”.",

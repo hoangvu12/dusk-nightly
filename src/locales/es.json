@@ -7983,6 +7983,7 @@
   "server.botDesktop.strict": "Esta máquina no tiene gVisor ni reasignación de espacios de nombres de usuario, así que el ordenador funciona en modo estricto: sin sudo, y solo puede cambiar su carpeta personal.",
   "server.computers.removed": "{name} se quitó de los ordenadores, así que este bot vuelve a «Automático».",
   "server.computers.autoUnreachable": "No se puede acceder a {box}, así que el escritorio de este bot funciona en {e2b}.",
+  "server.computers.autoE2bUnusable": "{e2b} no se puede usar ahora, así que el escritorio de este bot funciona en {box}.",
   "server.computers.autoCooldown": "{box} está en un periodo de espera, así que el escritorio de este bot funciona en {e2b}.",
   "server.computers.autoFull": "{box} no tiene espacio para otro escritorio, así que el escritorio de este bot funciona en {e2b}.",
   "server.removedPlaces.vm": "Este bot trabajaba en «Escritorio privado», que esta versión de dusk bot no incluye, así que ahora está en «Automático».",

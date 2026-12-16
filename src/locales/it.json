@@ -5474,6 +5474,7 @@
   "server.botDesktop.strict": "Questa macchina non ha gVisor né il remapping dei namespace utente, quindi il computer funziona in modalità rigida: niente sudo, e può cambiare solo la sua cartella home.",
   "server.computers.removed": "{name} è stato rimosso dai computer, quindi questo bot torna su «Automatico».",
   "server.computers.autoUnreachable": "{box} non è raggiungibile, quindi il desktop di questo bot gira su {e2b}.",
+  "server.computers.autoE2bUnusable": "{e2b} al momento non è utilizzabile, quindi il desktop di questo bot gira su {box}.",
   "server.computers.autoCooldown": "{box} è in una pausa di raffreddamento, quindi il desktop di questo bot gira su {e2b}.",
   "server.computers.autoFull": "{box} non ha spazio per un altro desktop, quindi il desktop di questo bot gira su {e2b}.",
   "server.removedPlaces.vm": "Questo bot lavorava su «Desktop privato», che questa versione di dusk bot non include, quindi ora è su «Automatico».",

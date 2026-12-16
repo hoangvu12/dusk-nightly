@@ -5636,6 +5636,7 @@
   "server.botDesktop.strict": "Ta maszyna nie ma gVisor ani remapowania przestrzeni nazw użytkownika, więc komputer działa w trybie ścisłym: bez sudo, a zmieniać może się tylko jego folder domowy.",
   "server.computers.removed": "{name} usunięto z listy komputerów, więc ten bot wraca do ustawienia „Automatycznie”.",
   "server.computers.autoUnreachable": "Nie można połączyć się z {box}, więc pulpit tego bota działa na {e2b}.",
+  "server.computers.autoE2bUnusable": "Z {e2b} nie da się teraz korzystać, więc pulpit tego bota działa na {box}.",
   "server.computers.autoCooldown": "{box} jest w okresie przerwy, więc pulpit tego bota działa na {e2b}.",
   "server.computers.autoFull": "{box} nie ma miejsca na kolejny pulpit, więc pulpit tego bota działa na {e2b}.",
   "server.removedPlaces.vm": "Ten bot działał na „Prywatny pulpit”, którego ta wersja dusk bot nie zawiera, więc teraz ma ustawione „Automatycznie”.",

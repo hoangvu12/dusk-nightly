@@ -8023,6 +8023,7 @@
   "server.botDesktop.strict": "Diese Box hat weder gVisor noch User-Namespace-Remapping, daher läuft der Computer im strengen Modus: kein sudo, und nur sein Home-Ordner kann sich ändern.",
   "server.computers.removed": "{name} wurde aus den Computern entfernt, daher steht dieser Bot wieder auf „Automatisch“.",
   "server.computers.autoUnreachable": "{box} ist nicht erreichbar, daher läuft der Desktop dieses Bots stattdessen auf {e2b}.",
+  "server.computers.autoE2bUnusable": "{e2b} ist gerade nicht nutzbar, daher läuft der Desktop dieses Bots stattdessen auf {box}.",
   "server.computers.autoCooldown": "{box} ist in einer Abkühlphase, daher läuft der Desktop dieses Bots stattdessen auf {e2b}.",
   "server.computers.autoFull": "{box} hat keinen Platz für einen weiteren Desktop, daher läuft der Desktop dieses Bots stattdessen auf {e2b}.",
   "server.removedPlaces.vm": "Dieser Bot arbeitete auf „Privater Desktop“, den diese Version von dusk bot nicht enthält, deshalb steht er jetzt auf „Automatisch“.",

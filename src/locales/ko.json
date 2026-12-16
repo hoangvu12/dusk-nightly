@@ -6052,6 +6052,7 @@
   "server.botDesktop.strict": "이 서버에는 gVisor나 사용자 네임스페이스 리매핑이 없어서 컴퓨터가 엄격 모드로 실행됩니다. sudo를 쓸 수 없고 홈 폴더만 바꿀 수 있습니다.",
   "server.computers.removed": "{name}이(가) 컴퓨터 목록에서 삭제되어 이 봇은 다시 '자동'으로 설정되었습니다.",
   "server.computers.autoUnreachable": "{box}에 연결할 수 없어 이 봇의 데스크톱은 {e2b}에서 실행됩니다.",
+  "server.computers.autoE2bUnusable": "지금은 {e2b}을(를) 사용할 수 없어 이 봇의 데스크톱은 {box}에서 실행됩니다.",
   "server.computers.autoCooldown": "{box}이(가) 대기 시간 중이라 이 봇의 데스크톱은 {e2b}에서 실행됩니다.",
   "server.computers.autoFull": "{box}에 데스크톱을 하나 더 둘 공간이 없어 이 봇의 데스크톱은 {e2b}에서 실행됩니다.",
   "server.removedPlaces.vm": "이 봇의 작업 위치는 '비공개 데스크톱'이었지만 이 버전의 dusk bot에는 포함되어 있지 않아 이제 '자동'입니다.",
