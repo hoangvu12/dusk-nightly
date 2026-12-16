@@ -26,7 +26,7 @@ const peerKey = (peer: PeerRef) => peer.id ?? `name:${peer.name}`;
 /** A row another bot sent here, or one this chat's bot sent to another bot. Rows that need the person stay out. */
 function activityEntry(m: Message): PeerEntry | null {
   const tool = m.tool;
-  if (m.kind !== "activity" || !tool || m.relay || (!m.threadRef && !m.comm)) return null;
+  if (m.kind !== "activity" || !tool || m.relay || m.threadRef?.device || (!m.threadRef && !m.comm)) return null;
   const target = m.threadRef?.botId ?? m.comm?.withBotId;
   if (m.roomRequest?.phase === "result") {
     const id = m.from?.botId ?? target;

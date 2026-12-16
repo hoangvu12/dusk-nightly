@@ -10,6 +10,7 @@ interface MainThreadCandidate {
   chatApp?: boolean;
   /** Set on a thread a bot opened (start_thread, a teammate's hand-off): a job beside the person's chat, not their chat. */
   openedBy?: unknown;
+  parent?: unknown;
   /** Set on a conversation the person started beside another one (/new): never main by being written in, only by their choice. */
   side?: boolean;
 }
@@ -35,7 +36,7 @@ export function wasOldestThread(tasks: readonly MainThreadCandidate[], threadId:
 export function mainThread(tasks: readonly MainThreadCandidate[], selectedId?: string, chosenId?: string): string | undefined {
   const open = tasks.filter((task) => !apartThread(task) && task.archivedAt === undefined);
   if (chosenId && open.some((task) => task.threadId === chosenId)) return chosenId;
-  const own = open.filter((task) => !task.chatApp && !task.openedBy && !task.side);
+  const own = open.filter((task) => !task.chatApp && !task.openedBy && !task.parent && !task.side);
   const notChatApp = open.filter((task) => !task.chatApp);
   const pool = own.length ? own : notChatApp.length ? notChatApp : open;
   const asked = pool.reduce<MainThreadCandidate | undefined>(

@@ -57,7 +57,7 @@ type Opened = { state: "running" } | { state: "queued"; position: number } | { s
 export interface RemoteThreadsDeps {
   dataDir: string;
   link: DeviceLink;
-  store: Pick<Store, "bots" | "bot" | "botByThread" | "createTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
+  store: Pick<Store, "bots" | "bot" | "botByThread" | "groupByThread" | "createTask" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
   skills: PersonasDeps["skills"];
   openThread(botId: string, threadId: string, text: string, origin: WorkOrigin): Promise<Opened>;
   checkModel(raw: unknown): { ok: true; selection: { instanceId: string; model: string } } | { ok: false; error: string };
@@ -165,6 +165,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     if (picked && !picked.ok) throw new DeviceLinkError(400, picked.error);
     const task = store.createTask(helper.id, input.title, false, undefined, undefined, undefined, picked?.ok ? picked.selection : undefined);
     if (!task) throw new DeviceLinkError(500, "Could not create the thread.");
+    store.patchTask(helper.id, task.threadId, { parent: { botId: input.parent.botId, threadId: input.parent.threadId } });
     const record: HostedRemoteThread = { threadId: task.threadId, botId: helper.id, title: task.title, parentDeviceId: caller.id, parent: input.parent, startedAt: Date.now() };
     saved.hosted.push(record);
     unsettled.add(task.threadId);
@@ -175,9 +176,9 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
       record.reported = { messageId: "not-started", ok: false, result: opened.error, delivered: true };
       unsettled.delete(task.threadId);
       save();
-      return { threadId: task.threadId, title: task.title, state: "failed" as const, error: opened.error };
+      return { threadId: task.threadId, botId: helper.id, title: task.title, state: "failed" as const, error: opened.error };
     }
-    return { threadId: task.threadId, title: task.title, state: opened.state, ...(opened.state === "queued" ? { position: opened.position } : {}) };
+    return { threadId: task.threadId, botId: helper.id, title: task.title, state: opened.state, ...(opened.state === "queued" ? { position: opened.position } : {}) };
   });
 
   link.handle(reportRemoteThread, async (input, caller) => {
@@ -233,6 +234,8 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     store.appendMessage(fromThreadId, {
       role: "bot", kind: "activity",
       tool: { name: serverLine(conversationLanguage(fromThreadId), "server.remoteThreads.started", { title: opened.title, device: device.name }), ok: opened.state !== "failed" },
+      threadRef: { botId: opened.botId, threadId: opened.threadId, title: opened.title, device: device.name },
+      ...(store.groupByThread(fromThreadId) ? { from: { botId: from.id, name: from.name, color: from.color } } : {}),
     });
     return { status: 201, body: { ...opened, device: device.name } };
   }

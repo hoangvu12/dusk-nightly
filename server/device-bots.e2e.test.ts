@@ -20,7 +20,7 @@ let release: string;
 let writer: { id: string };
 let scout: { id: string; threadId: string };
 
-type ListedBot = { id: string; threadId: string; name: string; approvalMode?: string; section?: string; deviceOffline?: boolean; unread?: boolean; defaultBot?: unknown; tasks?: Array<{ threadId: string; activity?: string; unread?: boolean }> };
+type ListedBot = { id: string; threadId: string; name: string; approvalMode?: string; section?: string; deviceOffline?: boolean; unread?: boolean; defaultBot?: unknown; sidebarHidden?: boolean; tasks?: Array<{ threadId: string; activity?: string; unread?: boolean }> };
 
 async function api(server: RestartableServer, method: string, path: string, body?: unknown): Promise<any> {
   const res = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -62,7 +62,7 @@ afterAll(async () => {
 
 describe("one bot list across Devices", () => {
   it("lists both Devices' bots in one list, each in its own section, with one Dusk", async () => {
-    await expect.poll(async () => (await listed(desktopD)).bots.map((one) => one.name).sort(), POLL)
+    await expect.poll(async () => (await listed(desktopD)).bots.filter((one) => !one.sidebarHidden).map((one) => one.name).sort(), POLL)
       .toEqual(["Loner", "Scout", "Writer", "dusk bot"]);
     const fromDesktopD = await listed(desktopD);
     expect(fromDesktopD.sections).toEqual(["Team"]);

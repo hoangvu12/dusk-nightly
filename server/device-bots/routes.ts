@@ -22,9 +22,10 @@ const MAX_FORWARD_BYTES = 700_000;
 const threadIds = (owner: Wire): string[] => [owner.threadId, owner.mainThreadId, ...(Array.isArray(owner.tasks) ? owner.tasks.map((task: { threadId?: unknown }) => task.threadId) : [])]
   .filter((id): id is string => typeof id === "string");
 
-function asOtherDeviceBot(bot: Wire): Wire | null {
-  if (bot.defaultBot) return null;
-  const { messages: _messages, previewMessages: _preview, hasMore: _hasMore, chiefOfStaff: _chief, ...kept } = bot;
+const elsewhere = (bot: Wire): Wire => bot.defaultBot ? { ...bot, defaultBot: undefined, sidebarHidden: true } : bot;
+
+function asOtherDeviceBot(bot: Wire): Wire {
+  const { messages: _messages, previewMessages: _preview, hasMore: _hasMore, chiefOfStaff: _chief, ...kept } = elsewhere(bot);
   return kept as Wire;
 }
 
@@ -97,8 +98,8 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
   async function reread(deviceId: string): Promise<void> {
     const chat = await askJson<Chat>(deviceId, "/api/bots?messages=0");
     const before = held.get(deviceId)?.bots ?? [];
-    const bots = (chat.bots ?? []).flatMap((bot) => asOtherDeviceBot(bot) ?? []);
-    held.set(deviceId, { bots, groups: (chat.groups ?? []).flatMap((group) => asOtherDeviceBot(group) ?? []) });
+    const bots = (chat.bots ?? []).map(asOtherDeviceBot);
+    held.set(deviceId, { bots, groups: (chat.groups ?? []).map(asOtherDeviceBot) });
     save();
     online.add(deviceId);
     for (const gone of before.filter((bot) => !bots.some((now) => now.id === bot.id))) broadcast({ kind: "bot.deleted", botId: gone.id, [RELAYED_FIELD]: deviceId });
@@ -109,15 +110,12 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
     const kind = String(payload.kind);
     if (!RELAYED_KINDS.has(kind)) return;
     if (kind === "bot") {
-      const bot = asOtherDeviceBot(payload.bot as Wire);
-      if (!bot) return;
-      upsert(deviceId, "bots", bot);
-      broadcast({ ...payload, bot: { ...(payload.bot as Wire), chiefOfStaff: undefined, deviceOffline: false }, [RELAYED_FIELD]: deviceId });
+      upsert(deviceId, "bots", asOtherDeviceBot(payload.bot as Wire));
+      broadcast({ ...payload, bot: { ...elsewhere(payload.bot as Wire), chiefOfStaff: undefined, deviceOffline: false }, [RELAYED_FIELD]: deviceId });
       return;
     }
     if (kind === "group") {
       const group = asOtherDeviceBot(payload.group as Wire);
-      if (!group) return;
       upsert(deviceId, "groups", { ...held.get(deviceId)?.groups.find((one) => one.id === group.id), ...group });
     }
     if (kind === "bot.deleted") remove(deviceId, "bots", String(payload.botId));
@@ -184,13 +182,13 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
       const bots = [...held].flatMap(([deviceId, holding]): Wire[] => {
         const answer = answers.get(deviceId);
         if (!answer) return holding.bots.map((bot) => ({ ...shown(bot, deviceId), messages: [], hasMore: false, activeLeafId: null }));
-        return (answer.bots ?? []).flatMap((bot) => asOtherDeviceBot(bot) ? [{ ...bot, chiefOfStaff: undefined, deviceOffline: false }] : []);
+        return (answer.bots ?? []).map((bot) => ({ ...elsewhere(bot), chiefOfStaff: undefined, deviceOffline: false }));
       });
       const fromAnswers = [...answers.values()];
       return {
         ...chat,
         bots: [...chat.bots, ...bots],
-        groups: [...(chat.groups ?? []), ...fromAnswers.flatMap((answer) => (answer.groups ?? []).filter((group) => asOtherDeviceBot(group)))],
+        groups: [...(chat.groups ?? []), ...fromAnswers.flatMap((answer) => answer.groups ?? [])],
         sections: [...new Set([...(chat.sections ?? []), ...fromAnswers.flatMap((answer) => answer.sections ?? [])])],
         botQueuedMessages: Object.assign({}, chat.botQueuedMessages, ...fromAnswers.map((answer) => answer.botQueuedMessages)),
         computerControl: Object.assign({}, chat.computerControl, ...fromAnswers.map((answer) => answer.computerControl)),

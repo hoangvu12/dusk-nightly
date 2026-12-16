@@ -9887,7 +9887,10 @@
       "server.status.editingFiles": "d868fdd01755f295f90b7740277dbc994ecb847e29a06c2db5d72ef66e898764",
       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
       "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
-      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
+      "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
+      "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
     },
     "es": {
       "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
@@ -19729,7 +19732,10 @@
       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
       "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
-      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
+      "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
+      "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
     },
     "fr": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -23152,7 +23158,10 @@
       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
       "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
-      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
+      "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
+      "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
     },
     "hi": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -26573,7 +26582,10 @@
       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
       "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
-      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
+      "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
+      "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
     },
     "it": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -32665,7 +32677,10 @@
       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
       "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
-      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
+      "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
+      "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
     },
     "ja": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -38943,7 +38958,10 @@
       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
       "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
-      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
+      "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
+      "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
     },
     "ko": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -45606,7 +45624,10 @@
       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
       "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
-      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
+      "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
+      "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
     },
     "pl": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -51858,7 +51879,10 @@
       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
       "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
-      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
+      "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
+      "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
     },
     "pt-br": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -57987,7 +58011,10 @@
       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
       "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
-      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
+      "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
+      "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
     },
     "ru": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -64246,7 +64273,10 @@
       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
       "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
-      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
+      "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
+      "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
     },
     "tr": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -69490,7 +69520,10 @@
       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
       "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
-      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
+      "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
+      "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
     },
     "uk": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -73212,7 +73245,10 @@
       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
       "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
-      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
+      "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
+      "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
     },
     "vi": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -78456,7 +78492,10 @@
       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
       "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
-      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
+      "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
+      "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
     },
     "zh": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -86226,7 +86265,10 @@
       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
       "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
-      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
+      "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
+      "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
     },
     "zh-tw": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -92447,7 +92489,10 @@
       "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
       "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
       "server.botDesktop.strict": "d7973c12d637b2a1cd622f145a86d767fec7231363b2d6b7340c82c73f1bffc7",
-      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b"
+      "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
+      "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
+      "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
     }
   }
 }

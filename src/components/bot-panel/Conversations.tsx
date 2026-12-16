@@ -10,7 +10,7 @@ import { lastLine } from "../sidebar-preview";
 import { isArchived, orderedThreadList, SidebarThreadRow, stampClock, threadRecency, threadRowActions, useRelativeNow } from "../SidebarThreadRow";
 import { filterTasks } from "../TaskPicker";
 import { fieldCls } from "./rows";
-import { apartThread } from "../../../shared/wire";
+import { apartThread } from "../../../shared/wire"; import { ChildThreads } from "../ChildThreads"; import { hasChildThreads } from "@/lib/child-threads";
 
 export const CONVERSATIONS_SHOWN = 3;
 const PANEL_ROW_LOOK = "[&_.font-semibold]:font-medium [&_time]:text-[12px] [&_time]:text-ink-tertiary [&_span.bg-accent]:size-2";
@@ -112,11 +112,12 @@ export function BotConversations({ bot }: { bot: Bot }) {
 
   // An open search stays up even if archiving leaves one conversation, so it can still be cleared.
   // An archived open conversation stays listed too, so it is not hidden while it is open.
-  const listed = conversations.length >= 2 || searching || conversations.some((task) => task.threadId === bot.threadId && isArchived(task));
+  const listed = conversations.length >= 2 || searching || hasChildThreads(state.bots, conversations.map((task) => task.threadId)) || conversations.some((task) => task.threadId === bot.threadId && isArchived(task));
   const row = (task: (typeof threads)[number]) => (
     <div role="listitem" key={task.threadId} data-conversation={task.threadId}>
       <SidebarThreadRow panel preview={preview(task.threadId)} task={task} ownerId={bot.id} current={task.threadId === bot.threadId}
         folders={bot.projects} now={stampClock(threadRecency(task), now)} locale={activeLocale()} onSelect={select} {...actions} />
+      <ChildThreads parentThreadId={task.threadId} />
     </div>
   );
 

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Search } from "../../icons";
 
-import { botConversations, CONVERSATION_SEARCH_FROM, filterConversations, setMainConversation, type BotConversation } from "@/lib/bot-conversations";
+import { hasChildThreads } from "@/lib/child-threads"; import { botConversations, CONVERSATION_SEARCH_FROM, filterConversations, setMainConversation, type BotConversation } from "@/lib/bot-conversations";
 import { t } from "@/lib/i18n";
 import { usePhoneLayout } from "@/lib/use-media-query";
 import { useStore, type Bot } from "@/state/store";
@@ -25,9 +25,10 @@ export interface ConversationsListProps {
 /** A bot's or a room's conversations as the panel's card lists them: search, the newest few, then the rest. Absent with
  * one conversation, where the chat itself is the whole list. */
 export function ConversationsList({ name, conversations, onOpen, onSetMain, onRename, onArchive, onDelete }: ConversationsListProps) {
+  const { state } = useStore();
   const [expanded, setExpanded] = useState(false);
   const [query, setQuery] = useState("");
-  if (conversations.length < 2) return null;
+  if (conversations.length < 2 && !hasChildThreads(state.bots, conversations.map((entry) => entry.threadId))) return null;
   const searchable = conversations.length >= CONVERSATION_SEARCH_FROM;
   const needle = searchable ? query.trim() : "";
   const hidden = needle ? 0 : Math.max(0, conversations.length - SHOWN);

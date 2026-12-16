@@ -20,7 +20,7 @@ export const startRemoteThread = linkRoute("remote-thread-start",
     origin: workOriginSchema,
     persona: carriedPersona.optional(),
   }),
-  z.object({ threadId: z.string(), title: z.string(), state: remoteThreadState, position: z.number().int().optional(), error: z.string().optional() }));
+  z.object({ threadId: z.string(), botId: z.string(), title: z.string(), state: remoteThreadState, position: z.number().int().optional(), error: z.string().optional() }));
 
 export const reportRemoteThread = linkRoute("remote-thread-report",
   z.object({ threadId: z.string().min(1), parentThreadId: z.string().min(1), ok: z.boolean(), result: z.string() }),

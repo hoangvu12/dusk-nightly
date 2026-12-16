@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Archive, Pencil, Star, Trash2 } from "../icons";
 
@@ -10,7 +10,7 @@ import { useLongPress } from "@/mobile/ContextMenu";
 import { askConfirm } from "./ConfirmDialog";
 import { MENU_ITEM, MENU_SHEET } from "./menu-recipe";
 import { useHeldMenuMotion } from "./MenuMotion";
-import { stampClock, threadUpdatedLabel, useRelativeNow } from "./SidebarThreadRow";
+import { stampClock, threadUpdatedLabel, useRelativeNow } from "./SidebarThreadRow"; import { ChildThreads } from "./ChildThreads";
 
 interface ConversationRowsProps {
   conversations: readonly BotConversation[];
@@ -47,7 +47,7 @@ export function ConversationRows({ conversations, kind, onOpen, onSetMain, onDel
   return (
     <>
       {conversations.map((conversation) => (
-        <ConversationRow key={conversation.threadId} conversation={conversation} menu={kind === "menu"} now={now} onOpen={onOpen} onSetMain={onSetMain} onDelete={onDelete} onRename={onRename} onArchive={onArchive} />
+        <Fragment key={conversation.threadId}><ConversationRow conversation={conversation} menu={kind === "menu"} now={now} onOpen={onOpen} onSetMain={onSetMain} onDelete={onDelete} onRename={onRename} onArchive={onArchive} />{kind === "list" && <ChildThreads parentThreadId={conversation.threadId} />}</Fragment>
       ))}
     </>
   );

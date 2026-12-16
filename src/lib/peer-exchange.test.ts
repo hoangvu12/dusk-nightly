@@ -67,6 +67,12 @@ describe("exchangeEntries", () => {
     expect(entries.get("result")?.direction).toBe("inbound");
     expect(entries.has("needs")).toBe(false);
   });
+
+  it("keeps a thread the bot started on another Device as its own chip, not a message to that Device's helper", () => {
+    const started = msg("started", { kind: "activity", tool: { name: "Started thread #Count files on server-a", ok: true }, from: { botId: "me", name: "Me", color: "blue" },
+      threadRef: { botId: "server-a-helper", threadId: "count", title: "Count files", device: "server-a" } });
+    expect(exchangeEntries([started], "me").has("started")).toBe(false);
+  });
 });
 
 describe("exchangeRuns", () => {
