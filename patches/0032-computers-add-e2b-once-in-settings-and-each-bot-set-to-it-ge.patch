@@ -1,0 +1,1359 @@
+From 72c026369a3c645932c075a6c5fa1a0c7011c96b Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 09:20:18 +0700
+Subject: [PATCH] Computers: add E2B once in Settings, and each bot set to it
+ gets its own sandbox as its Desktop
+
+An E2B computer joins the Computers list on Home with its API key in the vault. A bot set to it gets its own sandbox the first time it needs a screen, reached over plain SSH through E2B's WebSocket bridge with the traffic access token, so the Desktop runs there as on an SSH box. The sandbox pauses after 15 idle minutes or 55 minutes of running, and resumes on the next screen action. A refused create says why and is not retried for 15 minutes. Removing E2B deletes its bots' sandboxes.
+---
+ scripts/bundle-server.mjs            |   1 +
+ scripts/control-dusk.ts              |   2 +-
+ server/computers/computers.ts        |  80 +++++++--
+ server/computers/e2b-computers.ts    |  53 ++++++
+ server/e2b-api.ts                    | 107 ++++++++++++
+ server/e2b-computers.e2e.test.ts     | 108 ++++++++++++
+ server/e2b-hosts.test.ts             |  23 +++
+ server/e2b-hosts.ts                  |  35 ++++
+ server/e2b-sandboxes.test.ts         | 174 +++++++++++++++++++
+ server/e2b-sandboxes.ts              | 248 +++++++++++++++++++++++++++
+ server/e2b-ssh-bridge.ts             |  17 ++
+ server/proxy-paths.ts                |   1 +
+ server/testing/fake-e2b.ts           | 132 ++++++++++++++
+ server/vps-computer.ts               |   8 +-
+ server/vps-hosts.ts                  |  10 +-
+ server/vps-lifecycle-host.ts         |   3 +-
+ shared/computers.ts                  |  10 +-
+ src/components/ComputersSettings.tsx |  18 +-
+ src/locales/en.json                  |   5 +
+ 19 files changed, 999 insertions(+), 36 deletions(-)
+ create mode 100644 server/computers/e2b-computers.ts
+ create mode 100644 server/e2b-api.ts
+ create mode 100644 server/e2b-computers.e2e.test.ts
+ create mode 100644 server/e2b-hosts.test.ts
+ create mode 100644 server/e2b-hosts.ts
+ create mode 100644 server/e2b-sandboxes.test.ts
+ create mode 100644 server/e2b-sandboxes.ts
+ create mode 100644 server/e2b-ssh-bridge.ts
+ create mode 100644 server/testing/fake-e2b.ts
+
+diff --git a/scripts/bundle-server.mjs b/scripts/bundle-server.mjs
+index 42e5b914d3249e3000e78bdf7de46d99e9a28753..b5e5dc2e5c1a2979d5fddbfa296e641733543009 100644
+--- a/scripts/bundle-server.mjs
++++ b/scripts/bundle-server.mjs
+@@ -48,6 +48,7 @@ const ENTRY_POINTS = [
+   "hooks/dusk-hook.ts",
+   "container-mcp.ts",
+   "vps-container-mcp.ts",
++  "e2b-ssh-bridge.ts",
+   "permission-proxy.ts",
+   "connector-proxy.ts",
+   "mcp-gate.ts",
+diff --git a/scripts/control-dusk.ts b/scripts/control-dusk.ts
+index 129b3350fc76a0829d8f956468394211b27a9f22..26191da15879748f9eb188c21263af6479a9a6ef 100644
+--- a/scripts/control-dusk.ts
++++ b/scripts/control-dusk.ts
+@@ -193,7 +193,7 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
+     if (parentEnv.DUSK_OPENAI_LIVE_KEY) childEnv.DUSK_OPENAI_LIVE_KEY = parentEnv.DUSK_OPENAI_LIVE_KEY;
+   }
+   // Loopback chat-app fakes only (server/testing/fake-telegram.ts, fake-discord.ts, fake-twilio.ts): a test token never reaches the real ones.
+-  for (const key of ["DUSK_TELEGRAM_API_URL", "DUSK_DISCORD_API_URL", "DUSK_TWILIO_API_URL"]) if (/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(parentEnv[key]?.trim() ?? "")) childEnv[key] = parentEnv[key]!.trim();
++  for (const key of ["DUSK_TELEGRAM_API_URL", "DUSK_DISCORD_API_URL", "DUSK_TWILIO_API_URL", "DUSK_E2B_API_URL"]) if (/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(parentEnv[key]?.trim() ?? "")) childEnv[key] = parentEnv[key]!.trim();
+   // A public hook origin on the reserved .invalid domain only (RFC 6761): it can never resolve, so nothing leaves the machine.
+   if (/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.invalid$/.test(parentEnv.DUSK_WEBHOOK_PUBLIC_URL?.trim() ?? "")) childEnv.DUSK_WEBHOOK_PUBLIC_URL = parentEnv.DUSK_WEBHOOK_PUBLIC_URL!.trim();
+   if (/^\d{1,2}$/.test(parentEnv.DUSK_TELEGRAM_POLL_SECONDS ?? "")) childEnv.DUSK_TELEGRAM_POLL_SECONDS = parentEnv.DUSK_TELEGRAM_POLL_SECONDS!;
+diff --git a/server/computers/computers.ts b/server/computers/computers.ts
+index b0e3a8ab103f711054c0c7b1e4f633e9b9b51acf..ce72ba39d14a68553fec90d72897f78b3ec92ce6 100644
+--- a/server/computers/computers.ts
++++ b/server/computers/computers.ts
+@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:f
+ import { join } from "node:path";
+ import { z } from "zod";
+ 
+-import { COMPUTER_ALIAS_PREFIX, type WireComputer } from "../../shared/computers.ts";
++import { COMPUTER_ALIAS_PREFIX, E2B_COMPUTER_ALIAS_PREFIX, type WireComputer } from "../../shared/computers.ts";
++import { serveE2bHosts } from "../e2b-hosts.ts";
++import { createE2bComputers } from "./e2b-computers.ts";
+ import { writeFileAtomicIfChanged } from "../atomic.ts";
+ import type { SharedDoc } from "../home/docs.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+@@ -18,7 +20,9 @@ const ID = /^[a-f0-9]{12}$/;
+ const ADDRESS = /^(?:([A-Za-z0-9._-]{1,64})@)?([A-Za-z0-9](?:[A-Za-z0-9.-]{0,252}))(?::(\d{1,5}))?$/;
+ const PRIVATE_KEY = /^-----BEGIN [A-Z ]*PRIVATE KEY-----\n[\s\S]+\n-----END [A-Z ]*PRIVATE KEY-----$/;
+ 
+-const computerSchema = z.object({
++const E2B_KEY = /^e2b_[A-Za-z0-9]{16,128}$/;
++
++const sshComputerSchema = z.object({
+   id: z.string().regex(ID),
+   kind: z.literal("ssh"),
+   name: z.string().trim().min(1).max(60),
+@@ -26,18 +30,40 @@ const computerSchema = z.object({
+   host: z.string(),
+   port: z.number().int().min(1).max(65_535).optional(),
+ });
++const e2bComputerSchema = z.object({ id: z.string().regex(ID), kind: z.literal("e2b"), name: z.string().trim().min(1).max(60) });
++const computerSchema = z.discriminatedUnion("kind", [sshComputerSchema, e2bComputerSchema]);
+ type Computer = z.infer<typeof computerSchema>;
++type SshComputer = z.infer<typeof sshComputerSchema>;
+ const listSchema = z.object({
+   computers: z.array(computerSchema).default([]),
+-  removed: z.array(z.object({ id: z.string(), name: z.string() })).default([]),
++  removed: z.array(z.object({ id: z.string(), kind: z.enum(["ssh", "e2b"]).default("ssh"), name: z.string() })).default([]),
+ });
+ type List = z.infer<typeof listSchema>;
+-const newComputer = z.object({ name: z.string().trim().min(1).max(60), address: z.string().trim(), secret: z.string() });
++const newComputer = z.object({ kind: z.enum(["ssh", "e2b"]).default("ssh"), name: z.string().trim().min(1).max(60), address: z.string().trim().default(""), secret: z.string() });
+ 
+-const aliasOf = (id: string) => `${COMPUTER_ALIAS_PREFIX}${id}`;
++const aliasOf = (computer: Pick<Computer, "id" | "kind">) => `${computer.kind === "e2b" ? E2B_COMPUTER_ALIAS_PREFIX : COMPUTER_ALIAS_PREFIX}${computer.id}`;
+ const secretLabel = (computer: Pick<Computer, "id">) => `Computer key ${computer.id}`;
+-const addressOf = (computer: Computer) => `${computer.user ? `${computer.user}@` : ""}${computer.host}${computer.port ? `:${computer.port}` : ""}`;
+-const wire = (computer: Computer): WireComputer => ({ id: computer.id, kind: computer.kind, name: computer.name, address: addressOf(computer), alias: aliasOf(computer.id) });
++const addressOf = (computer: Computer) => computer.kind === "e2b" ? "E2B" : `${computer.user ? `${computer.user}@` : ""}${computer.host}${computer.port ? `:${computer.port}` : ""}`;
++const wire = (computer: Computer): WireComputer => ({ id: computer.id, kind: computer.kind, name: computer.name, address: addressOf(computer), alias: aliasOf(computer) });
++
++type Made = { computer: Computer; secret: string } | { error: string };
++type NewBody = z.infer<typeof newComputer>;
++
++function sshComputer(body: NewBody): Made {
++  const address = ADDRESS.exec(body.address);
++  if (!address) return { error: "The address is a host name or IP, with user@ before it and :port after it if needed." };
++  const secret = body.secret.replace(/\r\n/g, "\n").trim();
++  if (!PRIVATE_KEY.test(secret)) return { error: "The key is an SSH private key, starting with -----BEGIN and ending with PRIVATE KEY-----." };
++  const [, user, host, port] = address;
++  if (port && Number(port) > 65_535) return { error: "The port is a number up to 65535." };
++  return { computer: { id: randomBytes(6).toString("hex"), kind: "ssh", name: body.name, host: host!, ...(user ? { user } : {}), ...(port ? { port: Number(port) } : {}) }, secret };
++}
++
++function e2bComputer(body: NewBody): Made {
++  const secret = body.secret.trim();
++  if (!E2B_KEY.test(secret)) return { error: "The key is an E2B API key, starting with e2b_." };
++  return { computer: { id: randomBytes(6).toString("hex"), kind: "e2b", name: body.name }, secret };
++}
+ 
+ export interface ComputersDeps {
+   dataDir: string;
+@@ -63,7 +89,7 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
+ 
+   function moveBotsOffRemoved(list: List): void {
+     for (const bot of deps.store.bots) {
+-      const gone = list.removed.find((one) => bot.vpsAlias === aliasOf(one.id));
++      const gone = list.removed.find((one) => bot.vpsAlias === aliasOf(one));
+       if (!gone) continue;
+       const wasThere = bot.computer === "cloud";
+       if (wasThere) for (const task of deps.store.tasks(bot.id)) if (task.surface === "cloud") deps.store.patchTask(bot.id, task.threadId, { surface: undefined, surfaceSource: undefined });
+@@ -74,9 +100,10 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
+   }
+ 
+   function writeSshHosts(list: List): void {
+-    let keys: Array<{ computer: Computer; key: string }>;
++    let keys: Array<{ computer: SshComputer; key: string }>;
+     try {
+       keys = list.computers.flatMap((computer) => {
++        if (computer.kind !== "ssh") return [];
+         const found = deps.vault.find(secretLabel(computer), VAULT_OWNER);
+         return found ? [{ computer, key: found.value }] : [];
+       });
+@@ -89,7 +116,7 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
+       const keyFile = join(keysDir, computer.id);
+       writeFileAtomicIfChanged(keyFile, `${key.replace(/\r\n/g, "\n").trim()}\n`, { mode: 0o600 });
+       return [
+-        `Host ${aliasOf(computer.id)}`,
++        `Host ${aliasOf(computer)}`,
+         `  HostName ${computer.host}`,
+         ...(computer.user ? [`  User ${computer.user}`] : []),
+         ...(computer.port ? [`  Port ${computer.port}`] : []),
+@@ -103,10 +130,22 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
+     const kept = new Set(keys.map(({ computer }) => computer.id));
+     for (const name of readdirSync(keysDir)) if (!kept.has(name)) rmSync(join(keysDir, name), { force: true });
+     const config = join(sshDir, VPS_COMPUTERS_CONFIG);
+-    if (blocks.length) writeFileAtomicIfChanged(config, blocks.join(""), { mode: 0o600 });
++    const text = blocks.join("") + e2b.hostBlocks(e2bIds(list));
++    if (text) writeFileAtomicIfChanged(config, text, { mode: 0o600 });
+     else if (existsSync(config)) rmSync(config);
+   }
+ 
++  const e2bIds = (list: List) => list.computers.filter((computer) => computer.kind === "e2b").map((computer) => computer.id);
++  const e2b = createE2bComputers({
++    dataDir: deps.dataDir,
++    apiKey(computerId) {
++      try { return deps.vault.find(secretLabel({ id: computerId }), VAULT_OWNER)?.value ?? null; }
++      catch (error) { if (error instanceof SavedSecretsUnavailable) return null; throw error; }
++    },
++    hostsChanged: () => writeSshHosts(load()),
++  });
++  serveE2bHosts(e2b.hosts);
++
+   function apply(): void {
+     const list = load();
+     moveBotsOffRemoved(list);
+@@ -145,15 +184,11 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
+       if (method !== "POST") return json(res, 405, { error: "method not allowed" });
+       const body = newComputer.safeParse(await readBody(req, 64_000));
+       if (!body.success) return json(res, 400, { error: "Send a name, an address and a key." });
+-      const address = ADDRESS.exec(body.data.address);
+-      if (!address) return json(res, 400, { error: "The address is a host name or IP, with user@ before it and :port after it if needed." });
+-      const secret = body.data.secret.replace(/\r\n/g, "\n").trim();
+-      if (!PRIVATE_KEY.test(secret)) return json(res, 400, { error: "The key is an SSH private key, starting with -----BEGIN and ending with PRIVATE KEY-----." });
++      const made = body.data.kind === "e2b" ? e2bComputer(body.data) : sshComputer(body.data);
++      if ("error" in made) return json(res, 400, { error: made.error });
++      const { computer, secret } = made;
+       const list = load();
+       if (list.computers.some((one) => one.name.toLowerCase() === body.data.name.toLowerCase())) return json(res, 409, { error: `A computer named ${body.data.name} is already added.` });
+-      const [, user, host, port] = address;
+-      const computer: Computer = { id: randomBytes(6).toString("hex"), kind: "ssh", name: body.data.name, host: host!, ...(user ? { user } : {}), ...(port ? { port: Number(port) } : {}) };
+-      if (computer.port !== undefined && computer.port > 65_535) return json(res, 400, { error: "The port is a number up to 65535." });
+       try {
+         deps.vault.adopt({ label: secretLabel(computer), bots: [VAULT_OWNER], value: secret });
+       } catch (error) {
+@@ -169,7 +204,14 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
+     const list = load();
+     const computer = list.computers.find((one) => one.id === match[1]);
+     if (!computer) return json(res, 404, { error: "No such computer." });
+-    save({ computers: list.computers.filter((one) => one !== computer), removed: [...list.removed, { id: computer.id, name: computer.name }] });
++    if (computer.kind === "e2b") {
++      try {
++        await e2b.remove(computer.id);
++      } catch (error) {
++        return json(res, 502, { error: `${computer.name} is kept: its bots' sandboxes could not be removed from E2B (${(error as Error).message}).` });
++      }
++    }
++    save({ computers: list.computers.filter((one) => one !== computer), removed: [...list.removed, { id: computer.id, kind: computer.kind, name: computer.name }] });
+     const secret = deps.vault.list().find((one) => one.label === secretLabel(computer));
+     if (secret) deps.vault.remove(secret.id);
+     apply();
+diff --git a/server/computers/e2b-computers.ts b/server/computers/e2b-computers.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..cf721601435379495ff9e1ad8774011c1348fcb3
+--- /dev/null
++++ b/server/computers/e2b-computers.ts
+@@ -0,0 +1,53 @@
++import { rmSync } from "node:fs";
++import { join } from "node:path";
++
++import { E2B_COMPUTER_ALIAS_PREFIX } from "../../shared/computers.ts";
++import { createE2bSandboxes, type E2bSandboxes } from "../e2b-sandboxes.ts";
++import { e2bBotHost, type E2bHosts } from "../e2b-hosts.ts";
++
++export interface E2bComputersDeps {
++  dataDir: string;
++  apiKey(computerId: string): string | null;
++  hostsChanged(): void;
++}
++
++export function createE2bComputers(deps: E2bComputersDeps) {
++  const sandboxes = new Map<string, E2bSandboxes>();
++  const fakeApi = process.env.DUSK_E2B_API_URL;
++  const dirOf = (computerId: string) => join(deps.dataDir, "e2b", computerId);
++
++  const of = (computerId: string): E2bSandboxes => {
++    let found = sandboxes.get(computerId);
++    if (!found) {
++      found = createE2bSandboxes({
++        dir: dirOf(computerId),
++        apiKey: () => deps.apiKey(computerId) ?? "",
++        hostFor: (botId) => e2bBotHost(`${E2B_COMPUTER_ALIAS_PREFIX}${computerId}`, botId),
++        ...(fakeApi ? { endpoints: { apiUrl: fakeApi, sandboxUrl: fakeApi } } : {}),
++      });
++      found.start();
++      sandboxes.set(computerId, found);
++    }
++    return found;
++  };
++
++  const hosts: E2bHosts = {
++    async wake(computerId, botId) {
++      await of(computerId).wake(botId);
++      deps.hostsChanged();
++    },
++    activity: (computerId, botId) => sandboxes.get(computerId)?.activity(botId),
++  };
++
++  return {
++    hosts,
++    hostBlocks: (computerIds: string[]) => computerIds.map((id) => of(id).hostBlocks()).join(""),
++    async remove(computerId: string): Promise<void> {
++      const gone = of(computerId);
++      await Promise.all(gone.bots().map((botId) => gone.remove(botId)));
++      gone.stop();
++      sandboxes.delete(computerId);
++      rmSync(dirOf(computerId), { recursive: true, force: true });
++    },
++  };
++}
+diff --git a/server/e2b-api.ts b/server/e2b-api.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..696cd8581568b999170610ab0042165ca294f63a
+--- /dev/null
++++ b/server/e2b-api.ts
+@@ -0,0 +1,107 @@
++// The subset of E2B's REST API (https://api.e2b.app, spec/openapi.yml in e2b-dev/E2B) and envd's file upload that the sandbox provider uses.
++
++export const E2B_API_URL = "https://api.e2b.app";
++export const E2B_DOMAIN = "e2b.app";
++export const ENVD_PORT = 49983;
++
++export interface E2bEndpoints {
++  apiUrl: string;
++  /** E2B's shared sandbox host: a request names its sandbox and port in the E2b-Sandbox-Id and E2b-Sandbox-Port headers instead of the hostname. */
++  sandboxUrl?: string;
++}
++
++export interface E2bSandbox {
++  sandboxID: string;
++  envdAccessToken?: string;
++  trafficAccessToken?: string | null;
++  domain?: string | null;
++}
++
++export interface E2bCreate {
++  templateID: string;
++  timeout: number;
++  autoPause: boolean;
++  network: { allowPublicTraffic: boolean };
++  metadata: Record<string, string>;
++}
++
++export class E2bApiError extends Error {
++  readonly status: number;
++  readonly errorCode: string | undefined;
++  constructor(status: number, message: string, errorCode?: string) {
++    super(message);
++    this.status = status;
++    this.errorCode = errorCode;
++  }
++}
++
++export interface SandboxAddress {
++  url: string;
++  headers: Record<string, string>;
++}
++
++export function sandboxAddress(endpoints: E2bEndpoints, sandbox: E2bSandbox, port: number, scheme: "https" | "wss"): SandboxAddress {
++  const token: Record<string, string> = sandbox.trafficAccessToken ? { "e2b-traffic-access-token": sandbox.trafficAccessToken } : {};
++  if (endpoints.sandboxUrl) {
++    const url = new URL(endpoints.sandboxUrl);
++    url.protocol = scheme === "wss" ? url.protocol.replace(/^http/, "ws") : url.protocol;
++    return { url: url.toString(), headers: { "E2b-Sandbox-Id": sandbox.sandboxID, "E2b-Sandbox-Port": String(port), ...token } };
++  }
++  return { url: `${scheme}://${port}-${sandbox.sandboxID}.${sandbox.domain || E2B_DOMAIN}/`, headers: token };
++}
++
++export function createE2bApi(endpoints: E2bEndpoints, apiKey: string) {
++  const call = async <T>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T }> => {
++    const response = await fetch(new URL(path, endpoints.apiUrl), {
++      method,
++      headers: { "X-API-Key": apiKey, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
++      body: body === undefined ? undefined : JSON.stringify(body),
++      signal: AbortSignal.timeout(90_000),
++    });
++    const text = await response.text();
++    if (!response.ok) {
++      const error = parseError(text);
++      throw new E2bApiError(response.status, error.message || `HTTP ${response.status}`, error.error_code);
++    }
++    return { status: response.status, body: (text ? JSON.parse(text) : undefined) as T };
++  };
++  return {
++    create: async (request: E2bCreate) => (await call<E2bSandbox>("POST", "/sandboxes", request)).body,
++    /** Resumes a paused sandbox (201) or returns a running one (200); the timeout is only ever extended. */
++    connect: async (sandboxId: string, timeout: number) => {
++      const result = await call<E2bSandbox>("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/connect`, { timeout });
++      return { sandbox: result.body, resumed: result.status === 201 };
++    },
++    pause: async (sandboxId: string) => { await call("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/pause`, {}); },
++    kill: async (sandboxId: string) => { await call("DELETE", `/sandboxes/${encodeURIComponent(sandboxId)}`); },
++    uploadFile: async (sandbox: E2bSandbox, path: string, user: string, content: string) => {
++      const address = sandboxAddress(endpoints, sandbox, ENVD_PORT, "https");
++      const url = new URL("files", address.url);
++      url.searchParams.set("path", path);
++      url.searchParams.set("username", user);
++      const form = new FormData();
++      form.append("file", new Blob([content]), path.split("/").pop());
++      const response = await fetch(url, {
++        method: "POST",
++        headers: { ...address.headers, ...(sandbox.envdAccessToken ? { "X-Access-Token": sandbox.envdAccessToken } : {}) },
++        body: form,
++        signal: AbortSignal.timeout(60_000),
++      });
++      if (!response.ok) throw new E2bApiError(response.status, parseError(await response.text()).message || `HTTP ${response.status}`);
++    },
++  };
++}
++
++export type E2bApi = ReturnType<typeof createE2bApi>;
++
++function parseError(text: string): { message?: string; error_code?: string } {
++  try {
++    const parsed = JSON.parse(text) as { message?: unknown; error_code?: unknown };
++    return {
++      message: typeof parsed.message === "string" ? parsed.message : undefined,
++      error_code: typeof parsed.error_code === "string" ? parsed.error_code : undefined,
++    };
++  } catch {
++    return { message: text.trim().slice(0, 300) || undefined };
++  }
++}
+diff --git a/server/e2b-computers.e2e.test.ts b/server/e2b-computers.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a21af41dbc676417b9a3c4a65c64a7850bed13bb
+--- /dev/null
++++ b/server/e2b-computers.e2e.test.ts
+@@ -0,0 +1,108 @@
++import { execFileSync } from "node:child_process";
++import { randomBytes } from "node:crypto";
++import { createServer, type AddressInfo, type Server } from "node:net";
++import { dirname } from "node:path";
++import { afterAll, beforeAll, describe, expect, it } from "vitest";
++
++import type { WireComputer } from "../shared/computers.ts";
++import { launchRestartableServer, type RestartableServer } from "./testing/restartable-server.ts";
++import { startFakeE2b } from "./testing/fake-e2b.ts";
++
++const KEY = `e2b_${randomBytes(20).toString("hex")}`;
++const SSHD_BANNER = "SSH-2.0-FakeSandboxSshd";
++
++let fake: Awaited<ReturnType<typeof startFakeE2b>>;
++let sshd: Server;
++let sshdConnections = 0;
++let server: RestartableServer;
++let computer: WireComputer;
++const envBefore = { DUSK_E2B_API_URL: process.env.DUSK_E2B_API_URL, DUSK_VERIFY_HOME_OUTSIDE: process.env.DUSK_VERIFY_HOME_OUTSIDE };
++
++async function api<T = any>(path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; body: T }> {
++  const response = await fetch(`${server.url}${path}`, {
++    method: init.method ?? "GET",
++    headers: { "content-type": "application/json" },
++    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
++    signal: AbortSignal.timeout(60_000),
++  });
++  return { status: response.status, body: await response.json() as T };
++}
++
++async function botOnE2b(name: string): Promise<{ id: string; threadId: string }> {
++  const bot = (await api<{ bot: { id: string; threadId: string } }>("/api/bots", { method: "POST", body: { name } })).body.bot;
++  const patched = await api(`/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "cloud", vpsAlias: computer.alias, browser: false } });
++  expect(patched.status, JSON.stringify(patched.body)).toBe(200);
++  return bot;
++}
++
++const sandboxOf = (botMetadata: string) => [...fake.sandboxes.values()].filter((sandbox) => (sandbox.create.metadata as Record<string, string>).duskBot === botMetadata);
++const sshDir = () => dirname(execFileSync(process.platform === "win32" ? "where" : "which", ["ssh-keygen"], { encoding: "utf8" }).split(/\r?\n/)[0]!);
++
++describe("E2B added once in Computers", () => {
++  beforeAll(async () => {
++    sshd = createServer((socket) => { sshdConnections++; socket.on("error", () => socket.destroy()).end(`${SSHD_BANNER}\r\n`); });
++    await new Promise<void>((resolve) => sshd.listen(0, "127.0.0.1", resolve));
++    fake = await startFakeE2b({ apiKey: KEY, sshd: { host: "127.0.0.1", port: (sshd.address() as AddressInfo).port } });
++    Object.assign(process.env, { DUSK_E2B_API_URL: fake.endpoints.apiUrl, DUSK_VERIFY_HOME_OUTSIDE: "1" });
++    server = await launchRestartableServer({ pathFirst: sshDir() });
++  }, 60_000);
++
++  afterAll(async () => {
++    await server?.close();
++    await fake?.close();
++    await new Promise((resolve) => sshd?.close(resolve));
++    for (const [key, value] of Object.entries(envBefore)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
++  }, 60_000);
++
++  it("refuses a key that isn't an E2B API key", async () => {
++    expect((await api("/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B", address: "", secret: "-----BEGIN OPENSSH PRIVATE KEY-----" } })).status).toBe(400);
++    expect((await api<{ computers: WireComputer[] }>("/api/computers")).body.computers).toEqual([]);
++  });
++
++  it("lists E2B by name, keeping its key in the vault and never showing it", async () => {
++    const added = await api<{ computer: WireComputer }>("/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B", address: "", secret: KEY } });
++    expect(added.status, JSON.stringify(added.body)).toBe(201);
++    computer = added.body.computer;
++    expect(computer).toMatchObject({ kind: "e2b", name: "E2B", address: "E2B" });
++    expect((await api<{ computers: WireComputer[] }>("/api/computers")).body.computers).toEqual([computer]);
++    expect(JSON.stringify(await api("/api/computers"))).not.toContain(KEY);
++    expect(JSON.stringify(await api("/api/saved-secrets"))).not.toContain(KEY);
++    expect(fake.sandboxes.size).toBe(0);
++  });
++
++  it("gives each bot set to it its own sandbox on first use, reached over SSH through the bridge", async () => {
++    const [first, second] = [await botOnE2b("Sandbox one"), await botOnE2b("Sandbox two")];
++    expect(fake.sandboxes.size, "no sandbox before first use").toBe(0);
++
++    for (const bot of [first, second]) {
++      const before = sshdConnections;
++      await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
++      expect(sshdConnections, "the Desktop's Docker commands reached the sandbox's sshd").toBeGreaterThan(before);
++    }
++    expect(fake.sandboxes.size).toBe(2);
++    for (const sandbox of fake.sandboxes.values()) {
++      expect(sandbox.create).toMatchObject({ templateID: "dusk-desktop", autoPause: true, network: { allowPublicTraffic: false } });
++      expect(sandbox.files.get("/home/user/.ssh/authorized_keys")?.content).toMatch(/^ssh-ed25519 /);
++      expect(sandboxOf((sandbox.create.metadata as Record<string, string>).duskBot!)).toHaveLength(1);
++    }
++
++    await api(`/api/bots/${first.id}/computer/provision`, { method: "POST", body: {} });
++    expect(fake.sandboxes.size, "a bot's next screen action reuses its sandbox").toBe(2);
++  }, 120_000);
++
++  it("deletes the bots' sandboxes when E2B is removed, and puts its bots back on choosing for themselves", async () => {
++    const removed = await api<{ computers: WireComputer[] }>(`/api/computers/${computer.id}`, { method: "DELETE" });
++    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
++    expect(removed.body.computers).toEqual([]);
++    expect(fake.sandboxes.size).toBe(0);
++
++    const deadline = Date.now() + 15_000;
++    let bots: Array<{ vpsAlias?: string; computer?: string }> = [];
++    do {
++      bots = (await api<{ bots: typeof bots }>("/api/bots?messages=0")).body.bots;
++      if (!bots.some((bot) => bot.vpsAlias === computer.alias)) break;
++      await new Promise((resolve) => setTimeout(resolve, 250));
++    } while (Date.now() < deadline);
++    expect(bots.filter((bot) => bot.vpsAlias === computer.alias)).toEqual([]);
++  }, 60_000);
++});
+diff --git a/server/e2b-hosts.test.ts b/server/e2b-hosts.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..58a6016b015d26570af7a425929fe2d37c03da96
+--- /dev/null
++++ b/server/e2b-hosts.test.ts
+@@ -0,0 +1,23 @@
++import { describe, expect, it } from "vitest";
++
++import { isValidSshAlias } from "./config.ts";
++import { vpsAliasesInPlay, vpsSshAliasForBot } from "./vps-hosts.ts";
++
++const E2B = "dusk-e2b-0123456789ab";
++const BOX = "dusk-computer-ba9876543210";
++
++describe("hosts for bots on an E2B computer", () => {
++  it("gives each bot on E2B its own SSH host, and leaves an SSH box shared", () => {
++    const one = vpsSshAliasForBot({}, { id: "bot-one", vpsAlias: E2B });
++    const two = vpsSshAliasForBot({}, { id: "bot-two", vpsAlias: E2B });
++    expect(one).not.toBe(two);
++    expect(one).toBe(vpsSshAliasForBot({}, { id: "bot-one", vpsAlias: E2B }));
++    expect(isValidSshAlias(one) && isValidSshAlias(two)).toBe(true);
++    expect(vpsSshAliasForBot({}, { id: "x".repeat(128), vpsAlias: E2B })).toMatch(/^dusk-e2b-0123456789ab-[0-9a-f]{12}$/);
++    expect(vpsSshAliasForBot({}, { id: "bot-one", vpsAlias: BOX })).toBe(BOX);
++  });
++
++  it("does not list E2B among the hosts whose Desktops are scanned", () => {
++    expect(vpsAliasesInPlay({}, [{ vpsAlias: E2B }, { vpsAlias: BOX }])).toEqual([BOX]);
++  });
++});
+diff --git a/server/e2b-hosts.ts b/server/e2b-hosts.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..f4c51e367af8d1c028c08f4baa613120e817eac5
+--- /dev/null
++++ b/server/e2b-hosts.ts
+@@ -0,0 +1,35 @@
++import { createHash } from "node:crypto";
++
++import { E2B_COMPUTER_ALIAS_PREFIX } from "../shared/computers.ts";
++
++export interface E2bHosts {
++  wake(computerId: string, botId: string): Promise<void>;
++  activity(computerId: string, botId: string): void;
++}
++
++const botsByHost = new Map<string, { computerId: string; botId: string }>();
++let hosts: E2bHosts | null = null;
++
++export function serveE2bHosts(next: E2bHosts | null): void {
++  hosts = next;
++}
++
++export function isSandboxPerBotAlias(alias: string): boolean {
++  return alias.startsWith(E2B_COMPUTER_ALIAS_PREFIX);
++}
++
++export function e2bBotHost(computerAlias: string, botId: string): string {
++  const host = `${computerAlias}-${createHash("sha256").update(botId).digest("hex").slice(0, 12)}`;
++  botsByHost.set(host, { computerId: computerAlias.slice(E2B_COMPUTER_ALIAS_PREFIX.length), botId });
++  return host;
++}
++
++export function wakeE2bHost(host: string | undefined): Promise<void> | null {
++  const bot = host === undefined ? undefined : botsByHost.get(host);
++  return bot && hosts ? hosts.wake(bot.computerId, bot.botId) : null;
++}
++
++export function e2bHostActivity(host: string): void {
++  const bot = botsByHost.get(host);
++  if (bot) hosts?.activity(bot.computerId, bot.botId);
++}
+diff --git a/server/e2b-sandboxes.test.ts b/server/e2b-sandboxes.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5b4d33b3608e987135449270343dd1a07afdaac3
+--- /dev/null
++++ b/server/e2b-sandboxes.test.ts
+@@ -0,0 +1,174 @@
++import { execFile, spawnSync } from "node:child_process";
++import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { createServer, type AddressInfo, type Server } from "node:net";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterEach, beforeEach, describe, expect, it } from "vitest";
++
++import { createE2bSandboxes, E2B_TEMPLATE, type E2bSandboxes } from "./e2b-sandboxes.ts";
++import { startFakeE2b } from "./testing/fake-e2b.ts";
++
++const MINUTE = 60_000;
++const API_KEY = "e2b_test_key";
++const SSHD_BANNER = "SSH-2.0-FakeSandboxSshd";
++
++let dataDir: string;
++let fake: Awaited<ReturnType<typeof startFakeE2b>>;
++let sshd: Server;
++let clock: number;
++
++const host = (botId: string) => `dusk-e2b-test-${botId}`;
++
++function provider(apiKey = API_KEY) {
++  return createE2bSandboxes({ dir: join(dataDir, "e2b"), apiKey: () => apiKey, hostFor: host, endpoints: fake.endpoints, now: () => clock });
++}
++
++const calls = (method: string, pattern: RegExp) => fake.requests.filter((request) => request.method === method && pattern.test(request.path)).length;
++
++function sshConfig(e2b: E2bSandboxes): string {
++  const path = join(dataDir, "ssh_config");
++  writeFileSync(path, e2b.hostBlocks());
++  return path;
++}
++
++function sshResolves(e2b: E2bSandboxes, botId: string, option: string): string {
++  const resolved = spawnSync("ssh", ["-F", sshConfig(e2b), "-G", host(botId)], { encoding: "utf8" });
++  expect(resolved.status).toBe(0);
++  return new RegExp(`^${option} (.*)$`, "m").exec(resolved.stdout)![1]!;
++}
++
++function sshConnect(e2b: E2bSandboxes, botId: string): Promise<string> {
++  return new Promise((resolve) => execFile("ssh", ["-v", "-F", sshConfig(e2b), host(botId), "true"], { timeout: 30_000 }, (_error, _stdout, stderr) => resolve(stderr)));
++}
++
++beforeEach(async () => {
++  dataDir = mkdtempSync(join(tmpdir(), "dusk-e2b-"));
++  clock = Date.parse("2026-12-16T09:00:00Z");
++  sshd = createServer((socket) => socket.on("error", () => socket.destroy()).end(`${SSHD_BANNER}\r\n`));
++  await new Promise<void>((resolve) => sshd.listen(0, "127.0.0.1", resolve));
++  fake = await startFakeE2b({ apiKey: API_KEY, sshd: { host: "127.0.0.1", port: (sshd.address() as AddressInfo).port } });
++});
++
++afterEach(async () => {
++  await fake.close();
++  await new Promise((resolve) => sshd.close(resolve));
++  rmSync(dataDir, { recursive: true, force: true });
++});
++
++describe("E2B sandboxes", () => {
++  it("creates one sandbox per bot on first use from the dusk template, pausing on E2B's timeout, with the bot's SSH key installed", async () => {
++    const e2b = provider();
++    await e2b.wake("bot-a");
++    await e2b.wake("bot-a");
++
++    expect(fake.sandboxes.size).toBe(1);
++    const [sandbox] = [...fake.sandboxes.values()];
++    expect(sandbox!.create).toMatchObject({ templateID: E2B_TEMPLATE, autoPause: true, network: { allowPublicTraffic: false } });
++    expect(sandbox!.create.timeout).toBeLessThan(3600);
++    expect(sshResolves(e2b, "bot-a", "hostname")).toBe(sandbox!.id);
++    const identity = spawnSync("ssh-keygen", ["-y", "-f", sshResolves(e2b, "bot-a", "identityfile")], { encoding: "utf8" }).stdout;
++    const installed = sandbox!.files.get("/home/user/.ssh/authorized_keys");
++    expect(installed?.user).toBe("user");
++    expect(installed?.content.split(" ").slice(0, 2)).toEqual(identity.trim().split(" ").slice(0, 2));
++
++    const afterRestart = provider();
++    await afterRestart.wake("bot-a");
++    expect(fake.sandboxes.size).toBe(1);
++    expect(sshResolves(afterRestart, "bot-a", "hostname")).toBe(sandbox!.id);
++    expect(calls("POST", /\/connect$/)).toBe(1);
++  });
++
++  it("gives two bots two separate sandboxes and SSH hosts", async () => {
++    const e2b = provider();
++    await Promise.all([e2b.wake("bot-a"), e2b.wake("bot-b")]);
++    expect(fake.sandboxes.size).toBe(2);
++    expect(sshResolves(e2b, "bot-a", "hostname")).not.toBe(sshResolves(e2b, "bot-b", "hostname"));
++  });
++
++  it("pauses a sandbox after 15 idle minutes and resumes it on the next screen action", async () => {
++    const e2b = provider();
++    await e2b.wake("bot-a");
++    const [sandbox] = [...fake.sandboxes.values()];
++
++    clock += 10 * MINUTE;
++    e2b.activity("bot-a");
++    clock += 14 * MINUTE;
++    await e2b.sweep();
++    expect(sandbox!.state).toBe("running");
++
++    clock += MINUTE;
++    await e2b.sweep();
++    expect(sandbox!.state).toBe("paused");
++
++    await e2b.wake("bot-a");
++    expect(sandbox!.state).toBe("running");
++    expect(fake.sandboxes.size).toBe(1);
++  });
++
++  it("pauses a busy sandbox before E2B's one-hour run limit and never kills it", async () => {
++    const e2b = provider();
++    await e2b.wake("bot-a");
++    const [sandbox] = [...fake.sandboxes.values()];
++    for (let minute = 1; minute < 55; minute++) {
++      clock += MINUTE;
++      e2b.activity("bot-a");
++      await e2b.sweep();
++      expect(sandbox!.state).toBe("running");
++    }
++    clock += MINUTE;
++    await e2b.sweep();
++    expect(sandbox!.state).toBe("paused");
++    expect(calls("DELETE", /^\/sandboxes\//)).toBe(0);
++
++    await e2b.wake("bot-a");
++    clock += 54 * MINUTE;
++    e2b.activity("bot-a");
++    await e2b.sweep();
++    expect(sandbox!.state).toBe("running");
++  });
++
++  it("says plainly when E2B refuses a create and does not ask again for every screen action", async () => {
++    fake.refuseCreates(403, { code: 403, message: "Team has run out of credits" });
++    const e2b = provider();
++    for (let attempt = 0; attempt < 3; attempt++) {
++      await expect(e2b.wake("bot-a")).rejects.toThrow(/E2B refused to create a sandbox \(Team has run out of credits\).*out of credit.*15 minutes/);
++    }
++    await expect(e2b.wake("bot-b")).rejects.toThrow(/out of credit/);
++    expect(calls("POST", /^\/sandboxes$/)).toBe(1);
++
++    clock += 15 * MINUTE;
++    await expect(e2b.wake("bot-a")).rejects.toThrow(/out of credit/);
++    expect(calls("POST", /^\/sandboxes$/)).toBe(2);
++  });
++
++  it("names the API key when E2B rejects it", async () => {
++    await expect(provider("wrong").wake("bot-a")).rejects.toThrow("E2B did not accept the API key. Check the E2B key in Settings > Computers.");
++    expect(fake.sandboxes.size).toBe(0);
++  });
++
++  it("kills a removed bot's sandbox", async () => {
++    const e2b = provider();
++    await e2b.wake("bot-a");
++    await e2b.remove("bot-a");
++    expect(fake.sandboxes.size).toBe(0);
++    expect(e2b.hostBlocks()).toBe("");
++    await e2b.wake("bot-a");
++    expect(calls("POST", /^\/sandboxes$/)).toBe(2);
++  });
++
++  it("lets ssh reach the sandbox's sshd through the WebSocket bridge with the traffic access token", async () => {
++    const e2b = provider();
++    await e2b.wake("bot-a");
++    expect(await sshConnect(e2b, "bot-a")).toContain("remote software version FakeSandboxSshd");
++  });
++
++  it("gives ssh the bridge's reason when the sandbox refuses it", async () => {
++    const e2b = provider();
++    await e2b.wake("bot-a");
++    clock += 15 * MINUTE;
++    await e2b.sweep();
++    const stderr = await sshConnect(e2b, "bot-a");
++    expect(stderr).toContain("E2B SSH bridge: the sandbox answered HTTP 502");
++    expect(stderr).not.toContain("FakeSandboxSshd");
++  });
++});
+diff --git a/server/e2b-sandboxes.ts b/server/e2b-sandboxes.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..9bf58bae86e03043d050d2bd2df203f7071655da
+--- /dev/null
++++ b/server/e2b-sandboxes.ts
+@@ -0,0 +1,248 @@
++import { execFile } from "node:child_process";
++import { createHash } from "node:crypto";
++import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
++import { join } from "node:path";
++import { promisify } from "node:util";
++
++import { createE2bApi, E2B_API_URL, E2bApiError, sandboxAddress, type E2bApi, type E2bEndpoints, type E2bSandbox } from "./e2b-api.ts";
++import { SPAWNED_PROXIES } from "./proxy-paths.ts";
++import { sshConfigPath } from "./vps-ssh.ts";
++
++export const E2B_TEMPLATE = "dusk-desktop";
++export const SSH_BRIDGE_PORT = 8081;
++const SANDBOX_USER = "user";
++const IDLE_PAUSE_MS = 15 * 60_000;
++// E2B Hobby ends a run after one hour and loses it unless paused first.
++const RUN_PAUSE_MS = 55 * 60_000;
++// E2B pauses on its own at this timeout (autoPause) if this server is gone when the pause is due.
++const E2B_TIMEOUT_SECONDS = 59 * 60;
++const SWEEP_EVERY_MS = 60_000;
++const CREATE_BLOCK_MS = 15 * 60_000;
++
++interface SandboxRecord {
++  sandboxId: string;
++  runningSince: number;
++}
++
++interface Running {
++  runningSince: number;
++  lastActivity: number;
++}
++
++export interface E2bSandboxesOptions {
++  dir: string;
++  apiKey: () => string | Promise<string>;
++  hostFor: (botId: string) => string;
++  template?: string;
++  endpoints?: E2bEndpoints;
++  now?: () => number;
++  runTag?: string;
++}
++
++export function createE2bSandboxes(options: E2bSandboxesOptions) {
++  const now = options.now ?? Date.now;
++  const endpoints = options.endpoints ?? { apiUrl: E2B_API_URL };
++  const { dir } = options;
++  const recordsPath = join(dir, "sandboxes.json");
++  const running = new Map<string, Running>();
++  const inFlight = new Map<string, Promise<void>>();
++  let createBlock: { until: number; key: string; message: string } | null = null;
++  let sweeper: ReturnType<typeof setInterval> | null = null;
++
++  const readRecords = (): Record<string, SandboxRecord> => {
++    try { return JSON.parse(readFileSync(recordsPath, "utf8")) as Record<string, SandboxRecord>; }
++    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}; throw error; }
++  };
++  const writeRecords = (records: Record<string, SandboxRecord>) => {
++    mkdirSync(dir, { recursive: true, mode: 0o700 });
++    const temp = `${recordsPath}.${process.pid}.tmp`;
++    writeFileSync(temp, JSON.stringify(records, null, 2), { mode: 0o600 });
++    renameSync(temp, recordsPath);
++  };
++  const setRecord = (botId: string, record: SandboxRecord | null) => {
++    const records = readRecords();
++    if (record) records[botId] = record;
++    else delete records[botId];
++    writeRecords(records);
++  };
++  const botDir = (botId: string) => join(dir, botHash(botId));
++  const api = async (): Promise<{ api: E2bApi; key: string }> => {
++    const key = (await options.apiKey()).trim();
++    if (!key) throw new Error("E2B is not set up: add E2B in Settings > Computers.");
++    return { api: createE2bApi(endpoints, key), key };
++  };
++
++  async function create(e2b: E2bApi, key: string, botId: string): Promise<{ sandbox: E2bSandbox; record: SandboxRecord }> {
++    if (createBlock && createBlock.key === key && now() < createBlock.until) throw new Error(createBlock.message);
++    const publicKey = await ensureKey(botDir(botId));
++    let sandbox: E2bSandbox;
++    try {
++      sandbox = await e2b.create({
++        templateID: options.template ?? E2B_TEMPLATE,
++        timeout: E2B_TIMEOUT_SECONDS,
++        autoPause: true,
++        network: { allowPublicTraffic: false },
++        metadata: { dusk: "bot-desktop", duskBot: botHash(botId), ...(options.runTag ? { duskRun: options.runTag } : {}) },
++      });
++    } catch (error) {
++      const message = createRefusal(error);
++      createBlock = { until: now() + CREATE_BLOCK_MS, key, message };
++      throw new Error(message, { cause: error });
++    }
++    try {
++      await e2b.uploadFile(sandbox, `/home/${SANDBOX_USER}/.ssh/authorized_keys`, SANDBOX_USER, publicKey);
++    } catch (error) {
++      await e2b.kill(sandbox.sandboxID).catch(() => undefined);
++      throw new Error(`E2B's new sandbox did not take this bot's SSH key: ${apiMessage(error)}`, { cause: error });
++    }
++    const record = { sandboxId: sandbox.sandboxID, runningSince: now() };
++    setRecord(botId, record);
++    return { sandbox, record };
++  }
++
++  async function wake(botId: string): Promise<void> {
++    const { api: e2b, key } = await api();
++    let record: SandboxRecord | undefined = readRecords()[botId];
++    let sandbox: E2bSandbox | null = null;
++    if (record) {
++      try {
++        const connected = await e2b.connect(record.sandboxId, E2B_TIMEOUT_SECONDS);
++        sandbox = connected.sandbox;
++        if (connected.resumed) {
++          record = { ...record, runningSince: now() };
++          setRecord(botId, record);
++        }
++      } catch (error) {
++        if (!(error instanceof E2bApiError && error.status === 404)) throw new Error(`E2B could not resume this bot's sandbox: ${apiMessage(error)}`, { cause: error });
++        setRecord(botId, null);
++        record = undefined;
++      }
++    }
++    if (!sandbox || !record) ({ sandbox, record } = await create(e2b, key, botId));
++    writeFileSync(join(botDir(botId), "bridge.json"), JSON.stringify(sandboxAddress(endpoints, sandbox, SSH_BRIDGE_PORT, "wss")), { mode: 0o600 });
++    running.set(botId, { runningSince: record.runningSince, lastActivity: now() });
++  }
++
++  async function pause(botId: string): Promise<void> {
++    const record = readRecords()[botId];
++    if (!record) return;
++    const { api: e2b } = await api();
++    const outcome = await e2b.pause(record.sandboxId).then(() => "paused" as const, pauseOutcome);
++    if (outcome === "retryNextSweep") return;
++    if (outcome === "gone") setRecord(botId, null);
++    running.delete(botId);
++  }
++
++  return {
++    wake(botId: string): Promise<void> {
++      const live = running.get(botId);
++      if (live) {
++        live.lastActivity = now();
++        return Promise.resolve();
++      }
++      const pending = inFlight.get(botId);
++      if (pending) return pending;
++      const started = wake(botId).finally(() => inFlight.delete(botId));
++      inFlight.set(botId, started);
++      return started;
++    },
++    activity(botId: string): void {
++      const live = running.get(botId);
++      if (live) live.lastActivity = now();
++    },
++    async sweep(): Promise<void> {
++      const due = [...running].filter(([botId, run]) => !inFlight.has(botId)
++        && (now() - run.lastActivity >= IDLE_PAUSE_MS || now() - run.runningSince >= RUN_PAUSE_MS));
++      await Promise.all(due.map(([botId]) => pause(botId).catch(() => undefined)));
++    },
++    bots: (): string[] => Object.keys(readRecords()),
++    async remove(botId: string): Promise<void> {
++      const record = readRecords()[botId];
++      running.delete(botId);
++      if (record) {
++        const { api: e2b } = await api();
++        await e2b.kill(record.sandboxId).catch((error: unknown) => { if (!(error instanceof E2bApiError && error.status === 404)) throw error; });
++        setRecord(botId, null);
++      }
++      rmSync(botDir(botId), { recursive: true, force: true });
++    },
++    hostBlocks(): string {
++      const proxy = ensureProxyCommand(dir);
++      return Object.entries(readRecords()).map(([botId, record]) => {
++        const host = options.hostFor(botId);
++        return [
++          `Host ${host}`,
++          `  HostName ${record.sandboxId}`,
++          `  User ${SANDBOX_USER}`,
++          `  IdentityFile ${sshConfigPath(join(botDir(botId), "id_ed25519"))}`,
++          "  IdentitiesOnly yes",
++          `  ProxyCommand ${sshConfigPath(proxy)} ${sshConfigPath(join(botDir(botId), "bridge.json"))}`,
++          `  HostKeyAlias ${host}`,
++          `  UserKnownHostsFile ${sshConfigPath(join(botDir(botId), "known_hosts"))}`,
++          "  StrictHostKeyChecking accept-new",
++          "",
++        ].join("\n");
++      }).join("");
++    },
++    start(): void {
++      sweeper ??= setInterval(() => { void this.sweep(); }, SWEEP_EVERY_MS);
++      sweeper.unref?.();
++    },
++    stop(): void {
++      if (sweeper) clearInterval(sweeper);
++      sweeper = null;
++    },
++  };
++}
++
++export type E2bSandboxes = ReturnType<typeof createE2bSandboxes>;
++
++function botHash(botId: string): string {
++  return createHash("sha256").update(botId).digest("hex").slice(0, 16);
++}
++
++function pauseOutcome(error: unknown): "gone" | "alreadyPaused" | "retryNextSweep" {
++  if (!(error instanceof E2bApiError)) throw error;
++  if (error.status === 404) return "gone";
++  return error.status === 409 ? "alreadyPaused" : "retryNextSweep";
++}
++
++function apiMessage(error: unknown): string {
++  return error instanceof Error ? error.message : String(error);
++}
++
++function createRefusal(error: unknown): string {
++  if (error instanceof E2bApiError && error.status === 401) return "E2B did not accept the API key. Check the E2B key in Settings > Computers.";
++  const detail = apiMessage(error);
++  if (error instanceof E2bApiError && (error.status === 402 || error.status === 403 || /credit|billing|quota|limit/i.test(detail))) {
++    return `E2B refused to create a sandbox (${detail}). The E2B account may be out of credit or at its sandbox limit; add credit or free a sandbox in the E2B dashboard. dusk bot will not try again for 15 minutes.`;
++  }
++  return `E2B could not create a sandbox (${detail}). dusk bot will not try again for 15 minutes.`;
++}
++
++const execFileAsync = promisify(execFile);
++
++async function ensureKey(botDir: string): Promise<string> {
++  const keyPath = join(botDir, "id_ed25519");
++  try { return readFileSync(`${keyPath}.pub`, "utf8"); }
++  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
++  mkdirSync(botDir, { recursive: true, mode: 0o700 });
++  await execFileAsync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "dusk-e2b", "-f", keyPath], { timeout: 30_000 });
++  return readFileSync(`${keyPath}.pub`, "utf8");
++}
++
++const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
++
++/** In the desktop app process.execPath is Electron, and ssh gives its ProxyCommand only ssh's own environment. */
++function ensureProxyCommand(dir: string): string {
++  const windows = process.platform === "win32";
++  const path = join(dir, windows ? "e2b-ssh-bridge.cmd" : "e2b-ssh-bridge.sh");
++  const text = windows
++    ? `@set ELECTRON_RUN_AS_NODE=1\r\n@"${process.execPath}" "${SPAWNED_PROXIES.e2bSshBridge}" %*\r\n`
++    : `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${shellQuote(process.execPath)} ${shellQuote(SPAWNED_PROXIES.e2bSshBridge)} "$@"\n`;
++  if (!existsSync(path) || readFileSync(path, "utf8") !== text) {
++    mkdirSync(dir, { recursive: true, mode: 0o700 });
++    writeFileSync(path, text, { mode: 0o700 });
++  }
++  return path;
++}
+diff --git a/server/e2b-ssh-bridge.ts b/server/e2b-ssh-bridge.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..204d886a6544eaeed1c79c70729811101bd55a7a
+--- /dev/null
++++ b/server/e2b-ssh-bridge.ts
+@@ -0,0 +1,17 @@
++import { readFileSync } from "node:fs";
++import WebSocket, { createWebSocketStream } from "ws";
++
++import type { SandboxAddress } from "./e2b-api.ts";
++
++const fail = (message: string) => {
++  process.stderr.write(`E2B SSH bridge: ${message}\n`);
++  process.exit(1);
++};
++
++const { url, headers } = JSON.parse(readFileSync(process.argv[2] ?? "", "utf8")) as SandboxAddress;
++const socket = new WebSocket(url, { headers, perMessageDeflate: false });
++socket.on("unexpected-response", (_request, response) => fail(`the sandbox answered HTTP ${response.statusCode}`));
++const stream = createWebSocketStream(socket);
++stream.on("error", (error) => fail(error.message));
++stream.on("close", () => process.exit(0));
++process.stdin.pipe(stream).pipe(process.stdout);
+diff --git a/server/proxy-paths.ts b/server/proxy-paths.ts
+index 2b0bd40fa78d5426537af150f115e4b9bd49afd5..1d06b5a69fc86f5da3b2ef792aa1b3bcfe1ceb06 100644
+--- a/server/proxy-paths.ts
++++ b/server/proxy-paths.ts
+@@ -16,6 +16,7 @@ export const SPAWNED_PROXIES = {
+   permission: resolveProxy("permission-proxy"),
+   containerMcp: resolveProxy("container-mcp"),
+   vpsContainerMcp: resolveProxy("vps-container-mcp"),
++  e2bSshBridge: resolveProxy("e2b-ssh-bridge"),
+   agents: resolveProxy("drivers/agents-proxy"),
+   dweb: resolveProxy("drivers/dweb-proxy"),
+   connectors: resolveProxy("connector-proxy"),
+diff --git a/server/testing/fake-e2b.ts b/server/testing/fake-e2b.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..63ac6a1affbd7b8fc16fffd20f17062c30d5864d
+--- /dev/null
++++ b/server/testing/fake-e2b.ts
+@@ -0,0 +1,132 @@
++// Modelled on E2B's spec/openapi.yml and spec/envd/envd.yaml (github.com/e2b-dev/E2B).
++import { randomUUID } from "node:crypto";
++import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
++import { connect } from "node:net";
++import type { AddressInfo } from "node:net";
++import { createWebSocketStream, WebSocketServer } from "ws";
++
++export interface FakeSandbox {
++  id: string;
++  state: "running" | "paused";
++  create: Record<string, unknown>;
++  envdAccessToken: string;
++  trafficAccessToken: string;
++  files: Map<string, { user: string; content: string }>;
++}
++
++export interface FakeE2bOptions {
++  apiKey: string;
++  sshd?: { host: string; port: number };
++}
++
++export async function startFakeE2b(options: FakeE2bOptions) {
++  const sandboxes = new Map<string, FakeSandbox>();
++  const requests: Array<{ method: string; path: string }> = [];
++  let refuseCreate: { status: number; body: Record<string, unknown> } | null = null;
++
++  const send = (response: ServerResponse, status: number, body?: unknown) => {
++    response.writeHead(status, body === undefined ? {} : { "Content-Type": "application/json" });
++    response.end(body === undefined ? undefined : JSON.stringify(body));
++  };
++  const error = (response: ServerResponse, status: number, message: string, errorCode?: string) =>
++    send(response, status, { code: status, message, ...(errorCode ? { error_code: errorCode } : {}) });
++  const readBody = async (request: IncomingMessage) => {
++    const chunks: Buffer[] = [];
++    for await (const chunk of request) chunks.push(chunk as Buffer);
++    return Buffer.concat(chunks);
++  };
++  const view = (sandbox: FakeSandbox) => ({
++    templateID: sandbox.create.templateID,
++    sandboxID: sandbox.id,
++    clientID: "fake",
++    envdVersion: "0.4.0",
++    envdAccessToken: sandbox.envdAccessToken,
++    trafficAccessToken: sandbox.trafficAccessToken,
++    domain: null,
++  });
++
++  async function envd(request: IncomingMessage, response: ServerResponse, sandbox: FakeSandbox) {
++    if (request.headers["x-access-token"] !== sandbox.envdAccessToken) return error(response, 401, "invalid access token");
++    const url = new URL(request.url ?? "/", "http://sandbox");
++    if (request.method !== "POST" || url.pathname !== "/files") return error(response, 404, "not found");
++    const form = await new Response(await readBody(request), { headers: { "content-type": request.headers["content-type"] ?? "" } }).formData();
++    const file = form.get("file");
++    if (!(file instanceof Blob)) return error(response, 400, "no file");
++    const path = url.searchParams.get("path") ?? "";
++    sandbox.files.set(path, { user: url.searchParams.get("username") ?? "", content: await file.text() });
++    send(response, 200, [{ path, name: path.split("/").pop(), type: "file" }]);
++  }
++
++  async function api(request: IncomingMessage, response: ServerResponse) {
++    const path = new URL(request.url ?? "/", "http://api").pathname;
++    requests.push({ method: request.method ?? "", path });
++    if (request.headers["x-api-key"] !== options.apiKey) return error(response, 401, "Invalid API key");
++    const body = await readBody(request);
++    const json = body.length ? JSON.parse(body.toString("utf8")) as Record<string, unknown> : {};
++    if (request.method === "POST" && path === "/sandboxes") {
++      if (refuseCreate) return send(response, refuseCreate.status, refuseCreate.body);
++      const sandbox: FakeSandbox = {
++        id: `i${randomUUID().replace(/-/g, "").slice(0, 19)}`, state: "running", create: json,
++        envdAccessToken: randomUUID(), trafficAccessToken: randomUUID(), files: new Map(),
++      };
++      sandboxes.set(sandbox.id, sandbox);
++      return send(response, 201, view(sandbox));
++    }
++    const match = /^\/sandboxes\/([^/]+)(?:\/(connect|pause))?$/.exec(path);
++    const sandbox = match ? sandboxes.get(decodeURIComponent(match[1]!)) : undefined;
++    if (!match) return error(response, 404, "not found");
++    if (!sandbox) return error(response, 404, `sandbox "${match[1]}" doesn't exist or you don't have access to it`);
++    if (request.method === "DELETE" && !match[2]) {
++      sandboxes.delete(sandbox.id);
++      return send(response, 204);
++    }
++    if (request.method === "POST" && match[2] === "connect") {
++      const resumed = sandbox.state === "paused";
++      sandbox.state = "running";
++      return send(response, resumed ? 201 : 200, view(sandbox));
++    }
++    if (request.method === "POST" && match[2] === "pause") {
++      if (sandbox.state === "paused") return error(response, 409, "sandbox is already paused");
++      sandbox.state = "paused";
++      return send(response, 204);
++    }
++    error(response, 404, "not found");
++  }
++
++  const sandboxFor = (request: IncomingMessage) => sandboxes.get(String(request.headers["e2b-sandbox-id"] ?? ""));
++  const server = createServer((request, response) => {
++    const sandbox = sandboxFor(request);
++    const handled = request.headers["e2b-sandbox-id"] === undefined ? api(request, response)
++      : sandbox?.state === "running" && request.headers["e2b-sandbox-port"] === "49983" ? envd(request, response, sandbox)
++      : Promise.resolve(error(response, 502, "sandbox not running"));
++    handled.catch((failure: unknown) => error(response, 500, String(failure)));
++  });
++  const bridge = new WebSocketServer({ noServer: true });
++  server.on("upgrade", (request, socket, head) => {
++    socket.on("error", () => socket.destroy());
++    const sandbox = sandboxFor(request);
++    const status = !sandbox || sandbox.state !== "running" || request.headers["e2b-sandbox-port"] !== "8081" ? 502
++      : request.headers["e2b-traffic-access-token"] !== sandbox.trafficAccessToken ? 403 : 0;
++    if (status || !options.sshd) {
++      socket.end(`HTTP/1.1 ${status || 502} Refused\r\nConnection: close\r\n\r\n`);
++      return;
++    }
++    const { host, port } = options.sshd;
++    bridge.handleUpgrade(request, socket, head, (ws) => {
++      const tcp = connect(port, host);
++      const stream = createWebSocketStream(ws);
++      stream.pipe(tcp).pipe(stream);
++      tcp.on("error", () => ws.terminate());
++      stream.on("error", () => tcp.destroy());
++    });
++  });
++  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
++  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
++  return {
++    endpoints: { apiUrl: url, sandboxUrl: url },
++    sandboxes,
++    requests,
++    refuseCreates(status: number, body: Record<string, unknown>) { refuseCreate = { status, body }; },
++    close: () => new Promise<void>((resolve) => { bridge.close(); server.closeAllConnections(); server.close(() => resolve()); }),
++  };
++}
+diff --git a/server/vps-computer.ts b/server/vps-computer.ts
+index c9e285605f81523acdab5f17ed3151183f4db472..dfa8a2f6a08d0e6e39f629d1825a30d1f5a5a769 100644
+--- a/server/vps-computer.ts
++++ b/server/vps-computer.ts
+@@ -38,7 +38,7 @@ import {
+ import { DATA_DIR, isValidSshAlias, vpsSshAlias, type AppConfig } from "./config.ts";
+ import { augmentedPath } from "./env-path.ts";
+ import { killCliTree, spawnCli } from "./procs.ts";
+-import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts";
++import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts"; import { wakeE2bHost } from "./e2b-hosts.ts";
+ import { boxChromeExecArgs, boxChromeRelay, forwardViewer, isThisServerVps } from "./vps-local.ts";
+ import { sshViewer } from "./vps-viewer.ts";
+ import { dockerUnreachableProblem, gateDockerHost, retryTransient } from "./vps-docker-transport.ts";
+@@ -293,9 +293,9 @@ function tailCollector() {
+   };
+ }
+ 
+-export function defaultRunner(args: string[], options: VpsCommandOptions = {}): Promise<{ stdout: string; stderr: string }> {
+-  const cancelled = () => Object.assign(new Error("Docker-over-SSH command cancelled"), { name: "AbortError", status: 499 });
+-  if (options.signal?.aborted) return Promise.reject(cancelled());
++export const defaultRunner = (args: string[], options: VpsCommandOptions = {}) => wakeE2bHost(args[0] === "-H" ? args[1]?.replace(/^ssh:\/\//, "") : undefined)?.then(() => runDocker(args, options)) ?? runDocker(args, options);
++function runDocker(args: string[], options: VpsCommandOptions): Promise<{ stdout: string; stderr: string }> {
++  const cancelled = () => Object.assign(new Error("Docker-over-SSH command cancelled"), { name: "AbortError", status: 499 }); if (options.signal?.aborted) return Promise.reject(cancelled());
+   return new Promise((resolve, reject) => {
+     const docker = vpsDockerCommand(args, prepareVpsSsh(DATA_DIR));
+     const child = spawnCli(docker.command, docker.args, {
+diff --git a/server/vps-hosts.ts b/server/vps-hosts.ts
+index 7f58a73599ee64bf4555df996f08c5bf45080477..67264696ae95aae6881310895add3fe87e411283 100644
+--- a/server/vps-hosts.ts
++++ b/server/vps-hosts.ts
+@@ -1,13 +1,15 @@
+ // Which VPS host a bot's computer lives on: the app-wide SSH alias, or the bot's own.
+ import { isValidSshAlias, vpsSshAlias, type AppConfig } from "./config.ts";
++import { e2bBotHost, isSandboxPerBotAlias } from "./e2b-hosts.ts";
+ 
+ /** A bot's own SSH alias wins over the default; both are validated the same way. */
+-export function vpsSshAliasForBot(cfg: AppConfig, bot: { vpsAlias?: string } | null | undefined): string | null {
+-  return isValidSshAlias(bot?.vpsAlias) ? bot.vpsAlias : vpsSshAlias(cfg);
++export function vpsSshAliasForBot(cfg: AppConfig, bot: { id?: string; vpsAlias?: string } | null | undefined): string | null {
++  if (!isValidSshAlias(bot?.vpsAlias)) return vpsSshAlias(cfg);
++  return bot.id && isSandboxPerBotAlias(bot.vpsAlias) ? e2bBotHost(bot.vpsAlias, bot.id) : bot.vpsAlias;
+ }
+ 
+ /** A config scoped to one bot's VPS alias, shaped for the vps-computer calls. */
+-export function vpsConfigForBot(cfg: AppConfig, bot: { vpsAlias?: string } | null | undefined): AppConfig {
++export function vpsConfigForBot(cfg: AppConfig, bot: { id?: string; vpsAlias?: string } | null | undefined): AppConfig {
+   const sshAlias = vpsSshAliasForBot(cfg, bot);
+   return sshAlias ? { vps: { sshAlias } } : {};
+ }
+@@ -18,7 +20,7 @@ export function vpsAliasesInPlay(cfg: AppConfig, bots: ReadonlyArray<{ vpsAlias?
+   const primary = vpsSshAlias(cfg);
+   if (primary) aliases.add(primary);
+   for (const bot of bots) {
+-    if (isValidSshAlias(bot.vpsAlias)) aliases.add(bot.vpsAlias);
++    if (isValidSshAlias(bot.vpsAlias) && !isSandboxPerBotAlias(bot.vpsAlias)) aliases.add(bot.vpsAlias);
+   }
+   return [...aliases];
+ }
+diff --git a/server/vps-lifecycle-host.ts b/server/vps-lifecycle-host.ts
+index 40bfdb3a1d1aded1c5e23a4d1faad805b4588185..dca578804e98f2dea789513f91ebe292a4fbb610 100644
+--- a/server/vps-lifecycle-host.ts
++++ b/server/vps-lifecycle-host.ts
+@@ -1,3 +1,4 @@
++import { e2bHostActivity } from "./e2b-hosts.ts";
+ import { compareVpsContainerStarts } from "./vps-container-start.ts";
+ import { createVpsLifecycleManager, type VpsLifecycleResource, type VpsLifecycleScreen, type VpsLifecycleStage, type VpsLifecycleTarget } from "./vps-lifecycle.ts";
+ import { createVpsLifecycleStore } from "./vps-lifecycle-store.ts";
+@@ -107,7 +108,7 @@ export function createVpsLifecycleHost(deps: VpsLifecycleHostDeps) {
+     ready: manager.ready,
+     observe: (target: VpsLifecycleResource) => manager.observe(target),
+     observeScreen: (target: VpsLifecycleResource, screen: VpsLifecycleScreen) => manager.observeScreen(target, screen),
+-    activity: (target: VpsLifecycleResource, screen?: VpsLifecycleScreen) => manager.activity(target, screen),
++    activity: (target: VpsLifecycleResource, screen?: VpsLifecycleScreen) => { e2bHostActivity(target.sshAlias); manager.activity(target, screen); },
+     cancel: manager.cancel,
+     forgetScreen: manager.forgetScreen,
+     configure: manager.configure,
+diff --git a/shared/computers.ts b/shared/computers.ts
+index ea77f0b737cdb5249c9a9e13825b02d59bbf8530..babd54c78648c51ed90453103cbeb31be9a539f5 100644
+--- a/shared/computers.ts
++++ b/shared/computers.ts
+@@ -1,12 +1,12 @@
+-/** What a computer is reached through. */
+-export type ComputerKind = "ssh";
++/** What a computer is reached through: an SSH box holding one Desktop per bot, or E2B giving each bot its own sandbox. */
++export type ComputerKind = "ssh" | "e2b";
+ 
+ /** One computer the owner added once in Settings, kept on Home. Its key or token stays in the vault and is never sent back. */
+ export interface WireComputer {
+   id: string;
+   kind: ComputerKind;
+   name: string;
+-  /** `user@host:port` as the owner typed it, without the parts left out. */
++  /** `user@host:port` as the owner typed it, without the parts left out; `E2B` for an E2B computer. */
+   address: string;
+   /** The bot setting `vpsAlias` that puts a bot's Desktop on this computer. */
+   alias: string;
+@@ -17,11 +17,13 @@ export interface ComputersView {
+   computers: WireComputer[];
+ }
+ 
+-/** `POST /api/computers`. `secret` is the SSH private key. */
++/** `POST /api/computers`. `secret` is the SSH private key, or the E2B API key when `kind` is `e2b` (then `address` is unused). */
+ export interface NewComputer {
++  kind?: ComputerKind;
+   name: string;
+   address: string;
+   secret: string;
+ }
+ 
+ export const COMPUTER_ALIAS_PREFIX = "dusk-computer-";
++export const E2B_COMPUTER_ALIAS_PREFIX = "dusk-e2b-";
+diff --git a/src/components/ComputersSettings.tsx b/src/components/ComputersSettings.tsx
+index 1d2f2567497f9a0a776a67451131ee90429aba4c..275646d9b2a747ce550a391b3b86d482c87c509f 100644
+--- a/src/components/ComputersSettings.tsx
++++ b/src/components/ComputersSettings.tsx
+@@ -11,7 +11,8 @@ import { SettingsGroup, SettingsRows } from "./SettingsPrimitives";
+ import { textAreaCls, textFieldCls } from "./ui/GrokDialog";
+ 
+ const POLL_MS = 3_000;
+-const EMPTY: NewComputer = { name: "", address: "", secret: "" };
++const EMPTY: NewComputer = { kind: "ssh", name: "", address: "", secret: "" };
++const EMPTY_E2B: NewComputer = { kind: "e2b", name: "E2B", address: "", secret: "" };
+ 
+ export function ComputersGroup() {
+   const [computers, setComputers] = useComputers(POLL_MS);
+@@ -56,9 +57,20 @@ export function ComputersGroup() {
+         ))}
+         {!computers.length && <NoteRow>{t("settings.computers.empty")}</NoteRow>}
+         <NavRow data-panel-action="add-computer" title={t("settings.computers.add")} onClick={() => open({ adding: EMPTY })} />
++        <NavRow data-panel-action="add-e2b" title={t("settings.computers.addE2b")} hint={t("settings.computers.e2bHint")} onClick={() => open({ adding: EMPTY_E2B })} />
+       </SettingsRows>
+       <AnimatePresence>
+-        {adding && (
++        {adding?.kind === "e2b" && (
++          <FormDialog key="add-e2b" data-panel-modal="add-e2b" title={t("settings.computers.addE2b")} description={t("settings.computers.e2bAddHint")}
++            saveLabel={t("settings.computers.save")} busy={busy} error={error ?? undefined}
++            canSave={Boolean(adding.name.trim() && adding.secret.trim())} onSave={add} onClose={() => open({})}>
++            <FormField label={t("settings.computers.name")}><input autoFocus maxLength={60} {...field("name")} /></FormField>
++            <FormField label={t("settings.computers.e2bKey")}><input type="password" spellCheck={false} autoComplete="off" placeholder="e2b_…" {...field("secret")} /></FormField>
++          </FormDialog>
++        )}
++      </AnimatePresence>
++      <AnimatePresence>
++        {adding && adding.kind !== "e2b" && (
+           <FormDialog key="add" data-panel-modal="add-computer" title={t("settings.computers.add")} description={t("settings.computers.addHint")}
+             saveLabel={t("settings.computers.save")} busy={busy} error={error ?? undefined}
+             canSave={Boolean(adding.name.trim() && adding.address.trim() && adding.secret.trim())} onSave={add} onClose={() => open({})}>
+@@ -73,7 +85,7 @@ export function ComputersGroup() {
+       <AnimatePresence>
+         {removing && (
+           <FormDialog key="remove" data-panel-modal="remove-computer" title={t("settings.computers.removeTitle", { name: removing.name })}
+-            description={t("settings.computers.removeHint")} saveLabel={t("settings.computers.remove")} busy={busy} error={error ?? undefined}
++            description={t(removing.kind === "e2b" ? "settings.computers.removeE2bHint" : "settings.computers.removeHint")} saveLabel={t("settings.computers.remove")} busy={busy} error={error ?? undefined}
+             onSave={remove} onClose={() => open({})}>
+             {null}
+           </FormDialog>
+diff --git a/src/locales/en.json b/src/locales/en.json
+index ce3af5e6b3f162ce5ae47129062db820c4339504..fdfec2668cff5425f5ccacfb649d0ca668549b07 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -6227,6 +6227,11 @@
+   "settings.computers.remove": "Remove",
+   "settings.computers.removeTitle": "Remove {name}?",
+   "settings.computers.removeHint": "Bots that use it go back to auto. Their desktops on it are left as they are.",
++  "settings.computers.addE2b": "Add E2B",
++  "settings.computers.e2bHint": "Each bot gets its own E2B sandbox, paused when it's idle.",
++  "settings.computers.e2bAddHint": "Each bot set to it gets its own sandbox the first time it needs a screen, paused after 15 idle minutes or before E2B's one-hour limit. The API key goes in the vault and isn't shown again.",
++  "settings.computers.e2bKey": "E2B API key",
++  "settings.computers.removeE2bHint": "Bots that use it go back to choosing for themselves, and their sandboxes are deleted from E2B with the files in them.",
+   "remote.serverPairing.signedInDevices": "Signed-in devices",
+   "engineSetup.claude.description": "Sign in to Claude Code with your own Claude subscription. Open Anthropic's sign-in page in your browser, sign in, then paste the code it shows you here. No terminal and no password sharing.",
+   "engineSetup.claude.start": "Sign in to Claude",

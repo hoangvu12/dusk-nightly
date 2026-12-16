@@ -1,0 +1,200 @@
+From 3e622e3a3d55537dbbc342af056c4681474532ca Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 01:17:51 +0000
+Subject: [PATCH] Where it works: a Linux server with no screen leaves This
+ computer out of the list, in any app connected to it
+
+---
+ server/index.ts                               |  6 +-
+ server/winuse.e2e.test.ts                     |  6 ++
+ server/winuse.ts                              |  4 ++
+ src/components/PlaceChip.tsx                  |  2 +-
+ .../bot-panel/modals/WhereModal.dom.test.ts   | 71 +++++++++++++++++++
+ src/lib/place.ts                              |  5 +-
+ src/state/config-status.ts                    |  3 +
+ 7 files changed, 91 insertions(+), 6 deletions(-)
+ create mode 100644 src/components/bot-panel/modals/WhereModal.dom.test.ts
+
+diff --git a/server/index.ts b/server/index.ts
+index b03f68262679ecca40ec65b56bfb4d42ff927122..15a5b9bfc71ccd479346257923e884593cccb553 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -673,7 +673,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
+ import { createWebhookRoutes } from "./routes/webhooks.ts";
+ import { withBrowserFallback, withScopeHint } from "./connector-scope-hint.ts";
+ import { connectorRequestItems } from "./connector-request-items.ts";
+-import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { winuseExe, winuseHere, winuseNote } from "./winuse.ts";
++import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { offersThisComputer, winuseExe, winuseHere, winuseNote } from "./winuse.ts";
+ import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
+ 
+ let recheckRemoteViewers = () => {};
+@@ -6676,7 +6676,7 @@ async function selectableComputers(bot: BotRecord) {
+   const shared = inheritedTeamComputer(bot);
+   const remoteTarget = shared ? teamComputerVpsTarget(cfg, shared) : { ownerId: bot.id, config: vpsConfigForBot(cfg, bot) };
+   const toolsLeaveOut = computerToolsRefusal(bot.toolScope, "works-on", bot.name)?.message;
+-  const surfaces = (["cloud", "vm", "local", "browser"] as const).filter(surface => (!(shared || (bot.computer === undefined && vpsSshAliasForBot(cfg, bot))) || surface === "cloud") && (!CLOUD_HOME || cloudHomeOffersPlace(surface)) && (surface !== "local" || process.platform !== "linux" || desktopComputer.granted()) && buildOffersPlace(surface, builtInBrowserEnabled(cfg)));
++  const surfaces = (["cloud", "vm", "local", "browser"] as const).filter(surface => (!(shared || (bot.computer === undefined && vpsSshAliasForBot(cfg, bot))) || surface === "cloud") && (!CLOUD_HOME || cloudHomeOffersPlace(surface)) && (surface !== "local" || offersThisComputer(desktopComputer.granted())) && buildOffersPlace(surface, builtInBrowserEnabled(cfg)));
+   let ownDesktopAwaitsUpdate = false;
+   return withoutHostWhileUpdating(await Promise.all(surfaces.map(async surface => {
+     let ready = false;
+@@ -12949,7 +12949,7 @@ function configStatus() {
+     live: liveSettingsFor(cfg),
+     profile: CLOUD_TEAM ? NOBODY_PROFILE : { name: cfg.profile?.name ?? "", email: cfg.profile?.email ?? "", aboutMe: cfg.profile?.aboutMe ?? "", ...(cfg.profile?.avatarUrl ? { avatarUrl: cfg.profile.avatarUrl } : {}),
+       ...(cfg.profile?.accountName ? { accountName: cfg.profile.accountName } : {}), ...(cfg.profile?.accountFace ? { accountFace: cfg.profile.accountFace } : {}) },
+-    managedPolicy: managedPolicy.summary(),
++    managedPolicy: managedPolicy.summary(), offersThisComputer: offersThisComputer(desktopComputer.granted()),
+     ...(CLOUD_HOME ? { cloudHome: true } : {}), ...(CLOUD_TEAM ? { team: { id: CLOUD_TEAM.id, name: CLOUD_TEAM.name, ...(CLOUD_HOME ? { cloudPage: `${CLOUD_HOME.adminOrigin}/cloud` } : {}) } } : {}),
+     language: appLanguage() ?? "", computerName: cfg.computerName ?? "", talkingStyle: talkingStyleOf(cfg.talkingStyle),
+     rooms: { turnTimeoutMinutes: roomTurnTimeoutMinutes(cfg), postsPerTurn: roomPostsPerTurn(cfg) },
+diff --git a/server/winuse.e2e.test.ts b/server/winuse.e2e.test.ts
+index a6d95873505f2cf67e74f7074066a1a7b5996579..c97a7f19d225ed753c86b1036342e081939dfccf 100644
+--- a/server/winuse.e2e.test.ts
++++ b/server/winuse.e2e.test.ts
+@@ -140,6 +140,12 @@ describe("winuse as this PC's computer", { timeout: 60_000 }, () => {
+     expect(prompt).not.toContain(NOT_INSTALLED);
+   });
+ 
++  it("tells the app this computer is no place for bots on a Linux server the desktop app did not launch", async () => {
++    const config = await api("GET", "/api/config");
++    expect(config.status).toBe(200);
++    expect(config.body.offersThisComputer).toBe(process.platform !== "linux");
++  });
++
+   it.runIf(!WINDOWS)("never gives winuse to a bot off Windows", async () => {
+     const prompt = await systemPromptFor(await botWorkingOn(null), "open https://example.com in my browser");
+     expect(prompt).not.toContain(WINUSE_SKILL);
+diff --git a/server/winuse.ts b/server/winuse.ts
+index 52ed6ad7c8256234e9557b5327da47045361f291..1ddc0a56500ac0cc0cd539d134a80f3977a1d3a8 100644
+--- a/server/winuse.ts
++++ b/server/winuse.ts
+@@ -12,6 +12,10 @@ export function winuseExe(env: NodeJS.ProcessEnv = process.env): string | null {
+   return folders.filter(Boolean).map((folder) => join(folder, "winuse.exe")).find((exe) => existsSync(exe)) ?? null;
+ }
+ 
++export function offersThisComputer(driverGranted: boolean): boolean {
++  return process.platform !== "linux" || driverGranted;
++}
++
+ export function winuseHere(input: { computer: ComputerWant; ownCloud: boolean; engineShell: boolean; cloudHome: boolean; driverGranted: boolean }): boolean {
+   const auto = input.computer === undefined;
+   return process.platform === "win32" && input.engineShell && !input.cloudHome && !input.driverGranted
+diff --git a/src/components/PlaceChip.tsx b/src/components/PlaceChip.tsx
+index 7c5408800b31ae66c33d004d1486661a1471d102..24dfbc27239352a59405242f3794777d9c21e24b 100644
+--- a/src/components/PlaceChip.tsx
++++ b/src/components/PlaceChip.tsx
+@@ -28,7 +28,7 @@ export function usePlaceViews(bot: Bot): Record<Place, { view: PlaceView; reacha
+   };
+   const entry = (place: Place) => {
+     const view = placeViewFor(placeFacts({ bot, place, seat, config: state.config, instances: state.instances, local }));
+-    const policy = (place === "cloud" ? allowed.vps : place === "vm" ? allowed.localVm : place === "local" ? allowed.thisComputer && (capabilities.host.platform !== "linux" || local.ready) : true)
++    const policy = (place === "cloud" ? allowed.vps : place === "vm" ? allowed.localVm : place === "local" ? allowed.thisComputer : true)
+       && placeOffered(place, state.config);
+     return { view, policy, reachable: policy && !placeBlocked(view) };
+   };
+diff --git a/src/components/bot-panel/modals/WhereModal.dom.test.ts b/src/components/bot-panel/modals/WhereModal.dom.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..94cd6b12abfb1165bd6a279ccb6de9ae2b27d2ab
+--- /dev/null
++++ b/src/components/bot-panel/modals/WhereModal.dom.test.ts
+@@ -0,0 +1,71 @@
++// @vitest-environment happy-dom
++import { createElement } from "react";
++import { flushSync } from "react-dom";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import type { Bot, InstanceInfo } from "@/state/store";
++
++const fixture = vi.hoisted(() => ({ server: {} as Record<string, unknown>, capabilities: {} as unknown }));
++vi.mock("@/state/store", async (importOriginal) => {
++  const original = await importOriginal<typeof import("@/state/store")>();
++  return {
++    ...original,
++    useStore: () => ({
++      state: {
++        ...original.initialState,
++        config: { ...original.initialState.config, ...fixture.server },
++        instances: [{
++          instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", snapshot: { state: "available" },
++          capabilities: { localComputerMcp: true, browserMcp: true },
++        } as InstanceInfo],
++      },
++      dispatch: vi.fn(),
++    }),
++  };
++});
++vi.mock("../../DesktopCapabilities", async (importOriginal) => ({
++  ...await importOriginal<typeof import("../../DesktopCapabilities")>(),
++  useDesktopCapabilities: () => ({ capabilities: fixture.capabilities, ready: true }),
++}));
++
++const { WhereModal } = await import("./WhereModal");
++
++const bot = {
++  id: "scout", threadId: "thread-scout", name: "Scout", title: "", description: "", color: "green", notifications: true,
++  unread: false, messages: [], modelSelection: { instanceId: "claude", model: "claude-opus-5-5" },
++} as Bot;
++const derived = { patch: vi.fn(), approvalMode: "ask" } as never;
++
++let root: Root | undefined;
++afterEach(() => { flushSync(() => root?.unmount()); root = undefined; document.body.innerHTML = ""; });
++
++function choices(): string[] {
++  const host = document.body.appendChild(document.createElement("div"));
++  root = createRoot(host);
++  flushSync(() => root!.render(createElement(WhereModal, { bot, derived, onClose: () => {} })));
++  return [...host.querySelectorAll("[data-panel-choice]")].map((row) => row.getAttribute("data-panel-choice")!);
++}
++
++describe("where a bot works", () => {
++  it("offers no This computer in a browser tab on a Linux server the desktop app did not launch", () => {
++    fixture.server = { offersThisComputer: false };
++    fixture.capabilities = {
++      dictation: { available: false },
++      host: { packaged: false, platform: "other", label: "browser" },
++      localComputer: { available: false, support: "unsupported", enabled: false, status: "unavailable" },
++    };
++    expect(choices()).toEqual(["auto", "cloud"]);
++  });
++
++  it("offers This PC in the Windows desktop app", () => {
++    fixture.server = { offersThisComputer: true };
++    fixture.capabilities = {
++      dictation: { available: false },
++      host: { packaged: true, platform: "win32", label: "Windows" },
++      localComputer: { available: true, support: "supported", enabled: true, status: "enabled" },
++    };
++    const host = document.body;
++    expect(choices()).toEqual(["auto", "local", "cloud"]);
++    expect(host.querySelector('[data-panel-choice="local"]')?.textContent).toContain("This PC");
++  });
++});
+diff --git a/src/lib/place.ts b/src/lib/place.ts
+index 37276401fbec852de3ce3087277ea10ddc1e6b03..4d144da9907c3baa242fbb068f975538e9d03683 100644
+--- a/src/lib/place.ts
++++ b/src/lib/place.ts
+@@ -9,8 +9,9 @@ export type Place = "cloud" | "vm" | "local" | "browser";
+ export const PLACES: readonly Place[] = ["cloud", "vm", "local", "browser"];
+ export type EffectivePlace = Place | "auto" | "off";
+ 
+-export function placeOffered(place: Place, config: { cloudHome?: boolean } & FeatureFlagConfig | null | undefined): boolean {
+-  return (!config?.cloudHome || cloudHomeOffersPlace(place)) && buildOffersPlace(place, builtInBrowserEnabled(config));
++export function placeOffered(place: Place, config: { cloudHome?: boolean; offersThisComputer?: boolean } & FeatureFlagConfig | null | undefined): boolean {
++  return (!config?.cloudHome || cloudHomeOffersPlace(place)) && buildOffersPlace(place, builtInBrowserEnabled(config))
++    && (place !== "local" || config?.offersThisComputer !== false);
+ }
+ 
+ export function effectivePlace(bot: Pick<Bot, "computer">, task?: Pick<Task, "surface"> | null): EffectivePlace {
+diff --git a/src/state/config-status.ts b/src/state/config-status.ts
+index 9fbbdca5a6c9b8402f50e33ce398ef994f9660e2..2b1ca725e7b8c9e22a3081845b260c0f1c0afbcd 100644
+--- a/src/state/config-status.ts
++++ b/src/state/config-status.ts
+@@ -159,6 +159,9 @@ export interface ConfigStatus {
+   /** This server is a dusk bot Cloud home: it offers no "this computer" and no
+    * Local VM (server/cloud-home.ts). Absent everywhere else. */
+   cloudHome?: boolean;
++  /** False on a Linux server the desktop app did not launch: it has no screen to offer as "this computer". Absent from
++   * older servers. */
++  offersThisComputer?: boolean;
+   /** A Team Cloud: the team this server is the home of, and the Plan page (dusk cloud) where its people and plan
+    * are managed. Absent everywhere else. */
+   team?: { id: string; name: string; cloudPage?: string };

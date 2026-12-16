@@ -1,0 +1,231 @@
+From 6cf87696320e7bf7f080e8cf723b127871e1d878 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 09:20:19 +0700
+Subject: [PATCH] Computers: the E2B desktop template and its opt-in live test
+
+---
+ deploy/e2b-desktop/README.md      |  32 +++++++++
+ deploy/e2b-desktop/build.sh       |  11 +++
+ deploy/e2b-desktop/template.mjs   |  40 +++++++++++
+ server/e2b-sandboxes.live.test.ts | 108 ++++++++++++++++++++++++++++++
+ 4 files changed, 191 insertions(+)
+ create mode 100644 deploy/e2b-desktop/README.md
+ create mode 100755 deploy/e2b-desktop/build.sh
+ create mode 100644 deploy/e2b-desktop/template.mjs
+ create mode 100644 server/e2b-sandboxes.live.test.ts
+
+diff --git a/deploy/e2b-desktop/README.md b/deploy/e2b-desktop/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..1179549570e86c4f5ad9b014d806f5806fcc1cbb
+--- /dev/null
++++ b/deploy/e2b-desktop/README.md
+@@ -0,0 +1,32 @@
++# E2B desktop template
++
++The E2B template a bot's sandbox starts from when its computer is E2B: Ubuntu 24.04 with Docker, sshd and websocat,
++2 vCPU and 4 GB of RAM (Chromium crashed in E2B's 0.5 GB `base` template). E2B snapshots the template's running start
++command, so each sandbox starts with Docker, sshd and the WebSocket bridge (port 8081 to sshd) already up. dusk bot then
++reaches the sandbox over SSH through that bridge, with the traffic access token from E2B's connect call, and runs the
++bot's Desktop in Docker there, as on an SSH box.
++
++The owner adds E2B once in Settings > Computers with an API key, which is kept in the vault on Home. A bot set to it in
++"Where it works" gets its own sandbox the first time it needs a screen.
++
++Template name: **not built yet**. Building it spends E2B credit and needs the owner's OK.
++
++## Build
++
++Needs Node 20 or later, npm and an E2B API key. Run from the repository root:
++
++```sh
++E2B_API_KEY=e2b_... deploy/e2b-desktop/build.sh
++```
++
++It installs E2B's SDK in a temporary folder and builds the template named `dusk-desktop` (or `DUSK_E2B_TEMPLATE`).
++Rebuilding under the same name replaces it for new sandboxes; existing sandboxes keep what they started from.
++
++## Live test
++
++Creates two sandboxes, runs a Desktop in one, opens a page that sets a login cookie, saves a file, pauses the sandbox,
++resumes it and checks both are still there, then kills every sandbox it made. Needs `ssh` and `ssh-keygen` on PATH.
++
++```sh
++DUSK_E2B_LIVE=1 E2B_API_KEY=e2b_... pnpm exec vitest run server/e2b-sandboxes.live.test.ts
++```
+diff --git a/deploy/e2b-desktop/build.sh b/deploy/e2b-desktop/build.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..d5d01c9b7de7156618301c302d1d8290ab5e281b
+--- /dev/null
++++ b/deploy/e2b-desktop/build.sh
+@@ -0,0 +1,11 @@
++#!/bin/sh
++set -eu
++here="$(cd "$(dirname "$0")" && pwd)"
++[ -n "${E2B_API_KEY:-}" ] || { echo "E2B_API_KEY is not set" >&2; exit 1; }
++work="$(mktemp -d)"
++trap 'rm -rf "$work"' EXIT
++cp "$here/template.mjs" "$work/"
++cd "$work"
++npm init -y >/dev/null
++npm install --silent --no-audit --no-fund e2b@^2.3.0
++node template.mjs
+diff --git a/deploy/e2b-desktop/template.mjs b/deploy/e2b-desktop/template.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..939744caeef2299109eb1f90efbdd189a649f317
+--- /dev/null
++++ b/deploy/e2b-desktop/template.mjs
+@@ -0,0 +1,40 @@
++import { defaultBuildLogger, Template, waitForPort } from "e2b";
++
++const name = process.env.DUSK_E2B_TEMPLATE || "dusk-desktop";
++const websocat = "https://github.com/vi/websocat/releases/download/v1.14.0/websocat.x86_64-unknown-linux-musl";
++
++const start = `#!/bin/sh
++set -eu
++mkdir -p /run/sshd
++/usr/sbin/sshd
++pgrep -x dockerd >/dev/null || { dockerd >/var/log/dockerd.log 2>&1 & }
++tries=0
++until docker info >/dev/null 2>&1; do
++  tries=$((tries + 1))
++  [ "$tries" -lt 120 ] || { tail -n 30 /var/log/dockerd.log >&2; exit 1; }
++  sleep 0.5
++done
++exec websocat -b --exit-on-eof ws-l:0.0.0.0:8081 tcp:127.0.0.1:22
++`;
++
++const sshd = `PasswordAuthentication no
++KbdInteractiveAuthentication no
++PermitRootLogin no
++AllowUsers user
++`;
++
++const template = Template()
++  .fromUbuntuImage("24.04")
++  .aptInstall(["openssh-server", "docker.io", "iptables", "ca-certificates", "curl", "procps"])
++  .runCmd([
++    `curl -fsSL -o /usr/local/bin/websocat ${websocat}`,
++    "chmod 0755 /usr/local/bin/websocat",
++    `printf '%s' '${sshd}' > /etc/ssh/sshd_config.d/dusk.conf`,
++    `printf '%s' '${start}' > /usr/local/bin/dusk-e2b-start`,
++    "chmod 0755 /usr/local/bin/dusk-e2b-start",
++    "usermod -aG docker user",
++  ], { user: "root" })
++  .setStartCmd("sudo /usr/local/bin/dusk-e2b-start", waitForPort(8081));
++
++const built = await Template.build(template, name, { cpuCount: 2, memoryMB: 4096, onBuildLogs: defaultBuildLogger() });
++console.log(`built E2B template ${built.name} (${built.templateId})`);
+diff --git a/server/e2b-sandboxes.live.test.ts b/server/e2b-sandboxes.live.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..7e2b7cba1c3f3cc90a53316a94112f8d5eb52283
+--- /dev/null
++++ b/server/e2b-sandboxes.live.test.ts
+@@ -0,0 +1,108 @@
++import { execFile } from "node:child_process";
++import { randomBytes } from "node:crypto";
++import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { promisify } from "node:util";
++import { afterAll, beforeAll, describe, expect, it } from "vitest";
++
++import { BOT_DESKTOP_HOME } from "../shared/bot-desktop.ts";
++import { provisionBotDesktop } from "./bot-desktop.ts";
++import { E2B_API_URL } from "./e2b-api.ts";
++import { createE2bSandboxes, E2B_TEMPLATE } from "./e2b-sandboxes.ts";
++import { vpsDockerCommand } from "./vps-ssh.ts";
++
++const LIVE = process.env.DUSK_E2B_LIVE === "1";
++const API_KEY = process.env.E2B_API_KEY ?? "";
++const RUN = `dusk-live-${randomBytes(6).toString("hex")}`;
++const BOTS = ["live-bot-a", "live-bot-b"] as const;
++const DESKTOP = "dusk-live-desktop";
++const PAGE_PORT = 8765;
++const PAGE_SERVER = `import http.server
++class Page(http.server.BaseHTTPRequestHandler):
++    def do_GET(self):
++        known = "dusk_login=yes" in (self.headers.get("Cookie") or "")
++        self.send_response(200)
++        if not known:
++            self.send_header("Set-Cookie", "dusk_login=yes; Max-Age=86400; Path=/")
++        self.end_headers()
++        self.wfile.write(b"<p>welcome back</p>" if known else b"<p>logged in</p>")
++http.server.HTTPServer(("127.0.0.1", ${PAGE_PORT}), Page).serve_forever()`;
++
++const execFileAsync = promisify(execFile);
++const host = (botId: string) => `dusk-e2b-live-${botId}`;
++
++function e2b(path: string, init: RequestInit = {}): Promise<Response> {
++  return fetch(new URL(path, E2B_API_URL), { ...init, headers: { "X-API-Key": API_KEY, ...init.headers } });
++}
++
++describe.skipIf(!LIVE)("E2B sandboxes against the real E2B", () => {
++  let dataDir: string;
++  let sandboxes: ReturnType<typeof createE2bSandboxes>;
++  let clock = Date.now();
++
++  async function docker(botId: string, args: string[], timeoutMs = 120_000): Promise<string> {
++    const configPath = join(dataDir, "ssh_config");
++    writeFileSync(configPath, sandboxes.hostBlocks());
++    const { command, args: argv } = vpsDockerCommand(["-H", `ssh://${host(botId)}`, ...args], configPath);
++    return (await execFileAsync(command, argv, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 })).stdout;
++  }
++  const asDesktopUser = (botId: string, argv: string[], timeoutMs?: number, detach = false) =>
++    docker(botId, ["exec", ...(detach ? ["-d"] : []), "-u", "1000", "-e", `HOME=${BOT_DESKTOP_HOME}`, DESKTOP, ...argv], timeoutMs);
++  const openPage = (botId: string) =>
++    asDesktopUser(botId, ["timeout", "60", "chromium", "--headless=new", "--use-mock-keychain", "--password-store=basic", "--dump-dom", `http://127.0.0.1:${PAGE_PORT}/`], 90_000);
++
++  beforeAll(() => {
++    dataDir = mkdtempSync(join(tmpdir(), "dusk-e2b-live-"));
++    sandboxes = createE2bSandboxes({
++      dir: join(dataDir, "e2b"),
++      apiKey: () => API_KEY,
++      hostFor: host,
++      template: process.env.DUSK_E2B_TEMPLATE || E2B_TEMPLATE,
++      now: () => clock,
++      runTag: RUN,
++    });
++  });
++
++  afterAll(async () => {
++    const left: string[] = [];
++    try {
++      await Promise.allSettled(BOTS.map((bot) => sandboxes.remove(bot)));
++      const listed = await e2b(`/v2/sandboxes?metadata=${encodeURIComponent(`duskRun=${RUN}`)}&state=running,paused`);
++      expect(listed.status, "listing this run's sandboxes failed; check the E2B dashboard").toBe(200);
++      for (const sandbox of await listed.json() as Array<{ sandboxID: string }>) {
++        const killed = await e2b(`/sandboxes/${sandbox.sandboxID}`, { method: "DELETE" });
++        if (killed.status !== 204 && killed.status !== 404) left.push(`${sandbox.sandboxID} (HTTP ${killed.status})`);
++      }
++    } finally {
++      rmSync(dataDir, { recursive: true, force: true });
++    }
++    expect(left, "sandboxes this run could not kill; kill them in the E2B dashboard").toEqual([]);
++  }, 120_000);
++
++  it("gives each bot its own sandbox whose Desktop keeps a page's login cookie and a saved file across a pause", async () => {
++    expect(API_KEY, "E2B_API_KEY must be set").not.toBe("");
++    const [botA, botB] = BOTS;
++    await Promise.all(BOTS.map((bot) => sandboxes.wake(bot)));
++    const ids = JSON.parse(readFileSync(join(dataDir, "e2b", "sandboxes.json"), "utf8")) as Record<string, { sandboxId: string }>;
++    expect(ids[botA]!.sandboxId).not.toBe(ids[botB]!.sandboxId);
++    expect((await docker(botA, ["info", "--format", "{{.ServerVersion}}"])).trim()).not.toBe("");
++
++    await provisionBotDesktop((args, timeoutMs) => docker(botA, args, timeoutMs ?? 120_000).then((stdout) => ({ stdout })), {
++      containerName: DESKTOP, imageId: null, labels: [`dusk.live-test=${RUN}`], viewerSecret: randomBytes(12).toString("hex"),
++    });
++    await asDesktopUser(botA, ["python3", "-c", PAGE_SERVER], undefined, true);
++    await asDesktopUser(botA, ["sh", "-c", `until python3 -c 'import socket; socket.create_connection(("127.0.0.1", ${PAGE_PORT}))' 2>/dev/null; do sleep 0.2; done`], 30_000);
++    expect(await openPage(botA)).toContain("logged in");
++    await asDesktopUser(botA, ["sh", "-c", "echo kept > \"$HOME/saved.txt\""]);
++
++    clock += 15 * 60_000;
++    await sandboxes.sweep();
++    const detail = await (await e2b(`/sandboxes/${ids[botA]!.sandboxId}`)).json() as { state: string };
++    expect(detail.state).toBe("paused");
++
++    await sandboxes.wake(botA);
++    expect((await asDesktopUser(botA, ["cat", `${BOT_DESKTOP_HOME}/saved.txt`])).trim()).toBe("kept");
++    expect(await openPage(botA)).toContain("welcome back");
++  }, 30 * 60_000);
++});

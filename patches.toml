@@ -135,3 +135,39 @@ file = "patches/0030-computers-add-an-ssh-box-once-in-settings-kept-on-home-with
 [[patch]]
 name = "where-it-works-list-the-owner-s-computers-by-name-and-the-co"
 file = "patches/0031-where-it-works-list-the-owner-s-computers-by-name-and-the-co.patch"
+
+[[patch]]
+name = "computers-add-e2b-once-in-settings-and-each-bot-set-to-it-ge"
+file = "patches/0032-computers-add-e2b-once-in-settings-and-each-bot-set-to-it-ge.patch"
+
+[[patch]]
+name = "computers-the-e2b-desktop-template-and-its-opt-in-live-test"
+file = "patches/0033-computers-the-e2b-desktop-template-and-its-opt-in-live-test.patch"
+
+[[patch]]
+name = "ci-retry-three-upstream-tests-that-flake-under-the-nightly-s"
+file = "patches/0034-ci-retry-three-upstream-tests-that-flake-under-the-nightly-s.patch"
+
+[[patch]]
+name = "move-engine-a-one-bot-move-to-another-of-the-person-s-own-se"
+file = "patches/0035-move-engine-a-one-bot-move-to-another-of-the-person-s-own-se.patch"
+
+[[patch]]
+name = "move-a-bot-to-another-device-with-its-chats-memory-files-set"
+file = "patches/0036-move-a-bot-to-another-device-with-its-chats-memory-files-set.patch"
+
+[[patch]]
+name = "bot-menu-move-to-device-lists-the-owner-s-other-online-devic"
+file = "patches/0037-bot-menu-move-to-device-lists-the-owner-s-other-online-devic.patch"
+
+[[patch]]
+name = "where-it-works-a-linux-server-with-no-screen-leaves-this-com"
+file = "patches/0038-where-it-works-a-linux-server-with-no-screen-leaves-this-com.patch"
+
+[[patch]]
+name = "computer-tab-say-when-a-bot-has-no-computer-here-and-offer-w"
+file = "patches/0039-computer-tab-say-when-a-bot-has-no-computer-here-and-offer-w.patch"
+
+[[patch]]
+name = "surface-gallery-the-place-add-shot-opens-add-a-place-by-its"
+file = "patches/0040-surface-gallery-the-place-add-shot-opens-add-a-place-by-its.patch"

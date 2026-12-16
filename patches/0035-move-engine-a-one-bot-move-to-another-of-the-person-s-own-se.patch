@@ -1,0 +1,81 @@
+From b26999b004dd09167c22b16319dc7a10c61bd18d Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 06:29:36 +0700
+Subject: [PATCH] Move engine: a one-bot move to another of the person's own
+ servers, with its memory and main chat
+
+---
+ electron/cloud-send.d.mts |  3 +++
+ electron/cloud-send.mjs   | 15 ++++++++-------
+ 2 files changed, 11 insertions(+), 7 deletions(-)
+
+diff --git a/electron/cloud-send.d.mts b/electron/cloud-send.d.mts
+index 1b6888d99afd66bd6460650825b1172b8df93f60..93ff00d737be5b2915854cb353ed00f178b82636 100644
+--- a/electron/cloud-send.d.mts
++++ b/electron/cloud-send.d.mts
+@@ -196,6 +196,9 @@ export function createCloudSend(deps: {
+   /** A move of this one bot into a team: its own things only, under the name the team gave it (read when it is added);
+    * `label` names the person beside a file or bot of the same name. */
+   team?: { bot: string; name: string; label: string } | null;
++  /** A move of this one bot to another of the person's own servers: the bot with its memory, under its own name and main
++   * chat; never apps, keys or the Vault. */
++  bot?: string | null;
+ }): {
+   snapshot(): CloudSendSnapshot;
+   compare(): Promise<CloudSendSnapshot>;
+diff --git a/electron/cloud-send.mjs b/electron/cloud-send.mjs
+index 2a99adfd61ab2705154679e9e1996f5e41b75806..6482be9a905145254ccbcf0d75cc53ace0f02663 100644
+--- a/electron/cloud-send.mjs
++++ b/electron/cloud-send.mjs
+@@ -198,18 +198,20 @@ const movedResult = () => ({ moved: 0, memory: 0, files: { sent: 0, kept: 0 }, c
+  *   engineWaitMs?: number,
+  *   space?: { disk(): unknown, grow(sizeGb: number): Promise<unknown> },
+  *   team?: { bot: string, name: string, label: string },
++ *   bot?: string,
+  * }} deps `open({ move: true })`: the move's session, which counts as someone using My Cloud. `engineWaitMs`: how long a
+  * move waits for My Cloud to run the engines whose keys it just took. `local(route, { method })`: a change on this
+  * computer's server (an app event My Cloud now collects). `space`: My Cloud's plan disk and the Admin's grow. `team`: a
+  * move of this one bot into a team (team-move.mjs): only the bot, its skills, files, chats and routines go, under the
+  * name the team gave it; never apps, keys, logins, settings or its notes about the person. `local` is then the bot's
+- * own Cloud, and `label` names the person beside a file or bot of the same name.
++ * own Cloud, and `label` names the person beside a file or bot of the same name. `bot`: a move of this one bot to another
++ * of the person's own servers: the bot with its memory, under its own name and main chat; never apps, keys or the Vault.
+  */
+-export function createCloudSend({ local, cloud, handoff, store, onChange = () => {}, now = Date.now, engineWaitMs, space, team = null }) {
++export function createCloudSend({ local, cloud, handoff, store, onChange = () => {}, now = Date.now, engineWaitMs, space, team = null, bot = null }) {
+   let saved = parseSendState(safeRead(store));
+   let view = { cloud: "none", plan: null, local: null, theirs: null, chats: null };
+   let running = null, progress = null;
+-  const only = team?.bot ?? null;
++  const only = team?.bot ?? bot;
+   /** A route as a move of one bot asks it of either side: kept to that bot. */
+   const scoped = (route) => (only ? `${route}${route.includes("?") ? "&" : "?"}bot=${only}` : route);
+ 
+@@ -386,8 +388,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
+       let computer = team ? { label: team.label } : null;
+       if (move) {
+         await assertTakesMove(session);
+-        // A bot moving into a team carries nothing of the person's: their apps and keys stay.
+-        if (!team) computer = await moveConnections(origin, session, result, job.final);
++        if (!only) computer = await moveConnections(origin, session, result, job.final);
+       }
+       settleCreating(origin, theirs);
+       const planned = plan(origin, mine, theirs, force, { everything: move });
+@@ -434,7 +435,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
+       if (move) {
+         try { result.conversationSettings = await kinds.moveSettings(ctx); }
+         catch (error) { result.failed.push({ key: "conversation-settings", kind: "chats", label: "Chats", error: sentence(error?.message) ?? "The chats' settings could not be added." }); }
+-        if (!team) await moveVault(ctx);
++        if (!only) await moveVault(ctx);
+         const last = rows.filter((entry) => automations.has(entry.kind));
+         for (const row of last) await goRow(row);
+         // The pass's closing plan reads My Cloud as it is now: read before the automations went, it would take each one
+@@ -937,7 +938,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
+         && (head.room ? going.has(head.room) && !removed.has(`room:${head.room}`) : bots.has(head.bot))).map((head) => head.threadId);
+       const chats = await checkChats({ localJson, session, threads });
+       const attachments = await missingAttachments(session, Array.isArray(here.attachments) ? here.attachments : []);
+-      const secrets = team ? { equal: [], differs: [], missing: [] } : await checkSecrets({ handoff, session, skip: secretsSkipped(new Set([...removed, ...refused])) });
++      const secrets = only ? { equal: [], differs: [], missing: [] } : await checkSecrets({ handoff, session, skip: secretsSkipped(new Set([...removed, ...refused])) });
+       const ok = checkPassed({ gaps, chats, attachments, secrets });
+       // What the person knows things by, for what stayed behind (move-gaps.mjs): bots and rooms by name, and the bot or room
+       // each conversation the check found short belongs to.

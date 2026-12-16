@@ -1,0 +1,157 @@
+From 77d3b09bdec4b84e97eef59306eabebcf3b39b70 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 03:06:28 +0000
+Subject: [PATCH] Computer tab: say when a bot has no computer here and offer
+ Where it works, instead of a caption over nothing
+
+---
+ src/components/bot-panel/ComputerTab.tsx      |  5 +-
+ src/components/bot-panel/NoComputerHere.tsx   | 16 ++++
+ .../bot-panel/no-computer.dom.test.ts         | 77 +++++++++++++++++++
+ src/locales/en.json                           |  2 +
+ 4 files changed, 98 insertions(+), 2 deletions(-)
+ create mode 100644 src/components/bot-panel/NoComputerHere.tsx
+ create mode 100644 src/components/bot-panel/no-computer.dom.test.ts
+
+diff --git a/src/components/bot-panel/ComputerTab.tsx b/src/components/bot-panel/ComputerTab.tsx
+index 88db85fd6193c7fa542a9971cc378a4758b3b23f..326691ee6e3aadd53843e8313a0199d8d5d9a87d 100644
+--- a/src/components/bot-panel/ComputerTab.tsx
++++ b/src/components/bot-panel/ComputerTab.tsx
+@@ -31,6 +31,7 @@ import { queueComputerWake } from "./computer-wake-queue";
+ import { computerLingering, LingeringScreen } from "./computer-linger";
+ import { TabBoundary } from "./TabBoundary";
+ import { LocalBrowserSection } from "./LocalBrowser";
++import { NoComputerHere } from "./NoComputerHere";
+ import "./computer-tab.css";
+ 
+ const ComputerPanel = lazy(() => import("../ComputerPanel").then((module) => ({ default: module.ComputerPanel })));
+@@ -352,9 +353,9 @@ export function ComputerTab({ bot, derived, cloudFor }: {
+           </LingeringScreen>
+         </div>
+         {!browserOnly && <>
+-          <div className="mt-[5px] flex min-h-6 items-center justify-center">
++          {shown?.noComputer && !toCloud && !cloudOffer ? <NoComputerHere bot={bot} /> : <div className="mt-[5px] flex min-h-6 items-center justify-center">
+             <span data-panel-screen-of="" className="min-w-0 truncate text-[12px] leading-4 tracking-normal text-ink/[0.56]">{screenOf}</span>
+-          </div>
++          </div>}
+           {detail && <Card><NoteRow data-sheet-row="problem-detail">{detail}</NoteRow></Card>}
+           {toCloud && <CloudDesktopCta bots={cloudBots} stage={stage} label={cloudLabel} />}
+           {cloudOffer}
+diff --git a/src/components/bot-panel/NoComputerHere.tsx b/src/components/bot-panel/NoComputerHere.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..f20a4c5ad8d9852e314f861ef0e6d33de41256d1
+--- /dev/null
++++ b/src/components/bot-panel/NoComputerHere.tsx
+@@ -0,0 +1,16 @@
++import { t } from "@/lib/i18n";
++import { useStore, type Bot } from "@/state/store";
++import { openBotSettings } from "./panel-link";
++import { buttonCls, PanelEmpty } from "./rows";
++
++export function NoComputerHere({ bot }: { bot: Pick<Bot, "id" | "name"> }) {
++  const { dispatch } = useStore();
++  return (
++    <div data-panel-empty="no-computer" className="flex flex-col items-center pb-4">
++      <PanelEmpty>{t("botPanel.computer.noneHere", { name: bot.name })}</PanelEmpty>
++      <button type="button" data-panel-action="choose-where" className={buttonCls} onClick={() => openBotSettings(dispatch, "access", { botId: bot.id, page: "where" })}>
++        {t("botPanel.computer.chooseWhere")}
++      </button>
++    </div>
++  );
++}
+diff --git a/src/components/bot-panel/no-computer.dom.test.ts b/src/components/bot-panel/no-computer.dom.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5be14fd5eecb6ebd990245dd02a0fcd90f44a250
+--- /dev/null
++++ b/src/components/bot-panel/no-computer.dom.test.ts
+@@ -0,0 +1,77 @@
++// @vitest-environment happy-dom
++import { act, createElement, useEffect } from "react";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import type { InlineReport } from "../ComputerPanel";
++
++const f = vi.hoisted(() => ({ dispatch: vi.fn() }));
++
++vi.mock("@/state/store", async (importOriginal) => {
++  const original = await importOriginal<typeof import("@/state/store")>();
++  return {
++    ...original,
++    useStore: () => ({
++      state: { ...original.initialState, config: { ...original.initialState.config, offersThisComputer: false } },
++      dispatch: f.dispatch,
++    }),
++  };
++});
++vi.mock("../DesktopCapabilities", async (importOriginal) => ({
++  ...await importOriginal<typeof import("../DesktopCapabilities")>(),
++  useDesktopCapabilities: () => ({
++    capabilities: {
++      dictation: { available: false },
++      host: { packaged: false, platform: "other", label: "browser" },
++      localComputer: { available: false, support: "unsupported", enabled: false, status: "unavailable" },
++    },
++    ready: true,
++  }),
++}));
++vi.mock("../ComputerPanel", () => ({
++  ComputerPanel: ({ onReport }: { onReport: (report: InlineReport) => void }) => {
++    useEffect(() => { onReport({ stage: "asleep", detail: null, noComputer: true }); }, [onReport]);
++    return null;
++  },
++}));
++
++const { ComputerTab } = await import("./ComputerTab");
++const { linkTarget, usePanelLink } = await import("./panel-link");
++const { pendingPanelModal, takePanelModalRequest } = await import("./modals/panel-modal");
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++
++const BOT = {
++  id: "pepper", threadId: "t1", name: "Pepper", title: "", description: "", color: "orange", notifications: true,
++  unread: false, messages: [], modelSelection: { instanceId: "claude", model: "claude-opus-5-5" },
++} as never;
++const DERIVED = { patch: vi.fn(), approvalMode: "ask" } as never;
++
++let host: HTMLDivElement, root: Root;
++let link: ReturnType<typeof usePanelLink> = null;
++function LinkProbe() {
++  link = usePanelLink();
++  return null;
++}
++
++beforeEach(() => {
++  f.dispatch.mockClear();
++  host = document.body.appendChild(document.createElement("div"));
++  root = createRoot(host);
++});
++afterEach(() => { act(() => root.unmount()); host.remove(); });
++
++describe("the Computer tab of a bot with no computer here", () => {
++  it("says so and opens Where it works from its button, instead of a caption over nothing", async () => {
++    await act(async () => { root.render([createElement(ComputerTab, { key: "tab", bot: BOT, derived: DERIVED }), createElement(LinkProbe, { key: "probe" })]); });
++    expect(host.querySelector("[data-panel-screen-of]")).toBeNull();
++    expect(host.querySelector("[data-panel-empty=no-computer]")?.textContent).toContain("Pepper has no computer to use here yet.");
++
++    const button = [...host.querySelectorAll("button")].find((one) => one.textContent === "Choose where it works");
++    await act(async () => { button!.click(); });
++    expect(f.dispatch).toHaveBeenCalledWith({ type: "toggleSettings", open: true, section: "access", botId: "pepper" });
++    linkTarget("access", link);
++    const asked = pendingPanelModal();
++    expect(asked?.page).toBe("where");
++    takePanelModalRequest(asked!);
++  });
++});
+diff --git a/src/locales/en.json b/src/locales/en.json
+index ba7cee856134b151e6b7a19f29d150a835bc72e9..dc225e9e042dd58dfeb5c5b18e7f884ccf2ff790 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -9860,6 +9860,8 @@
+   "botPanel.ui.sheetRowsFindMore": "Find more",
+   "botPanel.ui.sheetRowsConnectApps": "Connect apps",
+   "botPanel.ui.computerSimpleUsingNow": "Right now: {place}",
++  "botPanel.computer.noneHere": "{name} has no computer to use here yet.",
++  "botPanel.computer.chooseWhere": "Choose where it works",
+   "botPanel.ui.botAccessAppsAllow": "Allow this bot to use connected apps",
+   "botPanel.ui.sheetRowsWhichApps": "Which apps",
+   "botPanel.ui.sheetRowsAllApps": "All apps",
