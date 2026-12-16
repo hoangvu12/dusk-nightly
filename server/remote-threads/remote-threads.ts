@@ -14,6 +14,7 @@ import type { BotRecord, Message, Store } from "../store.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import { remoteParent, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
 import { createPersonas, type PersonasDeps } from "./persona.ts";
+import { createThreadMessages } from "./thread-messages.ts";
 
 const REDELIVER_MS = 10_000;
 const STATES_TIMEOUT_MS = 3_000;
@@ -254,13 +255,20 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     }));
   }
 
+  const messages = createThreadMessages({ link, store, families: saved, threadBusy: deps.threadBusy, drainQueue: deps.drainQueue });
   const internalRoutes = (scope: {
     from: BotRecord; fromThreadId: string; origin: () => WorkOrigin;
     ownsThread: (botId: string, threadId: string) => boolean; startRefusal: () => string | null;
   }): RouteHandler =>
     async ({ req, res, path, method, json, readBody }) => {
-      if (path !== "/api/internal/remote-threads") return PASS;
+      const messaging = path === "/api/internal/thread-messages";
+      if (path !== "/api/internal/remote-threads" && !messaging) return PASS;
       if (!scope.ownsThread(scope.from.id, scope.fromThreadId)) return json(res, 403, { error: "source conversation does not belong to sender" });
+      if (messaging) {
+        if (method !== "POST") return PASS;
+        const sent = await messages.send(scope.from, scope.fromThreadId, scope.origin(), await readBody(req, 200_000));
+        return json(res, sent.status, sent.body);
+      }
       if (method === "GET") return json(res, 200, { threads: await list(scope.from) });
       if (method !== "POST") return PASS;
       const refused = scope.startRefusal();

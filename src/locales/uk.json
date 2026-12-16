@@ -198,6 +198,7 @@
   "server.rooms.postedIn": "Опубліковано в {room}",
   "server.rooms.openedThread": "Відкрито гілку #{title}",
   "server.remoteThreads.started": "Запущено гілку #{title} на {device}",
+  "server.threadMessages.sent": "Повідомлення надіслано до {thread} на {device}",
   "server.rooms.held": "{bot} призупинений (ви його зупинили). Згадайте його через @ або напишіть «resume»",
   "server.rooms.finishedNoSummary": "{bot} завершив без підсумку",
   "server.rooms.finishedNoSummaryAsking": "{bot} завершив без підсумку, прошу короткий результат",

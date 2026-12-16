@@ -235,6 +235,7 @@
   "server.rooms.postedIn": "Pubblicato in {room}",
   "server.rooms.openedThread": "Thread #{title} aperto",
   "server.remoteThreads.started": "Thread #{title} avviato su {device}",
+  "server.threadMessages.sent": "Messaggio inviato a {thread} su {device}",
   "server.rooms.held": "{bot} è in pausa (fermato da te). Menzionalo con @ o scrivi «resume»",
   "server.rooms.finishedNoSummary": "{bot} ha finito senza un riepilogo",
   "server.rooms.finishedNoSummaryAsking": "{bot} ha finito senza un riepilogo: gli chiedo un breve risultato",

@@ -432,6 +432,7 @@
   "server.rooms.postedIn": "Gepostet in {room}",
   "server.rooms.openedThread": "Thread #{title} geöffnet",
   "server.remoteThreads.started": "Thread #{title} auf {device} gestartet",
+  "server.threadMessages.sent": "Nachricht an {thread} auf {device} gesendet",
   "server.rooms.held": "{bot} ist angehalten (von dir gestoppt). Erwähne ihn mit @ oder schreib „resume“",
   "server.rooms.finishedNoSummary": "{bot} ist ohne Zusammenfassung fertig geworden",
   "server.rooms.finishedNoSummaryAsking": "{bot} ist ohne Zusammenfassung fertig geworden, ich frage nach einem kurzen Ergebnis",

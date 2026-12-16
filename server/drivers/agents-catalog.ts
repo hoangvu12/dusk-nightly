@@ -26,7 +26,7 @@ import { SLACK_TOOL_DEFINITIONS, SLACK_TOOL_NAMES } from "./agents-slack-tools.t
 import { STATUS_TOOL_DEFINITION } from "./agents-status-tool.ts";
 import { SEND_MESSAGE_TOOL_DEFINITION } from "./agents-send-message-tool.ts";
 import type { CatalogProfile } from "./agents-catalog-profile.ts";
-import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption } from "./agents-remote-threads.ts";
+import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption } from "./agents-remote-threads.ts"; import { withThreadMessages } from "./agents-thread-messages.ts";
 import { OTHER_CHATS, withoutOtherChats } from "./other-chats-catalog.ts"; import { CHAIN_FIELDS_SCHEMA, SCRIPT_SAVE_SCHEMA } from "./trigger-chain-schema.ts";
 export { catalogProfileFromEnv, type CatalogProfile } from "./agents-catalog-profile.ts";
 
@@ -970,7 +970,7 @@ export function fullInputSchema(name: string): unknown {
 }
 
 function catalogTools(profile: CatalogProfile) {
-  const BOT_SCOPED_TOOLS = withDeviceOption(profile, TOOL_DEFINITIONS).filter((tool) =>
+  const BOT_SCOPED_TOOLS = withDeviceOption(profile, withThreadMessages(profile, TOOL_DEFINITIONS)).filter((tool) =>
     (profile.botId === WATCHER_OPTIONS_CARD_BOT_ID || !WATCHER_TOOL_NAMES.has(tool.name)) &&
     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log")) &&
     (profile.computerSelection === true || tool.name !== "select_computer") &&

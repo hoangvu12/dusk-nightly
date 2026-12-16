@@ -47,7 +47,7 @@ import { STATUS_TOOL } from "../../shared/turn-progress.ts";
 import { callStatusTool } from "./agents-status-tool.ts";
 import { callSendMessageTool, SEND_MESSAGE_TOOL } from "./agents-send-message-tool.ts";
 import { recallLink } from "./recall-link.ts";
-import { callRemoteThread, remoteThreadLines } from "./agents-remote-threads.ts";
+import { callRemoteThread, remoteThreadLines } from "./agents-remote-threads.ts"; import { callMessageThread, MESSAGE_THREAD_TOOL } from "./agents-thread-messages.ts";
 
 /** What a turn with no computer still does: most "use your computer" asks are reads a page fetch answers. */
 export const NO_COMPUTER_NOTE = "\nNo computer is available here, but reading pages and searching the web need none: do every part of the task you can with those and your other tools, and say in one line only what setup would let you do the rest.";
@@ -257,6 +257,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (ARTIFACT_TOOL_NAMES.has(name)) return callArtifactTool(name, args, context);
   if (name === STATUS_TOOL) return callStatusTool();
   if (name === SEND_MESSAGE_TOOL) return callSendMessageTool();
+  if (name === MESSAGE_THREAD_TOOL) return callMessageThread(args, context);
   if (name === "tool_result_read") {
     if (typeof args.id !== "string" || !/^r-[0-9a-f-]{36}$/.test(args.id) ||
       (args.offset !== undefined && (!Number.isSafeInteger(args.offset) || Number(args.offset) < 0))) {

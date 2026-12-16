@@ -228,6 +228,7 @@
   "server.rooms.postedIn": "Publicado em {room}",
   "server.rooms.openedThread": "Conversa #{title} aberta",
   "server.remoteThreads.started": "Conversa #{title} iniciada em {device}",
+  "server.threadMessages.sent": "Mensagem enviada para {thread} em {device}",
   "server.rooms.held": "{bot} está em pausa (parado por você). Mencione-o com @ ou digite “resume”",
   "server.rooms.finishedNoSummary": "{bot} terminou sem um resumo",
   "server.rooms.finishedNoSummaryAsking": "{bot} terminou sem um resumo; pedindo um resultado curto",
