@@ -22,6 +22,8 @@ let vpsStateFile = "";
 let dumpFile = "";
 let callsFile = "";
 let driverLog = "";
+let leadDump = "";
+let leadReplies = "";
 const readVpsState = (): { containers?: Record<string, string>; actions?: Array<{ action: string; ownerId: string }>; execs?: string[] } =>
   JSON.parse(readFileSync(vpsStateFile, "utf8"));
 const vpsState = (state: ReturnType<typeof readVpsState> = {}) => writeFileAtomic(vpsStateFile, JSON.stringify(state));
@@ -54,6 +56,8 @@ beforeAll(async () => {
   dumpFile = join(home, "dump.json");
   callsFile = join(home, "calls.json");
   driverLog = join(home, "driver.log");
+  leadDump = join(home, "lead-dump.json");
+  leadReplies = join(home, "lead-replies");
   vpsState();
   writeFileAtomic(join(home, "vm.json"), "{}");
   mkdirSync(data);
@@ -68,6 +72,10 @@ beforeAll(async () => {
   writeFileSync(join(data, "config.json"), JSON.stringify({ features: { llmThreadTitles: false }, vps: { sshAlias: "fixture-vps", mode: "per-bot" }, instances: { claude: {
     driver: "claudeAgent", config: { cli: join(ROOT, "server/testing/fake-claude-cli.ts") },
     environment: { FAKE_CLAUDE_DUMP: dumpFile, FAKE_CLAUDE_TOOL_CALLS_FILE: callsFile },
+  }, lead: {
+    driver: "claudeAgent", config: { cli: join(ROOT, "server/testing/fake-claude-cli.ts") },
+    environment: { FAKE_CLAUDE_DUMP: leadDump, FAKE_CLAUDE_REPLY_STATE: leadReplies, FAKE_CLAUDE_REPLIES: JSON.stringify(["Handed it to Ember.", "Ember is done."]),
+      FAKE_CLAUDE_TOOL_CALLS_BY_TURN: JSON.stringify([[{ name: "coordinate_bots", server: "agents", input: { bot_ids: ["Ember fixture"], message: "Write the release note for the new screen reader support." } }], []]) },
   } } }));
   const port = await freePortBlock([0, 1]);
   base = `http://127.0.0.1:${port}`;
@@ -147,5 +155,50 @@ describe("a bot's own VPS computer asleep at turn start", () => {
     await idle(bot.id);
     expect(next.pid).toBe(sent.pid);
     expect(driverCalls().map((entry) => entry.call.name)).toEqual(["launch_app", "screenshot", "screenshot"]);
+  }, 60_000);
+});
+
+describe("an Auto bot's own VPS computer on a handoff turn", () => {
+  let lead: any, helper: any;
+  const handOff = async (helperCalls: unknown[]) => {
+    vpsState({ containers: { [helper.id]: "stopped" } });
+    rmSync(driverLog, { force: true });
+    writeFileSync(callsFile, JSON.stringify(helperCalls));
+    writeFileSync(leadReplies, "0");
+    rmSync(dumpFile, { force: true });
+    await api("POST", `/api/bots/${lead.id}/messages`, { text: "ask Ember fixture for the release note" });
+    const sent: any = await dump();
+    await until(() => readFileSync(leadReplies, "utf8"), (count) => count === "2");
+    await idle(lead.id);
+    await idle(helper.id);
+    return sent;
+  };
+  beforeAll(async () => {
+    ({ bot: lead } = await api("POST", "/api/bots", { name: "Lead fixture", modelSelection: { instanceId: "lead", model: "claude-sonnet-5" } }));
+    ({ bot: helper } = await api("POST", "/api/bots", { name: "Ember fixture", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } }));
+    for (const bot of [lead, helper]) await api("PATCH", `/api/bots/${bot.id}`, { computer: null, browser: false });
+  }, 30_000);
+
+  it("stays asleep through a handoff that never touches it", async () => {
+    const sent = await handOff([]);
+    expect(sent.mcpConfig.mcpServers.computer.args.at(-1)).toBe("computer");
+    expect(sent.systemPrompt).toContain(WAKES_ON_CALL_VPS_NOTE.trim());
+    expect(readVpsState().actions ?? []).toEqual([]);
+    expect(driverCalls()).toEqual([]);
+  }, 60_000);
+
+  it("starts up front on a handoff when the person set it to work on its VPS computer", async () => {
+    await api("PATCH", `/api/bots/${helper.id}`, { computer: "cloud" });
+    try {
+      const sent = await handOff([]);
+      expect(sent.systemPrompt).not.toContain(WAKES_ON_CALL_VPS_NOTE.trim());
+      expect(readVpsState().actions).toEqual([{ action: "start", ownerId: helper.id }]);
+    } finally { await api("PATCH", `/api/bots/${helper.id}`, { computer: null }); }
+  }, 60_000);
+
+  it("wakes at the handoff turn's first computer call, which runs in that turn", async () => {
+    await handOff([{ name: "screenshot", server: "computer", input: {} }]);
+    expect(readVpsState().actions).toEqual([{ action: "start", ownerId: helper.id }]);
+    expect(driverCalls().map((entry) => [entry.ownerId, entry.call.name])).toEqual([[helper.id, "screenshot"]]);
   }, 60_000);
 });

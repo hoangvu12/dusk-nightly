@@ -11,7 +11,8 @@ export interface ComputerPrewakeInput {
   place: "cloud" | "auto" | "local" | "vm" | "off" | undefined;
   ownComputer: boolean;
   enabled: boolean;
-  message: string;
+  personMessage: string;
+  personChoseComputer?: boolean;
   history: readonly HistoryRow[];
   currentMessageId?: string;
 }
@@ -37,21 +38,26 @@ export function rememberComputerTurn(botId: string, history: readonly HistoryRow
   lastComputerTurns.set(botId, history.some(row => row.turnId === turnId && row.role === "bot" && row.tool && toolSurfaceKind(row.tool.name) === "computer"));
 }
 
-export function shouldPrewakeComputer(input: ComputerPrewakeInput): boolean {
-  const likely = input.enabled && input.ownComputer && (input.place === undefined || input.place === "auto" || input.place === "cloud")
-    && (/\b(?:computer|browser|open|website|app|tab|screen|download)\b/i.test(input.message)
-      || ((input.botId ? lastComputerTurns.get(input.botId) : undefined) ?? lastTurnUsedComputer(input.history, input.currentMessageId)));
+const ownComputerHere = (input: ComputerPrewakeInput) =>
+  input.enabled && input.ownComputer && (input.place === undefined || input.place === "auto" || input.place === "cloud");
+const asksForComputer = (message: string) => /\b(?:computer|desktop|screen|screenshot)\b/i.test(message);
+
+export function computerLikely(input: ComputerPrewakeInput): boolean {
+  const likely = ownComputerHere(input) && (asksForComputer(input.personMessage)
+    || ((input.botId ? lastComputerTurns.get(input.botId) : undefined) ?? lastTurnUsedComputer(input.history, input.currentMessageId)));
   if (input.botId) likelyThisTurn.set(input.botId, likely);
   return likely;
 }
 
-/** Whether the turn being set up for this bot will likely use its computer (the last shouldPrewakeComputer answer), once. */
 export function takeComputerLikely(botId: string): boolean {
   const likely = likelyThisTurn.get(botId) ?? false;
   likelyThisTurn.delete(botId);
   return likely;
 }
 
+const wantsComputerNow = (input: ComputerPrewakeInput) =>
+  input.personChoseComputer ? computerLikely(input) : ownComputerHere(input) && asksForComputer(input.personMessage);
+
 export function prewakeComputer(relay: Pick<ComputerRelay, "asleep" | "wake">, owner: RelayOwner, input: ComputerPrewakeInput): void {
-  if (shouldPrewakeComputer(input) && relay.asleep(owner)) void relay.wake(owner).catch(() => {});
+  if (wantsComputerNow(input) && relay.asleep(owner)) void relay.wake(owner).catch(() => {});
 }

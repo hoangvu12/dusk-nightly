@@ -145,13 +145,18 @@ describe("waking a bot's own desktop at turn start", () => {
     expect(vpsTurnStartPlan({ ...base, wants: undefined, canSelect: true })).toBe("lazy");
     expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: true, chosen: false })).toBe("lazy");
   });
-  it("starts it when the person chose this computer", () => {
+  it("starts it when the person chose this computer, whatever started the turn", () => {
     expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: true, chosen: true })).toBe("start");
+    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: true })).toBe("start");
+    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: true, automationSource: "schedule" })).toBe("start");
   });
-  it("starts it for turns that cannot pick: a schedule, a handoff, the continuation after a pick", () => {
-    expect(vpsTurnStartPlan({ ...base, wants: undefined, canSelect: true, automationSource: "routine" })).toBe("start");
-    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false })).toBe("start");
-    expect(vpsTurnStartPlan({ ...base, wants: undefined, canSelect: false })).toBe("start");
+  it("starts it for the turn that continues the bot's own pick of it", () => {
+    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: false, computerSelectionContinuation: true })).toBe("start");
+  });
+  it("leaves it asleep until a computer tool is called on Auto turns that cannot pick: a schedule, a handoff, a teammate's ask", () => {
+    expect(vpsTurnStartPlan({ ...base, wants: undefined, canSelect: true, automationSource: "routine" })).toBe("wakes-on-call");
+    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false })).toBe("wakes-on-call");
+    expect(vpsTurnStartPlan({ ...base, wants: undefined, canSelect: false })).toBe("wakes-on-call");
   });
   it("only looks when starting is switched off", () => {
     expect(vpsTurnStartPlan({ ...base, autoStart: false, wants: "cloud", canSelect: false })).toBe("inspect");
