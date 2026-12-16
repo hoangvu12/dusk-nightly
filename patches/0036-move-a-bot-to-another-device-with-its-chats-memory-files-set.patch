@@ -1,10 +1,11 @@
-From 6c9b9a694cef33a235dbe2ce8154d2cdbcc47f39 Mon Sep 17 00:00:00 2001
+From c559e6dae5b38fd14ab38f6551d2e59f52eb22e0 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 06:29:37 +0700
 Subject: [PATCH] Move a bot to another device with its chats, memory, files,
  settings and routines
 
 ---
+ scripts/bundle-server.mjs          |   1 +
  server/device-bots/routes.ts       |  28 ++--
  server/device-bots/start.ts        |   4 +-
  server/device-move.e2e.test.ts     | 149 ++++++++++++++++++++
@@ -14,7 +15,7 @@ Subject: [PATCH] Move a bot to another device with its chats, memory, files,
  server/device-move/self-api.ts     |  27 ++++
  server/device-move/send.ts         | 214 +++++++++++++++++++++++++++++
  server/index.ts                    |   4 +-
- 9 files changed, 608 insertions(+), 15 deletions(-)
+ 10 files changed, 609 insertions(+), 15 deletions(-)
  create mode 100644 server/device-move.e2e.test.ts
  create mode 100644 server/device-move/device-moves.ts
  create mode 100644 server/device-move/link-routes.ts
@@ -22,6 +23,18 @@ Subject: [PATCH] Move a bot to another device with its chats, memory, files,
  create mode 100644 server/device-move/self-api.ts
  create mode 100644 server/device-move/send.ts
 
+diff --git a/scripts/bundle-server.mjs b/scripts/bundle-server.mjs
+index b5e5dc2e5c1a2979d5fddbfa296e641733543009..f45583b9d7e32e1c6ff9fa56520b90daafbfa816 100644
+--- a/scripts/bundle-server.mjs
++++ b/scripts/bundle-server.mjs
+@@ -93,6 +93,7 @@ await build({
+   allowOverwrite: true,
+   logLevel: "info",
+   plugins: [yamlEsmPlugin, serverLocalePlugin],
++  external: ["./seal/deps.bundle.mjs"],
+   banner: NODE_REQUIRE,
+   // every entry reads the old env names first, whichever process starts it
+   inject: [join(root, "electron", "legacy-names.mjs")],
 diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
 index b209451fc10818d94fff0c21d556c44c24bbd30b..d762dc1d2a147f28b062c8387f144fc3f361f698 100644
 --- a/server/device-bots/routes.ts

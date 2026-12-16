@@ -1,4 +1,4 @@
-From 767ea49f66d06ca21fd9d1e48832eb111e6f6b52 Mon Sep 17 00:00:00 2001
+From 1ccfa8af092382c0491f4620e8edb69d7fde1eea Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 06:29:37 +0700
 Subject: [PATCH] Bot menu: Move to device lists the owner's other online
@@ -6,9 +6,9 @@ Subject: [PATCH] Bot menu: Move to device lists the owner's other online
 
 ---
  src/components/BotDeviceMove.tsx  | 22 ++++++++++++++++++++++
- src/components/SidebarBotMenu.tsx | 21 ++++++++++++++-------
+ src/components/SidebarBotMenu.tsx | 22 +++++++++++++++-------
  src/locales/en.json               |  1 +
- 3 files changed, 37 insertions(+), 7 deletions(-)
+ 3 files changed, 38 insertions(+), 7 deletions(-)
  create mode 100644 src/components/BotDeviceMove.tsx
 
 diff --git a/src/components/BotDeviceMove.tsx b/src/components/BotDeviceMove.tsx
@@ -40,21 +40,22 @@ index 0000000000000000000000000000000000000000..d253e02a6e7b44678cdfa6768969409e
 +  return api(`/api/device-moves/${botId}`, { method: "POST", body: JSON.stringify({ deviceId }) });
 +}
 diff --git a/src/components/SidebarBotMenu.tsx b/src/components/SidebarBotMenu.tsx
-index a78917423cda3a4f552a1e6ec660f466df401b53..34094614d2433b49413e8bb3da841a6889bddf96 100644
+index a78917423cda3a4f552a1e6ec660f466df401b53..af76b8f635971b864bcc09a1867b97cbd532686e 100644
 --- a/src/components/SidebarBotMenu.tsx
 +++ b/src/components/SidebarBotMenu.tsx
-@@ -19,8 +19,9 @@ import { attachSubmenuAim, submenuBridgeBox, submenuIntent, type Point, type Sub
+@@ -19,8 +19,10 @@ import { attachSubmenuAim, submenuBridgeBox, submenuIntent, type Point, type Sub
  import { openBotSettingsPage } from "./bot-panel/panel-link";
  import type { MenuState } from "./Sidebar";
  import { departmentNames, moveBotsToSection, useMayMoveBots } from "./bot-sections";
 +import { moveBotToDevice, useOtherOnlineDevices } from "./BotDeviceMove";
++import { friendlyError } from "../lib/plain-error";
  
 -type Flyout = "more" | "move";
 +type Flyout = "more" | "move" | "device";
  
  export function GrokMenuIcon({ name, danger = false }: { name: IconName; danger?: boolean }) {
    return (
-@@ -50,6 +51,7 @@ export function BotContextMenu({
+@@ -50,6 +52,7 @@ export function BotContextMenu({
    const menuRef = useRef<HTMLDivElement>(null);
    const moreRef = useRef<HTMLButtonElement>(null);
    const moveRef = useRef<HTMLButtonElement>(null);
@@ -62,7 +63,7 @@ index a78917423cda3a4f552a1e6ec660f466df401b53..34094614d2433b49413e8bb3da841a68
    const flyoutRef = useRef<HTMLDivElement>(null);
    const bridgeRef = useRef<HTMLDivElement>(null);
    const hoveredRow = useRef<Element | null>(null);
-@@ -66,8 +68,8 @@ export function BotContextMenu({
+@@ -66,8 +69,8 @@ export function BotContextMenu({
        bridge: () => bridgeRef.current,
      }),
    });
@@ -73,7 +74,7 @@ index a78917423cda3a4f552a1e6ec660f466df401b53..34094614d2433b49413e8bb3da841a68
    const more = moreIntent.current;
    const shown = motion.value;
    const { state, dispatch } = useStore();
-@@ -75,6 +77,7 @@ export function BotContextMenu({
+@@ -75,6 +78,7 @@ export function BotContextMenu({
    const admin = useOwnerOrAdmin();
    const member = admin === false;
    const mayMove = useMayMoveBots();
@@ -81,18 +82,18 @@ index a78917423cda3a4f552a1e6ec660f466df401b53..34094614d2433b49413e8bb3da841a68
    const remoteClient = window.duskDesktop?.remoteClient?.active === true;
    const bot = shown ? state.bots.find((b) => b.id === shown.botId) : undefined;
    const latestMenu = useRef(menu);
-@@ -250,6 +253,10 @@ export function BotContextMenu({
+@@ -250,6 +254,10 @@ export function BotContextMenu({
    const moveTo = !mayMove ? null : departments.length || current
      ? flyoutButton("move", moveRef, "folder", t("sidebar.grok.moveTo"))
      : onNewSection ? grokItem("folder-plus", t("sidebar.grok.moveToNewSection"), () => onNewSection(bot.id)) : null;
 +  const deviceItems = devices.map((device) => grokItem("device-desktop", device.name, () => {
-+    void moveBotToDevice(bot.id, device.id).then(onClose, (error: unknown) => setReadError({ botId: bot.id, message: error instanceof Error ? error.message : String(error) }));
++    void moveBotToDevice(bot.id, device.id).then(onClose, (error: unknown) => setReadError({ botId: bot.id, message: friendlyError(error) }));
 +  }, { keepOpen: true }));
 +  const moveToDevice = mayMove && deviceItems.length && !bot.movedTo && !bot.defaultBot && bot.deviceOffline === undefined ? flyoutButton("device", deviceRef, "device-desktop", t("sidebar.grok.moveToDevice")) : null;
    const rename = onRename && grokItem("pencil-square", t("sidebar.grok.renameBot"), () => onRename(bot.id));
    const copyId = grokItem("copy", t("sidebar.copyConversationId"), () => { void copyText(bot.threadId); });
    const settings = grokItem("gear", t("sidebar.grok.botSettings"), () => openBotSettingsPage(dispatch, bot.id));
-@@ -261,7 +268,7 @@ export function BotContextMenu({
+@@ -261,7 +269,7 @@ export function BotContextMenu({
      : member ? null : grokItem("eye-slash", t("sidebar.grok.hide"), () => onArchive(bot), { disabled: archiveBlocked, hint: archiveHint });
    const remove = member ? null : <BotDeleteMenuItem key="delete" deleting={deleting} className={cn(GROK_MENU_ITEM, GROK_ROW_FILL, "text-ink hover:bg-transparent")} labelClassName={cn(GROK_LABEL, GROK_DANGER)} icon={deleting ? undefined : <GrokMenuIcon name="trash" danger />} label={t("sidebar.grok.delete")} onClick={() => { onClose(); onDelete(bot); }} />;
    const groups = [
@@ -101,7 +102,7 @@ index a78917423cda3a4f552a1e6ec660f466df401b53..34094614d2433b49413e8bb3da841a68
      [rename, newOnDevice && !member ? grokItem("pencil-square", t("deviceMenu.newThread"), () => newOnDevice(bot.id)) : null],
      [copyId],
      [settings],
-@@ -301,7 +308,7 @@ export function BotContextMenu({
+@@ -301,7 +309,7 @@ export function BotContextMenu({
        {readError?.botId === bot.id && <p role="alert" className="px-2 py-1.5 text-[12px] text-danger">{readError.message}</p>}
      </div>,
      document.body,
@@ -110,7 +111,7 @@ index a78917423cda3a4f552a1e6ec660f466df401b53..34094614d2433b49413e8bb3da841a68
      <>
        <div
          ref={bridgeRef}
-@@ -321,7 +328,7 @@ export function BotContextMenu({
+@@ -321,7 +329,7 @@ export function BotContextMenu({
          data-bot-menu-flyout={flyout}
          data-sidebar
          role="menu"
@@ -119,7 +120,7 @@ index a78917423cda3a4f552a1e6ec660f466df401b53..34094614d2433b49413e8bb3da841a68
          onPointerEnter={() => { more.enterSubmenu(); setMoreEngaged(true); }}
          onPointerLeave={() => setMoreEngaged(false)}
          onFocus={() => setMoreEngaged(true)}
-@@ -340,7 +347,7 @@ export function BotContextMenu({
+@@ -340,7 +348,7 @@ export function BotContextMenu({
          style={{ top: shown.y, left: shown.x }}
          className={cn("fixed z-40 max-h-[calc(100dvh-16px)] w-max min-w-[180px] max-w-[min(320px,calc(100vw-16px))] overflow-y-auto overscroll-contain", MENU_SHEET)}
        >

@@ -1,4 +1,4 @@
-From 72c026369a3c645932c075a6c5fa1a0c7011c96b Mon Sep 17 00:00:00 2001
+From f64ad98caaa226ff19534610da05aff8389e3f73 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 09:20:18 +0700
 Subject: [PATCH] Computers: add E2B once in Settings, and each bot set to it
@@ -1049,7 +1049,7 @@ index 2b0bd40fa78d5426537af150f115e4b9bd49afd5..1d06b5a69fc86f5da3b2ef792aa1b3bc
    connectors: resolveProxy("connector-proxy"),
 diff --git a/server/testing/fake-e2b.ts b/server/testing/fake-e2b.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..63ac6a1affbd7b8fc16fffd20f17062c30d5864d
+index 0000000000000000000000000000000000000000..af911c3c136f9965825ace198a88ffce28036fee
 --- /dev/null
 +++ b/server/testing/fake-e2b.ts
 @@ -0,0 +1,132 @@
@@ -1182,7 +1182,7 @@ index 0000000000000000000000000000000000000000..63ac6a1affbd7b8fc16fffd20f17062c
 +    sandboxes,
 +    requests,
 +    refuseCreates(status: number, body: Record<string, unknown>) { refuseCreate = { status, body }; },
-+    close: () => new Promise<void>((resolve) => { bridge.close(); server.closeAllConnections(); server.close(() => resolve()); }),
++    close: () => new Promise<void>((resolve) => { for (const client of bridge.clients) client.terminate(); bridge.close(); server.closeAllConnections(); server.close(() => resolve()); }),
 +  };
 +}
 diff --git a/server/vps-computer.ts b/server/vps-computer.ts
