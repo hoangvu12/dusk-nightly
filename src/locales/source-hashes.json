@@ -9897,7 +9897,8 @@
       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
     },
     "es": {
       "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
@@ -19749,7 +19750,8 @@
       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
     },
     "fr": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -23182,7 +23184,8 @@
       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
     },
     "hi": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -26613,7 +26616,8 @@
       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
     },
     "it": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -32715,7 +32719,8 @@
       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
     },
     "ja": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -39003,7 +39008,8 @@
       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
     },
     "ko": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -45676,7 +45682,8 @@
       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
     },
     "pl": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -51938,7 +51945,8 @@
       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
     },
     "pt-br": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -58077,7 +58085,8 @@
       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
     },
     "ru": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -64346,7 +64355,8 @@
       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
     },
     "tr": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -69600,7 +69610,8 @@
       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
     },
     "uk": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -73332,7 +73343,8 @@
       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
     },
     "vi": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -78586,7 +78598,8 @@
       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
     },
     "zh": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -86366,7 +86379,8 @@
       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
     },
     "zh-tw": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -92597,7 +92611,8 @@
       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
     }
   }
 }

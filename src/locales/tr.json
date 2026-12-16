@@ -4181,6 +4181,7 @@
   "computer.problem.localNotReady": "Botlar bu bilgisayarı henüz kullanamaz. {app}'u yeniden başlatıp tekrar deneyin.",
   "computer.problem.localNeedsApp": "Bir botun bu bilgisayarı kullanmasına yalnızca buradaki {app} uygulaması izin verebilir. Kullanmak için uygulamayı burada açın.",
   "computer.problem.localWindows": "Botlar şu anda bu PC'yi kullanamıyor. {app}'u yeniden başlatın; işe yaramazsa Ayarlar → Updates → Tanılama bölümünü açın.",
+  "computer.problem.localWinuseMissing": "Botlar bu PC'yi winuse üzerinden kullanır, ancak winuse henüz yüklü değil. Yüklemek için PowerShell'de şunu çalıştırın: {command}",
   "computer.problem.localMac": "Botlar henüz bu Mac'i kullanamıyor. Sistem Ayarları → Gizlilik ve Güvenlik bölümünde Ekran Kaydı ve Erişilebilirlik izinlerinin Dusk Bot için açık olduğunu kontrol et, ardından uygulamayı yeniden başlat.",
   "cloudBuy.color.slate": "Arduvaz",
   "cloudBuy.extra.defaultName": "Cloud {number}",

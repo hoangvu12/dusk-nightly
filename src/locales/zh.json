@@ -4051,6 +4051,7 @@
   "computer.problem.localNotReady": "机器人暂时还不能使用这台电脑。请重启 {app} 后再试一次。",
   "computer.problem.localNeedsApp": "只有这台电脑上的 {app} 应用才能让机器人使用它。请在这里打开应用来使用。",
   "computer.problem.localWindows": "机器人现在无法使用这台 PC。请重启 {app}；如果仍不行，请打开「设置 → 更新 → 诊断信息」。",
+  "computer.problem.localWinuseMissing": "机器人通过 winuse 使用这台 PC，但 winuse 尚未安装。要安装它，请在 PowerShell 中运行：{command}",
   "computer.problem.localMac": "机器人暂时无法使用这台 Mac。请在「系统设置 → 隐私与安全性」中检查是否已授予 Dusk Bot「屏幕录制」和「辅助功能」权限，然后重启 Dusk Bot。",
   "computer.problem.localRemoteServer": "你自己的服务器上的机器人无法使用这台电脑。请切换回「这台电脑」后再使用。",
   "computer.problem.oldImage": "更新已就绪",

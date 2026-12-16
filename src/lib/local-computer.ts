@@ -1,5 +1,6 @@
 import { t } from "./i18n";
-import type { Bot, InstanceInfo } from "@/state/store";
+import type { Bot, ConfigStatus, InstanceInfo } from "@/state/store";
+import { WINUSE_INSTALL } from "../../shared/winuse";
 
 export function instanceSupportsLocalComputer(
   instances: InstanceInfo[],
@@ -29,9 +30,11 @@ export function localComputerSelectable({
 export function localComputerDisabledReason({
   capabilities,
   providerSupportsLocal,
+  winuse,
 }: {
   capabilities: DesktopCapabilities;
   providerSupportsLocal: boolean;
+  winuse?: ConfigStatus["thisComputerWinuse"];
 }): string | null {
   if (!providerSupportsLocal) return t("computer.problem.localAiCannot");
   if (capabilities.localComputer.available) return null;
@@ -43,7 +46,10 @@ export function localComputerDisabledReason({
     return capabilities.localComputer.message ?? t("computer.problem.localNotReady");
   }
   if (capabilities.host.label === "browser") return t("computer.problem.localNeedsApp");
-  if (capabilities.host.platform === "win32") return t("computer.problem.localWindows");
+  if (capabilities.host.platform === "win32") {
+    if (!winuse) return t("computer.problem.localWindows");
+    return winuse.installed ? null : t("computer.problem.localWinuseMissing", { command: WINUSE_INSTALL });
+  }
   return t("computer.problem.localMac");
 }
 

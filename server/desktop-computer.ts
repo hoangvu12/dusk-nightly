@@ -16,6 +16,7 @@ export interface DesktopComputer {
   waitForConnection(options?: { signal?: AbortSignal; timeoutMs?: number; isCurrent?: () => boolean }): Promise<LocalComputerConnection | null>;
   /** Whether the desktop app has spoken: false on any server it did not launch. */
   granted(): boolean;
+  driverWorkingOrStarting(): boolean;
   unavailableReason(): string | null;
 }
 
@@ -73,6 +74,7 @@ export function createDesktopComputer({
       });
     },
     granted: () => heard,
+    driverWorkingOrStarting: () => heard && (record === null || connection() !== null),
     unavailableReason: () => (record ? cuaUnavailableReason(record, platform) : null),
   };
 }

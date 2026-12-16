@@ -673,7 +673,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
 import { createWebhookRoutes } from "./routes/webhooks.ts";
 import { withBrowserFallback, withScopeHint } from "./connector-scope-hint.ts";
 import { connectorRequestItems } from "./connector-request-items.ts";
-import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { offersThisComputer, winuseExe, winuseHere, winuseNote } from "./winuse.ts";
+import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { offersThisComputer, winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts";
 import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
 
 let recheckRemoteViewers = () => {};
@@ -6711,7 +6711,7 @@ async function selectableComputers(bot: BotRecord) {
         ownDesktopAwaitsUpdate ||= updating;
         reason = (updating ? LOCAL_VM_UPDATING_PROBLEM : status.problem) ?? reason;
       } else if (surface === "local") {
-        ready = winuseHere({ computer: "local", ownCloud: false, engineShell: Boolean(instance && supportsWorkspaceFiles(instance.driverKind)), cloudHome: Boolean(CLOUD_HOME), driverGranted: desktopComputer.granted() }) || shouldMountLocalComputer({ requested: "local", hostPlatform: process.platform,
+        ready = winuseHere({ computer: "local", ownCloud: false, engineShell: Boolean(instance && supportsWorkspaceFiles(instance.driverKind)), cloudHome: Boolean(CLOUD_HOME), driverGranted: desktopComputer.driverWorkingOrStarting() }) || shouldMountLocalComputer({ requested: "local", hostPlatform: process.platform,
           providerSupportsLocal: caps?.localComputerMcp === true }) && Boolean(desktopComputer.connection());
       } else if (surface === "browser") {
         ready = browserSelectable(bot);
@@ -8991,7 +8991,7 @@ async function beginTurn(
 
       const integrations: NonNullable<Parameters<typeof instance.adapter.sendTurn>[0]["integrations"]> = {};
       let browser: Awaited<ReturnType<typeof browserIntegration>> = null; let browserMissing: BrowserMissing | null = null;
-      const skills = availableSkills(), phoneOffered = usbPhoneOffered(instance, skills) && !proactive.fence.confines(threadId) && !botApiThread(threadId), winuse = winuseHere({ computer: computerSkipped ? "off" : plan.computer, ownCloud: Boolean(vpsSshAliasForBot(cfg, bot) || inheritedTeamComputer(bot)), engineShell: supportsWorkspaceFiles(instance.driverKind), cloudHome: Boolean(CLOUD_HOME), driverGranted: desktopComputer.granted() });
+      const skills = availableSkills(), phoneOffered = usbPhoneOffered(instance, skills) && !proactive.fence.confines(threadId) && !botApiThread(threadId), winuse = winuseHere({ computer: computerSkipped ? "off" : plan.computer, ownCloud: Boolean(vpsSshAliasForBot(cfg, bot) || inheritedTeamComputer(bot)), engineShell: supportsWorkspaceFiles(instance.driverKind), cloudHome: Boolean(CLOUD_HOME), driverGranted: desktopComputer.driverWorkingOrStarting() });
       const selectedSkills = selectBundledSkills(
         providerText,
         [
@@ -12953,6 +12953,7 @@ function configStatus() {
     profile: CLOUD_TEAM ? NOBODY_PROFILE : { name: cfg.profile?.name ?? "", email: cfg.profile?.email ?? "", aboutMe: cfg.profile?.aboutMe ?? "", ...(cfg.profile?.avatarUrl ? { avatarUrl: cfg.profile.avatarUrl } : {}),
       ...(cfg.profile?.accountName ? { accountName: cfg.profile.accountName } : {}), ...(cfg.profile?.accountFace ? { accountFace: cfg.profile.accountFace } : {}) },
     managedPolicy: managedPolicy.summary(), offersThisComputer: offersThisComputer(desktopComputer.granted()),
+    ...(winuseRunsThisComputer({ cloudHome: Boolean(CLOUD_HOME), driverGranted: desktopComputer.driverWorkingOrStarting() }) ? { thisComputerWinuse: { installed: Boolean(winuseExe()) } } : {}),
     ...(CLOUD_HOME ? { cloudHome: true } : {}), ...(CLOUD_TEAM ? { team: { id: CLOUD_TEAM.id, name: CLOUD_TEAM.name, ...(CLOUD_HOME ? { cloudPage: `${CLOUD_HOME.adminOrigin}/cloud` } : {}) } } : {}),
     language: appLanguage() ?? "", computerName: cfg.computerName ?? "", talkingStyle: talkingStyleOf(cfg.talkingStyle), spokenProgress: spokenProgressOf(cfg.spokenProgress), voiceInput: cfg.voiceInput ?? null,
     rooms: { turnTimeoutMinutes: roomTurnTimeoutMinutes(cfg), postsPerTurn: roomPostsPerTurn(cfg) },

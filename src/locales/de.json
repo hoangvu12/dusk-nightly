@@ -5017,6 +5017,7 @@
   "computer.problem.localNotReady": "Bots können diesen Computer noch nicht benutzen. Starte {app} neu und versuche es noch einmal.",
   "computer.problem.localNeedsApp": "Nur die {app}-App auf diesem Computer kann einen Bot ihn benutzen lassen. Öffne die App hier, um ihn zu benutzen.",
   "computer.problem.localWindows": "Bots können diesen PC gerade nicht benutzen. Starte {app} neu, und wenn das nicht hilft, öffne Einstellungen → Updates → Diagnose.",
+  "computer.problem.localWinuseMissing": "Bots benutzen diesen PC über winuse, das noch nicht installiert ist. Führe zum Installieren diesen Befehl in PowerShell aus: {command}",
   "computer.problem.localMac": "Bots können diesen Mac noch nicht nutzen. Prüfe unter Systemeinstellungen → Datenschutz & Sicherheit, ob Dusk Bot die Berechtigungen für Bildschirmaufnahme und Bedienungshilfen hat, und starte die App dann neu.",
   "computer.problem.localRemoteServer": "Bots auf deinem eigenen Server können diesen Computer nicht nutzen. Wechsle zurück zu diesem Computer, um ihn zu nutzen.",
   "computer.problem.oldImage": "Update bereit",

@@ -1,9 +1,8 @@
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
+import { WINUSE_INSTALL } from "../shared/winuse.ts";
 import type { ComputerWant } from "./surface.ts";
-
-export const WINUSE_INSTALL = "irm https://raw.githubusercontent.com/hoangvu12/winuse/main/install.ps1 | iex";
 
 /** winuse's installer puts it in %LOCALAPPDATA%\winuse and adds that folder to the user PATH, which a server started
  * before the install does not see. */
@@ -16,10 +15,13 @@ export function offersThisComputer(driverGranted: boolean): boolean {
   return process.platform !== "linux" || driverGranted;
 }
 
+export function winuseRunsThisComputer(input: { cloudHome: boolean; driverGranted: boolean }): boolean {
+  return process.platform === "win32" && !input.cloudHome && !input.driverGranted;
+}
+
 export function winuseHere(input: { computer: ComputerWant; ownCloud: boolean; engineShell: boolean; cloudHome: boolean; driverGranted: boolean }): boolean {
   const auto = input.computer === undefined;
-  return process.platform === "win32" && input.engineShell && !input.cloudHome && !input.driverGranted
-    && (input.computer === "local" || (auto && !input.ownCloud));
+  return winuseRunsThisComputer(input) && input.engineShell && (input.computer === "local" || (auto && !input.ownCloud));
 }
 
 export function winuseNote(exe: string | null): string {

@@ -98,6 +98,18 @@ describe("this computer, only for the desktop app's own server", () => {
     expect(thisComputerNotReady(desktop)).toBe("dusk bot can't use this computer yet: make sure dusk bot has the permissions it asks for, then restart it");
   });
 
+  it("has a driver only while the app's grant is a working or starting one, never one it says is unavailable", () => {
+    const desktop = createDesktopComputer({ platform: "win32" });
+    expect(desktop.driverWorkingOrStarting()).toBe(false);
+    desktop.receive({ type: DESKTOP_COMPUTER_GRANT, connection: null });
+    expect(desktop.driverWorkingOrStarting()).toBe(true);
+    desktop.receive({ type: DESKTOP_COMPUTER_GRANT, connection: { mode: "unavailable", reason: "cua-driver binary not found" } });
+    expect(desktop.granted()).toBe(true);
+    expect(desktop.driverWorkingOrStarting()).toBe(false);
+    desktop.receive({ type: DESKTOP_COMPUTER_GRANT, connection: READY });
+    expect(desktop.driverWorkingOrStarting()).toBe(true);
+  });
+
   it.each([
     "no running cua-driver daemon; run `cua-driver serve` or grant via `cua-driver permissions grant`",
     "embedded host failed: launch failed: /private/fixture/cua-driver --socket /private/fixture.sock",

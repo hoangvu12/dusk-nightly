@@ -4181,6 +4181,7 @@
   "computer.problem.localNotReady": "Bot chưa dùng được máy tính này. Hãy khởi động lại {app} rồi thử lại.",
   "computer.problem.localNeedsApp": "Chỉ ứng dụng {app} trên máy tính này mới cho bot dùng nó được. Hãy mở ứng dụng ở đây để dùng.",
   "computer.problem.localWindows": "Hiện bot không dùng được PC này. Hãy khởi động lại {app}, nếu vẫn không được thì mở Cài đặt → Updates → Chẩn đoán.",
+  "computer.problem.localWinuseMissing": "Bot dùng PC này qua winuse, nhưng winuse chưa được cài. Để cài, hãy chạy lệnh này trong PowerShell: {command}",
   "computer.problem.localMac": "Bot chưa thể sử dụng máy Mac này. Hãy kiểm tra để đảm bảo Dusk Bot được cấp quyền trong mục Ghi màn hình và Trợ năng tại Cài đặt hệ thống → Quyền riêng tư & bảo mật, rồi khởi động lại ứng dụng.",
   "cloudBuy.color.slate": "Xám đá",
   "cloudBuy.extra.defaultName": "Cloud {number}",

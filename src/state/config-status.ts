@@ -168,6 +168,9 @@ export interface ConfigStatus {
   /** False on a Linux server the desktop app did not launch: it has no screen to offer as "this computer". Absent from
    * older servers. */
   offersThisComputer?: boolean;
+  /** Present on a Windows server whose "this computer" is winuse, because no computer-use driver was handed to it;
+   * `installed` says whether winuse.exe is there yet. */
+  thisComputerWinuse?: { installed: boolean };
   /** A Team Cloud: the team this server is the home of, and the Plan page (dusk cloud) where its people and plan
    * are managed. Absent everywhere else. */
   team?: { id: string; name: string; cloudPage?: string };

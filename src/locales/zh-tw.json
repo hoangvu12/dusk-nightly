@@ -3182,6 +3182,7 @@
   "computer.problem.localNotReady": "機器人目前還無法使用這台電腦。請重新啟動 {app} 後再試一次。",
   "computer.problem.localNeedsApp": "只有這台電腦上的 {app} 應用程式能讓機器人使用它。請在這裡開啟應用程式來使用。",
   "computer.problem.localWindows": "機器人目前無法使用這台 PC。請重新啟動 {app}；若仍無法解決，請開啟「設定 → Updates → 診斷資訊」。",
+  "computer.problem.localWinuseMissing": "機器人透過 winuse 使用這台 PC，但 winuse 尚未安裝。若要安裝，請在 PowerShell 中執行：{command}",
   "computer.problem.localMac": "機器人目前還無法使用這台 Mac。請到系統設定 → 隱私權與安全性，確認已在螢幕錄製和輔助使用中允許 Dusk Bot，然後重新啟動 Dusk Bot。",
   "computer.problem.oldImage": "更新已就緒",
   "computer.problem.publicViewer": "私人桌面的檢視器對網路公開；請更換它",

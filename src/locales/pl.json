@@ -5249,6 +5249,7 @@
   "computer.problem.localNotReady": "Boty nie mogą jeszcze korzystać z tego komputera. Uruchom ponownie {app} i spróbuj jeszcze raz.",
   "computer.problem.localNeedsApp": "Tylko aplikacja {app} na tym komputerze może pozwolić botowi z niego korzystać. Otwórz tu aplikację, aby z niego korzystać.",
   "computer.problem.localWindows": "Boty nie mogą teraz korzystać z tego komputera PC. Uruchom ponownie {app}, a jeśli to nie pomoże, otwórz Ustawienia → Updates → Diagnostyka.",
+  "computer.problem.localWinuseMissing": "Boty korzystają z tego komputera PC przez winuse, którego jeszcze nie zainstalowano. Aby go zainstalować, uruchom to w PowerShell: {command}",
   "computer.problem.localMac": "Boty nie mogą jeszcze korzystać z tego Maca. Sprawdź, czy Dusk Bot ma uprawnienia do nagrywania ekranu i dostępności w Ustawieniach systemowych → Prywatność i ochrona, a następnie uruchom aplikację ponownie.",
   "ask.header.asks": "{name} pyta",
   "ask.settled.chose": "Wybrano:",

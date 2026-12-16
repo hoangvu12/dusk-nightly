@@ -171,11 +171,10 @@ export function ComputerPanel({
     `/api/bots/${profileBot.id}/${suffix}?threadId=${encodeURIComponent(profileBot.threadId)}`,
   [profileBot.id, profileBot.threadId]);
   const { capabilities, ready: capabilitiesReady } = useDesktopCapabilities();
-  const localAvailable = capabilities.localComputer.available;
   const isLinux = capabilities.host.platform === "linux";
   const providerSupportsLocal = instanceSupportsLocalComputer(state.instances, bot);
   const localSelectable = placeOffered("local", state.config) && localComputerSelectable({ capabilities, providerSupportsLocal });
-  const localDisabledReason = localComputerDisabledReason({ capabilities, providerSupportsLocal });
+  const localDisabledReason = localComputerDisabledReason({ capabilities, providerSupportsLocal, winuse: state.config?.thisComputerWinuse });
   const placeSeat = usePlaceSeat(state.config, capabilities.host.platform);
   const canManageCloud = placeSeat.role === "admin" && (livePlace === "cloud" || livePlace === "auto");
   const canManageVm = placeSeat.role === "admin" && profileBot.computer === "vm" && livePlace === "vm";
@@ -453,7 +452,7 @@ export function ComputerPanel({
       if (!providerSupportsLocal) {
         setError(new LocalizedPanelError("computer.err.localEngine"));
       }
-      setPhase(capabilitiesReady && localAvailable && providerSupportsLocal ? "local" : "local-unavailable");
+      setPhase(capabilitiesReady && localDisabledReason === null ? "local" : "local-unavailable");
       setResolvedComputerSelection({ botId: bot.id, threadId: bot.threadId, computer: bot.computer, cloudBackend });
       return;
     }
@@ -601,6 +600,7 @@ export function ComputerPanel({
     retry,
     capabilitiesReady,
     localSelectable,
+    localDisabledReason,
     isLinux,
     providerSupportsLocal,
     selectedInstance?.driverKind,

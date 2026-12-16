@@ -3723,6 +3723,7 @@
   "computer.problem.localNotReady": "아직 봇이 이 컴퓨터를 쓸 수 없어요. {app}을 다시 시작한 뒤 다시 시도하세요.",
   "computer.problem.localNeedsApp": "이 컴퓨터의 {app} 앱만 봇이 이 컴퓨터를 쓰게 할 수 있어요. 쓰려면 여기서 앱을 여세요.",
   "computer.problem.localWindows": "지금은 봇이 이 PC를 쓸 수 없어요. {app}을 다시 시작하고, 그래도 안 되면 설정 → 업데이트 → 진단을 여세요.",
+  "computer.problem.localWinuseMissing": "봇은 winuse로 이 PC를 사용하는데, winuse가 아직 설치되지 않았어요. 설치하려면 PowerShell에서 다음을 실행하세요: {command}",
   "computer.problem.localMac": "봇이 아직 이 Mac을 사용할 수 없어요. 시스템 설정 → 개인정보 보호 및 보안의 화면 기록과 손쉬운 사용에서 Dusk Bot이 허용되어 있는지 확인한 뒤, 앱을 다시 시작하세요.",
   "computer.problem.localRemoteServer": "내 서버에 있는 봇은 이 컴퓨터를 쓸 수 없어요. 쓰려면 이 컴퓨터로 돌아오세요.",
   "computer.problem.oldImage": "업데이트 준비됨",

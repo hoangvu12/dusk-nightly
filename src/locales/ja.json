@@ -5276,6 +5276,7 @@
   "computer.problem.localNotReady": "ボットはまだこのコンピューターを使えません。{app} を再起動して、もう一度お試しください。",
   "computer.problem.localNeedsApp": "ボットにこのコンピューターを使わせることができるのは、ここにある {app} アプリだけです。使うには、ここでアプリを開いてください。",
   "computer.problem.localWindows": "ボットは今この PC を使えません。{app} を再起動し、それでも直らない場合は「設定 → Updates → 診断情報」を開いてください。",
+  "computer.problem.localWinuseMissing": "ボットは winuse を通してこの PC を使いますが、winuse はまだインストールされていません。インストールするには、PowerShell で次を実行してください: {command}",
   "computer.problem.localMac": "ボットはまだこの Mac を使えません。システム設定 → プライバシーとセキュリティで、Dusk Bot の画面収録とアクセシビリティが許可されていることを確認し、Dusk Bot を再起動してください。",
   "ask.header.asks": "{name}からの質問",
   "ask.settled.chose": "選んだ回答:",

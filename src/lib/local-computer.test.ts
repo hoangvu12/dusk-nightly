@@ -77,6 +77,19 @@ describe("local computer UI eligibility", () => {
     );
   });
 
+  it("on a PC that runs on winuse, has nothing against This PC once winuse is there, and says how to install it until then", () => {
+    const capabilities = {
+      host: { platform: "win32" as const, label: "Windows" },
+      localComputer: { available: false, enabled: false, status: "unavailable", reasonCode: "cua-driver-blocked" },
+    } as DesktopCapabilities;
+    expect(localComputerSelectable({ capabilities, providerSupportsLocal: true })).toBe(true);
+    expect(localComputerDisabledReason({ capabilities, providerSupportsLocal: true, winuse: { installed: true } })).toBeNull();
+    expect(localComputerDisabledReason({ capabilities, providerSupportsLocal: true, winuse: { installed: false } })).toBe(
+      "Bots use this PC through winuse, which isn't installed yet. To install it, run this in PowerShell: irm https://raw.githubusercontent.com/hoangvu12/winuse/main/install.ps1 | iex",
+    );
+    expect(localComputerDisabledReason({ capabilities, providerSupportsLocal: false, winuse: { installed: true } })).toBe(en["computer.problem.localAiCannot"]);
+  });
+
   it("states that Linux Auto never selects this computer", () => {
     expect(
       autoSelectsLocalComputer({

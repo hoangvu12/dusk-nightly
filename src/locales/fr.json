@@ -2276,6 +2276,7 @@
   "computer.problem.localNotReady": "Les bots ne peuvent pas encore utiliser cet ordinateur. Redémarrez {app} et réessayez.",
   "computer.problem.localNeedsApp": "Seule l'app {app} sur cet ordinateur peut laisser un bot l'utiliser. Ouvrez l'app ici pour l'utiliser.",
   "computer.problem.localWindows": "Les bots ne peuvent pas utiliser ce PC pour le moment. Redémarrez {app} et, si cela ne suffit pas, ouvrez Paramètres → Updates → Diagnostic.",
+  "computer.problem.localWinuseMissing": "Les bots utilisent ce PC via winuse, qui n'est pas encore installé. Pour l'installer, exécutez ceci dans PowerShell : {command}",
   "computer.problem.localMac": "Les bots ne peuvent pas encore utiliser ce Mac. Vérifiez que Dusk Bot est autorisé dans les rubriques Enregistrement de l'écran et Accessibilité des réglages système → Confidentialité et sécurité, puis redémarrez-le.",
   "place.view.vm.short": "Séparé de votre écran",
   "place.view.browserOff.short": "Désactivé",
