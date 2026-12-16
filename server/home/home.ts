@@ -8,7 +8,7 @@ import { writeFileAtomicIfChanged } from "../atomic.ts";
 import type { DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
-import type { SharedDoc } from "./docs.ts";
+import type { AgreedVersions, SharedDoc } from "./docs.ts";
 import { createSealer } from "./seal.ts";
 
 export const SYNC_MS = 2_000;
@@ -19,8 +19,9 @@ const homeWhich = linkRoute("home-which", z.object({}), choice);
 const homeSet = linkRoute("home-set", z.object({ home: z.string().min(1), at: z.number() }), choice);
 export const homePull = linkRoute("home-pull", z.object({ key: z.string(), versions: z.record(z.string(), z.number()) }),
   choice.extend({ key: z.string(), docs: z.record(z.string(), z.object({ version: z.number(), sealed: z.string() })), devices: z.array(device) }));
+const seenSchema = z.record(z.string(), z.string());
 const homePush = linkRoute("home-push",
-  z.object({ key: z.string(), docs: z.record(z.string(), z.object({ sealed: z.string(), at: z.number(), base: z.number(), join: z.boolean() })) }),
+  z.object({ key: z.string(), docs: z.record(z.string(), z.object({ sealed: z.string(), seen: seenSchema.nullable() })) }),
   z.object({ docs: z.record(z.string(), z.object({ version: z.number(), taken: z.enum(["replaced", "merged", "refused", "later"]) })) }));
 
 const stateSchema = z.object({
@@ -28,8 +29,8 @@ const stateSchema = z.object({
   at: z.number().default(0),
   versions: z.record(z.string(), z.number()).default({}),
   agreed: z.record(z.string(), z.string()).default({}),
-  changedAt: z.record(z.string(), z.number()).default({}),
-  pending: z.record(z.string(), z.object({ stamp: z.string(), at: z.number() })).default({}),
+  seen: z.record(z.string(), seenSchema).default({}),
+  pending: z.record(z.string(), z.object({ stamp: z.string() })).default({}),
   joinedHome: z.array(z.string()).default([]),
   devices: z.array(device).default([]),
 });
@@ -65,15 +66,14 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
       if (stamp === state.agreed[doc.name]) { delete state.pending[doc.name]; continue; }
       if (isHome()) {
         state.versions[doc.name] = (state.versions[doc.name] ?? 0) + 1;
-        state.changedAt[doc.name] = now();
         state.agreed[doc.name] = stamp;
-      } else if (state.pending[doc.name]?.stamp !== stamp) state.pending[doc.name] = { stamp, at: now() };
+      } else state.pending[doc.name] = { stamp };
     }
   }
 
   function adopt(home: string | null, at: number): boolean {
     if (at <= state.at || home === state.home) return false;
-    Object.assign(state, { home, at, versions: {}, agreed: {}, changedAt: {}, pending: {}, joinedHome: [], devices: [] });
+    Object.assign(state, { home, at, versions: {}, agreed: {}, seen: {}, pending: {}, joinedHome: [], devices: [] });
     reachable = false;
     save();
     return true;
@@ -122,7 +122,9 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
       const sent = answer.docs[doc.name];
       if (!sent || state.pending[doc.name] || !state.joinedHome.includes(doc.name)) continue;
       try {
-        doc.write(sealer.open(sent.sealed, answer.key));
+        const value = sealer.open(sent.sealed, answer.key);
+        doc.write(value);
+        if (doc.seen) state.seen[doc.name] = doc.seen(value);
       } catch (error) {
         console.warn(`home: could not keep Home's ${doc.name}: ${(error as Error).message}`);
         continue;
@@ -132,12 +134,14 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
     }
     const outgoing: z.input<typeof homePush.input>["docs"] = {};
     const sentStamps: Record<string, string> = {};
+    const sentSeen: Record<string, AgreedVersions> = {};
     for (const doc of docs) {
       const change = state.pending[doc.name];
       const own = change && readOf(doc);
       if (!change || !own) continue;
-      outgoing[doc.name] = { sealed: sealer.seal(own.value, answer.key), at: change.at, base: state.versions[doc.name] ?? 0, join: !state.joinedHome.includes(doc.name) };
+      outgoing[doc.name] = { sealed: sealer.seal(own.value, answer.key), seen: state.joinedHome.includes(doc.name) ? state.seen[doc.name] ?? {} : null };
       sentStamps[doc.name] = change.stamp;
+      if (doc.seen) sentSeen[doc.name] = doc.seen(own.value);
     }
     if (Object.keys(outgoing).length) {
       const pushed = await link.call(home, homePush, { key: sealer.publicKey, docs: outgoing }).catch(() => null);
@@ -148,6 +152,7 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
         if (state.pending[name]?.stamp === sentStamps[name]) delete state.pending[name];
         state.agreed[name] = sentStamps[name]!;
         if (!state.joinedHome.includes(name)) state.joinedHome.push(name);
+        if (result.taken !== "refused" && sentSeen[name]) state.seen[name] = sentSeen[name];
         if (result.taken === "replaced") state.versions[name] = result.version;
       }
     }
@@ -190,14 +195,12 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
       const version = state.versions[doc.name] ?? 0;
       const here = readOf(doc);
       if (!here || !version) { out[doc.name] = { version, taken: "later" }; continue; }
-      if (!change.join && change.base !== version && change.at < (state.changedAt[doc.name] ?? 0)) { out[doc.name] = { version, taken: "refused" }; continue; }
       const value = sealer.open(change.sealed, key);
       try {
-        const next = change.join ? doc.merge(here.value, value) : value;
+        const next = doc.merge(here.value, value, change.seen ?? undefined);
         if (!same(next, here.value)) {
           doc.write(next);
           state.versions[doc.name] = version + 1;
-          state.changedAt[doc.name] = change.join ? now() : change.at;
           state.agreed[doc.name] = stampOf(doc) ?? "";
         }
       } catch (error) {
