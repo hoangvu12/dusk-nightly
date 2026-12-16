@@ -128,7 +128,7 @@ beforeAll(async () => {
       PATH: engineFreePath(fixtureHome, process.env.PATH), DUSK_TEST_SEALED_PATH: "1", HOME: fixtureHome, USERPROFILE: fixtureHome, DUSK_DATA_DIR: data,
       APPDATA: join(fixtureHome, "appdata"), LOCALAPPDATA: join(fixtureHome, "localappdata"),
       TEMP: fixtureHome, TMP: fixtureHome, TMPDIR: fixtureHome,
-      DUSK_PORT: String(port), DUSK_WEBHOOK_PORT: String(port + 1), DUSK_STATIC_DIR: ui,
+      DUSK_PORT: String(port), DUSK_WEBHOOK_PORT: String(port + 1), DUSK_STATIC_DIR: ui, DUSK_PHONE_TOOLS: "1",
     }, stdio: ["ignore", "pipe", "pipe"],
   });
   child.stdout!.on("data", () => {});

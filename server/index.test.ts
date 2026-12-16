@@ -1059,6 +1059,7 @@ beforeAll(async () => {
       DUSK_AGENT_BROWSER_PATH: join(home, "fake-agent-browser"),
       // Production uses 15 s; the real timer path stays, but fast.
       DUSK_SSE_HEARTBEAT_MS: "50",
+      DUSK_PHONE_TOOLS: "1",
       FAKE_CLAUDE_MODE: "hang",
       FAKE_CLAUDE_DUMP: fakeClaudeDump,
       FAKE_CLAUDE_PROMPTS: fakeClaudePrompts,
