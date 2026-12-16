@@ -141,7 +141,7 @@ export default async function afterPack(context) {
   // must fail here, before signing, rather than silently ship without Chrome.
   if (!hasBrowser && context.electronPlatformName === "darwin") {
     await validateBrowserPart(resources, `darwin-${arch}`, Boolean(context.packager));
-  } else if (hasBrowser || context.packager) {
+  } else if (hasBrowser || (context.packager && context.electronPlatformName !== "win32")) {
     if (!arch) throw new Error(`Unsupported desktop browser package architecture: ${context.arch}`);
     await verifyBrowserBundle(browserRoot, `${context.electronPlatformName}-${arch}`);
   }

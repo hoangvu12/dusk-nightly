@@ -7,12 +7,13 @@ const f = vi.hoisted(() => ({
   signInFocus: null as null | { botId: string; messageId: string; url: string; site: string; place: "browser" | "cloud" | "vm" | "local"; requestId: number; consumed: boolean },
   computerControl: {} as Record<string, { held: boolean; helpReason: string | null; help?: { botId: string; threadId: string; messageId: string; site: string; place: "browser" | "cloud" | "vm" | "local" } | null }>,
   cloudHome: true,
+  browser: false,
 }));
 
 vi.mock("@/state/store", () => ({
   useStore: () => ({
     state: {
-      config: { cloudHome: f.cloudHome, browserEngine: { engine: "chrome" } },
+      config: { cloudHome: f.cloudHome, browserEngine: { engine: "chrome" }, features: { browser: f.browser } },
       signInFocus: f.signInFocus,
       computerControl: f.computerControl,
     },
@@ -58,6 +59,7 @@ beforeEach(() => {
   f.signInFocus = null;
   f.computerControl = {};
   f.cloudHome = true;
+  f.browser = false;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -76,6 +78,7 @@ describe("ComputerTab browser sign-in takeover on server/cloud bots", () => {
   });
 
   it("shows the live built-in browser when a browser sign-in takeover is requested for a cloud bot", async () => {
+    f.browser = true;
     f.signInFocus = { botId: "micro", messageId: "m1", url: "https://youtube.com/", site: "youtube.com", place: "browser", requestId: 1, consumed: false };
     await render();
     expect(host.querySelector("[data-stub-local-browser]")).not.toBeNull();
@@ -86,6 +89,7 @@ describe("ComputerTab browser sign-in takeover on server/cloud bots", () => {
   });
 
   it("shows the live built-in browser whenever computerControl reports an active browser help request", async () => {
+    f.browser = true;
     f.computerControl = { micro: { held: false, helpReason: "sign in to youtube.com", help: { botId: "micro", threadId: "t1", messageId: "m1", site: "youtube.com", place: "browser" } } };
     await render();
     expect(host.querySelector("[data-stub-local-browser]")).not.toBeNull();

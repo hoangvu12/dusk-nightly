@@ -5660,6 +5660,8 @@
   "settings.vault.noneHere": "まだ何もありません。",
   "server.botDesktop.building": "コンピューターを準備しています。数分かかります。",
   "server.botDesktop.strict": "このマシンには gVisor もユーザー名前空間のリマップもないため、コンピューターは厳格モードで動作します。sudo は使えず、変更できるのはホームフォルダーだけです。",
+  "server.removedPlaces.vm": "このボットの作業先は「専用デスクトップ」でしたが、このバージョンの dusk bot には含まれていないため、「自動」になりました。",
+  "server.removedPlaces.browser": "このボットの作業先は「ブラウザー」でしたが、このバージョンの dusk bot には含まれていないため、「自動」になりました。",
   "computer.botWaking": "{name}が起きています",
   "seal.untrusted": "このサーバーは、このアプリがリンクしたサーバーであることを証明できなかったため、何も送信しませんでした。再インストールした場合は、もう一度リンクしてください。",
   "routeTraffic.title": "このコンピュータ経由で通信する",

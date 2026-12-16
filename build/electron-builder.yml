@@ -183,24 +183,12 @@ win:
       to: windows-speech.ps1
     - from: dist-native/cloudflared/win32-x64/cloudflared.exe
       to: cloudflared/cloudflared.exe
-    - from: dist-native/browser/win32-x64
-      to: browser-engine
     - from: dist-native/duckdb/win32-x64/node_modules
       to: duckdb/node_modules
-    # CUA driver and SDK for Windows — must live outside ASAR for native modules
-    - from: dist-native/cua-win32-x64/cua-driver.exe
-      to: cua-driver.exe
-    - from: dist-native/cua-win32-x64/cua-driver-background.exe
-      to: cua-driver-background.exe
-    - from: dist-native/cua-win32-x64/cua-sdk
-      to: cua-sdk
   # sha1 dual-signing is obsolete since Windows 7 SHA-2 support; Azure Artifact Signing ignores this list.
   signtoolOptions:
     signingHashAlgorithms: [sha256]
-  # vendor executables keep their own bytes: cloudflared, agent-browser and chrome-headless-shell are pinned by
-  # SHA-256, and cua-driver.exe already carries Cua AI, Inc.'s Authenticode signature. Every other .exe is signed,
-  # cua-driver-background.exe included (its derivation removes the upstream signature).
-  signExts: ["!cloudflared.exe", "!agent-browser.exe", "!chrome-headless-shell.exe", "!cua-driver.exe"]
+  signExts: ["!cloudflared.exe"]
 
 nsis:
   # the app archive inside the installer is packed non-solid with a 1 MB dictionary (app-builder-lib 26

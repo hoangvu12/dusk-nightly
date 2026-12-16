@@ -606,13 +606,16 @@ describe("configuration boundaries", () => {
     });
     expect(skillAuthoringEnabled({ features: { skillAuthoring: false } })).toBe(false);
     expect(parseConfigPatch({ features: { skillRecorder: true } })).toEqual({ features: {} });
-    expect(builtInBrowserEnabled({})).toBe(true);
-    expect(builtInBrowserEnabled({ features: { skillAuthoring: true } })).toBe(true);
+    const ownBrowser = { DUSK_AGENT_BROWSER_PATH: "/opt/agent-browser" };
+    expect(builtInBrowserEnabled({}, {})).toBe(false);
+    expect(builtInBrowserEnabled({ features: { browser: true } }, {})).toBe(false);
+    expect(builtInBrowserEnabled({}, ownBrowser)).toBe(true);
+    expect(builtInBrowserEnabled({ features: { skillAuthoring: true } }, ownBrowser)).toBe(true);
     expect(parseConfigPatch({ features: { browser: false } })).toEqual({ features: { browser: false } });
-    expect(builtInBrowserEnabled({ features: { browser: false } })).toBe(false);
-    expect(builtInBrowserEnabled({ features: { browser: true } })).toBe(true);
-    const cloudHome = { DUSK_CLOUD_ROLE: "home", DUSK_CLOUD_MACHINE_ID: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93" };
-    expect(builtInBrowserEnabled({}, { DUSK_PUBLIC_URL: "https://selfhosted.example.test" })).toBe(true);
+    expect(builtInBrowserEnabled({ features: { browser: false } }, ownBrowser)).toBe(false);
+    expect(builtInBrowserEnabled({ features: { browser: true } }, ownBrowser)).toBe(true);
+    const cloudHome = { DUSK_CLOUD_ROLE: "home", DUSK_CLOUD_MACHINE_ID: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93", ...ownBrowser };
+    expect(builtInBrowserEnabled({}, { DUSK_PUBLIC_URL: "https://selfhosted.example.test", ...ownBrowser })).toBe(true);
     expect(builtInBrowserEnabled({}, cloudHome)).toBe(true);
     expect(builtInBrowserEnabled({ features: { browser: false } }, cloudHome)).toBe(false);
     expect(parseConfigPatch({ browserProfiles: [{ id: "work", name: " Work " }] })).toEqual({

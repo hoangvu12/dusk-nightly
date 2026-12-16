@@ -311,7 +311,8 @@ export function ComputerTab({ bot, derived, cloudFor }: {
     if (wasHelpBrowser.current && !helpBrowser) setBrowserTakeover(false);
     wasHelpBrowser.current = helpBrowser;
   }, [helpBrowser]);
-  const showBrowser = !ownScreen || helpBrowser || browserTakeover;
+  const browserOn = builtInBrowserEnabled(state.config);
+  const showBrowser = browserOn && (!ownScreen || helpBrowser || browserTakeover);
   // opening the tab wakes the bot's own computer; one still lingering from a moment ago is already awake
   const wakesOnOpen = ownScreen && current !== "off";
   const wakeAsked = useRef<string | null>(null);
@@ -319,12 +320,12 @@ export function ComputerTab({ bot, derived, cloudFor }: {
     wakeAsked.current = bot.id;
     if (!computerLingering(bot.id)) queueComputerWake(bot.id);
   }
-  const browserOnly = !showBrowser && !addComputer && shown?.noComputer === true;
+  const browserOnly = browserOn && !showBrowser && !addComputer && shown?.noComputer === true;
   const browserAfter = local ? cloudOffer : toCloud && <CloudDesktopCta bots={cloudBots} stage={stage} label={cloudLabel} />;
 
   return (
     <div data-panel-tabpanel="computer">
-      {!showBrowser && !browserOnly && !local && current !== "off" && bot.browser !== false && builtInBrowserEnabled(state.config)
+      {!showBrowser && !browserOnly && !local && current !== "off" && bot.browser !== false && browserOn
         && <div className="mb-3 empty:hidden"><LocalBrowserSection bot={bot} onlyWhileOpen /></div>}
       {showBrowser ? <LocalBrowserSection bot={bot} after={browserAfter} onBrowserClosed={ownScreen ? () => setBrowserTakeover(false) : undefined} /> : <>
         {browserOnly && <LocalBrowserSection bot={bot} after={browserAfter} />}

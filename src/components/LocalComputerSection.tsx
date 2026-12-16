@@ -14,6 +14,7 @@ import { useCopyFeedback } from "@/lib/copy-text";
 import { cn } from "@/lib/cn";
 import { useStore } from "@/state/store";
 import { openPlaceSetup } from "@/lib/place-setup";
+import { placeOffered } from "@/lib/place";
 import { VpsComputersCard } from "./VpsComputersCard";
 import { DirectLinkRow } from "./DirectLinkRow";
 import { RouteTrafficRow } from "./RouteTrafficRow";
@@ -454,7 +455,9 @@ export function LocalVmIdleTimeoutSetting({
 }
 
 export function LocalComputerSection() {
-  const cloudHome = useStore().state.config?.cloudHome === true;
+  const { config } = useStore().state;
+  const cloudHome = config?.cloudHome === true;
+  const privateDesktop = placeOffered("vm", config);
   const [status, setStatus] = useState<Status | null>(null);
   const [loading, setLoading] = useState(true);
   const sub = useSubPage();
@@ -520,7 +523,7 @@ export function LocalComputerSection() {
   }, []);
 
   useEffect(() => {
-    if (cloudHome) return;
+    if (!privateDesktop) return;
     let active = true;
     let timer: number | undefined;
     let controller: AbortController | undefined;
@@ -546,7 +549,7 @@ export function LocalComputerSection() {
       controller?.abort();
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [cloudHome, refresh, refreshKey]);
+  }, [privateDesktop, refresh, refreshKey]);
 
   useEffect(() => {
     if (status?.mode !== "per-bot") {
@@ -770,7 +773,7 @@ export function LocalComputerSection() {
   const announcer = <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</p>;
 
   // Setup and options is its own page of this one: the private desktop's policy, its setup steps and its storage
-  if (sub.at === PRIVATE_SETUP_PAGE && !cloudHome) {
+  if (sub.at === PRIVATE_SETUP_PAGE && privateDesktop) {
     return (
       <>
         {announcer}
@@ -898,6 +901,7 @@ export function LocalComputerSection() {
           <DirectLinkRow />
           <RouteTrafficRow />
           <MacControlRow />
+          {privateDesktop && <>
           <ItemRow
             title={t("settings.w6a.private.title")}
             hint={<span aria-live="polite">{loading
@@ -930,6 +934,7 @@ export function LocalComputerSection() {
           </ItemRow>
           {error && <NoteRow tone="danger">{error}</NoteRow>}
           <NavRow data-panel-page={PRIVATE_SETUP_PAGE} title={t("settings.w6a.private.more")} onClick={() => sub.open(PRIVATE_SETUP_PAGE, t("settings.w6a.private.more"))} />
+          </>}
         </RowsCard>
       )}
       <MacLocalControl />

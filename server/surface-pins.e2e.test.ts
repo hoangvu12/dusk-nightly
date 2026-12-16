@@ -23,7 +23,6 @@ describe("surface pin provenance against the real server", () => {
   let vpsStateFile = "";
   let finishFile = "";
   let cuaDescriptor = "";
-  let inertBrowser = "";
   let output = "";
   let child: ChildProcess | null = null;
   let base = "";
@@ -56,6 +55,12 @@ describe("surface pin provenance against the real server", () => {
     try { return JSON.parse(readFileSync(dumpFile, "utf8")); } catch { return null; }
   }, Boolean);
   const mountedComputer = (sent: any) => sent.mcpConfig.mcpServers.computer;
+  const onBox = (sent: any) => mountedComputer(sent)?.args.includes("fixture-vps-mcp") === true;
+  const boxRunningFor = async (botId: string) => {
+    await apiOk("PUT", "/api/config", { vps: { sshAlias: "fixture-vps", mode: "per-bot" } });
+    vpsState({ containers: { [botId]: "running" } });
+  };
+  const noBox = () => apiOk("PUT", "/api/config", { vps: { sshAlias: "" } });
   // The first screen tools/call, exactly as the mounted proxy issues it: a claim and its pin land on use, not on mount.
   const gate = (c: any) => fetch(c.env.DUSK_CONTROL_URL, {
     headers: { authorization: `Bearer ${c.env.DUSK_CONTROL_TOKEN}` },
@@ -74,7 +79,7 @@ describe("surface pin provenance against the real server", () => {
     writeFileSync(join(data, "bots.json"), JSON.stringify(bots, null, 2));
   };
 
-  async function start(withBrowser = false) {
+  async function start() {
     const port = await freePortBlock([0, 1]);
     base = `http://127.0.0.1:${port}`;
     output = "";
@@ -87,7 +92,6 @@ describe("surface pin provenance against the real server", () => {
         TEMP: home, TMP: home, TMPDIR: home,
         DUSK_PORT: String(port), DUSK_WEBHOOK_PORT: String(port + 1), DUSK_STATIC_DIR: ui, DUSK_TEST_VM_STATE: stateFile, DUSK_TEST_VPS_STATE: vpsStateFile,
         DUSK_USER_DATA: join(home, "user-data"), DUSK_TEST_DESKTOP_CUA_CONNECTION: cuaDescriptor,
-        ...(withBrowser ? { DUSK_AGENT_BROWSER_PATH: inertBrowser, AGENT_BROWSER_EXECUTABLE_PATH: inertBrowser } : {}),
       }, stdio: ["ignore", "pipe", "pipe"],
     });
     child = proc;
@@ -120,13 +124,9 @@ describe("surface pin provenance against the real server", () => {
     vpsStateFile = join(home, "vps.json");
     finishFile = join(home, "finish");
     cuaDescriptor = join(home, "user-data", "cua-connection.json");
-    inertBrowser = join(home, "agent-browser");
-    writeFileSync(inertBrowser, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     vmState();
     vpsState();
     mkdirSync(data);
-    // an existing shared desktop home is what lets Auto find the fake Local VM at boot
-    mkdirSync(join(data, "vm-home"));
     mkdirSync(join(ui, "assets"), { recursive: true });
     writeFileSync(join(ui, "index.html"), "<title>Surface pins</title>");
     writeFileSync(join(ui, "assets", "test.css"), "body{}");
@@ -163,19 +163,21 @@ describe("surface pin provenance against the real server", () => {
     await start();
     const { bot } = await apiOk("POST", "/api/bots", { name: "Busy Pin Bot" });
     const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, {});
+    await boxRunningFor(bot.id);
     resetTurn();
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Work slowly.", threadId: task.threadId });
     await busy(bot.id, task.threadId);
     expect(await gate(mountedComputer(await dump()))).toEqual({ held: false, helpOpen: false });
-    await until(() => savedTask(bot.id, task.threadId)?.surface === "vm", Boolean);
-    const refused = await api("PATCH", `/api/bots/${bot.id}/tasks/${task.threadId}`, { surface: "vm" });
+    await until(() => savedTask(bot.id, task.threadId)?.surface === "cloud", Boolean);
+    const refused = await api("PATCH", `/api/bots/${bot.id}/tasks/${task.threadId}`, { surface: "local" });
     expect(refused.status).toBe(409);
     const pinned = savedTask(bot.id, task.threadId)!;
-    expect(pinned.surface).toBe("vm");
+    expect(pinned.surface).toBe("cloud");
     expect(pinned.surfaceSource).toBe("auto");
     writeFileSync(finishFile, "finish");
     await idle(bot.id, task.threadId);
     await apiOk("DELETE", `/api/bots/${bot.id}`);
+    await noBox();
     await stop();
   });
 
@@ -191,18 +193,18 @@ describe("surface pin provenance against the real server", () => {
     await stop();
     editSavedBot(bot.id, saved => {
       Object.assign(saved.tasks.find((task: any) => task.threadId === autoMismatch.threadId), { surface: "local", surfaceSource: "auto" });
-      Object.assign(saved.tasks.find((task: any) => task.threadId === autoMatch.threadId), { surface: "vm", surfaceSource: "auto" });
+      Object.assign(saved.tasks.find((task: any) => task.threadId === autoMatch.threadId), { surface: "cloud", surfaceSource: "auto" });
     });
     await start();
     expect(output).not.toContain("auto-pinned");
     expect(savedTask(bot.id, autoMismatch.threadId)?.surface).toBe("local");
-    await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: "vm" });
+    await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" });
     expect(savedTask(bot.id, autoMismatch.threadId)?.surface).toBeUndefined();
     expect(savedTask(bot.id, personMismatch.threadId)).toMatchObject({ surface: "local", surfaceSource: "user" });
-    expect(savedTask(bot.id, autoMatch.threadId)?.surface).toBe("vm");
+    expect(savedTask(bot.id, autoMatch.threadId)?.surface).toBe("cloud");
     await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: null });
     expect(savedTask(bot.id, personMismatch.threadId)).toMatchObject({ surface: "local", surfaceSource: "user" });
-    expect(savedTask(bot.id, autoMatch.threadId)?.surface).toBe("vm");
+    expect(savedTask(bot.id, autoMatch.threadId)?.surface).toBe("cloud");
     expect(savedTask(bot.id, autoMismatch.threadId)?.surface).toBeUndefined();
     await apiOk("DELETE", `/api/bots/${bot.id}`);
     await stop();
@@ -236,14 +238,15 @@ describe("surface pin provenance against the real server", () => {
     await stop();
   });
 
-  it("mounts the VM for a turn into a thread auto-pinned to this computer", async () => {
+  it("mounts the cloud computer for a turn into a thread auto-pinned to this computer", async () => {
     await start();
     const { bot } = await apiOk("POST", "/api/bots", { name: "Incident Bot" });
     const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, {});
     await apiOk("PATCH", `/api/bots/${bot.id}/tasks/${task.threadId}`, { surface: "local" });
+    await boxRunningFor(bot.id);
     await stop();
     editSavedBot(bot.id, saved => {
-      saved.computer = "vm";
+      saved.computer = "cloud";
       saved.tasks.find((entry: any) => entry.threadId === task.threadId).surfaceSource = "auto";
     });
     await start();
@@ -254,79 +257,36 @@ describe("surface pin provenance against the real server", () => {
     resetTurn();
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Work where you should.", threadId: task.threadId });
     const sent = await dump();
-    expect(sent.systemPrompt).toContain("Local VM");
-    expect(mountedComputer(sent).args.some((arg: string) => arg.includes("container-mcp"))).toBe(true);
+    expect(onBox(sent)).toBe(true);
     expect(sent.systemPrompt).not.toContain("You can act on the user's computer");
     writeFileSync(finishFile, "finish");
     await idle(bot.id, task.threadId);
     expect(savedTask(bot.id, task.threadId)?.surface).toBeUndefined();
     await apiOk("DELETE", `/api/bots/${bot.id}`);
+    await noBox();
     await stop();
   });
-
-  it("mounts the built-in browser beside the computer in a thread a teammate opened, and not in a person's thread", async () => {
-    await start(true);
-    const { bot } = await apiOk("POST", "/api/bots", { name: "Delegated Browser Bot" });
-    const [own, delegated] = (await Promise.all([
-      apiOk("POST", `/api/bots/${bot.id}/tasks`, {}),
-      apiOk("POST", `/api/bots/${bot.id}/tasks`, {}),
-    ])).map(({ task }) => task);
-    await stop();
-    editSavedBot(bot.id, saved => {
-      saved.browserProfile = "guest";
-      // a thread a teammate opened in its own folder; a "work" thread would fold into the bot's own chat at start
-      saved.tasks.find((task: any) => task.threadId === delegated.threadId).openedBy = { botId: "coordinator", name: "Coordinator", at: Date.now() };
-    });
-    const turnIn = async (threadId: string) => {
-      resetTurn();
-      await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Check the signed-in page.", threadId });
-      const servers = (await dump()).mcpConfig.mcpServers;
-      writeFileSync(finishFile, "finish");
-      await idle(bot.id, threadId);
-      return servers;
-    };
-    for (const computer of [undefined, "vm"]) {
-      if (computer) {
-        await stop();
-        editSavedBot(bot.id, saved => { saved.computer = computer; });
-        for (const threadId of [own.threadId, delegated.threadId]) {
-          editSavedBot(bot.id, saved => {
-            const task = saved.tasks.find((entry: any) => entry.threadId === threadId);
-            delete task.surface;
-            delete task.surfaceSource;
-          });
-        }
-      }
-      await start(true);
-      const person = await turnIn(own.threadId);
-      expect(person.computer?.args.some((arg: string) => arg.includes("container-mcp")), `${computer} person`).toBe(true);
-      expect(person.browser, `${computer} person`).toBeUndefined();
-      const teammate = await turnIn(delegated.threadId);
-      expect(teammate.computer?.args.some((arg: string) => arg.includes("container-mcp")), `${computer} teammate`).toBe(true);
-      expect(teammate.browser, `${computer} teammate`).toBeDefined();
-    }
-    await stop();
-  }, 60_000);
 
   it("records future auto pins and moves them when Works on changes", async () => {
     await start();
     const { bot } = await apiOk("POST", "/api/bots", { name: "New Auto Pin Bot" });
     const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, {});
+    await boxRunningFor(bot.id);
     resetTurn();
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Use the available computer.", threadId: task.threadId });
-    expect(mountedComputer(await dump()).args.some((arg: string) => arg.includes("container-mcp"))).toBe(true);
+    expect(onBox(await dump())).toBe(true);
     expect(savedTask(bot.id, task.threadId)).not.toHaveProperty("surface");
     expect(await gate(mountedComputer(await dump()))).toEqual({ held: false, helpOpen: false });
-    await until(() => savedTask(bot.id, task.threadId)?.surface === "vm", Boolean);
-    expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "vm", surfaceSource: "auto" });
+    await until(() => savedTask(bot.id, task.threadId)?.surface === "cloud", Boolean);
+    expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "cloud", surfaceSource: "auto" });
     expect(await threadState(bot.id, task.threadId)).not.toHaveProperty("surfaceSource");
-    expect(await threadState(bot.id, task.threadId)).toMatchObject({ surface: "vm", surfaceAuto: true });
+    expect(await threadState(bot.id, task.threadId)).toMatchObject({ surface: "cloud", surfaceAuto: true });
     expect(savedTask(bot.id, task.threadId)).not.toHaveProperty("surfaceAuto");
     writeFileSync(finishFile, "finish");
     await idle(bot.id, task.threadId);
     await stop();
     await start();
-    expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "vm", surfaceSource: "auto" });
+    expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "cloud", surfaceSource: "auto" });
     await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: "off" });
     expect(savedTask(bot.id, task.threadId)?.surface).toBeUndefined();
     expect(savedTask(bot.id, task.threadId)?.surfaceSource).toBeUndefined();
@@ -336,6 +296,7 @@ describe("surface pin provenance against the real server", () => {
     writeFileSync(finishFile, "finish");
     await idle(bot.id, task.threadId);
     await apiOk("DELETE", `/api/bots/${bot.id}`);
+    await noBox();
     await stop();
   });
 

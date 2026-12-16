@@ -339,8 +339,11 @@ describe("Settings → Computers on a dusk bot Cloud home", () => {
   // the labels and row names the page draws
   const cards = () => [...renderToStaticMarkup(createElement(LocalComputerSection)).matchAll(/<(?:div|h3)[^>]*data-(?:row-title|settings-heading)=""[^>]*>([^<]+)<\/(?:div|h3)>/g)].map((match) => match[1]);
 
-  it("sets up a Local VM on a desktop or self-hosted server", () => {
-    expect(cards()).toEqual(expect.arrayContaining(["Your VPS", "Private desktop", "Setup and options"]));
+  it("shows no Local VM on a desktop or self-hosted server either, since this build has none", () => {
+    const titles = cards();
+    expect(titles).toContain("Your VPS");
+    expect(titles).not.toContain("Private desktop");
+    expect(titles).not.toContain("Setup and options");
   });
 
   it("shows no Local VM, and no steps to install one, where it cannot exist", () => {

@@ -18,7 +18,7 @@ async function call(method: string, path: string, body?: unknown, headers: Recor
 }
 
 beforeAll(async () => {
-  fixture = await launchVerificationServer();
+  fixture = await launchVerificationServer(process.env, undefined, undefined, { binaryPath: "/opt/agent-browser", executablePath: "/opt/chrome" });
   const env = { DUSK_URL: fixture.info.url };
   expect((await runControlDusk(["doctor"], { env }) as any).ok).toBe(true);
   const created = await runControlDusk(["new-bot", "--name", "Browser profile fixture"], { env }) as any;
@@ -50,7 +50,7 @@ describe("live browser route authorization", () => {
     const crossOrigin = await call(method, path, body, { ...remote, cookie: ownerCookie, origin: "https://attacker.invalid" });
     expect(crossOrigin.status).toBe(403);
     expect(crossOrigin.body.error).toContain("cross-origin");
-    // No native browser is installed or launched in this fixture; the built-in browser is on by default, so the first gate met is the missing engine.
+    // The fixture names an agent-browser that is not there, so with the built-in browser on the first gate met is the missing engine.
     expect((await call("PATCH", "/api/config", { features: { browser: true } })).status).toBe(200);
     const onByDefault = await call(method, path, body, { ...remote, cookie: ownerCookie });
     expect(onByDefault.status).toBe(503);

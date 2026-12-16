@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cloudHomePlaceRefusal } from "./cloud-home.ts";
+import { LOCAL_VM_REMOVED } from "./removed-places.ts";
 import { computerKindForResource, ManagedDesktopPolicy, mcpEntryMatches, parseManagedPolicy, type ManagedPolicy } from "./managed-policy.ts";
 
 const policies: ManagedDesktopPolicy[] = [];
@@ -142,8 +143,8 @@ describe("claim-time computer refusal in bindTurnComputer", () => {
   const refusal = source.slice(refusalStart + 1, source.indexOf("\n}\n", refusalStart) + 3);
   const code = ts.transpileModule(refusal + guard, { compilerOptions: { target: ts.ScriptTarget.ESNext } }).outputText;
   const bind = (managedPolicy: ManagedDesktopPolicy, cloudHome = false) =>
-    new Function("managedPolicy", "computerKindForResource", "CLOUD_HOME", "cloudHomePlaceRefusal", `${code}; return bindTurnComputer;`)(
-      managedPolicy, computerKindForResource, cloudHome ? { machineId: "fixture" } : null, cloudHomePlaceRefusal,
+    new Function("managedPolicy", "computerKindForResource", "CLOUD_HOME", "cloudHomePlaceRefusal", "LOCAL_VM_REMOVED", `${code}; return bindTurnComputer;`)(
+      managedPolicy, computerKindForResource, cloudHome ? { machineId: "fixture" } : null, cloudHomePlaceRefusal, LOCAL_VM_REMOVED,
     ) as (owner: unknown, resource: string) => Promise<string>;
 
   it("refuses a disallowed kind before claiming anything", async () => {
@@ -152,12 +153,12 @@ describe("claim-time computer refusal in bindTurnComputer", () => {
     const bindTurnComputer = bind(managed);
     await expect(bindTurnComputer({}, "computer:host")).rejects.toThrow("Fixture Agency does not allow bots to use this computer.");
     await expect(bindTurnComputer({}, "computer:vps:alias:bot")).rejects.toThrow("VPS computers");
-    await expect(bindTurnComputer({}, "computer:vm:shared")).resolves.toBe("claimed");
+    await expect(bindTurnComputer({}, "computer:vm:shared")).rejects.toThrow(LOCAL_VM_REMOVED);
     managed.apply(null);
     await expect(bindTurnComputer({}, "computer:host")).resolves.toBe("claimed");
   });
 
-  it("refuses this computer and a Local VM on a dusk bot Cloud home, and nothing else", async () => {
+  it("refuses this computer on a dusk bot Cloud home and a Local VM anywhere, and nothing else", async () => {
     expect(refusalStart).toBeGreaterThan(0);
     const { managed } = overlay(null);
     const bindTurnComputer = bind(managed, true);
@@ -166,6 +167,6 @@ describe("claim-time computer refusal in bindTurnComputer", () => {
     await expect(bindTurnComputer({}, "computer:box:bx_1")).resolves.toBe("claimed");
     await expect(bindTurnComputer({}, "computer:vps:alias:bot")).resolves.toBe("claimed");
     await expect(bind(managed)({}, "computer:host")).resolves.toBe("claimed");
-    await expect(bind(managed)({}, "computer:vm:shared")).resolves.toBe("claimed");
+    await expect(bind(managed)({}, "computer:vm:shared")).rejects.toThrow(LOCAL_VM_REMOVED);
   });
 });

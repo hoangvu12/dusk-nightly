@@ -38,8 +38,11 @@ type Host = ReturnType<typeof createBrowserHost>;
 const hosts: Host[] = [];
 // The new engine counts as able to run here whatever this machine has installed: these check the host's routing, and
 // a runner whose Chrome is missing or policy-managed (the Windows runner) would otherwise answer every call with null.
-beforeEach(() => { vi.spyOn(ChromeEngine.prototype, "summary").mockReturnValue({ kind: "engine", version: "dusk-cdp", chrome: "fixture Chrome" }); });
-afterEach(async () => { vi.mocked(ChromeEngine.prototype.summary).mockRestore(); await Promise.all(hosts.splice(0).map((host) => host.browserRuntime.closeAll())); });
+beforeEach(() => {
+  vi.stubEnv("DUSK_AGENT_BROWSER_PATH", "/opt/agent-browser");
+  vi.spyOn(ChromeEngine.prototype, "summary").mockReturnValue({ kind: "engine", version: "dusk-cdp", chrome: "fixture Chrome" });
+});
+afterEach(async () => { vi.unstubAllEnvs(); vi.mocked(ChromeEngine.prototype.summary).mockRestore(); await Promise.all(hosts.splice(0).map((host) => host.browserRuntime.closeAll())); });
 
 const turn = { threadId: "thread-1", generation: "gen-1" };
 

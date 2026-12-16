@@ -1,6 +1,3 @@
-// The real server after an app update, with the Local VM's container boundary replaced (group-local-vm-hooks.mjs) and a fake
-// docker standing in for a VPS: a bot's old desktop is never swapped for the person's own computer, an old Local VM updates
-// itself while nothing uses it and keeps its sign-ins, and a turn that needs that desktop waits for it.
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,14 +7,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { FAKE_SSH_RUNS_DOCKER_ON_BOX } from "../scripts/testing/fake-ssh-box.ts";
 import { writeFileAtomic } from "./atomic.ts";
-import { HOST_WHILE_UPDATING, LOCAL_VM_UPDATING, LOCAL_VM_UPDATING_PROBLEM, VPS_OUTDATED_HINT } from "./desktop-updates.ts";
+import { VPS_OUTDATED_HINT } from "./desktop-updates.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
-import { shouldMountLocalComputer } from "./local-routing.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { VPS_CONTAINER_LABEL, VPS_MANAGED_LABEL, vpsContainerName } from "./vps-computer.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const OLD_DESKTOP = { containers: ["shared"], outdated: ["shared"], imageMissing: true, holdPull: true };
 
 // Two VPS hosts that answer like Docker over SSH: neither has the image for this release, old-vps holds a bot's container on
 // the previous one and new-vps none. The sealed server gives its children no system folder on PATH, and sed lives there.
@@ -39,7 +34,7 @@ const OLD_VPS_CONTAINER = JSON.stringify([{
   State: { Running: true }, NetworkSettings: { Networks: { bridge: { IPAddress: "172.17.0.9" } } }, Mounts: [], HostConfig: {},
 }]);
 
-describe.skipIf(process.platform === "win32")("a bot's old desktop after an app update", () => {
+describe.skipIf(process.platform === "win32")("a bot's old VPS desktop after an app update, never swapped for the person's own computer", () => {
   let home = "";
   let data = "";
   let stateFile = "";
@@ -50,12 +45,7 @@ describe.skipIf(process.platform === "win32")("a bot's old desktop after an app 
   let child: ChildProcess | null = null;
   let base = "";
 
-  // an existing desktop has its home folder, which is how the server finds it again at boot
-  const vm = (state: { containers?: string[] } & Record<string, unknown>) => {
-    if (state.containers?.includes("shared")) mkdirSync(join(data, "vm-home"), { recursive: true });
-    return writeFileAtomic(stateFile, JSON.stringify(state));
-  };
-  const readVm = () => JSON.parse(readFileSync(stateFile, "utf8"));
+  const vm = (state: Record<string, unknown>) => writeFileAtomic(stateFile, JSON.stringify(state));
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(base + path, {
       method, headers: { "content-type": "application/json" },
@@ -85,7 +75,6 @@ describe.skipIf(process.platform === "win32")("a bot's old desktop after an app 
       return JSON.stringify(sent.prompt ?? "").includes(text) ? sent : null;
     } catch { return null; }
   }, Boolean, `the turn for "${text}"`);
-  const messages = async (threadId: string) => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).body.messages as any[];
   const idle = (botId: string, threadId: string) => until(() => api("GET", "/api/bots?messages=0").then(({ body }) =>
     body.bots.find((bot: any) => bot.id === botId)?.tasks.find((task: any) => task.threadId === threadId)), task => !task?.busy, "the turn ending");
   const send = async (botId: string, text: string) => {
@@ -98,7 +87,6 @@ describe.skipIf(process.platform === "win32")("a bot's old desktop after an app 
     await idle(botId, threadId);
     rmSync(finishFile, { force: true });
   };
-  const actions = () => (readVm().actions ?? []).map((entry: { action: string }) => entry.action) as string[];
 
   async function start() {
     const port = await freePortBlock([0, 1]);
@@ -174,106 +162,6 @@ describe.skipIf(process.platform === "win32")("a bot's old desktop after an app 
     await stop();
     rmSync(dumpFile, { force: true });
   });
-
-  it("gives an Auto chat no computer and a plain note, updates the desktop by itself keeping sign-ins, then lets Auto work again", async () => {
-    vm(OLD_DESKTOP);
-    await start();
-    const { bot } = await apiOk("POST", "/api/bots", { name: "Desk Auto Bot", browser: false });
-    const threadId = await send(bot.id, "Check the dashboard on the desktop.");
-    const sent = await dumpFor("Check the dashboard on the desktop.");
-    expect(sent.mcpConfig?.mcpServers?.computer, "neither the old desktop nor this computer is mounted").toBeUndefined();
-    expect(sent.systemPrompt).toContain("This bot's Local VM desktop is being updated to the new version");
-    expect(sent.systemPrompt).toContain("do not use another computer");
-    expect((await api("GET", "/api/local-computer")).body.problem).toBe(LOCAL_VM_UPDATING_PROBLEM);
-    const token = sent.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN as string;
-    const offered = await fetch(`${base}/api/internal/computer/select`, { headers: { authorization: `Bearer ${token}` } }).then(r => r.json() as any);
-    expect(offered.options.find((option: any) => option.surface === "local")).toMatchObject({ available: false, reason: HOST_WHILE_UPDATING });
-    expect(offered.options.find((option: any) => option.surface === "vm")).toMatchObject({ available: false, reason: LOCAL_VM_UPDATING_PROBLEM });
-    expect(actions()).toEqual([]);
-    await finish(bot.id, threadId);
-
-    const releasedAt = Date.now();
-    vm({ ...readVm(), holdPull: false });
-    await until(actions, done => done.includes("run"), "the automatic update");
-    const updateMs = Date.now() - releasedAt;
-    // The image is built once; the old desktop is stopped so Firefox writes its profile out, the profile is copied into the
-    // durable folder, and only then is the desktop removed and made again.
-    expect(actions()).toEqual(["pull", "stop", "rescue", "remove", "run"]);
-    const after = await until(() => api("GET", "/api/local-computer").then(({ body }) => body), body => body.ready === true, "the new desktop");
-    expect(after.problem).toBeNull();
-    console.info(`automatic update after the image was ready: ${updateMs} ms`);
-
-    const nextThread = await send(bot.id, "Now check the dashboard again.");
-    const next = await dumpFor("Now check the dashboard again.");
-    // once nothing awaits an update, Auto works on this computer's own desktop where Auto may (macOS, Windows), else on its own
-    const hostForAuto = shouldMountLocalComputer({ requested: undefined, providerSupportsLocal: true });
-    expect(next.mcpConfig.mcpServers.computer.args.some((arg: string) => arg.includes(hostForAuto ? "local-computer-proxy" : "container-mcp"))).toBe(true);
-    expect(next.systemPrompt).not.toContain("is being updated");
-    await finish(bot.id, nextThread);
-  }, 60_000);
-
-  it("holds a turn whose place is the Local VM until its desktop is updated, then gives it that desktop", async () => {
-    vm(OLD_DESKTOP);
-    await start();
-    const { bot } = await apiOk("POST", "/api/bots", { name: "Desk VM Bot", browser: false });
-    await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: "vm" });
-    const threadId = await send(bot.id, "Fill the form in your desktop.");
-    await until(() => messages(threadId), list => list.some(m => m.tool?.name === LOCAL_VM_UPDATING), "the plain waiting line");
-    expect(existsSync(dumpFile)).toBe(false);
-    expect(actions()).toEqual([]);
-    vm({ ...readVm(), holdPull: false });
-    const sent = await dumpFor("Fill the form in your desktop.");
-    expect(sent.mcpConfig.mcpServers.computer.args.some((arg: string) => arg.includes("container-mcp"))).toBe(true);
-    expect(actions()).toEqual(["pull", "stop", "rescue", "remove", "run"]);
-    expect((await messages(threadId)).filter(m => String(m.tool?.name ?? "").startsWith("error:"))).toEqual([]);
-    await finish(bot.id, threadId);
-  }, 60_000);
-
-  it("runs an unattended routine on the updated desktop instead of this computer", async () => {
-    vm(OLD_DESKTOP);
-    await start();
-    const { bot } = await apiOk("POST", "/api/bots", { name: "Desk Routine Bot", browser: false });
-    const created = await apiOk("POST", "/api/routines", {
-      botId: bot.id, name: "Morning desk check", prompt: "Open the morning report on the desktop.", enabled: false,
-      schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
-    });
-    const started = await apiOk("POST", `/api/routines/${created.routine.id}/run`, {});
-    const threadId = await until<string>(() => api("GET", "/api/routines").then(({ body }) =>
-      body.runs.find((run: any) => run.id === started.run.id)?.threadId), Boolean, "the routine thread");
-    await until(() => messages(threadId), list => list.some(m => m.tool?.name === LOCAL_VM_UPDATING), "the routine waiting for the desktop");
-    expect(existsSync(dumpFile)).toBe(false);
-    vm({ ...readVm(), holdPull: false });
-    const sent = await dumpFor("Open the morning report on the desktop.");
-    const computer = sent.mcpConfig.mcpServers.computer;
-    expect(computer.args.some((arg: string) => arg.includes("container-mcp"))).toBe(true);
-    expect(computer.args.some((arg: string) => arg.includes("local-computer-proxy"))).toBe(false);
-    writeFileSync(finishFile, "finish");
-  }, 60_000);
-
-  it("keeps the old desktop, and keeps the bot off this computer, when its sign-ins cannot be copied", async () => {
-    vm({ ...OLD_DESKTOP, holdPull: false, failRescue: true });
-    await start();
-    await until(() => api("GET", "/api/local-computer").then(({ body }) => body.problem as string),
-      problem => problem.startsWith("This desktop could not be updated automatically: could not copy the desktop's Firefox profile"), "the failed update");
-    expect(readVm().containers).toEqual(["shared"]);
-    expect(actions()).toEqual(["pull", "stop"]);
-    const { bot } = await apiOk("POST", "/api/bots", { name: "Desk Kept Bot", browser: false });
-    const threadId = await send(bot.id, "Look at the desktop.");
-    const sent = await dumpFor("Look at the desktop.");
-    expect(sent.mcpConfig?.mcpServers?.computer).toBeUndefined();
-    expect(sent.systemPrompt).toContain("could not be updated automatically (could not copy the desktop's Firefox profile");
-    await finish(bot.id, threadId);
-  }, 60_000);
-
-  it("copies the sign-ins out before a person deletes an old desktop", async () => {
-    vm({ containers: ["shared"], outdated: ["shared"], holdPull: false });
-    await start();
-    // Already updated by itself at boot: make another old one by hand, as if the update had been refused.
-    await until(actions, done => done.includes("run"), "the boot update");
-    vm({ ...readVm(), outdated: ["shared"], actions: [] });
-    await apiOk("POST", "/api/local-computer/remove", {});
-    expect(actions()).toEqual(["stop", "rescue", "remove"]);
-  }, 60_000);
 
   // A bot on its own server while the default is new-vps: a check made on the default would find nothing there to update.
   it.each([

@@ -1,9 +1,8 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { basename } from "node:path";
 import { describe, expect, it } from "vitest";
-import { browserBundleSpec } from "../server/browser-bundle-release.ts";
 import { AZURE_CREDENTIAL_VARIABLES, AZURE_SIGNING_VARIABLES, winSigningArgs } from "./package-win.mjs";
+import { CLOUDFLARED_ASSETS } from "./prepare-cloudflared.mjs";
 
 const builder = createRequire(createRequire(import.meta.url).resolve("electron-builder/package.json"));
 builder("app-builder-lib");
@@ -29,13 +28,26 @@ describe("windows signing", () => {
     expect(() => winSigningArgs({ ...azure, AZURE_CLIENT_SECRET: "" })).toThrow(/missing AZURE_CLIENT_SECRET/);
   });
 
-  it("signs the app, installer, uninstaller and derived cua daemon, never a pinned or vendor-signed executable", () => {
-    for (const file of ["Dusk Bot.exe", "DuskBot-0.2.25-setup.exe", "__uninstaller-nsis-duskbot.exe", "C:\\r\\resources\\cua-driver-background.exe", "elevate.exe"]) {
+  it("signs the app, installer and uninstaller, never the pinned cloudflared", () => {
+    for (const file of ["Dusk Bot.exe", "DuskBot-0.2.25-setup.exe", "__uninstaller-nsis-duskbot.exe", "elevate.exe"]) {
       expect(signs(file), file).toBe(true);
     }
-    const browser = browserBundleSpec("win32-x64");
-    for (const file of ["C:\\r\\resources\\cloudflared\\cloudflared.exe", "C:\\r\\resources\\cua-driver.exe", basename(browser.engine.executable), basename(browser.chrome.executable)]) {
-      expect(signs(file), file).toBe(false);
-    }
+    expect(signs("C:\\r\\resources\\cloudflared\\cloudflared.exe")).toBe(false);
+    expect(CLOUDFLARED_ASSETS["win32-x64"].binarySha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe("the windows package", () => {
+  const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
+
+  it("ships no automation browser, no computer-use driver and no computer-use SDK", () => {
+    const shipped = [...config.extraResources, ...config.win.extraResources].flatMap((entry) => [entry.from, entry.to]);
+    expect(shipped.filter((path) => /browser|cua/.test(path))).toEqual([]);
+  });
+
+  it("builds neither of them on the way", () => {
+    const steps = `${scripts["package:win"]} && ${scripts["package:prepare"]}`;
+    expect(steps).not.toMatch(/build:browser|build:cua/);
+    expect(readFileSync(new URL("./stage-win-cross.mjs", import.meta.url), "utf8")).not.toMatch(/prepare-cua|stageBrowserTarget/);
   });
 });

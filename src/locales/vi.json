@@ -4623,6 +4623,8 @@
   "settings.vault.noneHere": "Chưa có gì ở đây.",
   "server.botDesktop.building": "Đang thiết lập máy tính. Việc này mất vài phút.",
   "server.botDesktop.strict": "Máy này không có gVisor hay ánh xạ lại không gian tên người dùng, nên máy tính chạy ở chế độ nghiêm ngặt: không có sudo, và chỉ thư mục chính của nó có thể thay đổi.",
+  "server.removedPlaces.vm": "Bot này từng chạy trên “Desktop riêng”, phiên bản dusk bot này không có nó, nên giờ được đặt là “Tự động”.",
+  "server.removedPlaces.browser": "Bot này từng chạy trên “Trình duyệt”, phiên bản dusk bot này không có nó, nên giờ được đặt là “Tự động”.",
   "computer.botWaking": "{name} đang thức dậy",
   "seal.untrusted": "Máy chủ này không chứng minh được nó là máy chủ mà ứng dụng này đã liên kết, nên không có gì được gửi. Nếu bạn đã cài lại, hãy liên kết lại.",
   "routeTraffic.title": "Định tuyến lưu lượng qua máy tính này",

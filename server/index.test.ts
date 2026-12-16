@@ -3120,7 +3120,7 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("refuses a room Works-on Local VM turn for an engine without computer tools", async () => {
+  it("refuses a room Works-on Local VM turn, since this build has no Private desktop", async () => {
     let roomId: string | undefined;
     let botId: string | undefined;
     try {
@@ -3138,8 +3138,7 @@ describe("harness HTTP API", () => {
       roomId = room.id;
       expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "work in the virtual machine" })).status).toBe(202);
       await expect.poll(async () => JSON.stringify((await api("GET", `/api/threads/${room.threadId}/messages`)).body),
-        { timeout: 5_000 }).toMatch(/fixture-plain-model can't use a private desktop\. Choose a model that can, such as Claude or ChatGPT\. Choose another model in Room VM refusal's settings\./);
-      expect(JSON.stringify((await api("GET", `/api/threads/${room.threadId}/messages`)).body)).not.toContain("Works on to Auto");
+        { timeout: 5_000 }).toMatch(/Private desktop isn't part of this version of dusk bot\. Set Works on to Auto, This computer or Cloud desktop\./);
     } finally {
       if (roomId) await api("POST", `/api/groups/${roomId}/interrupt`, {}).catch(() => undefined);
       if (roomId) await api("DELETE", `/api/groups/${roomId}`).catch(() => undefined);

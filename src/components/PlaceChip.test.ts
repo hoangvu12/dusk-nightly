@@ -94,15 +94,15 @@ describe("the menu's first row", () => {
     expect(menu[0]).toEqual({ checked: true, text: "Auto Picks the right place for each task" });
     expect(html).not.toContain("Follow this bot");
     expect(html).toContain('aria-label="Where this conversation works: Auto"');
-    expect(menu).toHaveLength(5);
+    expect(menu.map((row) => row.text.split(" ")[0])).toEqual(["Auto", "Cloud", "This"]);
     expect(menu.filter((row) => row.text.startsWith("Auto"))).toHaveLength(1);
   });
 
   it("stays Auto, unchecked, when the conversation is pinned elsewhere", () => {
-    const { html, rows: menu } = rows({ bot: { ...bot, computer: undefined }, task: { surface: "vm" } });
+    const { html, rows: menu } = rows({ bot: { ...bot, computer: undefined }, task: { surface: "cloud" } });
     expect(menu[0]).toEqual({ checked: false, text: "Auto Picks the right place for each task" });
-    expect(menu.find((row) => row.checked)?.text).toBe("Private desktop Isolated local desktop");
-    expect(html).toContain('aria-label="Where this conversation works: Private desktop"');
+    expect(menu.find((row) => row.checked)?.text).toMatch(/^Cloud desktop /);
+    expect(html).toContain('aria-label="Where this conversation works: Cloud desktop"');
   });
 
   it("keeps Auto checked for the place Auto picked, which is no pin of the person's", () => {
@@ -122,7 +122,10 @@ describe("the menu's first row", () => {
 });
 
 describe("the phone's place menu", () => {
+  afterEach(() => { fixture.config = null; });
+
   it("keeps Auto checked for the place Auto picked, and still lets the person pin that place", () => {
+    fixture.config = { features: { browser: true } };
     const onPin = vi.fn();
     let item: ReturnType<typeof usePlaceMenuItem> | undefined;
     function Probe() {
@@ -146,8 +149,8 @@ describe("the places a conversation can be pinned to", () => {
   };
   afterEach(() => { fixture.config = null; });
 
-  it("reaches this computer and a Local VM on a desktop or self-hosted server", () => {
-    expect(availability()).toMatchObject({ cloud: true, vm: true, local: true });
+  it("reaches this computer but never a Local VM, nor the browser while it is off, on a desktop or self-hosted server", () => {
+    expect(availability()).toEqual({ cloud: true, vm: false, local: true, browser: false });
   });
 
   it("never reaches them on a dusk bot Cloud home", () => {

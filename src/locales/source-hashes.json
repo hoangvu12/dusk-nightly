@@ -9890,7 +9890,9 @@
       "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
       "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
       "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
-      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+      "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+      "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd"
     },
     "es": {
       "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
@@ -19735,7 +19737,9 @@
       "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
       "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
       "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
-      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+      "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+      "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd"
     },
     "fr": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -23161,7 +23165,9 @@
       "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
       "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
       "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
-      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+      "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+      "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd"
     },
     "hi": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -26585,7 +26591,9 @@
       "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
       "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
       "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
-      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+      "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+      "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd"
     },
     "it": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -32680,7 +32688,9 @@
       "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
       "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
       "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
-      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+      "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+      "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd"
     },
     "ja": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -38961,7 +38971,9 @@
       "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
       "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
       "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
-      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+      "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+      "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd"
     },
     "ko": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -45627,7 +45639,9 @@
       "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
       "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
       "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
-      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+      "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+      "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd"
     },
     "pl": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -51882,7 +51896,9 @@
       "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
       "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
       "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
-      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+      "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+      "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd"
     },
     "pt-br": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -58014,7 +58030,9 @@
       "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
       "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
       "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
-      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+      "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+      "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd"
     },
     "ru": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -64276,7 +64294,9 @@
       "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
       "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
       "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
-      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+      "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+      "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd"
     },
     "tr": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -69523,7 +69543,9 @@
       "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
       "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
       "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
-      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+      "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+      "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd"
     },
     "uk": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -73248,7 +73270,9 @@
       "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
       "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
       "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
-      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+      "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+      "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd"
     },
     "vi": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -78495,7 +78519,9 @@
       "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
       "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
       "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
-      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+      "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+      "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd"
     },
     "zh": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -86268,7 +86294,9 @@
       "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
       "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
       "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
-      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+      "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+      "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd"
     },
     "zh-tw": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -92492,7 +92520,9 @@
       "server.threadMessages.sent": "5fff39f5a80239f5c91646ffad9cefc6af70cf79244ae531eacb625ca92eb60b",
       "threads.children": "0eb3ff474d5320a640a99e26bf05402c12edae70d9d908a94b3cc5bc0821d577",
       "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
-      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e"
+      "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+      "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+      "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd"
     }
   }
 }

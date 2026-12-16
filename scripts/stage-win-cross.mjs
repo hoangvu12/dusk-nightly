@@ -7,7 +7,6 @@ import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { prepareCloudflared } from "./prepare-cloudflared.mjs";
-import { stageBrowserTarget } from "./prepare-browser.mjs";
 import { stageDuckdb } from "./prepare-duckdb.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -20,6 +19,4 @@ const node = (script, env = {}) => {
 rmSync(join(root, "dist-native", "android-platform-tools"), { recursive: true, force: true });
 node("prepare-android-tools.mjs", { DUSK_ANDROID_TOOLS_PLATFORM: "win32" });
 await prepareCloudflared({ root, platform: "win32", arch: "x64" });
-await stageBrowserTarget(root, "win32-x64");
 await stageDuckdb({ root, targets: [{ platform: "win32", arch: "x64" }], sign: false });
-node("prepare-cua-win.mjs");

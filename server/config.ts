@@ -674,8 +674,8 @@ export const showToolCallsEnabled = (cfg: Pick<AppConfig, "features">): boolean 
 export const advancedModeEnabled = (cfg: Pick<AppConfig, "features">): boolean => cfg.features?.advancedMode === true;
 export const advancedStopInComposerEnabled = (cfg: Pick<AppConfig, "features">): boolean => cfg.features?.advancedStopInComposer ?? advancedModeEnabled(cfg);
 
-export function builtInBrowserEnabled(cfg: AppConfig, _env: NodeJS.ProcessEnv = process.env): boolean {
-  return cfg.features?.browser !== false;
+export function builtInBrowserEnabled(cfg: AppConfig, env: NodeJS.ProcessEnv = process.env): boolean {
+  return cfg.features?.browser !== false && Boolean(env.DUSK_AGENT_BROWSER_PATH?.trim());
 }
 
 export function claudeUserMcpEnabled(cfg: Pick<AppConfig, "features">): boolean {

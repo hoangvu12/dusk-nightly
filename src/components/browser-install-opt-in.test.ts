@@ -61,16 +61,14 @@ beforeEach(() => {
 afterAll(() => vi.unstubAllGlobals());
 
 describe("browser installation opt-in", () => {
-  it("exposes the fresh workspace opt-in before installation without enabling it automatically", () => {
-    const toggle = switchTag(settings(), "Enable the built-in browser");
-    expect(toggle).toContain('aria-checked="false"');
-    expect(toggle).not.toContain("disabled=");
-    expect(panel(false)).not.toContain("Install the browser");
+  it("offers no browser switch or install, in Settings or a bot's settings, while the browser is off", () => {
+    expect(settings()).not.toContain("Enable the built-in browser");
+    expect(access()).not.toContain("Give this bot a built-in browser");
+    expect(panel(true)).not.toContain("Install the browser");
     expect(fixture.dispatch).not.toHaveBeenCalled();
   });
 
-  it("allows an explicitly disabled bot to opt in after the workspace, leaving its destination to the Computer panel", () => {
-    expect(switchTag(access(), "Give this bot a built-in browser")).toContain("disabled=");
+  it("allows an explicitly disabled bot to opt in once the browser is on, leaving its destination to the Computer panel", () => {
     fixture.config.features = { browser: true };
     const markup = access();
     const toggle = switchTag(markup, "Give this bot a built-in browser");
@@ -84,7 +82,6 @@ describe("browser installation opt-in", () => {
 
   it("keeps both opt-ins unavailable when the server cannot install the engine", () => {
     fixture.config.browserEngine = { kind: "unavailable", installable: false, reason: "Unsupported platform" };
-    expect(switchTag(settings(), "Enable the built-in browser")).toContain("disabled=");
     fixture.config.features = { browser: true };
     expect(switchTag(access(), "Give this bot a built-in browser")).toContain("disabled=");
     expect(panel(true)).not.toContain("Install the browser");

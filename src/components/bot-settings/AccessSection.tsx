@@ -765,7 +765,7 @@ export function AccessSection({
       {shows("mcp") && <McpServersCard bot={bot} patch={patch} />}
       {shows("tools") && <ToolSelectionCard key={bot.id} bot={bot} engineKind={derived.engine?.driverKind} />}
 
-      {shows("browser") && <div className="rounded-xl bg-card p-4">
+      {shows("browser") && browserFeature && <div className="rounded-xl bg-card p-4">
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-[15px] font-medium text-ink">{t("botAccess.browser.title")}</div>

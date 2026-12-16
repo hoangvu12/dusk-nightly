@@ -694,7 +694,7 @@ describe("the Library", () => {
 
 describe("the Computer tab", () => {
   // a screen belongs to a bot whose computer is a VPS or the cloud; one on this computer has none to show
-  beforeEach(() => { fixture.otherServer = "Studio VPS"; });
+  beforeEach(() => { fixture.otherServer = "Studio VPS"; fixture.storeState = { ...fixture.storeState, config: { features: { browser: true } } }; });
   const cloudBot = (extra: Partial<Bot> = {}) => makeBot({ computer: "cloud", ...extra });
   const cta = (bot: Bot, stage: Parameters<typeof CloudCtaCard>[0]["stage"], cloudDesktop: Parameters<typeof CloudCtaCard>[0]["cloudDesktop"] = null) =>
     capture(() => CloudCtaCard({ bot, stage, cloudDesktop }));
@@ -745,6 +745,16 @@ describe("the Computer tab", () => {
     expect(rendered.html).toContain("Scout&#x27;s screen");
   });
 
+  it.each([["this computer", null], ["a server", "Studio VPS"]] as const)("on %s with the browser off shows no Start browser, only the screen", (_where, server) => {
+    fixture.otherServer = server;
+    fixture.storeState = { ...fixture.storeState, config: {} };
+    for (const bot of [makeBot(), makeBot({ computer: "local" }), makeBot({ computer: "cloud" })]) {
+      const rendered = computer(bot);
+      expect(rendered.nodes.some((node) => node.type === LocalBrowserSection), bot.computer ?? "auto").toBe(false);
+      expect(rendered.nodes.some((node) => node.props.inline === true), bot.computer ?? "auto").toBe(true);
+    }
+  });
+
   it.each([[false, true], [true, false]] as const)("keeps the additional browser hidden when disabled (feature: %s, bot: %s)", (enabled, browser) => {
     fixture.storeState = { ...fixture.storeState, config: { features: { browser: enabled } } };
     const rendered = computer(cloudBot({ browser }));
@@ -788,7 +798,7 @@ describe("the Computer tab", () => {
 
   it("on dusk cloud a bot with no computer keeps the screen that adds one", () => {
     fixture.otherServer = null;
-    fixture.storeState = { ...fixture.storeState, config: { ...(fixture.storeState.config as object), cloudHome: true } };
+    fixture.storeState = { ...fixture.storeState, config: { cloudHome: true } };
     const rendered = computer(makeBot());
     expect(rendered.nodes.find((node) => node.props.inline === true)?.props.addComputer).toBe(true);
     expect(rendered.html).toContain("Scout&#x27;s cloud computer");
@@ -907,6 +917,7 @@ describe("the Computer tab with a dusk cloud already", () => {
   const macPermissions = { status: () => Promise.resolve({ supported: true, screen: "missing", accessibility: "missing" }), request: () => Promise.resolve({ supported: false }) };
   const tab = (bot: Bot) => {
     fixture.otherServer = null;
+    fixture.storeState = { ...fixture.storeState, config: { features: { browser: true } } };
     fixture.cloudDesktop = { view: { step: "open" }, keep: { shown: false, moved: false }, openHome: () => Promise.resolve(), dialog: null };
     fixture.capabilities = SCREEN_OFF;
     const shell = window as unknown as { duskDesktop?: unknown };
