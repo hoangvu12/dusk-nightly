@@ -42,6 +42,8 @@ function load(file: string): State {
   }
 }
 
+export const savedHome = (dataDir: string): string | null => load(join(dataDir, "home.json")).home;
+
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export function startHome(deps: { dataDir: string; link: DeviceLink; docs: SharedDoc[]; tookOver?(previousHome: string): Promise<void>; now?(): number }): { routes: RouteHandler; state(): HomeState; home(): string | null } {

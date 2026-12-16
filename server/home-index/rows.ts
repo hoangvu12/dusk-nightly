@@ -6,7 +6,7 @@ const owned = z.object({ id: z.string().min(1), owner: z.string().min(1) });
 
 export const deviceRow = z.object({ id: z.string().min(1), name: z.string(), alwaysOn: z.boolean() });
 export const listedRow = owned.passthrough();
-export const threadRow = owned.extend({ botId: z.string().min(1), title: z.string() });
+export const threadRow = owned.extend({ botId: z.string().min(1), title: z.string(), hostedTask: z.object({ threadId: z.string() }).passthrough().optional() });
 
 export type DeviceRow = z.infer<typeof deviceRow>;
 export type ListedRow = z.infer<typeof listedRow>;

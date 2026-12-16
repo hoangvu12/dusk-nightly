@@ -160,6 +160,8 @@ export interface WireTask extends InboxTask {
   /** Set by close_thread; absent while the thread is open. */
   closedBy?: TaskClosedBy;
   archivedAt?: number;
+  /** The id of the Device that hosts this thread for a bot that lives on another Device. */
+  hostedOn?: string;
   /** Only true is stored; absent means unpinned. */
   pinned?: boolean;
   link?: string;

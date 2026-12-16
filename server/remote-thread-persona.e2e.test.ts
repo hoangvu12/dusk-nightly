@@ -32,7 +32,7 @@ const files = () => ({
   serverADumps: join(scratch, "server-a-dumps"), serverAResults: join(scratch, "server-a-results.jsonl"), release: join(scratch, "server-a-release"),
 });
 
-type Bot = { id: string; threadId: string; hostsThreads?: true; modelSelection: { instanceId: string; model: string } };
+type Bot = { id: string; threadId: string; hostsThreads?: true; modelSelection: { instanceId: string; model: string }; tasks: Array<{ threadId: string; busy?: boolean }> };
 const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
 const messages = async (server: LinkedServer, botId: string, threadId: string): Promise<Array<{ role: string; text?: string }>> =>
   ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: never[] }).messages;
@@ -57,7 +57,7 @@ async function desktopDTurn(calls: Array<Record<string, unknown>>, name = "start
 const startOnServerA = (title: string, instanceId: string, extra: Record<string, unknown> = {}) =>
   ({ title, message: `Do ${title}.`, device: "server-a", model_selection: { instanceId, model: "claude-opus-5" }, ...extra });
 
-const holder = async () => (await bots(serverA)).find((bot) => bot.hostsThreads)!;
+const holder = async () => ((await (await fetch(`${serverA.url}/api/bots?messages=0`, { headers: { "x-dusk-own-only": "1" } })).json()) as { bots: Bot[] }).bots.find((bot) => bot.hostsThreads)!;
 const threadIdOf = (receipt: string | undefined) => /thread id: ([\w-]+)/.exec(receipt!)![1]!;
 const dumpOf = (title: string) => dumpWith(`Do ${title}.`);
 
@@ -76,8 +76,8 @@ async function serverAResult(fragment: string): Promise<string> {
 }
 
 async function followUp(threadId: string, text: string): Promise<Response> {
-  await runControlDusk(["wait", "--bot", (await holder()).id, "--task", threadId, "--timeout", "60", "--url", serverA.url]);
-  return fetch(`${serverA.url}/api/bots/${(await holder()).id}/messages`, { method: "POST", ...json({ threadId, text }) });
+  await expect.poll(async () => (await holder()).tasks.find((task) => task.threadId === threadId)?.busy, { timeout: 60_000 }).toBe(false);
+  return fetch(`${serverA.url}/api/bots/${nova}/messages`, { method: "POST", ...json({ threadId, text }) });
 }
 
 function filesUnder(dir: string): string[] {

@@ -1,0 +1,102 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { openSse } from "./testing/sse.ts";
+
+const POLL = { timeout: 30_000, interval: 200 };
+const OLD_CHAT = "Remember the tomato seeds 4f1a.";
+
+let linked: LinkedServers;
+let home: LinkedServer;
+let laptopC: LinkedServer;
+let serverA: LinkedServer;
+
+type Task = { threadId: string; title: string; archivedAt?: number; hostedOn?: string };
+type Listed = { id: string; name: string; threadId: string; defaultBot?: object; hidden?: boolean; hostsThreads?: true; color?: string; tasks?: Task[] };
+
+async function api(server: LinkedServer, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
+  const response = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json", ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) : null };
+}
+const shown = async (server: LinkedServer): Promise<Listed[]> => (await api(server, "GET", "/api/bots?messages=0")).body.bots;
+const ownRecords = async (server: LinkedServer): Promise<Listed[]> => (await api(server, "GET", "/api/bots?messages=0", undefined, { "x-dusk-own-only": "1" })).body.bots;
+const duskBots = async (server: LinkedServer) => (await shown(server)).filter((bot) => bot.defaultBot && !bot.hidden);
+async function opened(server: LinkedServer, botId: string, threadId: string): Promise<{ bot: Listed; texts: string[] }> {
+  const answer = await api(server, "POST", `/api/bots/${botId}/tasks/${threadId}?messages=50`);
+  expect(answer.status).toBe(200);
+  return { bot: answer.body.bot, texts: (answer.body.bot.messages as Array<{ text?: string }>).map((message) => message.text ?? "") };
+}
+const texts = async (server: LinkedServer, botId: string, threadId: string) => (await opened(server, botId, threadId)).texts;
+
+beforeAll(async () => {
+  linked = await launchLinkedServers(["home", "laptop-c", "server-a"]);
+  [home, laptopC, serverA] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
+}, 120_000);
+
+afterAll(async () => {
+  await linked?.close();
+}, 60_000);
+
+describe("one dusk bot, on Home", () => {
+  let oldThread: string;
+  let homeDusk: string;
+
+  it("keeps an old Device's dusk bot chats under Home's dusk bot, readable from every app, and removes that bot", async () => {
+    const serverADusk = (await ownRecords(serverA)).find((bot) => bot.defaultBot)!;
+    oldThread = serverADusk.threadId;
+    expect((await api(serverA, "POST", `/api/bots/${serverADusk.id}/messages`, { text: OLD_CHAT, threadId: oldThread })).status).toBeLessThan(300);
+    await expect.poll(() => texts(serverA, serverADusk.id, oldThread), POLL).toContain(OLD_CHAT);
+    homeDusk = (await ownRecords(home)).find((bot) => bot.defaultBot)!.id;
+
+    expect((await api(home, "PUT", "/api/home", { home: home.id })).status).toBe(200);
+
+    await expect.poll(async () => (await ownRecords(serverA)).filter((bot) => bot.defaultBot || bot.id === serverADusk.id), POLL).toEqual([]);
+    for (const server of [home, laptopC, serverA]) {
+      await expect.poll(async () => (await shown(server)).find((bot) => bot.id === homeDusk)?.tasks?.find((task) => task.threadId === oldThread), POLL)
+        .toMatchObject({ hostedOn: serverA.id, archivedAt: expect.any(Number) });
+      expect(await opened(server, homeDusk, oldThread)).toMatchObject({ bot: { id: homeDusk, threadId: oldThread }, texts: expect.arrayContaining([OLD_CHAT]) });
+    }
+  }, 120_000);
+
+  it("leaves a fresh Device joining Home with no dusk bot of its own, also after a restart", async () => {
+    await expect.poll(async () => (await ownRecords(laptopC)).filter((bot) => bot.defaultBot), POLL).toEqual([]);
+    await laptopC.stop();
+    await laptopC.start();
+    expect((await ownRecords(laptopC)).filter((bot) => bot.defaultBot)).toEqual([]);
+  }, 120_000);
+
+  it("shows exactly one dusk bot, Home's, on every app", async () => {
+    for (const server of [home, laptopC, serverA]) {
+      await expect.poll(async () => (await duskBots(server)).map((bot) => bot.id), POLL).toEqual([homeDusk]);
+    }
+  }, 60_000);
+
+  it("opens a thread Nova started on another Device as Nova's, from every app, and it still runs there", async () => {
+    const { bot: nova } = (await api(home, "POST", "/api/bots", { name: "Nova" })).body as { bot: Listed };
+    const live = await Promise.all([home, laptopC].map((server) => openSse(`${server.url}/api/events`)));
+    const started = await api(home, "POST", `/api/bots/${nova.id}/device-threads`, { device: serverA.id, threadId: nova.threadId, message: "UI cards: implement-spec" });
+    expect(started.status).toBe(201);
+    const threadId = started.body.threadId as string;
+    const novaWithThread = (frame: { kind: string; bot?: Listed }) => frame.kind === "bot" && frame.bot?.id === nova.id && frame.bot.name === "Nova"
+      && Boolean(frame.bot.tasks?.some((task) => task.threadId === threadId && task.hostedOn === serverA.id));
+    for (const stream of live) {
+      await stream.until(novaWithThread, 30_000);
+      stream.close();
+    }
+
+    for (const server of [home, serverA, laptopC]) {
+      await expect.poll(async () => (await shown(server)).find((bot) => bot.id === nova.id)?.tasks?.find((task) => task.threadId === threadId), POLL)
+        .toMatchObject({ title: "UI cards: implement-spec", hostedOn: serverA.id });
+      const listed = await shown(server);
+      expect(listed.filter((bot) => bot.tasks?.some((task) => task.threadId === threadId)).map((bot) => bot.id)).toEqual([nova.id]);
+      expect(listed.filter((bot) => bot.hostsThreads)).toEqual([]);
+      expect(await opened(server, nova.id, threadId)).toMatchObject({ bot: { id: nova.id, name: "Nova", color: nova.color, threadId }, texts: expect.arrayContaining(["UI cards: implement-spec"]) });
+    }
+
+    const reply = `From Laptop C's app ${Date.now()}`;
+    expect((await api(laptopC, "POST", `/api/bots/${nova.id}/messages`, { text: reply, threadId })).status).toBeLessThan(300);
+    await expect.poll(() => texts(home, nova.id, threadId), POLL).toContain(reply);
+    expect((await ownRecords(home)).find((bot) => bot.id === nova.id)?.tasks?.map((task) => task.threadId)).not.toContain(threadId);
+  }, 180_000);
+});

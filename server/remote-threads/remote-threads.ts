@@ -16,7 +16,7 @@ import { hasQueuedSteeredMessages, queuedThreadPosition, queueSteeredMessage } f
 import type { BotRecord, Message, Store } from "../store.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import { remoteParent, remoteScope, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
-import { createPersonas, hostedBot, type PersonasDeps } from "./persona.ts";
+import { createPersonas, hostedBot, type HostedBot, type PersonasDeps } from "./persona.ts";
 import { createThreadMessages } from "./thread-messages.ts";
 
 const REDELIVER_MS = 10_000;
@@ -45,7 +45,9 @@ const hostedSchema = z.object({
   reported: z.object({ messageId: z.string(), ok: z.boolean(), result: z.string(), delivered: z.boolean() }).optional(),
 });
 
-const savedSchema = z.object({ started: z.array(startedSchema).default([]), hosted: z.array(hostedSchema).default([]) });
+const keptSchema = z.object({ threadId: z.string(), bot: hostedBot });
+
+const savedSchema = z.object({ started: z.array(startedSchema).default([]), hosted: z.array(hostedSchema).default([]), kept: z.array(keptSchema).default([]) });
 
 type HostedRemoteThread = z.infer<typeof hostedSchema>;
 
@@ -63,11 +65,11 @@ type Opened = { state: "running" } | { state: "queued"; position: number } | { s
 export interface RemoteThreadsDeps {
   dataDir: string;
   link: DeviceLink;
-  store: Pick<Store, "bots" | "bot" | "createBot" | "patchBot" | "botByThread" | "groupByThread" | "createTask" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
+  store: Pick<Store, "bots" | "bot" | "createBot" | "patchBot" | "patchTask" | "botByThread" | "groupByThread" | "createTask" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
   skills: PersonasDeps["skills"];
   mcp: PersonasDeps["mcp"];
   indexedTitle(threadId: string): string | undefined;
-  openThread(botId: string, threadId: string, text: string, origin: WorkOrigin): Promise<Opened>;
+  openThread(botId: string, threadId: string, text: string, origin: WorkOrigin, asker: { botId: string; name: string }): Promise<Opened>;
   sourceApprovalMode(botId: string, threadId: string): z.infer<typeof startRemoteThread.input>["approvalMode"];
   checkModel(raw: unknown): { ok: true; selection: { instanceId: string; model: string } } | { ok: false; error: string };
   threadBusy(botId: string, threadId: string): boolean;
@@ -190,14 +192,14 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     hosted.set(task.threadId, record);
     unsettled.add(task.threadId);
     save();
-    const opened = await deps.openThread(holder.id, task.threadId, input.message, input.origin);
+    const opened = await deps.openThread(holder.id, task.threadId, input.message, input.origin, { botId: input.botId, name: input.botName });
     if (opened.state === "failed") {
       record.reported = { messageId: "not-started", ok: false, result: opened.error, delivered: true };
       unsettled.delete(task.threadId);
       save();
-      return { threadId: task.threadId, botId: holder.id, title: task.title, state: "failed" as const, error: opened.error };
+      return { threadId: task.threadId, botId: input.botId, title: task.title, state: "failed" as const, error: opened.error };
     }
-    return { threadId: task.threadId, botId: holder.id, title: task.title, state: opened.state, ...(opened.state === "queued" ? { position: opened.position } : {}) };
+    return { threadId: task.threadId, botId: input.botId, title: task.title, state: opened.state, ...(opened.state === "queued" ? { position: opened.position } : {}) };
   });
 
   link.handle(reportRemoteThread, async (input, caller) => {
@@ -252,7 +254,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     try {
       const threadId = worker === from ? fromThreadId : worker.threadId;
       const approvalMode = deps.sourceApprovalMode(worker.id, threadId);
-      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, botId: worker.id, plain: body.plain === true, modelSelection: (body.modelSelection as { instanceId: string; model: string } | undefined) ?? { instanceId: worker.modelSelection.instanceId, model: worker.modelSelection.model } });
+      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, botId: worker.id, botName: worker.name, plain: body.plain === true, modelSelection: (body.modelSelection as { instanceId: string; model: string } | undefined) ?? { instanceId: worker.modelSelection.instanceId, model: worker.modelSelection.model } });
     } catch (error) {
       if (!(error instanceof DeviceLinkError)) throw error;
       const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;
@@ -325,6 +327,20 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     return json(res, started.status, started.body);
   };
 
-  const hostedFor = (threadId: string) => hosted.get(threadId)?.bot;
-  return { internalRoutes, personas, routes, slotOwner, toolScope, hostedFor };
+  const hostedFor = (threadId: string) => hosted.get(threadId)?.bot ?? saved.kept.find((record) => record.threadId === threadId)?.bot;
+
+  function keepUnder(bot: HostedBot, from: BotRecord, threadIds: string[]): void {
+    const moving = (from.tasks ?? []).filter((task) => threadIds.includes(task.threadId));
+    if (!moving.length) return;
+    const holder = threadHolder();
+    const archivedAt = Date.now();
+    store.patchBot(holder.id, { tasks: [...holder.tasks ?? [], ...moving.map((task) => ({ ...task, archivedAt: task.archivedAt ?? archivedAt }))] });
+    store.patchBot(from.id, { tasks: (from.tasks ?? []).filter((task) => !threadIds.includes(task.threadId)) });
+    saved.kept.push(...moving.map((task) => ({ threadId: task.threadId, bot })));
+    save();
+  }
+
+  const holderId = () => store.bots.find((bot) => bot.hostsThreads)?.id;
+  const hosts = (botId: string) => [...hosted.values(), ...saved.kept].some((record) => record.bot?.botId === botId);
+  return { internalRoutes, personas, routes, slotOwner, toolScope, hostedFor, holderId, hosts, keepUnder };
 }

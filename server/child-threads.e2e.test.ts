@@ -85,24 +85,20 @@ describe("child threads", () => {
       { tool: "start_thread", arguments: { title: "Count files", message: "Do Count files.", device: "server-a" } },
     ]);
     const remote = /thread id: ([\w-]+)/.exec(said[2]!)![1]!;
-    const serverAHolder = (await bots(serverA)).find((bot) => bot.hostsThreads)!.id;
-
     await expect.poll(async () => (await childrenOf(desktopD, parent)).map((child) => [child.title, child.botId]), POLL)
-      .toEqual([["Changelog", helper.id], ["Count files", serverAHolder], ["Release notes", helper.id]]);
+      .toEqual([["Changelog", helper.id], ["Count files", helper.id], ["Release notes", helper.id]]);
     const tree = await childrenOf(desktopD, parent);
-    expect(tree).toContainEqual({ botId: serverAHolder, threadId: remote, title: "Count files" });
+    expect(tree).toContainEqual({ botId: helper.id, threadId: remote, title: "Count files" });
     await expect.poll(() => childrenOf(serverA, parent), POLL).toEqual(tree);
 
-    const listedOnDesktopD = (await bots(desktopD)).find((bot) => bot.id === serverAHolder)!;
-    expect(listedOnDesktopD).toMatchObject({ hidden: true, hostsThreads: true });
-    expect(listedOnDesktopD.defaultBot).toBeUndefined();
+    expect((await bots(desktopD)).filter((bot) => bot.hostsThreads)).toEqual([]);
     expect((await bots(desktopD)).filter((bot) => bot.defaultBot).map((bot) => bot.id)).toEqual([helper.id]);
 
     const chip = (await messages(desktopD, parent)).find((message) => message.threadRef?.threadId === remote);
-    expect(chip).toMatchObject({ kind: "activity", threadRef: { botId: serverAHolder, title: "Count files", device: "server-a" }, from: { botId: helper.id } });
-    expect((await fetch(`${desktopD.url}/api/bots/${serverAHolder}/tasks/${remote}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(200);
-    await expect.poll(async () => (await bots(serverA)).find((bot) => bot.id === serverAHolder)!.threadId, POLL).toBe(remote);
-    expect((await bots(serverA)).find((bot) => bot.id === serverAHolder)!.mainThreadId).not.toBe(remote);
+    expect(chip).toMatchObject({ kind: "activity", threadRef: { botId: helper.id, title: "Count files", device: "server-a" }, from: { botId: helper.id } });
+    const opened = await fetch(`${desktopD.url}/api/bots/${helper.id}/tasks/${remote}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    expect(opened.status).toBe(200);
+    expect(((await opened.json()) as { bot: Bot }).bot).toMatchObject({ id: helper.id, name: helper.name, threadId: remote });
     expect((await messages(desktopD, remote)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Do Count files."]);
 
     await Promise.all([desktopD.stop(), serverA.stop()]);

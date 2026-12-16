@@ -6,6 +6,7 @@ import type { DeviceLink } from "../device-link/link.ts";
 import { linkRoute } from "../device-link/route.ts";
 
 export const OWN_ONLY_HEADER = "x-dusk-own-only";
+export const THREAD_ROUTED_HEADER = "x-dusk-thread-routed";
 export const RELAYED_FIELD = "relayedFrom";
 
 export const appRequest = linkRoute("app-request",
@@ -25,15 +26,15 @@ export interface Loopback {
   ownerToken: () => string | undefined;
 }
 
-function headersFor(own: Loopback, type?: string): Record<string, string> {
+function headersFor(own: Loopback, type?: string, threadRouted = false): Record<string, string> {
   const token = own.ownerToken();
-  return { host: `127.0.0.1:${own.port}`, [OWN_ONLY_HEADER]: "1", ...(type ? { "content-type": type } : {}), ...(token ? { "x-dusk-desktop-owner": token } : {}) };
+  return { host: `127.0.0.1:${own.port}`, [OWN_ONLY_HEADER]: "1", ...(threadRouted ? { [THREAD_ROUTED_HEADER]: "1" } : {}), ...(type ? { "content-type": type } : {}), ...(token ? { "x-dusk-desktop-owner": token } : {}) };
 }
 
-export function ownRequest(own: Loopback, input: z.output<typeof appRequest.input>): Promise<z.input<typeof appRequest.output>> {
+export function ownRequest(own: Loopback, input: z.output<typeof appRequest.input>, threadRouted = false): Promise<z.input<typeof appRequest.output>> {
   const body = input.body === undefined ? undefined : Buffer.from(input.body, "base64");
   return new Promise((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port: own.port, path: input.path, method: input.method, headers: headersFor(own, input.type) }, (res) => {
+    const req = request({ host: "127.0.0.1", port: own.port, path: input.path, method: input.method, headers: headersFor(own, input.type, threadRouted) }, (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (chunk: Buffer) => chunks.push(chunk));
       res.on("error", reject);

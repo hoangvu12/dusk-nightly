@@ -25,9 +25,10 @@ const files = () => ({
 type Bot = { id: string; name: string; threadId: string; hostsThreads?: true; tasks: Array<{ threadId: string; title: string; busy?: boolean; modelSelection?: { instanceId: string; model: string } }> };
 
 const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
-const serverAHolder = async () => (await bots(serverA)).find((bot) => bot.hostsThreads)!;
+const serverARecords = async (): Promise<Bot[]> => ((await (await fetch(`${serverA.url}/api/bots?messages=0`, { headers: { "x-dusk-own-only": "1" } })).json()) as { bots: Bot[] }).bots;
+const serverAHolder = async () => (await serverARecords()).find((bot) => bot.hostsThreads)!;
 const serverATasks = async () => (await serverAHolder()).tasks;
-const serverATitles = async () => ((await bots(serverA)).find((bot) => bot.hostsThreads)?.tasks ?? []).map((task) => task.title);
+const serverATitles = async () => ((await serverARecords()).find((bot) => bot.hostsThreads)?.tasks ?? []).map((task) => task.title);
 const messages = async (server: LinkedServer, botId: string, threadId: string): Promise<Array<{ role: string; kind: string; text?: string }>> =>
   ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: never[] }).messages;
 
@@ -125,7 +126,7 @@ describe("threads on another device", () => {
     await expect.poll(() => existsSync(files().serverADumps) ? readdirSync(files().serverADumps).length : 0, { timeout: 30_000 }).toBeGreaterThan(0);
     const dump = JSON.parse(readFileSync(join(files().serverADumps, readdirSync(files().serverADumps)[0]!), "utf8")) as { argv: string[] };
     expect(dump.argv[dump.argv.indexOf("--model") + 1]).toBe(CHOSEN.model);
-    expect((await messages(serverA, (await serverAHolder()).id, threadId)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Do Count files."]);
+    await expect.poll(async () => (await messages(serverA, desktopDBot, threadId).catch(() => [])).filter((message) => message.role === "user").map((message) => message.text), { timeout: 10_000 }).toEqual(["Do Count files."]);
 
     expect((await desktopDTurn([{ tool: "list_threads" }]))[0]).toContain(`#Count files (on device server-a, running) [thread id: ${threadId}]`);
 
@@ -156,7 +157,7 @@ describe("threads on another device", () => {
     writeFileSync(files().release, "");
     for (const title of queued) {
       const task = (await batch()).find((one) => one.title === title)!;
-      await expect.poll(async () => (await messages(serverA, (await serverAHolder()).id, task.threadId)).some((message) => message.role === "bot" && message.text === "released"), { timeout: 60_000 }).toBe(true);
+      await expect.poll(async () => (await messages(serverA, desktopDBot, task.threadId)).some((message) => message.role === "bot" && message.text === "released"), { timeout: 60_000 }).toBe(true);
     }
     await expect.poll(async () => (await batch()).filter((task) => task.busy).length, { timeout: 60_000 }).toBe(0);
     await expect.poll(async () => ((await desktopDTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device server-a, done\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
