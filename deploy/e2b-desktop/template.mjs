@@ -36,5 +36,5 @@ const template = Template()
   ], { user: "root" })
   .setStartCmd("sudo /usr/local/bin/dusk-e2b-start", waitForPort(8081));
 
-const built = await Template.build(template, name, { cpuCount: 2, memoryMB: 4096, onBuildLogs: defaultBuildLogger() });
+const built = await Template.build(template, name, { cpuCount: 2, memoryMB: 2048, onBuildLogs: defaultBuildLogger() });
 console.log(`built E2B template ${built.name} (${built.templateId})`);

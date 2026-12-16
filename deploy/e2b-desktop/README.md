@@ -1,7 +1,7 @@
 # E2B desktop template
 
 The E2B template a bot's sandbox starts from when its computer is E2B: Ubuntu 24.04 with Docker, sshd and websocat,
-2 vCPU and 4 GB of RAM (Chromium crashed in E2B's 0.5 GB `base` template). E2B snapshots the template's running start
+2 vCPU and 2 GB of RAM (Chromium crashed in E2B's 0.5 GB `base` template). E2B snapshots the template's running start
 command, so each sandbox starts with Docker, sshd and the WebSocket bridge (port 8081 to sshd) already up. dusk bot then
 reaches the sandbox over SSH through that bridge, with the traffic access token from E2B's connect call, and runs the
 bot's Desktop in Docker there, as on an SSH box.
