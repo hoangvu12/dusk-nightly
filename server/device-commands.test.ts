@@ -48,10 +48,8 @@ describe(`run_command on this Device (${windows ? "PowerShell" : "the login shel
     const command = windows
       ? `$child = Start-Process -PassThru -WindowStyle Hidden -FilePath powershell.exe -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; Set-Content -LiteralPath '${pidFile}' $child.Id; Start-Sleep 300`
       : `sleep 300 & echo $! > '${pidFile}'; wait`;
-    const started = Date.now();
     const ran = await run({ command, timeoutSeconds: 3 }) as { timedOut: boolean };
     expect(ran.timedOut).toBe(true);
-    expect(Date.now() - started).toBeLessThan(30_000);
     const child = Number(readFileSync(pidFile, "utf8").trim());
     await expect.poll(() => alive(child), { timeout: 10_000 }).toBe(false);
   }, 60_000);

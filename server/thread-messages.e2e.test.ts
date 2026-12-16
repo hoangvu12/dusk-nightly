@@ -44,12 +44,13 @@ const startOn = (device: string, title: string): Call => ({ tool: "start_thread"
 const threadIdIn = (text: string) => /thread id: ([\w-]+)/.exec(text)![1]!;
 
 async function quiet(): Promise<void> {
-  const busy = async () => (await Promise.all((["desktopD", "serverA", "serverB"] as const).map(bots))).flat().some((bot) => bot.busy || bot.tasks.some((task) => task.busy));
-  await vi.waitFor(async () => {
-    expect(await busy()).toBe(false);
-    await new Promise((resolve) => setTimeout(resolve, 750));
-    expect(await busy()).toBe(false);
-  }, { timeout: 60_000, interval: 250 });
+  await expect.poll(async () => {
+    const views = await Promise.all(Object.values(servers).map(async (server) => (await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as {
+      bots: Bot[]; groups: Array<{ busyBotId?: string }>; botQueuedMessages: Record<string, unknown>;
+    }));
+    return views.every((view) => !Object.keys(view.botQueuedMessages).length && !view.groups.some((room) => room.busyBotId)
+      && !view.bots.some((bot) => bot.busy || bot.tasks.some((task) => task.busy)));
+  }, { timeout: 60_000, interval: 250 }).toBe(true);
 }
 
 async function scripted(host: Host, calls: Call[], trigger: () => Promise<unknown>): Promise<string[]> {
