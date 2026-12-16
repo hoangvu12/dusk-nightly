@@ -2729,6 +2729,7 @@
   "settings.vault.noneHere": "Rien ici pour l'instant.",
   "server.botDesktop.building": "Configuration de l’ordinateur. Cela prend quelques minutes.",
   "server.botDesktop.strict": "Cette machine n'a ni gVisor ni remappage des espaces de noms utilisateur, donc l'ordinateur fonctionne en mode strict : pas de sudo, et seul son dossier personnel peut changer.",
+  "server.computers.removed": "{name} a été retiré des ordinateurs, ce bot est donc revenu sur « Auto ».",
   "server.removedPlaces.vm": "Ce bot travaillait sur « Bureau privé », que cette version de dusk bot n'inclut pas, il est donc maintenant sur « Auto ».",
   "server.removedPlaces.browser": "Ce bot travaillait sur « Navigateur », que cette version de dusk bot n'inclut pas, il est donc maintenant sur « Auto ».",
   "computer.botWaking": "{name} se réveille",

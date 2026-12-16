@@ -5510,6 +5510,7 @@
   "settings.vault.noneHere": "Nada aqui ainda.",
   "server.botDesktop.building": "Configurando o computador. Isso leva alguns minutos.",
   "server.botDesktop.strict": "Esta máquina não tem gVisor nem remapeamento de namespaces de usuário, então o computador roda no modo estrito: sem sudo, e só a pasta pessoal dele pode mudar.",
+  "server.computers.removed": "{name} foi removido dos computadores, então este bot voltou para “Automático”.",
   "server.removedPlaces.vm": "Este bot trabalhava em “Desktop privado”, que esta versão do dusk bot não inclui, então agora está em “Automático”.",
   "server.removedPlaces.browser": "Este bot trabalhava em “Navegador”, que esta versão do dusk bot não inclui, então agora está em “Automático”.",
   "computer.botWaking": "{name} está acordando",

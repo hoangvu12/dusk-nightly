@@ -4,6 +4,11 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 export const VPS_SSH_DIR = "ssh";
+export const VPS_COMPUTERS_CONFIG = "computers.conf";
+
+export function sshConfigPath(path: string, platform: NodeJS.Platform = process.platform): string {
+  return JSON.stringify(platform === "win32" ? path.replace(/\\/g, "/") : path);
+}
 
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
@@ -31,32 +36,41 @@ function writeIfChanged(path: string, content: string, mode: number): void {
   renameSync(temp, path);
 }
 
-/** ssh keeps the first value it sees, so the person's file goes first; -F skips the system file, so it goes last. */
-export function vpsSshConfigText(sshDir: string, userConfig = join(homedir(), ".ssh", "config"), systemConfig = "/etc/ssh/ssh_config"): string {
+/** ssh keeps the first value it sees, so the computers added in Settings go first, then the person's file; -F skips the
+ * system file, so it goes last. Windows OpenSSH has no ControlMaster, so there `controlDir` is null. */
+export function vpsSshConfigText(controlDir: string | null, userConfig = join(homedir(), ".ssh", "config"), systemConfig = "/etc/ssh/ssh_config", computers = ""): string {
   return [
     "# Written by dusk bot for its VPS computer connections. Do not edit;",
-    "# it is regenerated. Your own ~/.ssh/config is included first and wins.",
-    ...(existsSync(userConfig) ? [`Include ${JSON.stringify(userConfig)}`] : []),
+    "# it is regenerated. Your own ~/.ssh/config is included after the computers added in Settings.",
+    ...(computers ? [computers.trimEnd(), "Host *"] : []),
+    ...(existsSync(userConfig) ? [`Include ${sshConfigPath(userConfig)}`] : []),
     "Host *",
-    "  ControlMaster auto",
-    `  ControlPath ${JSON.stringify(join(sshDir.replace(/%/g, "%%"), "cm-%C"))}`,
-    "  ControlPersist 10m",
+    ...(controlDir ? [
+      "  ControlMaster auto",
+      `  ControlPath ${JSON.stringify(join(controlDir.replace(/%/g, "%%"), "cm-%C"))}`,
+      "  ControlPersist 10m",
+    ] : []),
     "  ServerAliveInterval 15",
     "  ServerAliveCountMax 3",
     "  ConnectTimeout 10",
-    ...(existsSync(systemConfig) ? [`Include ${JSON.stringify(systemConfig)}`] : []),
+    ...(existsSync(systemConfig) ? [`Include ${sshConfigPath(systemConfig)}`] : []),
     "",
   ].join("\n");
 }
 
-/** Windows OpenSSH has no ControlMaster, so there no config is written. */
 export function prepareVpsSsh(dataDir: string, platform: NodeJS.Platform = process.platform): string | null {
-  if (platform === "win32") return null;
   const sshDir = join(dataDir, VPS_SSH_DIR);
+  const computersFile = join(sshDir, VPS_COMPUTERS_CONFIG);
+  const computers = existsSync(computersFile) ? readFileSync(computersFile, "utf8") : "";
+  const sshReadsOnlyPersonsFiles = platform === "win32" && !computers;
+  if (sshReadsOnlyPersonsFiles) return null;
   mkdirSync(sshDir, { recursive: true, mode: 0o700 });
-  chmodSync(sshDir, 0o700);
+  if (platform !== "win32") chmodSync(sshDir, 0o700);
   const configPath = join(sshDir, "config");
-  writeIfChanged(configPath, vpsSshConfigText(controlDirectory(sshDir)), 0o600);
+  const text = platform === "win32"
+    ? vpsSshConfigText(null, undefined, join(process.env.PROGRAMDATA ?? "C:\\ProgramData", "ssh", "ssh_config"), computers)
+    : vpsSshConfigText(controlDirectory(sshDir), undefined, undefined, computers);
+  writeIfChanged(configPath, text, 0o600);
   return configPath;
 }
 

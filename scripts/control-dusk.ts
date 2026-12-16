@@ -254,6 +254,7 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   // The memory gate runs here too, on the memory a fixture file says this machine has.
   if (parentEnv.DUSK_TEST_MEMORY_GATE === "1") childEnv.DUSK_TEST_MEMORY_GATE = "1";
   if (parentEnv.DUSK_TEST_VPS_IDLE_CLOCK === "1") childEnv.DUSK_TEST_VPS_IDLE_CLOCK = "1";
+  if (parentEnv.DUSK_VPS_DESKTOP === "cua") childEnv.DUSK_VPS_DESKTOP = "cua";
   if (/^[1-9][0-9]?$/.test(parentEnv.DUSK_VPS_MAX_DESKTOPS ?? "")) childEnv.DUSK_VPS_MAX_DESKTOPS = parentEnv.DUSK_VPS_MAX_DESKTOPS;
   if (parentEnv.DUSK_TEST_LOCAL_BROWSER_GUARD === "1") childEnv.DUSK_TEST_LOCAL_BROWSER_GUARD = "1";
   // The first-reply rescue's delay in ms, so a check need not sit through 20 s of silence.

@@ -5472,6 +5472,7 @@
   "settings.vault.noneHere": "Ancora nulla qui.",
   "server.botDesktop.building": "Configurazione del computer in corso. Ci vorrà qualche minuto.",
   "server.botDesktop.strict": "Questa macchina non ha gVisor né il remapping dei namespace utente, quindi il computer funziona in modalità rigida: niente sudo, e può cambiare solo la sua cartella home.",
+  "server.computers.removed": "{name} è stato rimosso dai computer, quindi questo bot torna su «Automatico».",
   "server.removedPlaces.vm": "Questo bot lavorava su «Desktop privato», che questa versione di dusk bot non include, quindi ora è su «Automatico».",
   "server.removedPlaces.browser": "Questo bot lavorava su «Browser», che questa versione di dusk bot non include, quindi ora è su «Automatico».",
   "computer.botWaking": "{name} si sta svegliando",

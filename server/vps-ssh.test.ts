@@ -1,18 +1,19 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { prepareVpsSsh as prepare, vpsDockerCommand, vpsSshConfigText } from "./vps-ssh.ts";
+import { prepareVpsSsh as prepare, sshConfigPath, VPS_COMPUTERS_CONFIG, vpsDockerCommand, vpsSshConfigText } from "./vps-ssh.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 const scratch = () => { const dir = mkdtempSync(join(tmpdir(), "dusk-vps-ssh-")); dirs.push(dir); return dir; };
 function prepareVpsSsh(...args: Parameters<typeof prepare>) {
   const result = prepare(...args);
-  if (result) {
-    const dir = dirname(JSON.parse(readFileSync(result, "utf8").match(/^  ControlPath (.+)$/m)![1]!));
+  const controlPath = result && readFileSync(result, "utf8").match(/^  ControlPath (.+)$/m)?.[1];
+  if (controlPath) {
+    const dir = dirname(JSON.parse(controlPath));
     if (dir.startsWith("/tmp/dusk-ssh-") && !dirs.includes(dir)) dirs.push(dir);
   }
   return result;
@@ -23,6 +24,27 @@ describe("VPS SSH connection sharing supplied by the app", () => {
     const data = scratch();
     expect(prepareVpsSsh(data, "win32")).toBeNull();
     expect(existsSync(join(data, "ssh"))).toBe(false);
+  });
+
+  const realSsh = [process.platform === "win32" ? "C:\\Windows\\System32\\OpenSSH\\ssh.exe" : "/usr/bin/ssh"].find((path) => existsSync(path));
+  it.skipIf(!realSsh)("reaches a computer added in Settings by its alias", () => {
+    const data = scratch();
+    const key = join(data, "ssh", "keys", "abc");
+    mkdirSync(dirname(key), { recursive: true });
+    writeFileSync(key, "");
+    writeFileSync(join(data, "ssh", VPS_COMPUTERS_CONFIG), `Host dusk-computer-abc
+  HostName 192.0.2.7
+  User ubuntu
+  Port 2222
+  IdentityFile ${sshConfigPath(key)}
+`);
+    const configPath = prepareVpsSsh(data)!;
+    const parsed = spawnSync(realSsh!, ["-G", "-F", configPath, "dusk-computer-abc"], { encoding: "utf8" });
+    expect(parsed.status, parsed.stderr).toBe(0);
+    expect(parsed.stdout).toContain("hostname 192.0.2.7");
+    expect(parsed.stdout).toContain("user ubuntu");
+    expect(parsed.stdout).toContain("port 2222");
+    expect(parsed.stdout.toLowerCase()).toContain(`identityfile ${key.replace(/\\/g, "/").toLowerCase()}`);
   });
 });
 

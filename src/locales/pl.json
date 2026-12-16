@@ -5634,6 +5634,7 @@
   "settings.vault.noneHere": "Na razie nic tu nie ma.",
   "server.botDesktop.building": "Trwa konfigurowanie komputera. Zajmie to kilka minut.",
   "server.botDesktop.strict": "Ta maszyna nie ma gVisor ani remapowania przestrzeni nazw użytkownika, więc komputer działa w trybie ścisłym: bez sudo, a zmieniać może się tylko jego folder domowy.",
+  "server.computers.removed": "{name} usunięto z listy komputerów, więc ten bot wraca do ustawienia „Automatycznie”.",
   "server.removedPlaces.vm": "Ten bot działał na „Prywatny pulpit”, którego ta wersja dusk bot nie zawiera, więc teraz ma ustawione „Automatycznie”.",
   "server.removedPlaces.browser": "Ten bot działał w „Przeglądarka”, której ta wersja dusk bot nie zawiera, więc teraz ma ustawione „Automatycznie”.",
   "computer.botWaking": "{name} się budzi",

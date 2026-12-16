@@ -4623,6 +4623,7 @@
   "settings.vault.noneHere": "Burada henüz bir şey yok.",
   "server.botDesktop.building": "Bilgisayar hazırlanıyor. Bu işlem birkaç dakika sürer.",
   "server.botDesktop.strict": "Bu sunucuda gVisor veya kullanıcı ad alanı yeniden eşlemesi yok, bu yüzden bilgisayar katı modda çalışır: sudo yok ve yalnızca ana klasörü değişebilir.",
+  "server.computers.removed": "{name} bilgisayarlardan kaldırıldı, bu yüzden bu bot yeniden “Otomatik” ayarında.",
   "server.removedPlaces.vm": "Bu bot “Özel masaüstü” üzerinde çalışıyordu; dusk bot'un bu sürümünde bulunmadığı için artık “Otomatik” seçili.",
   "server.removedPlaces.browser": "Bu bot “Tarayıcı” üzerinde çalışıyordu; dusk bot'un bu sürümünde bulunmadığı için artık “Otomatik” seçili.",
   "computer.botWaking": "{name} uyanıyor",
