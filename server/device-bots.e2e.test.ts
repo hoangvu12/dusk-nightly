@@ -1,4 +1,5 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -23,6 +24,7 @@ let scouts: string;
 
 type ListedBot = { id: string; threadId: string; name: string; approvalMode?: string; section?: string; deviceOffline?: boolean; unread?: boolean; defaultBot?: unknown; sidebarHidden?: boolean; tasks?: Array<{ threadId: string; activity?: string; unread?: boolean }> };
 type ListedGroup = { id: string; name: string; deviceOffline?: boolean };
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
 async function api(server: RestartableServer, method: string, path: string, body?: unknown): Promise<any> {
   const res = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -115,6 +117,26 @@ describe("one bot list across Devices", () => {
     }
   }, 90_000);
 
+  it("hands a picture and a file sent from desktop-d to the bot on the other Device", async () => {
+    const upload = async (path: string, type: string, body: Buffer) =>
+      (await (await fetch(`${desktopD.url}${path}${path.includes("?") ? "&" : "?"}uploadId=${randomUUID()}`, { method: "POST", headers: { "content-type": type }, body })).json() as { path: string }).path;
+    const notes = Buffer.from("Repos to check: web, api\n");
+    const picture = await upload("/api/attachments", "image/png", PIXEL);
+    const file = await upload("/api/files?name=notes.txt", "text/plain", notes);
+    const text = `What is this?\n<attached-image path="${picture}" name="dot.png" />\n<attached-file path="${file}" name="notes.txt" />`;
+    expect((await api(desktopD, "POST", `/api/bots/${scout.id}/messages`, { text, threadId: scout.threadId })).status).toBeLessThan(300);
+
+    const sent = await vi.waitFor(async () => {
+      const found = (await messages(serverA, scout.threadId)).find((message) => message.role === "user" && String(message.text).startsWith("What is this?"));
+      if (!found) throw new Error("the message has not reached server-a");
+      return String(found.text);
+    }, POLL);
+    for (const [kind, bytes] of [["image", PIXEL], ["file", notes]] as const) {
+      const there = new RegExp(`<attached-${kind} path="([^"]+)"`).exec(sent)![1]!;
+      expect(there.startsWith(serverA.dataDir), kind).toBe(true);
+      expect(readFileSync(there).equals(bytes), kind).toBe(true);
+    }
+  }, 60_000);
 
   it("keeps a stopped Device's bots listed as offline, across a restart of desktop-d, and brings them back", async () => {
     const live = await openSse(`${desktopD.url}/api/events`);

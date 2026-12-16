@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname, extname, join } from "node:path";
 
 import { writeFileAtomicIfChanged } from "../atomic.ts";
+import { ATTACHMENTS_DIR, FILE_MIMES, imageMimeOf } from "../attachments.ts";
 import { onJsonBody } from "../harness/http.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
 import { PASS, type RouteContext, type RouteHandler } from "../routes/table.ts";
@@ -19,6 +21,7 @@ const SNAPSHOT_MS = 4_000;
 const POLL_WAIT_MS = 15_000;
 const RETRY_MS = 2_000;
 const MAX_FORWARD_BYTES = 700_000;
+const ATTACHED = /<attached-(?:image|file) path="([^"]+)" name="([^"]*)"/g;
 
 const threadIds = (owner: Wire): string[] => [owner.threadId, owner.mainThreadId, ...(Array.isArray(owner.tasks) ? owner.tasks.map((task: { threadId?: unknown }) => task.threadId) : [])]
   .filter((id): id is string => typeof id === "string");
@@ -160,9 +163,31 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
   setInterval(followAll, RETRY_MS).unref();
   followAll();
 
+  async function handOver(deviceId: string, local: string, name: string): Promise<string> {
+    if (dirname(local) !== ATTACHMENTS_DIR || !/^[\w-]+\.\w+$/.test(basename(local)) || !existsSync(local)) return local;
+    const bytes = readFileSync(local);
+    if (bytes.length > MAX_FORWARD_BYTES) throw Object.assign(new Error(`${name} is too large to send to another device`), { status: 413 });
+    const image = imageMimeOf(bytes);
+    const mime = image ?? Object.keys(FILE_MIMES).find((one) => FILE_MIMES[one] === extname(local)) ?? "text/plain";
+    const uploadId = randomUUID();
+    const path = image ? `/api/attachments?uploadId=${uploadId}` : `/api/files?name=${encodeURIComponent(name)}&uploadId=${uploadId}`;
+    const answer = await ask(deviceId, "POST", path, { body: bytes, type: mime });
+    if (answer.status !== 201) throw Object.assign(new Error(`${name} could not be sent to the other device`), { status: answer.status });
+    return (JSON.parse(answer.bytes.toString("utf8")) as { path: string }).path;
+  }
+
+  async function withAttachmentsThere(deviceId: string, body: Buffer): Promise<Buffer> {
+    const message = JSON.parse(body.toString("utf8")) as { text?: unknown };
+    if (typeof message.text !== "string") return body;
+    let text = message.text;
+    for (const [tag, local, name] of message.text.matchAll(ATTACHED)) text = text.replace(tag, tag.replace(local!, await handOver(deviceId, local!, name!)));
+    return text === message.text ? body : Buffer.from(JSON.stringify({ ...message, text }));
+  }
+
   async function forward(deviceId: string, { req, res, url, method }: RouteContext): Promise<void> {
     try {
-      const body = method === "GET" || method === "HEAD" ? undefined : await rawBody(req);
+      const raw = method === "GET" || method === "HEAD" ? undefined : await rawBody(req);
+      const body = raw && url.pathname.endsWith("/messages") && String(req.headers["content-type"]).startsWith("application/json") ? await withAttachmentsThere(deviceId, raw) : raw;
       const answer = await ask(deviceId, method, `${url.pathname}${url.search}`, { body, type: req.headers["content-type"] });
       res.writeHead(answer.status, { "content-type": answer.type });
       res.end(answer.bytes);

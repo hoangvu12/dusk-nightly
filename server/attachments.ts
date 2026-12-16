@@ -92,7 +92,7 @@ export function scriptExtensionOf(name: string): string | null {
 
 /** No archives, binaries, HTML or SVG; scripts only as plain text. The claimed mime picks the extension; an attacker's
  * filename never does, except a script's own extension on a text/plain download. */
-const FILE_MIMES: Readonly<Record<string, string>> = {
+export const FILE_MIMES: Readonly<Record<string, string>> = {
   ...IMAGE_MIMES,
   "video/mp4": ".mp4",
   "video/webm": ".webm",
