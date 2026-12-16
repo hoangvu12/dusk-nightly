@@ -1,6 +1,6 @@
 // the mac app installs its own updates. a signed latest.json names the version and the sha256 of that
-// release's SHA256SUMS; the zip for this mac's arch is downloaded from the public downloads repo (or dusk.bot's copy,
-// app-update-download.mjs), checked against those sums, and handed to Electron's autoUpdater (Squirrel.Mac) through a
+// release's SHA256SUMS; the zip for this mac's arch is downloaded from the release (app-update-download.mjs), checked
+// against those sums, and handed to Electron's autoUpdater (Squirrel.Mac) through a
 // feed on 127.0.0.1 that only this process knows.
 // Squirrel.Mac installs only an app signed with the same Developer ID as the running one (its designated requirement),
 // and only one it can replace where it runs, so an unsigned build, or one run from a disk image or a translocated copy,
@@ -41,7 +41,6 @@ const slowUnpack = (error) => error instanceof UpdateError && error.stage === "i
 /** CI's release keys (apps/cloud-service/src/release-signing.ts pins the same ones; a test keeps them equal) */
 export const RELEASE_KEYS = Object.freeze([{ kid: "nightly-2026-12", x: "YoWj-lmUhEIsImxR8izZQK3mQ2mMr6HvuloIYwmMprQ" }]);
 const CHECK_EVERY_MS = 30 * 60_000;
-/** each check lands somewhere in this much more, so every app does not ask dusk.bot in the same minute */
 const JITTER_MS = 10 * 60_000;
 export const POLICY_SOURCES = Object.freeze([`${RELEASES}/download/feed/update-policy.json`]);
 const SEMVER = /^\d+\.\d+\.\d+$/;
@@ -298,8 +297,6 @@ export function justUpdated(memory, current, installedHere = () => false) {
 }
 
 export const DOWNLOAD_PAGE = RELEASES;
-export const mirrorUrl = zipUrl;
-/** where a release's update zip can come from, in the order they are tried */
 export const zipSources = (version, name) => [zipUrl(version, name)];
 export const blocksSources = (version, name) => [zipUrl(version, name)];
 
@@ -326,9 +323,6 @@ const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export const setupSources = (version, name) => [zipUrl(version, name)];
 
-// the downloads repo keeps the installers under the stable names dusk.bot/download links to
-const STABLE = { "setup.exe": "DuskBot-setup.exe", "x86_64.AppImage": "DuskBot.AppImage", "amd64.deb": "DuskBot-amd64.deb" };
-
 /** the installer someone on `platform` runs by hand, named as SHA256SUMS names it, or null */
 export function installerIn(sums, version, platform, { appImage = false } = {}) {
   const end = platform === "win32" ? "setup.exe" : platform === "linux" ? (appImage ? "x86_64.AppImage" : "amd64.deb") : null;
@@ -337,15 +331,13 @@ export function installerIn(sums, version, platform, { appImage = false } = {}) 
   return String(sums).split("\n").some((line) => /^[0-9a-f]{64} {2}/.test(line.trim()) && line.trim().slice(66) === name) ? name : null;
 }
 
-/** a link that downloads `name` itself: dusk.bot's copy when it has one, else the downloads repo's, else the download page */
 export async function installerUrl(version, name, fetchImpl = fetch) {
   if (!name) return DOWNLOAD_PAGE;
   try {
-    const answer = await fetchImpl(mirrorUrl(version, name), { method: "HEAD", signal: AbortSignal.timeout(15_000) });
-    if (answer.ok) return mirrorUrl(version, name);
-  } catch { /* the downloads repo then */ }
-  const stable = STABLE[name.slice(`DuskBot-${version}-`.length)];
-  return stable ? zipUrl(version, stable) : DOWNLOAD_PAGE;
+    const answer = await fetchImpl(zipUrl(version, name), { method: "HEAD", signal: AbortSignal.timeout(15_000) });
+    if (answer.ok) return zipUrl(version, name);
+  } catch {}
+  return DOWNLOAD_PAGE;
 }
 
 /**

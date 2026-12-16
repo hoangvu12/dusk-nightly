@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { blocksSources, createAppUpdater, DESKTOP_MANIFEST_URL, DOWNLOAD_PAGE, installerIn, installerUrl, justUpdated, LOOKUP_BACKOFF_MS, mirrorUrl, OFFLINE_CHECKS_BEFORE_FAILED, POLICY_SOURCES, SLOW_UNPACKS_BEFORE_FAILED, quietNow, RELEASE_KEYS, SKEWED_IDLE_MS, storedBucket, sumsUrl, updatePlace, verifiedRelease, zipIn, zipUrl } from "./app-update.mjs";
+import { blocksSources, createAppUpdater, DESKTOP_MANIFEST_URL, DOWNLOAD_PAGE, installerIn, installerUrl, justUpdated, LOOKUP_BACKOFF_MS, OFFLINE_CHECKS_BEFORE_FAILED, POLICY_SOURCES, SLOW_UNPACKS_BEFORE_FAILED, quietNow, RELEASE_KEYS, SKEWED_IDLE_MS, storedBucket, sumsUrl, updatePlace, verifiedRelease, zipIn, zipUrl } from "./app-update.mjs";
 import { blockMap } from "./app-update-blocks.mjs";
 import { failReason, resumableDownload, UpdateError } from "./app-update-download.mjs";
 import { updateFailStage } from "./experience-relay.mjs";
@@ -329,7 +329,6 @@ test("a mac that wakes mid-download goes on at once from where it got", async ()
   const url = zipUrl("1.1.0", "DuskBot-1.1.0-arm64.zip");
   let tries = 0;
   const w = world({ zip, download: { stallMs: 60_000, wait: async (ms) => { assert.equal(ms, 0, "a wake waits for nothing"); } }, extra: { [url]: (init) => (++tries === 1 ? breaks(zip.subarray(0, 1000), "stall", zip.length) : served(zip, init)) } });
-  w.routes.set(mirrorUrl("1.1.0", "DuskBot-1.1.0-arm64.zip"), (init) => served(zip, init));
   const checking = w.updater.check();
   await new Promise((resolve) => setTimeout(resolve, 30));
   w.updater.soon();
@@ -393,8 +392,8 @@ test("a translocated or disk-image copy is asked to move, an unwritable folder d
   done(readonly);
 });
 
-test("Windows and Linux are given their own installer: dusk.bot's copy, or the downloads repo's", async () => {
-  const exe = mirrorUrl("1.1.0", "DuskBot-1.1.0-setup.exe");
+test("Windows and Linux are given their own installer, or the releases page", async () => {
+  const exe = zipUrl("1.1.0", "DuskBot-1.1.0-setup.exe");
   const win = world({ installs: false, platform: "win32", extra: { [exe]: "exe" } });
   assert.equal(await win.updater.check(), null);
   assert.deepEqual(win.updater.state(), { ...IDLE, available: "1.1.0", manual: { version: "1.1.0", url: exe } });
@@ -403,7 +402,7 @@ test("Windows and Linux are given their own installer: dusk.bot's copy, or the d
   done(win);
   const linux = world({ installs: false, platform: "linux" });
   await linux.updater.check();
-  assert.equal(linux.updater.state().manual.url, zipUrl("1.1.0", "DuskBot-amd64.deb"), "no copy on dusk.bot: the downloads repo's stable name");
+  assert.equal(linux.updater.state().manual.url, DOWNLOAD_PAGE);
   done(linux);
   assert.equal(installerIn(`${"a".repeat(64)}  DuskBot-1.1.0-x86_64.AppImage\n`, "1.1.0", "linux", { appImage: true }), "DuskBot-1.1.0-x86_64.AppImage");
   assert.equal(installerIn(`${"a".repeat(64)}  DuskBot-1.1.0-amd64.deb\n`, "1.1.0", "linux", { appImage: true }), null);

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createAppUpdater, DESKTOP_MANIFEST_URL, mirrorUrl, sumsUrl, zipUrl } from "./app-update.mjs";
+import { createAppUpdater, DESKTOP_MANIFEST_URL, sumsUrl, zipUrl } from "./app-update.mjs";
 import { appImageIn, appImageInstaller, appImagePlace, appImageSources, appImageUpdates, relaunchArgs, SWAPPED, swappedMode, swappedVersion } from "./app-update-linux.mjs";
 
 const { privateKey } = generateKeyPairSync("ed25519");
@@ -27,7 +27,7 @@ function world({ served = Buffer.from(NEW), routes: extra = {}, blocked, current
   const routes = new Map([
     [DESKTOP_MANIFEST_URL, JSON.stringify(manifest("1.1.0", sums))],
     [sumsUrl("1.1.0"), sums],
-    ...(served ? [[mirrorUrl("1.1.0", IMAGE), served]] : []),
+    ...(served ? [[zipUrl("1.1.0", IMAGE), served]] : []),
     ...Object.entries(extra),
   ]);
   const root = mkdtempSync(join(tmpdir(), "dusk-appimage-update-"));
@@ -62,19 +62,11 @@ test("an AppImage downloads its release, checked against the signed sums, and re
   assert.deepEqual(readdirSync(join(w.root, "Applications")), ["Dusk Bot.AppImage"]);
   assert.equal(existsSync(join(w.dir, IMAGE)), false);
   assert.equal(swappedVersion(w.dir), "1.1.0");
-  assert.equal(w.fetched.at(-1), mirrorUrl("1.1.0", IMAGE));
+  assert.equal(w.fetched.at(-1), zipUrl("1.1.0", IMAGE));
   assert.equal(w.updater.state().ready, "1.1.0");
   assert.equal(w.updater.restart(), true);
   assert.deepEqual(w.relaunched, [w.target]);
   assert.equal(w.quits, 1);
-  done(w);
-});
-
-test("without dusk.bot's copy it takes the downloads repo's stable AppImage", LINUX_SWAP, async () => {
-  assert.deepEqual(appImageSources("1.1.0", IMAGE), [mirrorUrl("1.1.0", IMAGE), zipUrl("1.1.0", "DuskBot.AppImage")]);
-  const w = world({ served: undefined, routes: { [zipUrl("1.1.0", "DuskBot.AppImage")]: Buffer.from(NEW) } });
-  assert.equal(await w.updater.check(), "1.1.0");
-  assert.equal(readFileSync(w.target, "utf8"), NEW);
   done(w);
 });
 
@@ -91,7 +83,7 @@ test("an AppImage whose bytes do not match the signed sums is never put in place
 test("an AppImage in a folder it can't write gets a link to the new AppImage instead", async () => {
   const w = world({ blocked: "readonly" });
   assert.equal(await w.updater.check(), null);
-  assert.deepEqual(w.updater.state().manual, { version: "1.1.0", url: mirrorUrl("1.1.0", IMAGE) });
+  assert.deepEqual(w.updater.state().manual, { version: "1.1.0", url: zipUrl("1.1.0", IMAGE) });
   assert.equal(w.failures[0].reason, "read_only");
   assert.equal(readFileSync(w.target, "utf8"), "old appimage bytes");
   done(w);
@@ -120,7 +112,7 @@ test("a version that was swapped in while this app stays older is offered by han
   mkdirSync(w.dir, { recursive: true });
   writeFileSync(join(w.dir, SWAPPED), JSON.stringify({ version: "1.1.0" }));
   assert.equal(await w.updater.check(), null);
-  assert.equal(w.updater.state().manual?.url, mirrorUrl("1.1.0", IMAGE));
+  assert.equal(w.updater.state().manual?.url, zipUrl("1.1.0", IMAGE));
   assert.equal(await w.updater.check({ again: true }), "1.1.0");
   done(w);
 });

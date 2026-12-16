@@ -39,7 +39,6 @@ export declare function createPolicyGuard(options: { fetchImpl?: typeof fetch; k
 export declare function sumsUrl(version: string): string;
 export declare function zipUrl(version: string, name: string): string;
 export declare const DOWNLOAD_PAGE: string;
-export declare function mirrorUrl(version: string, name: string): string;
 export declare function zipSources(version: string, name: string): string[];
 export declare function installerIn(sums: string, version: string, platform: string, options?: { appImage?: boolean }): string | null;
 export declare function installerUrl(version: string, name: string | null, fetchImpl?: typeof fetch): Promise<string>;

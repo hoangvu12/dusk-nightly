@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createAppUpdater, DESKTOP_MANIFEST_URL, mirrorUrl, setupIn, setupSources, sumsUrl } from "./app-update.mjs";
+import { createAppUpdater, DESKTOP_MANIFEST_URL, setupIn, setupSources, sumsUrl, zipUrl } from "./app-update.mjs";
 import { isPidAlive, nsisInstaller, packagedResourcesReady, setupArgs, startAfterWindowsInstall, TRIED, waitForWindowsInstall, windowsPlace } from "./app-update-windows.mjs";
 
 const { privateKey } = generateKeyPairSync("ed25519");
@@ -23,7 +23,7 @@ function world({ exe = Buffer.from("setup bytes"), routes: extra = {}, installer
   const routes = new Map([
     [DESKTOP_MANIFEST_URL, JSON.stringify(manifest("1.1.0", sums))],
     [sumsUrl("1.1.0"), sums],
-    ...(exe ? [[mirrorUrl("1.1.0", SETUP), exe]] : []),
+    ...(exe ? [[zipUrl("1.1.0", SETUP), exe]] : []),
     ...Object.entries(extra),
   ]);
   const w = { fetched: [], prepared: [], installed: 0, failures: [], told: 0, dir: mkdtempSync(join(tmpdir(), "dusk-win-update-")) };
@@ -49,7 +49,7 @@ test("windows downloads the release's installer from the fork's releases, checke
   assert.equal(w.prepared.length, 1);
   assert.equal(w.prepared[0].bytes, "setup bytes");
   assert.equal(w.prepared[0].file, join(w.dir, SETUP));
-  assert.equal(w.fetched.at(-1), mirrorUrl("1.1.0", SETUP));
+  assert.equal(w.fetched.at(-1), zipUrl("1.1.0", SETUP));
   assert.equal(w.updater.state().ready, "1.1.0");
   done(w);
 });
@@ -121,7 +121,7 @@ test("a version whose installer ran but did not install is offered by hand, unti
   } });
   assert.equal(await w.updater.check(), null);
   assert.equal(w.prepared.length, 0);
-  assert.deepEqual(w.updater.state().manual, { version: "1.1.0", url: mirrorUrl("1.1.0", SETUP) });
+  assert.deepEqual(w.updater.state().manual, { version: "1.1.0", url: zipUrl("1.1.0", SETUP) });
   assert.equal(w.failures.at(-1).reason, "did_not_install");
   assert.equal(await w.updater.check({ again: true }), "1.1.0");
   assert.equal(w.prepared.length, 1);
@@ -145,7 +145,7 @@ test("only an NSIS install it can write updates itself; the portable zip is poin
   const w = world({ blocked: "portable" });
   assert.equal(await w.updater.check(), null);
   assert.equal(w.prepared.length, 0);
-  assert.deepEqual(w.updater.state().manual, { version: "1.1.0", url: mirrorUrl("1.1.0", SETUP) });
+  assert.deepEqual(w.updater.state().manual, { version: "1.1.0", url: zipUrl("1.1.0", SETUP) });
   assert.equal(w.failures.at(-1).reason, "portable");
   done(w);
 });

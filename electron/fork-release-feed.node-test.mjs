@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { createAppUpdater, newer, setupIn, setupSources } from "./app-update.mjs";
+import { appImageSources } from "./app-update-linux.mjs";
 
 const FORK = "https://github.com/hoangvu12/dusk-nightly/releases";
 const RUNNING = "0.2.47-nightly.202612150300", NEXT = "0.2.47-nightly.202612160300";
@@ -59,6 +60,10 @@ test("a windows install takes the next nightly's installer from the fork's relea
   rmSync(w.dir, { recursive: true, force: true });
 });
 
+test("an AppImage downloads only its own release file", () => {
+  const image = `DuskBot-${NEXT}-x86_64.AppImage`;
+  assert.deepEqual(appImageSources(NEXT, image), [`${FORK}/download/v${NEXT}/${image}`]);
+});
 test("a manifest another key signed installs nothing", async () => {
   const w = windowsInstall({ manifestKey: generateKeyPairSync("ed25519").privateKey });
   assert.equal(await w.updater.check(), null);
