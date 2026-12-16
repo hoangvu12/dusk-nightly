@@ -1,0 +1,41 @@
+From f5bbb7abdf812154aa7fdd4917038ece4cd87ce1 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 08:13:42 +0000
+Subject: [PATCH] E2B: the template is built as dusk-desktop, and the live test
+ opens its page with Chromium itself, since the desktop's chromium wrapper
+ keeps a debugging port that stops headless Chromium from exiting
+
+---
+ deploy/e2b-desktop/README.md      | 2 +-
+ server/e2b-sandboxes.live.test.ts | 5 ++++-
+ 2 files changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/deploy/e2b-desktop/README.md b/deploy/e2b-desktop/README.md
+index be49dc0b07888e1264f3b9b761420c38a6f76a5f..e69adc90e83a5c77dd83ba9c160b14e5fd7cca3b 100644
+--- a/deploy/e2b-desktop/README.md
++++ b/deploy/e2b-desktop/README.md
+@@ -9,7 +9,7 @@ bot's Desktop in Docker there, as on an SSH box.
+ The owner adds E2B once in Settings > Computers with an API key, which is kept in the vault on Home. A bot set to it in
+ "Where it works" gets its own sandbox the first time it needs a screen.
+ 
+-Template name: **not built yet**. Building it spends E2B credit and needs the owner's OK.
++Template name: **`dusk-desktop`**, built 2026-12-16. Rebuilding it spends E2B credit and needs the owner's OK.
+ 
+ ## Build
+ 
+diff --git a/server/e2b-sandboxes.live.test.ts b/server/e2b-sandboxes.live.test.ts
+index 9880259068a2dcd293ef65a6352b7552b12d7190..5961243203ee62f10689b0927669ef9bced7cab4 100644
+--- a/server/e2b-sandboxes.live.test.ts
++++ b/server/e2b-sandboxes.live.test.ts
+@@ -50,7 +50,10 @@ describe.skipIf(!LIVE)("E2B sandboxes against the real E2B", () => {
+   const asDesktopUser = (botId: string, argv: string[], timeoutMs?: number, detach = false) =>
+     docker(botId, ["exec", ...(detach ? ["-d"] : []), "-u", "1000", "-e", `HOME=${BOT_DESKTOP_HOME}`, DESKTOP, ...argv], timeoutMs);
+   const openPage = (botId: string) =>
+-    asDesktopUser(botId, ["timeout", "60", "chromium", "--headless=new", "--use-mock-keychain", "--password-store=basic", "--dump-dom", `http://127.0.0.1:${PAGE_PORT}/`], 90_000);
++    asDesktopUser(botId, [
++      "timeout", "60", "/usr/lib/chromium/chromium", "--no-sandbox", `--user-data-dir=${BOT_DESKTOP_HOME}/.config/chromium`,
++      "--headless=new", "--use-mock-keychain", "--password-store=basic", "--dump-dom", `http://127.0.0.1:${PAGE_PORT}/`,
++    ], 90_000);
+ 
+   beforeAll(() => {
+     dataDir = mkdtempSync(join(tmpdir(), "dusk-e2b-live-"));

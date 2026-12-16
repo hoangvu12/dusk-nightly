@@ -1,0 +1,285 @@
+From b9d3d27a8d3f11da2299dee163ba4a6bd1b61e64 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 15:47:05 +0700
+Subject: [PATCH] Computers: a bot set off E2B or moved to another Device has
+ its sandbox paused, not deleted, and resumes that same sandbox later, on any
+ Device
+
+---
+ server/computer-choice.e2e.test.ts | 27 ++++++++++++-------
+ server/computers/computers.ts      | 17 ++++++------
+ server/computers/e2b-computers.ts  |  9 +++++--
+ server/e2b-removal.e2e.test.ts     | 25 +++++++++++++++++-
+ server/e2b-sandboxes.ts            | 42 ++++++++++++++++++++++++------
+ 5 files changed, 91 insertions(+), 29 deletions(-)
+
+diff --git a/server/computer-choice.e2e.test.ts b/server/computer-choice.e2e.test.ts
+index d6cb35e8175fced72f19025cd41b238594120a83..afa489f18faf95b86d09c25e75d92b6d4c6cca2e 100644
+--- a/server/computer-choice.e2e.test.ts
++++ b/server/computer-choice.e2e.test.ts
+@@ -131,22 +131,29 @@ describe("Auto picks the owner's SSH box first and E2B when it can't, and select
+     expect(resultJson(elsewhere)).toMatchObject({ chosenComputer: null });
+   }, 240_000);
+ 
+-  it("deletes a bot's sandbox once the bot is set to another computer or deleted", async () => {
++  it("pauses a bot's sandbox when it is set to another computer, resumes the same one when set back, and deletes it with the bot", async () => {
++    const setTo = (bot: Bot, computer: WireComputer) => api(`/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "cloud", vpsAlias: computer.alias, browser: false } });
+     const onE2b = async (name: string) => {
+       const bot = (await api<{ bot: Bot }>("/api/bots", { method: "POST", body: { name } })).body.bot;
+-      expect((await api(`/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "cloud", vpsAlias: e2bComputer.alias, browser: false } })).status).toBe(200);
++      expect((await setTo(bot, e2bComputer)).status).toBe(200);
+       await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
+       expect(sandboxesOf(bot.id)).toHaveLength(1);
+       return bot;
+     };
+-    const moving = await onE2b("Moves to the box");
+-    expect((await api(`/api/bots/${moving.id}`, { method: "PATCH", body: { vpsAlias: boxComputer.alias } })).status).toBe(200);
+-    await expect.poll(() => sandboxesOf(moving.id).length, { timeout: 20_000 }).toBe(0);
+-
+-    const leaving = await onE2b("Leaves");
++    const moving = await onE2b("Moves to the box and back");
+     const staying = await onE2b("Stays");
+-    expect((await api(`/api/bots/${leaving.id}`, { method: "DELETE" })).status).toBe(200);
+-    await expect.poll(() => sandboxesOf(leaving.id).length, { timeout: 20_000 }).toBe(0);
+-    expect(sandboxesOf(staying.id), "a bot still set to E2B keeps its sandbox").toHaveLength(1);
++    const [sandbox] = sandboxesOf(moving.id);
++    expect((await setTo(moving, boxComputer)).status).toBe(200);
++    await expect.poll(() => sandbox!.state, { timeout: 20_000 }).toBe("paused");
++    expect(sandboxesOf(moving.id)).toEqual([sandbox]);
++
++    expect((await setTo(moving, e2bComputer)).status).toBe(200);
++    await api(`/api/bots/${moving.id}/computer/provision`, { method: "POST", body: {} });
++    expect(sandboxesOf(moving.id), "set back to E2B, it resumes the sandbox it had").toEqual([sandbox]);
++    expect(sandbox!.state).toBe("running");
++
++    expect((await api(`/api/bots/${moving.id}`, { method: "DELETE" })).status).toBe(200);
++    await expect.poll(() => sandboxesOf(moving.id).length, { timeout: 20_000 }).toBe(0);
++    expect(sandboxesOf(staying.id).map((one) => one.state), "a bot still set to E2B keeps its sandbox running").toEqual(["running"]);
+   }, 180_000);
+ });
+diff --git a/server/computers/computers.ts b/server/computers/computers.ts
+index c7e191e4d44f1d6ddd6993bcb27dc67a182e41b0..960ff1d0ff1290f71aca76e33e482b077bf0b5f5 100644
+--- a/server/computers/computers.ts
++++ b/server/computers/computers.ts
+@@ -7,7 +7,7 @@ import { COMPUTER_ALIAS_PREFIX, E2B_COMPUTER_ALIAS_PREFIX, type WireComputer } f
+ import { autoHostName, serveComputerHosts } from "../computer-hosts.ts";
+ import { loadEnvironmentId } from "../environment.ts";
+ import { createAutoComputer, probeBox, type Trouble } from "./auto-computer.ts";
+-import { createE2bComputers } from "./e2b-computers.ts";
++import { createE2bComputers, type SandboxPlan } from "./e2b-computers.ts";
+ import { installKeyWithPassword } from "./ssh-password.ts";
+ import { createComputerChoice } from "./computer-choice.ts";
+ import { writeFileAtomicIfChanged } from "../atomic.ts";
+@@ -209,12 +209,13 @@ export function startComputers(deps: ComputersDeps) {
+     },
+   });
+ 
+-  let forgetting: Promise<void> | null = null;
+-  const usesSandboxOf = (computerId: string, botId: string) => {
+-    const bot = deps.store.bots.find((one) => one.id === botId);
+-    if (!bot) return false;
++  let settling: Promise<void> | null = null;
++  const sandboxPlan = (computerId: string, botId: string): SandboxPlan => {
++    const bot = deps.store.bot(botId) as (BotRecord & { movedTo?: unknown }) | null | undefined;
++    if (!bot) return "remove";
++    if (bot.movedTo) return "leave";
+     const onAuto = !bot.vpsAlias && (bot.computer === undefined || bot.computer === "cloud");
+-    return onAuto || bot.vpsAlias === aliasOf({ id: computerId, kind: "e2b" }) || choice.chosenByThreadsOf(botId).has(computerId);
++    return onAuto || bot.vpsAlias === aliasOf({ id: computerId, kind: "e2b" }) || choice.chosenByThreadsOf(botId).has(computerId) ? "keep" : "pause";
+   };
+ 
+   function apply(): void {
+@@ -222,9 +223,9 @@ export function startComputers(deps: ComputersDeps) {
+     moveBotsOffRemoved(list);
+     auto.keepOnly(new Set(deps.store.bots.map((bot) => bot.id)));
+     writeSshHosts(list);
+-    forgetting ??= e2b.forgetBots(usesSandboxOf, e2bIds(list))
++    settling ??= e2b.settleBots(sandboxPlan, e2bIds(list))
+       .catch((error: unknown) => console.warn(`computers: ${(error as Error).message}`))
+-      .finally(() => { forgetting = null; });
++      .finally(() => { settling = null; });
+   }
+ 
+   const timer = setInterval(() => {
+diff --git a/server/computers/e2b-computers.ts b/server/computers/e2b-computers.ts
+index 3acfebb9286e7d1696fd4e8333cc98f07838ecf2..0b01333cc84405faf8f1a10aa97f1a9b94e7e4ff 100644
+--- a/server/computers/e2b-computers.ts
++++ b/server/computers/e2b-computers.ts
+@@ -5,6 +5,8 @@ import { E2B_COMPUTER_ALIAS_PREFIX } from "../../shared/computers.ts";
+ import { createE2bSandboxes, type E2bSandboxes } from "../e2b-sandboxes.ts";
+ import { e2bBotHost } from "../computer-hosts.ts";
+ 
++export type SandboxPlan = "keep" | "pause" | "leave" | "remove";
++
+ export interface E2bComputersDeps {
+   dataDir: string;
+   apiKey(computerId: string): string | null;
+@@ -40,10 +42,13 @@ export function createE2bComputers(deps: E2bComputersDeps) {
+     activity: (computerId: string, botId: string) => sandboxes.get(computerId)?.activity(botId),
+     hostBlocks: (computerIds: string[]) => computerIds.map((id) => of(id).hostBlocks()).join(""),
+     hostBlock: (computerId: string, botId: string, host: string) => of(computerId).hostBlock(botId, host),
+-    async forgetBots(keep: (computerId: string, botId: string) => boolean, computerIds: string[]): Promise<void> {
++    async settleBots(plan: (computerId: string, botId: string) => SandboxPlan, computerIds: string[]): Promise<void> {
+       for (const computerId of computerIds) {
+         const sandboxesHere = of(computerId);
+-        for (const botId of sandboxesHere.bots()) if (!keep(computerId, botId)) await sandboxesHere.remove(botId);
++        for (const botId of sandboxesHere.bots()) {
++          const next = plan(computerId, botId);
++          if (next !== "keep") await sandboxesHere[next](botId);
++        }
+       }
+     },
+     async remove(computerId: string): Promise<void> {
+diff --git a/server/e2b-removal.e2e.test.ts b/server/e2b-removal.e2e.test.ts
+index bdd80033f4f9a71d500473d9a74d7d03c221a3db..96b9cddbc2efa9a1a8e8898b37e17c2b11732ea4 100644
+--- a/server/e2b-removal.e2e.test.ts
++++ b/server/e2b-removal.e2e.test.ts
+@@ -36,12 +36,13 @@ async function within<T>(read: () => Promise<T>, done: (value: T) => boolean): P
+   }
+ }
+ 
+-async function sandboxFor(server: LinkedServer, computer: WireComputer, name: string): Promise<void> {
++async function sandboxFor(server: LinkedServer, computer: WireComputer, name: string): Promise<{ id: string }> {
+   const bot = (await api<{ bot: { id: string } }>(server, "/api/bots", { method: "POST", body: { name } })).body.bot;
+   expect((await api(server, `/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "cloud", vpsAlias: computer.alias, browser: false } })).status).toBe(200);
+   const before = fake.sandboxes.size;
+   await api(server, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
+   expect(fake.sandboxes.size).toBe(before + 1);
++  return bot;
+ }
+ 
+ const sshDir = () => dirname(execFileSync(process.platform === "win32" ? "where" : "which", ["ssh-keygen"], { encoding: "utf8" }).split(/\r?\n/)[0]!);
+@@ -76,4 +77,26 @@ describe("removing E2B from Computers", () => {
+     expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+     expect([...fake.sandboxes.values()].map((sandbox) => sandbox.state)).toEqual([]);
+   }, 180_000);
++
++  it("pauses a bot's sandbox when the bot moves to another Device, where the bot resumes that same sandbox", async () => {
++    const added = await api<{ computer: WireComputer }>(pc, "/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B again", address: "", secret: KEY } });
++    expect(added.status, JSON.stringify(added.body)).toBe(201);
++    const computer = added.body.computer;
++    expect(await within(() => api<{ computers: WireComputer[] }>(laptop, "/api/computers").then((answer) => answer.body.computers), (list) => list[0]?.id === computer.id)).toEqual([computer]);
++    const bot = await sandboxFor(pc, computer, "Moves");
++    const [sandbox] = [...fake.sandboxes.values()];
++    const keyOnPc = sandbox!.files.get("/home/user/.ssh/authorized_keys")?.content;
++
++    expect((await api(pc, `/api/device-moves/${bot.id}`, { method: "POST", body: { deviceId: laptop.id } })).status).toBe(202);
++    const moved = await within(() => api<{ move: { state: string } | null }>(pc, `/api/device-moves/${bot.id}`).then((answer) => answer.body.move), (move) => move?.state !== "moving");
++    expect(moved).toMatchObject({ state: "moved" });
++    expect(await within(async () => sandbox!.state, (state) => state === "paused")).toBe("paused");
++
++    const connections = fake.sshdConnections();
++    await api(laptop, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
++    expect(fake.sshdConnections(), "the laptop's Desktop commands reach the sandbox").toBeGreaterThan(connections);
++    expect([...fake.sandboxes.values()], "no second sandbox").toEqual([sandbox]);
++    expect(sandbox!.state).toBe("running");
++    expect(sandbox!.files.get("/home/user/.ssh/authorized_keys")?.content, "the laptop's own key reaches it").not.toBe(keyOnPc);
++  }, 180_000);
+ });
+diff --git a/server/e2b-sandboxes.ts b/server/e2b-sandboxes.ts
+index b58ffb85430d7ab432571075a5bc1931f86b77ac..f53016f87553e4d083763fa0d4cf570cda38cb33 100644
+--- a/server/e2b-sandboxes.ts
++++ b/server/e2b-sandboxes.ts
+@@ -23,6 +23,7 @@ const CREATE_BLOCK_MS = 15 * 60_000;
+ interface SandboxRecord {
+   sandboxId: string;
+   runningSince: number;
++  paused?: true;
+ }
+ 
+ interface Running {
+@@ -73,9 +74,24 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
+     return { api: createE2bApi(endpoints, key), key };
+   };
+ 
++  const authorize = async (e2b: E2bApi, sandbox: E2bSandbox, botId: string) =>
++    e2b.uploadFile(sandbox, `/home/${SANDBOX_USER}/.ssh/authorized_keys`, SANDBOX_USER, await ensureKey(botDir(botId)));
++
++  async function adopt(e2b: E2bApi, botId: string): Promise<{ sandbox: E2bSandbox; record: SandboxRecord } | null> {
++    const [sandboxId] = await e2b.list({ ...SANDBOX_TAG, duskBot: botHash(botId), ...options.tags }).catch((error: unknown) => {
++      throw new Error(keyRefused(error) ? KEY_REFUSED : `E2B could not list this bot's sandboxes: ${apiMessage(error)}`, { cause: error });
++    });
++    if (!sandboxId) return null;
++    const { sandbox } = await e2b.connect(sandboxId, E2B_TIMEOUT_SECONDS);
++    await authorize(e2b, sandbox, botId);
++    const record = { sandboxId, runningSince: now() };
++    setRecord(botId, record);
++    return { sandbox, record };
++  }
++
+   async function create(e2b: E2bApi, key: string, botId: string): Promise<{ sandbox: E2bSandbox; record: SandboxRecord }> {
+     if (createBlock && createBlock.key === key && now() < createBlock.until) throw new Error(createBlock.message);
+-    const publicKey = await ensureKey(botDir(botId));
++    await ensureKey(botDir(botId));
+     let sandbox: E2bSandbox;
+     try {
+       sandbox = await e2b.create({
+@@ -91,7 +107,7 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
+       throw new Error(message, { cause: error });
+     }
+     try {
+-      await e2b.uploadFile(sandbox, `/home/${SANDBOX_USER}/.ssh/authorized_keys`, SANDBOX_USER, publicKey);
++      await authorize(e2b, sandbox, botId);
+     } catch (error) {
+       await e2b.kill(sandbox.sandboxID).catch(() => undefined);
+       throw new Error(`E2B's new sandbox did not take this bot's SSH key: ${apiMessage(error)}`, { cause: error });
+@@ -109,8 +125,8 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
+       try {
+         const connected = await e2b.connect(record.sandboxId, E2B_TIMEOUT_SECONDS);
+         sandbox = connected.sandbox;
+-        if (connected.resumed) {
+-          record = { ...record, runningSince: now() };
++        if (connected.resumed || record.paused) {
++          record = { sandboxId: record.sandboxId, runningSince: connected.resumed ? now() : record.runningSince };
+           setRecord(botId, record);
+         }
+       } catch (error) {
+@@ -119,18 +135,18 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
+         record = undefined;
+       }
+     }
+-    if (!sandbox || !record) ({ sandbox, record } = await create(e2b, key, botId));
++    if (!sandbox || !record) ({ sandbox, record } = await adopt(e2b, botId) ?? await create(e2b, key, botId));
+     writeFileSync(join(botDir(botId), "bridge.json"), JSON.stringify(sandboxAddress(endpoints, sandbox, SSH_BRIDGE_PORT, "wss")), { mode: 0o600 });
+     running.set(botId, { runningSince: record.runningSince, lastActivity: now() });
+   }
+ 
+   async function pause(botId: string): Promise<void> {
+     const record = readRecords()[botId];
+-    if (!record) return;
++    if (!record || record.paused) return;
+     const { api: e2b } = await api();
+     const outcome = await e2b.pause(record.sandboxId).then(() => "paused" as const, pauseOutcome);
+     if (outcome === "retryNextSweep") return;
+-    if (outcome === "gone") setRecord(botId, null);
++    setRecord(botId, outcome === "gone" ? null : { ...record, paused: true });
+     running.delete(botId);
+   }
+ 
+@@ -157,6 +173,13 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
+       await Promise.all(due.map(([botId]) => pause(botId).catch(() => undefined)));
+     },
+     bots: (): string[] => Object.keys(readRecords()),
++    pause: (botId: string) => inFlight.has(botId) ? Promise.resolve() : pause(botId),
++    async leave(botId: string): Promise<void> {
++      await this.pause(botId);
++      if (!readRecords()[botId]?.paused) return;
++      setRecord(botId, null);
++      rmSync(botDir(botId), { recursive: true, force: true });
++    },
+     async removeEverywhere(): Promise<void> {
+       const { api: e2b } = await api();
+       const ids = new Set([...Object.values(readRecords()).map((record) => record.sandboxId), ...await e2b.list({ ...SANDBOX_TAG, ...options.tags })]);
+@@ -220,8 +243,11 @@ function apiMessage(error: unknown): string {
+   return error instanceof Error ? error.message : String(error);
+ }
+ 
++const KEY_REFUSED = "E2B did not accept the API key. Check the E2B key in Settings > Computers.";
++const keyRefused = (error: unknown) => error instanceof E2bApiError && error.status === 401;
++
+ function createRefusal(error: unknown): string {
+-  if (error instanceof E2bApiError && error.status === 401) return "E2B did not accept the API key. Check the E2B key in Settings > Computers.";
++  if (keyRefused(error)) return KEY_REFUSED;
+   const detail = apiMessage(error);
+   if (error instanceof E2bApiError && (error.status === 402 || error.status === 403 || /credit|billing|quota|limit/i.test(detail))) {
+     return `E2B refused to create a sandbox (${detail}). The E2B account may be out of credit or at its sandbox limit; add credit or free a sandbox in the E2B dashboard. dusk bot will not try again for 15 minutes.`;

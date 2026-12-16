@@ -295,3 +295,27 @@ file = "patches/0070-home-a-composio-key-saved-on-one-device-is-used-on-every-de
 [[patch]]
 name = "home-apps-connected-with-a-pasted-token-on-one-device-work-o"
 file = "patches/0071-home-apps-connected-with-a-pasted-token-on-one-device-work-o.patch"
+
+[[patch]]
+name = "e2b-the-template-is-built-as-dusk-desktop-and-the-live-test"
+file = "patches/0072-e2b-the-template-is-built-as-dusk-desktop-and-the-live-test.patch"
+
+[[patch]]
+name = "computers-an-ssh-box-signs-in-with-a-key-a-token-as-its-user"
+file = "patches/0073-computers-an-ssh-box-signs-in-with-a-key-a-token-as-its-user.patch"
+
+[[patch]]
+name = "computers-an-auto-bot-keeps-the-computer-its-desktop-is-on-a"
+file = "patches/0074-computers-an-auto-bot-keeps-the-computer-its-desktop-is-on-a.patch"
+
+[[patch]]
+name = "computers-a-bot-set-off-e2b-or-moved-to-another-device-has-i"
+file = "patches/0075-computers-a-bot-set-off-e2b-or-moved-to-another-device-has-i.patch"
+
+[[patch]]
+name = "a-bot-moved-between-two-devices-shows-once-on-every-other-de"
+file = "patches/0076-a-bot-moved-between-two-devices-shows-once-on-every-other-de.patch"
+
+[[patch]]
+name = "sidebar-bot-order-is-shared-through-home-so-every-device-sho"
+file = "patches/0077-sidebar-bot-order-is-shared-through-home-so-every-device-sho.patch"

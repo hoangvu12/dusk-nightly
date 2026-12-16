@@ -1,0 +1,687 @@
+From bcf7366b9f99957201cba66a690dc9cfd0d899b2 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 15:47:00 +0700
+Subject: [PATCH] Computers: an Auto bot keeps the computer its Desktop is on,
+ across restarts, and leaves E2B for the SSH box only when E2B can't be used
+
+---
+ server/computer-auto-box.e2e.test.ts | 104 ++++++++++++++++++++++++---
+ server/computers/auto-computer.ts    |  77 ++++++++++++--------
+ server/computers/computers.ts        |   8 ++-
+ src/locales/de.json                  |   1 +
+ src/locales/en.json                  |   1 +
+ src/locales/es.json                  |   1 +
+ src/locales/fr.json                  |   1 +
+ src/locales/hi.json                  |   1 +
+ src/locales/it.json                  |   1 +
+ src/locales/ja.json                  |   1 +
+ src/locales/ko.json                  |   1 +
+ src/locales/pl.json                  |   1 +
+ src/locales/pt-br.json               |   1 +
+ src/locales/ru.json                  |   1 +
+ src/locales/source-hashes.json       |  45 ++++++++----
+ src/locales/tr.json                  |   1 +
+ src/locales/uk.json                  |   1 +
+ src/locales/vi.json                  |   1 +
+ src/locales/zh-tw.json               |   1 +
+ src/locales/zh.json                  |   1 +
+ 20 files changed, 194 insertions(+), 56 deletions(-)
+
+diff --git a/server/computer-auto-box.e2e.test.ts b/server/computer-auto-box.e2e.test.ts
+index 54c5ed3a1380991e359d14439863a6fa093d84cf..f46200b293ecb120cf703e5b93fa87a5a4bf844d 100644
+--- a/server/computer-auto-box.e2e.test.ts
++++ b/server/computer-auto-box.e2e.test.ts
+@@ -1,5 +1,6 @@
+-import { randomBytes } from "node:crypto";
+-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { execFileSync } from "node:child_process";
++import { createHash, randomBytes } from "node:crypto";
++import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { afterAll, beforeAll, describe, expect, it } from "vitest";
+@@ -12,6 +13,10 @@ import { vpsContainerName } from "./vps-computer.ts";
+ 
+ const BOX_KEY = `-----BEGIN OPENSSH PRIVATE KEY-----\n${randomBytes(48).toString("base64")}\n-----END OPENSSH PRIVATE KEY-----`;
+ const E2B_KEY = `e2b_${randomBytes(20).toString("hex")}`;
++const STUDIO = "box.example.test";
++const ATTIC = "attic.example.test";
++
++type Bot = { id: string; threadId: string };
+ 
+ let box: Awaited<ReturnType<typeof createTeamVpsFixture>>;
+ let fake: Awaited<ReturnType<typeof startFakeE2b>>;
+@@ -35,6 +40,28 @@ const container = (botId: string) => readdirSync(box.records).filter((file) => f
+   .map((file) => JSON.parse(readFileSync(join(box.records, file), "utf8")) as { Name: string; State: { Running: boolean } })
+   .find((row) => row.Name === `/${vpsContainerName(botId)}`) ?? null;
+ const sshCalls = () => readFileSync(sshLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { args: string[]; block: string[] });
++const desktopCallsTo = (hostName: string, since: number) => sshCalls().slice(since).filter((call) => call.block.includes(`HostName ${hostName}`) && call.args.at(-2)?.startsWith("dusk-auto-"));
++const boxIsDown = (hostName: string, down: boolean) => down ? writeFileSync(join(directory, `down-${hostName}`), "") : rmSync(join(directory, `down-${hostName}`), { force: true });
++const sandboxesOf = (botId: string) => [...fake.sandboxes.values()]
++  .filter((sandbox) => (sandbox.create.metadata as Record<string, string>).duskBot === createHash("sha256").update(botId).digest("hex").slice(0, 16));
++const notes = async (threadId: string) => (await api<{ messages: Array<{ kind?: string; tool?: { name: string } }> }>(`/api/threads/${threadId}/messages`)).body.messages
++  .filter((line) => line.kind === "activity").map((line) => line.tool?.name);
++
++async function autoBot(name: string): Promise<Bot> {
++  const bot = (await api<{ bot: Bot }>("/api/bots", { method: "POST", body: { name } })).body.bot;
++  expect((await api(`/api/bots/${bot.id}`, { method: "PATCH", body: { computer: null, browser: false } })).status).toBe(200);
++  return bot;
++}
++
++async function provision(bot: Bot): Promise<void> {
++  const provisioned = await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
++  expect(provisioned.status, JSON.stringify(provisioned.body)).toBe(200);
++}
++
++async function restart(): Promise<void> {
++  await server.stop();
++  await server.start();
++}
+ 
+ describe.skipIf(process.platform === "win32")("Auto uses the owner's SSH box first", () => {
+   beforeAll(async () => {
+@@ -45,6 +72,7 @@ describe.skipIf(process.platform === "win32")("Auto uses the owner's SSH box fir
+     mkdirSync(here);
+     sshLog = join(directory, "ssh.jsonl");
+     writeFileSync(sshLog, "");
++    symlinkSync(execFileSync("which", ["ssh-keygen"], { encoding: "utf8" }).trim(), join(here, "ssh-keygen"));
+     writeFileSync(join(here, "ssh"), `#!${process.execPath}
+   const { spawnSync } = require('node:child_process');
+   const fs = require('node:fs');
+@@ -56,12 +84,15 @@ describe.skipIf(process.platform === "win32")("Auto uses the owner's SSH box fir
+   const block = start < 0 ? [] : lines.slice(start + 1, lines.findIndex((line, index) => index > start && line.startsWith('Host '))).map((line) => line.trim()).filter(Boolean);
+   fs.appendFileSync(${JSON.stringify(sshLog)}, JSON.stringify({ args, block }) + '\\n');
+   if (start < 0) { process.stderr.write('ssh: Could not resolve hostname ' + host); process.exit(255); }
++  const hostName = (block.find((line) => line.startsWith('HostName ')) || '').slice('HostName '.length);
++  if (fs.existsSync(${JSON.stringify(directory)} + '/down-' + hostName)) { process.stderr.write('ssh: connect to host ' + hostName + ' port 22: Connection refused'); process.exit(255); }
+   const env = { ...process.env, PATH: ${JSON.stringify(box.localVm.binDir)} + ':' + process.env.PATH };
+   process.exit(spawnSync('/bin/sh', ['-c', args.at(-1)], { stdio: 'inherit', env }).status ?? 1);
+   `, { mode: 0o700 });
+     Object.assign(process.env, { DUSK_E2B_API_URL: fake.endpoints.apiUrl, DUSK_VERIFY_HOME_OUTSIDE: "1", DUSK_VPS_DESKTOP: "cua" });
+     server = await launchRestartableServer({ pathFirst: here });
+-    expect((await api<{ computer: WireComputer }>("/api/computers", { method: "POST", body: { name: "Studio box", address: "dusk@box.example.test", secret: BOX_KEY } })).status).toBe(201);
++    expect((await api<{ computer: WireComputer }>("/api/computers", { method: "POST", body: { name: "Studio box", address: `dusk@${STUDIO}`, secret: BOX_KEY } })).status).toBe(201);
++    expect((await api<{ computer: WireComputer }>("/api/computers", { method: "POST", body: { name: "Attic box", address: `dusk@${ATTIC}`, secret: BOX_KEY } })).status).toBe(201);
+     expect((await api<{ computer: WireComputer }>("/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B", address: "", secret: E2B_KEY } })).status).toBe(201);
+   }, 120_000);
+ 
+@@ -74,17 +105,68 @@ describe.skipIf(process.platform === "win32")("Auto uses the owner's SSH box fir
+   }, 60_000);
+ 
+   it("creates an Auto bot's Desktop on the reachable SSH box, and starts no E2B sandbox", async () => {
+-    const bot = (await api<{ bot: { id: string; threadId: string } }>("/api/bots", { method: "POST", body: { name: "Box first" } })).body.bot;
+-    expect((await api(`/api/bots/${bot.id}`, { method: "PATCH", body: { computer: null, browser: false } })).status).toBe(200);
++    const bot = await autoBot("Box first");
+     expect(container(bot.id)).toBeNull();
+ 
+-    const provisioned = await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
+-    expect(provisioned.status, JSON.stringify(provisioned.body)).toBe(200);
++    await provision(bot);
+     expect(container(bot.id)).toMatchObject({ State: { Running: true } });
+     expect(fake.sandboxes.size).toBe(0);
+-    const toBox = sshCalls().filter((call) => call.block.includes("HostName box.example.test") && call.args.at(-2)?.startsWith("dusk-auto-"));
+-    expect(toBox.length, "the Desktop's Docker commands went to the box under the bot's own host").toBeGreaterThan(0);
+-    const messages = (await api<{ messages: Array<{ kind?: string; tool?: { name: string } }> }>(`/api/threads/${bot.threadId}/messages`)).body.messages;
+-    expect(messages.filter((line) => line.kind === "activity" && line.tool?.name.includes("runs on E2B"))).toEqual([]);
++    expect(desktopCallsTo(STUDIO, 0).length, "the Desktop's Docker commands went to the box under the bot's own host").toBeGreaterThan(0);
++    expect((await notes(bot.threadId)).filter((line) => line?.includes("runs on E2B"))).toEqual([]);
+   }, 120_000);
++
++  it("keeps an Auto bot that got E2B while the boxes were down on E2B once they are back, across a restart", async () => {
++    boxIsDown(STUDIO, true);
++    boxIsDown(ATTIC, true);
++    const bot = await autoBot("Stays on E2B");
++    await provision(bot);
++    const [sandbox] = sandboxesOf(bot.id);
++    expect(sandbox).toBeDefined();
++    expect(await notes(bot.threadId)).toContain("Studio box can't be reached, so this bot's desktop runs on E2B instead.");
++
++    boxIsDown(STUDIO, false);
++    boxIsDown(ATTIC, false);
++    for (const when of ["with the boxes back", "after a restart"]) {
++      if (when === "after a restart") await restart();
++      const mark = sshCalls().length;
++      await provision(bot);
++      expect([...desktopCallsTo(STUDIO, mark), ...desktopCallsTo(ATTIC, mark)], when).toEqual([]);
++      expect(sandboxesOf(bot.id), when).toEqual([sandbox]);
++    }
++  }, 180_000);
++
++  it("keeps an Auto bot on the box it has a Desktop on when the box before it comes back, across a restart", async () => {
++    boxIsDown(STUDIO, true);
++    const bot = await autoBot("Stays in the attic");
++    let mark = sshCalls().length;
++    await provision(bot);
++    expect(desktopCallsTo(ATTIC, mark).length).toBeGreaterThan(0);
++
++    boxIsDown(STUDIO, false);
++    await restart();
++    mark = sshCalls().length;
++    await provision(bot);
++    expect(desktopCallsTo(STUDIO, mark)).toEqual([]);
++    expect(desktopCallsTo(ATTIC, mark).length).toBeGreaterThan(0);
++    expect(sandboxesOf(bot.id)).toEqual([]);
++  }, 180_000);
++
++  it("moves an Auto bot on E2B to the box when E2B can't make its sandbox, and says so in its chat", async () => {
++    boxIsDown(STUDIO, true);
++    boxIsDown(ATTIC, true);
++    const bot = await autoBot("Out of credit");
++    await provision(bot);
++    const [sandbox] = sandboxesOf(bot.id);
++    expect(sandbox).toBeDefined();
++
++    boxIsDown(STUDIO, false);
++    boxIsDown(ATTIC, false);
++    fake.sandboxes.delete(sandbox!.id);
++    fake.refuseCreates(402, { code: 402, message: "Your team has run out of credits" });
++    await restart();
++    const mark = sshCalls().length;
++    await provision(bot);
++    expect(desktopCallsTo(STUDIO, mark).length).toBeGreaterThan(0);
++    expect(await notes(bot.threadId)).toContain("E2B can't be used right now, so this bot's desktop runs on Studio box instead.");
++  }, 180_000);
+ });
+diff --git a/server/computers/auto-computer.ts b/server/computers/auto-computer.ts
+index 9167459a15612846e161139bae774eff9be7b22f..8c279a707d8153d9b148dfd19d227fe6ce9433a6 100644
+--- a/server/computers/auto-computer.ts
++++ b/server/computers/auto-computer.ts
+@@ -1,63 +1,84 @@
++import { readFileSync } from "node:fs";
++
+ import type { WireComputer } from "../../shared/computers.ts";
++import { writeFileAtomicIfChanged } from "../atomic.ts";
+ import { desktopCapacity } from "../vps-capacity.ts";
+ import { defaultRunner, VPS_ENVIRONMENT_LABEL, vpsContainerName, vpsDockerArgs } from "../vps-computer.ts";
+ import { VPS_MANAGED_LABEL } from "../vps-managed-names.ts";
+ 
+ export type BoxTrouble = "unreachable" | "cooldown" | "full";
+-export interface AutoChoice { computerId: string; kind: "ssh" | "e2b"; usedAt: number }
+-
+-const STAYS_MS = 15 * 60_000;
++export type Trouble = BoxTrouble | "e2bUnusable";
++export interface AutoChoice { computerId: string; kind: "ssh" | "e2b" }
+ 
+ export interface AutoComputerDeps {
++  file: string;
+   computers(): WireComputer[];
+   probe(boxAlias: string, botId: string): Promise<BoxTrouble | null>;
+   wakeE2b(computerId: string, botId: string): Promise<void>;
+   e2bActivity(computerId: string, botId: string): void;
+-  fellBack(botId: string, box: WireComputer, trouble: BoxTrouble, e2b: WireComputer): void;
++  fellBack(botId: string, box: WireComputer, trouble: Trouble, e2b: WireComputer): void;
+   hostsChanged(): void;
+-  now?(): number;
+ }
+ 
+ export function createAutoComputer(deps: AutoComputerDeps) {
+-  const now = deps.now ?? Date.now;
+-  const choices = new Map<string, AutoChoice>();
++  const choices = new Map<string, AutoChoice>(Object.entries((() => {
++    try { return JSON.parse(readFileSync(deps.file, "utf8")) as Record<string, AutoChoice>; }
++    catch { return {}; }
++  })()));
++  const save = () => writeFileAtomicIfChanged(deps.file, `${JSON.stringify(Object.fromEntries(choices), null, 2)}\n`);
+ 
+-  const choose = (botId: string, computer: WireComputer) => {
+-    choices.set(botId, { computerId: computer.id, kind: computer.kind, usedAt: now() });
++  const choose = (botId: string, computer: WireComputer): boolean => {
++    const changed = choices.get(botId)?.computerId !== computer.id;
++    choices.set(botId, { computerId: computer.id, kind: computer.kind });
++    save();
+     deps.hostsChanged();
++    return changed;
+   };
+ 
++  async function boxWithRoom(boxes: WireComputer[], botId: string): Promise<{ box: WireComputer; trouble: BoxTrouble | null } | null> {
++    let first: { box: WireComputer; trouble: BoxTrouble } | null = null;
++    for (const box of boxes) {
++      const trouble = await deps.probe(box.alias, botId);
++      if (!trouble) return { box, trouble };
++      first ??= { box, trouble };
++    }
++    return first;
++  }
++
+   return {
+     choices: (): ReadonlyMap<string, AutoChoice> => choices,
+     async settle(botId: string): Promise<void> {
+       const computers = deps.computers();
+-      const kept = choices.get(botId);
+-      if (kept && now() - kept.usedAt < STAYS_MS && computers.some((computer) => computer.id === kept.computerId)) {
+-        kept.usedAt = now();
+-        if (kept.kind === "e2b") await deps.wakeE2b(kept.computerId, botId);
+-        return;
+-      }
+-      let first: { box: WireComputer; trouble: BoxTrouble } | undefined;
+-      for (const box of computers.filter((computer) => computer.kind === "ssh")) {
+-        const trouble = await deps.probe(box.alias, botId);
+-        if (!trouble) return choose(botId, box);
+-        first ??= { box, trouble };
++      const boxes = computers.filter((computer) => computer.kind === "ssh");
++      const kept = computers.find((computer) => computer.id === choices.get(botId)?.computerId);
++      if (kept?.kind === "e2b") {
++        try {
++          return await deps.wakeE2b(kept.id, botId);
++        } catch (error) {
++          const found = await boxWithRoom(boxes, botId);
++          if (!found || found.trouble) throw error;
++          if (choose(botId, found.box)) deps.fellBack(botId, found.box, "e2bUnusable", kept);
++          return;
++        }
+       }
++      const found = await boxWithRoom(kept ? [kept] : boxes, botId);
+       const e2b = computers.find((computer) => computer.kind === "e2b");
+-      if (!e2b) {
+-        if (first) choose(botId, first.box);
++      if (found && (!found.trouble || !e2b)) {
++        choose(botId, found.box);
+         return;
+       }
++      if (!e2b) return;
+       await deps.wakeE2b(e2b.id, botId);
+-      const before = choices.get(botId);
+-      choose(botId, e2b);
+-      if (first && before?.computerId !== e2b.id) deps.fellBack(botId, first.box, first.trouble, e2b);
++      if (choose(botId, e2b) && found?.trouble) deps.fellBack(botId, found.box, found.trouble, e2b);
+     },
+     activity(botId: string): void {
+       const choice = choices.get(botId);
+-      if (!choice) return;
+-      choice.usedAt = now();
+-      if (choice.kind === "e2b") deps.e2bActivity(choice.computerId, botId);
++      if (choice?.kind === "e2b") deps.e2bActivity(choice.computerId, botId);
++    },
++    keepOnly(botIds: ReadonlySet<string>): void {
++      const gone = [...choices.keys()].filter((botId) => !botIds.has(botId));
++      for (const botId of gone) choices.delete(botId);
++      if (gone.length) save();
+     },
+   };
+ }
+diff --git a/server/computers/computers.ts b/server/computers/computers.ts
+index 42948eb44b57903dc69547225f7adc7fe8537d90..c7e191e4d44f1d6ddd6993bcb27dc67a182e41b0 100644
+--- a/server/computers/computers.ts
++++ b/server/computers/computers.ts
+@@ -6,7 +6,7 @@ import { z } from "zod";
+ import { COMPUTER_ALIAS_PREFIX, E2B_COMPUTER_ALIAS_PREFIX, type WireComputer } from "../../shared/computers.ts";
+ import { autoHostName, serveComputerHosts } from "../computer-hosts.ts";
+ import { loadEnvironmentId } from "../environment.ts";
+-import { createAutoComputer, probeBox, type BoxTrouble } from "./auto-computer.ts";
++import { createAutoComputer, probeBox, type Trouble } from "./auto-computer.ts";
+ import { createE2bComputers } from "./e2b-computers.ts";
+ import { installKeyWithPassword } from "./ssh-password.ts";
+ import { createComputerChoice } from "./computer-choice.ts";
+@@ -94,7 +94,9 @@ export interface ComputersDeps {
+   botChanged(bot: BotRecord): void;
+ }
+ 
+-const FELL_BACK: Record<BoxTrouble, ServerLineKey> = { unreachable: "server.computers.autoUnreachable", cooldown: "server.computers.autoCooldown", full: "server.computers.autoFull" };
++const FELL_BACK: Record<Trouble, ServerLineKey> = {
++  unreachable: "server.computers.autoUnreachable", cooldown: "server.computers.autoCooldown", full: "server.computers.autoFull", e2bUnusable: "server.computers.autoE2bUnusable",
++};
+ 
+ export function startComputers(deps: ComputersDeps) {
+   const file = join(deps.dataDir, "computers.json");
+@@ -177,6 +179,7 @@ export function startComputers(deps: ComputersDeps) {
+   });
+   const environmentId = loadEnvironmentId(deps.dataDir);
+   const auto = createAutoComputer({
++    file: join(deps.dataDir, "auto-computers.json"),
+     computers: () => load().computers.map(wire),
+     probe: (boxAlias, botId) => probeBox(boxAlias, botId, environmentId),
+     wakeE2b: (computerId, botId) => e2b.wake(computerId, botId),
+@@ -217,6 +220,7 @@ export function startComputers(deps: ComputersDeps) {
+   function apply(): void {
+     const list = load();
+     moveBotsOffRemoved(list);
++    auto.keepOnly(new Set(deps.store.bots.map((bot) => bot.id)));
+     writeSshHosts(list);
+     forgetting ??= e2b.forgetBots(usesSandboxOf, e2bIds(list))
+       .catch((error: unknown) => console.warn(`computers: ${(error as Error).message}`))
+diff --git a/src/locales/de.json b/src/locales/de.json
+index 91e2f82b420b3fcdbab8377a16e29444dd942217..1ddfa3ec2165c20d16ab9b539e6ab036f45e8b0b 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -8028,6 +8028,7 @@
+   "server.botDesktop.strict": "Diese Box hat weder gVisor noch User-Namespace-Remapping, daher läuft der Computer im strengen Modus: kein sudo, und nur sein Home-Ordner kann sich ändern.",
+   "server.computers.removed": "{name} wurde aus den Computern entfernt, daher steht dieser Bot wieder auf „Automatisch“.",
+   "server.computers.autoUnreachable": "{box} ist nicht erreichbar, daher läuft der Desktop dieses Bots stattdessen auf {e2b}.",
++  "server.computers.autoE2bUnusable": "{e2b} ist gerade nicht nutzbar, daher läuft der Desktop dieses Bots stattdessen auf {box}.",
+   "server.computers.autoCooldown": "{box} ist in einer Abkühlphase, daher läuft der Desktop dieses Bots stattdessen auf {e2b}.",
+   "server.computers.autoFull": "{box} hat keinen Platz für einen weiteren Desktop, daher läuft der Desktop dieses Bots stattdessen auf {e2b}.",
+   "server.removedPlaces.vm": "Dieser Bot arbeitete auf „Privater Desktop“, den diese Version von dusk bot nicht enthält, deshalb steht er jetzt auf „Automatisch“.",
+diff --git a/src/locales/en.json b/src/locales/en.json
+index b12673b3fa75398240cd5c2bb1adcd52ab672d66..4d648443678ad986637d6829f4b31cbee303f7fa 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -8444,6 +8444,7 @@
+   "server.removedPlaces.browser": "This bot worked in the built-in browser, which this version of dusk bot doesn't include, so it's now set to auto.",
+   "server.computers.removed": "{name} was removed from your computers, so this bot is back on auto.",
+   "server.computers.autoUnreachable": "{box} can't be reached, so this bot's desktop runs on {e2b} instead.",
++  "server.computers.autoE2bUnusable": "{e2b} can't be used right now, so this bot's desktop runs on {box} instead.",
+   "server.computers.autoCooldown": "{box} is in a cooldown, so this bot's desktop runs on {e2b} instead.",
+   "server.computers.autoFull": "{box} has no room for another desktop, so this bot's desktop runs on {e2b} instead.",
+   "server.intro.hello": "Hi, I'm {name}. Tell me what you'd like to start with and I'll take it from there.",
+diff --git a/src/locales/es.json b/src/locales/es.json
+index d65fb15e05537956c37a4d6241f86b376703782a..31b8eab6b018adb1712d9114c5b278f5fe9a7329 100644
+--- a/src/locales/es.json
++++ b/src/locales/es.json
+@@ -7987,6 +7987,7 @@
+   "server.botDesktop.strict": "Esta máquina no tiene gVisor ni reasignación de espacios de nombres de usuario, así que el ordenador funciona en modo estricto: sin sudo, y solo puede cambiar su carpeta personal.",
+   "server.computers.removed": "{name} se quitó de los ordenadores, así que este bot vuelve a «Automático».",
+   "server.computers.autoUnreachable": "No se puede acceder a {box}, así que el escritorio de este bot funciona en {e2b}.",
++  "server.computers.autoE2bUnusable": "{e2b} no se puede usar ahora, así que el escritorio de este bot funciona en {box}.",
+   "server.computers.autoCooldown": "{box} está en un periodo de espera, así que el escritorio de este bot funciona en {e2b}.",
+   "server.computers.autoFull": "{box} no tiene espacio para otro escritorio, así que el escritorio de este bot funciona en {e2b}.",
+   "server.removedPlaces.vm": "Este bot trabajaba en «Escritorio privado», que esta versión de dusk bot no incluye, así que ahora está en «Automático».",
+diff --git a/src/locales/fr.json b/src/locales/fr.json
+index 34d38eed8354996b9d7bc19876f2e683828c5c7d..4d3bad39a14df281bb14de2be542e748990795cb 100644
+--- a/src/locales/fr.json
++++ b/src/locales/fr.json
+@@ -2735,6 +2735,7 @@
+   "server.botDesktop.strict": "Cette machine n'a ni gVisor ni remappage des espaces de noms utilisateur, donc l'ordinateur fonctionne en mode strict : pas de sudo, et seul son dossier personnel peut changer.",
+   "server.computers.removed": "{name} a été retiré des ordinateurs, ce bot est donc revenu sur « Auto ».",
+   "server.computers.autoUnreachable": "{box} est injoignable, le bureau de ce bot tourne donc sur {e2b}.",
++  "server.computers.autoE2bUnusable": "{e2b} est inutilisable pour le moment, le bureau de ce bot tourne donc sur {box}.",
+   "server.computers.autoCooldown": "{box} est en période de repos, le bureau de ce bot tourne donc sur {e2b}.",
+   "server.computers.autoFull": "{box} n'a plus de place pour un autre bureau, le bureau de ce bot tourne donc sur {e2b}.",
+   "server.removedPlaces.vm": "Ce bot travaillait sur « Bureau privé », que cette version de dusk bot n'inclut pas, il est donc maintenant sur « Auto ».",
+diff --git a/src/locales/hi.json b/src/locales/hi.json
+index 0557e8c5f9e310946d24155fd353280f540c585d..467807c79675f24fe812707d683c891d7850a5d4 100644
+--- a/src/locales/hi.json
++++ b/src/locales/hi.json
+@@ -2733,6 +2733,7 @@
+   "server.botDesktop.strict": "इस मशीन में न gVisor है और न ही यूज़र नेमस्पेस रीमैपिंग, इसलिए कंप्यूटर सख़्त मोड में चलता है: sudo नहीं, और सिर्फ़ उसका होम फ़ोल्डर बदल सकता है।",
+   "server.computers.removed": "{name} को कंप्यूटर सूची से हटा दिया गया, इसलिए यह बॉट फिर से “ऑटो” पर है।",
+   "server.computers.autoUnreachable": "{box} तक पहुँचा नहीं जा सका, इसलिए इस बॉट का डेस्कटॉप {e2b} पर चल रहा है।",
++  "server.computers.autoE2bUnusable": "{e2b} अभी इस्तेमाल नहीं किया जा सकता, इसलिए इस बॉट का डेस्कटॉप {box} पर चल रहा है।",
+   "server.computers.autoCooldown": "{box} अभी कूलडाउन में है, इसलिए इस बॉट का डेस्कटॉप {e2b} पर चल रहा है।",
+   "server.computers.autoFull": "{box} में एक और डेस्कटॉप के लिए जगह नहीं है, इसलिए इस बॉट का डेस्कटॉप {e2b} पर चल रहा है।",
+   "server.removedPlaces.vm": "यह बॉट “निजी डेस्कटॉप” पर काम करता था, जो dusk bot के इस संस्करण में शामिल नहीं है, इसलिए अब यह “ऑटो” पर है।",
+diff --git a/src/locales/it.json b/src/locales/it.json
+index 581229f532dd7aa43eb91ad4a2af1f756fc542c1..7f5b1f69bae936a134c27561a011ac87308b9b3b 100644
+--- a/src/locales/it.json
++++ b/src/locales/it.json
+@@ -5478,6 +5478,7 @@
+   "server.botDesktop.strict": "Questa macchina non ha gVisor né il remapping dei namespace utente, quindi il computer funziona in modalità rigida: niente sudo, e può cambiare solo la sua cartella home.",
+   "server.computers.removed": "{name} è stato rimosso dai computer, quindi questo bot torna su «Automatico».",
+   "server.computers.autoUnreachable": "{box} non è raggiungibile, quindi il desktop di questo bot gira su {e2b}.",
++  "server.computers.autoE2bUnusable": "{e2b} al momento non è utilizzabile, quindi il desktop di questo bot gira su {box}.",
+   "server.computers.autoCooldown": "{box} è in una pausa di raffreddamento, quindi il desktop di questo bot gira su {e2b}.",
+   "server.computers.autoFull": "{box} non ha spazio per un altro desktop, quindi il desktop di questo bot gira su {e2b}.",
+   "server.removedPlaces.vm": "Questo bot lavorava su «Desktop privato», che questa versione di dusk bot non include, quindi ora è su «Automatico».",
+diff --git a/src/locales/ja.json b/src/locales/ja.json
+index 41147763829b8d7c22d4a224c94c622a3d32ee29..786e6c6bbe3cf8086a1e6e3292cfeb3b13eef4bb 100644
+--- a/src/locales/ja.json
++++ b/src/locales/ja.json
+@@ -5666,6 +5666,7 @@
+   "server.botDesktop.strict": "このマシンには gVisor もユーザー名前空間のリマップもないため、コンピューターは厳格モードで動作します。sudo は使えず、変更できるのはホームフォルダーだけです。",
+   "server.computers.removed": "{name} がコンピューターから削除されたため、このボットは「自動」に戻りました。",
+   "server.computers.autoUnreachable": "{box} に接続できないため、このボットのデスクトップは {e2b} で動いています。",
++  "server.computers.autoE2bUnusable": "{e2b} は今使えないため、このボットのデスクトップは {box} で動いています。",
+   "server.computers.autoCooldown": "{box} はクールダウン中のため、このボットのデスクトップは {e2b} で動いています。",
+   "server.computers.autoFull": "{box} にはもうデスクトップを置く余裕がないため、このボットのデスクトップは {e2b} で動いています。",
+   "server.removedPlaces.vm": "このボットの作業先は「専用デスクトップ」でしたが、このバージョンの dusk bot には含まれていないため、「自動」になりました。",
+diff --git a/src/locales/ko.json b/src/locales/ko.json
+index 62c7dd32e04c19b29f0d410ec56b09cb63fe0a0b..c161929c2d70fdada25980897d95583f2daf6725 100644
+--- a/src/locales/ko.json
++++ b/src/locales/ko.json
+@@ -6056,6 +6056,7 @@
+   "server.botDesktop.strict": "이 서버에는 gVisor나 사용자 네임스페이스 리매핑이 없어서 컴퓨터가 엄격 모드로 실행됩니다. sudo를 쓸 수 없고 홈 폴더만 바꿀 수 있습니다.",
+   "server.computers.removed": "{name}이(가) 컴퓨터 목록에서 삭제되어 이 봇은 다시 '자동'으로 설정되었습니다.",
+   "server.computers.autoUnreachable": "{box}에 연결할 수 없어 이 봇의 데스크톱은 {e2b}에서 실행됩니다.",
++  "server.computers.autoE2bUnusable": "지금은 {e2b}을(를) 사용할 수 없어 이 봇의 데스크톱은 {box}에서 실행됩니다.",
+   "server.computers.autoCooldown": "{box}이(가) 대기 시간 중이라 이 봇의 데스크톱은 {e2b}에서 실행됩니다.",
+   "server.computers.autoFull": "{box}에 데스크톱을 하나 더 둘 공간이 없어 이 봇의 데스크톱은 {e2b}에서 실행됩니다.",
+   "server.removedPlaces.vm": "이 봇의 작업 위치는 '비공개 데스크톱'이었지만 이 버전의 dusk bot에는 포함되어 있지 않아 이제 '자동'입니다.",
+diff --git a/src/locales/pl.json b/src/locales/pl.json
+index a91c4887f3801178a335aa38ad0d393db3ed4a00..b7b3b35ded89aa39a3dc2a1f06672f31c0476773 100644
+--- a/src/locales/pl.json
++++ b/src/locales/pl.json
+@@ -5640,6 +5640,7 @@
+   "server.botDesktop.strict": "Ta maszyna nie ma gVisor ani remapowania przestrzeni nazw użytkownika, więc komputer działa w trybie ścisłym: bez sudo, a zmieniać może się tylko jego folder domowy.",
+   "server.computers.removed": "{name} usunięto z listy komputerów, więc ten bot wraca do ustawienia „Automatycznie”.",
+   "server.computers.autoUnreachable": "Nie można połączyć się z {box}, więc pulpit tego bota działa na {e2b}.",
++  "server.computers.autoE2bUnusable": "Z {e2b} nie da się teraz korzystać, więc pulpit tego bota działa na {box}.",
+   "server.computers.autoCooldown": "{box} jest w okresie przerwy, więc pulpit tego bota działa na {e2b}.",
+   "server.computers.autoFull": "{box} nie ma miejsca na kolejny pulpit, więc pulpit tego bota działa na {e2b}.",
+   "server.removedPlaces.vm": "Ten bot działał na „Prywatny pulpit”, którego ta wersja dusk bot nie zawiera, więc teraz ma ustawione „Automatycznie”.",
+diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
+index d2e1d9a844c4d71af799ed7beb076b75db1e0622..ae7b7ca4c3ab16e4b34ba1b1213798cadd398c97 100644
+--- a/src/locales/pt-br.json
++++ b/src/locales/pt-br.json
+@@ -5516,6 +5516,7 @@
+   "server.botDesktop.strict": "Esta máquina não tem gVisor nem remapeamento de namespaces de usuário, então o computador roda no modo estrito: sem sudo, e só a pasta pessoal dele pode mudar.",
+   "server.computers.removed": "{name} foi removido dos computadores, então este bot voltou para “Automático”.",
+   "server.computers.autoUnreachable": "Não foi possível acessar {box}, então a área de trabalho deste bot roda em {e2b}.",
++  "server.computers.autoE2bUnusable": "Não é possível usar {e2b} agora, então a área de trabalho deste bot roda em {box}.",
+   "server.computers.autoCooldown": "{box} está em um período de espera, então a área de trabalho deste bot roda em {e2b}.",
+   "server.computers.autoFull": "{box} não tem espaço para outra área de trabalho, então a área de trabalho deste bot roda em {e2b}.",
+   "server.removedPlaces.vm": "Este bot trabalhava em “Desktop privado”, que esta versão do dusk bot não inclui, então agora está em “Automático”.",
+diff --git a/src/locales/ru.json b/src/locales/ru.json
+index 88e3cbe83493a3379bf9d7637f488e3a72173612..0c870f42441ebd5d9837919e3d993d5bc6992fc4 100644
+--- a/src/locales/ru.json
++++ b/src/locales/ru.json
+@@ -5647,6 +5647,7 @@
+   "server.botDesktop.strict": "На этом сервере нет ни gVisor, ни переназначения пользовательских пространств имён, поэтому компьютер работает в строгом режиме: без sudo, и меняться может только его домашняя папка.",
+   "server.computers.removed": "{name} удалён из списка компьютеров, поэтому этот бот снова на «Авто».",
+   "server.computers.autoUnreachable": "{box} недоступен, поэтому рабочий стол этого бота работает на {e2b}.",
++  "server.computers.autoE2bUnusable": "{e2b} сейчас недоступен, поэтому рабочий стол этого бота работает на {box}.",
+   "server.computers.autoCooldown": "{box} на перерыве, поэтому рабочий стол этого бота работает на {e2b}.",
+   "server.computers.autoFull": "На {box} нет места для ещё одного рабочего стола, поэтому рабочий стол этого бота работает на {e2b}.",
+   "server.removedPlaces.vm": "Этот бот работал на «Личный рабочий стол», которого нет в этой версии dusk bot, поэтому теперь выбрано «Авто».",
+diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
+index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36 100644
+--- a/src/locales/source-hashes.json
++++ b/src/locales/source-hashes.json
+@@ -9901,7 +9901,8 @@
+       "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+-      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+     },
+     "es": {
+       "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
+@@ -19756,7 +19757,8 @@
+       "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+-      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+     },
+     "fr": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -23192,7 +23194,8 @@
+       "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+-      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+     },
+     "hi": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -26626,7 +26629,8 @@
+       "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+-      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+     },
+     "it": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -32731,7 +32735,8 @@
+       "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+-      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+     },
+     "ja": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -39022,7 +39027,8 @@
+       "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+-      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+     },
+     "ko": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -45698,7 +45704,8 @@
+       "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+-      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+     },
+     "pl": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -51963,7 +51970,8 @@
+       "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+-      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+     },
+     "pt-br": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -58105,7 +58113,8 @@
+       "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+-      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+     },
+     "ru": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -64377,7 +64386,8 @@
+       "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+-      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+     },
+     "tr": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -69634,7 +69644,8 @@
+       "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+-      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+     },
+     "uk": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -73369,7 +73380,8 @@
+       "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+-      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+     },
+     "vi": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -78626,7 +78638,8 @@
+       "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+-      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+     },
+     "zh": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -86409,7 +86422,8 @@
+       "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+-      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+     },
+     "zh-tw": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -92643,7 +92657,8 @@
+       "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+-      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
+     }
+   }
+ }
+diff --git a/src/locales/tr.json b/src/locales/tr.json
+index 92d0e299cd9c70b415cbf16b9ab6f467bd4cb2aa..0481c7dbd7c3fad6177e88700886165940ad84e1 100644
+--- a/src/locales/tr.json
++++ b/src/locales/tr.json
+@@ -4629,6 +4629,7 @@
+   "server.botDesktop.strict": "Bu sunucuda gVisor veya kullanıcı ad alanı yeniden eşlemesi yok, bu yüzden bilgisayar katı modda çalışır: sudo yok ve yalnızca ana klasörü değişebilir.",
+   "server.computers.removed": "{name} bilgisayarlardan kaldırıldı, bu yüzden bu bot yeniden “Otomatik” ayarında.",
+   "server.computers.autoUnreachable": "{box} erişilemiyor, bu yüzden bu botun masaüstü {e2b} üzerinde çalışıyor.",
++  "server.computers.autoE2bUnusable": "{e2b} şu anda kullanılamıyor, bu yüzden bu botun masaüstü {box} üzerinde çalışıyor.",
+   "server.computers.autoCooldown": "{box} bekleme süresinde, bu yüzden bu botun masaüstü {e2b} üzerinde çalışıyor.",
+   "server.computers.autoFull": "{box} üzerinde başka bir masaüstü için yer yok, bu yüzden bu botun masaüstü {e2b} üzerinde çalışıyor.",
+   "server.removedPlaces.vm": "Bu bot “Özel masaüstü” üzerinde çalışıyordu; dusk bot'un bu sürümünde bulunmadığı için artık “Otomatik” seçili.",
+diff --git a/src/locales/uk.json b/src/locales/uk.json
+index 68014b402be193eea599a2907ba2801480317ce7..63af4ab1b02fefb6551e629eabf8b2cc128860b2 100644
+--- a/src/locales/uk.json
++++ b/src/locales/uk.json
+@@ -3034,6 +3034,7 @@
+   "server.botDesktop.strict": "На цьому сервері немає ні gVisor, ні перепризначення просторів імен користувачів, тому комп'ютер працює в суворому режимі: без sudo, і змінюватися може лише його домашня тека.",
+   "server.computers.removed": "{name} вилучено зі списку комп'ютерів, тому цей бот знову на «Авто».",
+   "server.computers.autoUnreachable": "{box} недоступний, тому робочий стіл цього бота працює на {e2b}.",
++  "server.computers.autoE2bUnusable": "{e2b} зараз недоступний, тому робочий стіл цього бота працює на {box}.",
+   "server.computers.autoCooldown": "{box} на перерві, тому робочий стіл цього бота працює на {e2b}.",
+   "server.computers.autoFull": "На {box} немає місця для ще одного робочого столу, тому робочий стіл цього бота працює на {e2b}.",
+   "server.removedPlaces.vm": "Цей бот працював на «Приватний робочий стіл», якого немає в цій версії dusk bot, тому тепер вибрано «Авто».",
+diff --git a/src/locales/vi.json b/src/locales/vi.json
+index 14ac8e69a4adaae32c479bc31144966888f6124b..8b5c7c6ea1a5961e3aff3a11078a53b92420ec26 100644
+--- a/src/locales/vi.json
++++ b/src/locales/vi.json
+@@ -4629,6 +4629,7 @@
+   "server.botDesktop.strict": "Máy này không có gVisor hay ánh xạ lại không gian tên người dùng, nên máy tính chạy ở chế độ nghiêm ngặt: không có sudo, và chỉ thư mục chính của nó có thể thay đổi.",
+   "server.computers.removed": "{name} đã bị xóa khỏi danh sách máy tính, nên bot này quay lại “Tự động”.",
+   "server.computers.autoUnreachable": "Không kết nối được tới {box}, nên màn hình của bot này chạy trên {e2b}.",
++  "server.computers.autoE2bUnusable": "Hiện không dùng được {e2b}, nên màn hình của bot này chạy trên {box}.",
+   "server.computers.autoCooldown": "{box} đang trong thời gian chờ, nên màn hình của bot này chạy trên {e2b}.",
+   "server.computers.autoFull": "{box} không còn chỗ cho thêm màn hình, nên màn hình của bot này chạy trên {e2b}.",
+   "server.removedPlaces.vm": "Bot này từng chạy trên “Desktop riêng”, phiên bản dusk bot này không có nó, nên giờ được đặt là “Tự động”.",
+diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
+index d0b156f97c2ec7bf80496cc3ef8b1265abace479..353c131e0d66b09e0d2af82610d4b47363b63785 100644
+--- a/src/locales/zh-tw.json
++++ b/src/locales/zh-tw.json
+@@ -5238,6 +5238,7 @@
+   "server.botDesktop.strict": "這台機器沒有 gVisor 或使用者命名空間重新對應，因此電腦以嚴格模式執行：不能使用 sudo，只有它的主資料夾可以變更。",
+   "server.computers.removed": "{name} 已從電腦清單中移除，因此這個機器人已改回「自動」。",
+   "server.computers.autoUnreachable": "無法連線到 {box}，因此這個機器人的桌面改在 {e2b} 上執行。",
++  "server.computers.autoE2bUnusable": "目前無法使用 {e2b}，因此這個機器人的桌面改在 {box} 上執行。",
+   "server.computers.autoCooldown": "{box} 正在冷卻期，因此這個機器人的桌面改在 {e2b} 上執行。",
+   "server.computers.autoFull": "{box} 已沒有空間再放一個桌面，因此這個機器人的桌面改在 {e2b} 上執行。",
+   "server.removedPlaces.vm": "這個機器人原本在「私人桌面」上執行，此版本的 dusk bot 不包含它，因此現在設為「自動」。",
+diff --git a/src/locales/zh.json b/src/locales/zh.json
+index 4896e0cfe6848994f2eb76bc445211169620e31c..e096c233fb8a006d6762755892903217bcf529bd 100644
+--- a/src/locales/zh.json
++++ b/src/locales/zh.json
+@@ -6787,6 +6787,7 @@
+   "server.botDesktop.strict": "这台机器没有 gVisor 或用户命名空间重映射，因此电脑以严格模式运行：不能使用 sudo，只有它的主文件夹可以更改。",
+   "server.computers.removed": "{name} 已从电脑列表中移除，因此这个机器人已改回“自动”。",
+   "server.computers.autoUnreachable": "无法连接到 {box}，因此这个机器人的桌面改在 {e2b} 上运行。",
++  "server.computers.autoE2bUnusable": "目前无法使用 {e2b}，因此这个机器人的桌面改在 {box} 上运行。",
+   "server.computers.autoCooldown": "{box} 正在冷却期，因此这个机器人的桌面改在 {e2b} 上运行。",
+   "server.computers.autoFull": "{box} 已没有空间再放一个桌面，因此这个机器人的桌面改在 {e2b} 上运行。",
+   "server.removedPlaces.vm": "这个机器人原本在“私有桌面”上工作，此版本的 dusk bot 不包含它，因此现在设为“自动”。",
