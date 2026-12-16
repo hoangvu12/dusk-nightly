@@ -54,6 +54,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
   const following = new Set<string>();
   const owners = { bots: new Map<string, string>(), groups: new Map<string, string>(), threads: new Map<string, string>() };
   const threadBots = new Map<string, string>();
+  const inboxLines = new Map<string, string>();
 
   const index = () => {
     for (const map of [...Object.values(owners), threadBots]) map.clear();
@@ -224,6 +225,27 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
     return PASS;
   }
 
+  async function inbox({ url, res }: RouteContext): Promise<typeof PASS> {
+    const answers = await fromOthers<{ rows?: Array<{ id: string; at: number }>; count?: number }>(url.pathname);
+    if (url.pathname === "/api/inbox/count") {
+      onJsonBody(res, (body) => ({ ...(body as object), count: [...answers.values()].reduce((sum, answer) => sum + (answer.count ?? 0), (body as { count?: number }).count ?? 0) }));
+      return PASS;
+    }
+    const rows = [...answers].flatMap(([deviceId, view]) => (view.rows ?? []).map((row) => { inboxLines.set(row.id, deviceId); return row; }));
+    onJsonBody(res, (body) => {
+      const view = body as { rows?: Array<{ at: number }> };
+      return Array.isArray(view.rows) ? { ...view, rows: [...view.rows, ...rows].sort((a, b) => b.at - a.at) } : body;
+    });
+    return PASS;
+  }
+
+  async function markLine(deviceId: string, { res, path, json }: RouteContext): Promise<void> {
+    const answer = await ask(deviceId, "POST", path).catch(() => null);
+    if (!answer) return json(res, 502, { error: "That device did not answer." });
+    res.writeHead(answer.status, { "content-type": answer.type });
+    res.end(answer.status === 200 ? JSON.stringify({ marked: true }) : answer.bytes);
+  }
+
   async function needsYou({ url, res }: RouteContext): Promise<typeof PASS> {
     const items = [...(await fromOthers<{ items?: unknown[]; needsYou?: unknown[] }>(`${url.pathname}${url.search}`)).values()]
       .flatMap((answer) => answer.items ?? answer.needsYou ?? []);
@@ -244,9 +266,12 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
     const runsHere = id !== undefined && here(owned![1] === "threads" ? threadBots.get(id) ?? id : id);
     const deviceId = (owned && !runsHere ? owners[owned[1] as keyof typeof owners].get(id!) : undefined) ?? ctx.url.searchParams.get(ON_DEVICE_PARAM);
     if (deviceId && deviceId !== link.id) return forward(deviceId, ctx);
+    const lineDevice = inboxLines.get(/^\/api\/inbox\/([\w-]+)\/(?:read|done)$/.exec(path)?.[1] ?? "");
+    if (lineDevice && method === "POST") return markLine(lineDevice, ctx);
     if (method !== "GET") return PASS;
     if (path === "/api/bots") return mergedChat(ctx);
     if (path === "/api/transcripts") return transcripts(ctx);
+    if (path === "/api/inbox" || path === "/api/inbox/count") return inbox(ctx);
     if (path === "/api/needs-you" || path === "/api/today") return needsYou(ctx);
     return PASS;
   };

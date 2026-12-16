@@ -90,6 +90,12 @@ describe("one bot list across Devices", () => {
       await expect.poll(async () => (await bot(desktopD, scout.id))?.tasks?.find((task) => task.threadId === scout.threadId)?.activity, POLL).toBe("waiting-on-you");
       const shown = (await messages(desktopD, scout.threadId)).find((message) => message.card?.requestId === card.message.card.requestId);
       expect(shown.card.answered).toBeFalsy();
+      const inboxRow = async (server: RestartableServer) => ((await api(server, "GET", "/api/inbox")).rows as Array<{ id: string; unread: boolean; card?: { requestId: string } }>)
+        .find((row) => row.card?.requestId === card.message.card.requestId);
+      const line = await inboxRow(desktopD);
+      expect(line).toMatchObject({ unread: true });
+      expect((await api(desktopD, "POST", `/api/inbox/${line!.id}/read`)).status).toBe(200);
+      expect(await inboxRow(serverA)).toMatchObject({ unread: false });
 
       expect((await api(desktopD, "POST", `/api/threads/${scout.threadId}/respond`, { requestId: card.message.card.requestId, behavior: "allow" })).status).toBe(200);
       await expect.poll(async () => (await messages(serverA, scout.threadId)).find((message) => message.card?.requestId === card.message.card.requestId)?.card.answered, POLL).toBeTruthy();
