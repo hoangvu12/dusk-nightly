@@ -171,9 +171,17 @@ export function callState(tool: Pick<Tool, "ok" | "output">, live: boolean): Cal
   return tool.ok === undefined ? (live ? "running" : "unknown") : tool.ok ? "done" : "failed";
 }
 
+const RUN_TOOL = /^Run ([a-z][a-z0-9_]*)$/;
+
+export function noticeLine(tool: Tool): string | null {
+  if (tool.input !== undefined || tool.output !== undefined || tool.itemId !== undefined || tool.label !== undefined) return null;
+  const name = tool.name.trim();
+  return /\s/.test(name) && !RUN_TOOL.test(name) ? name : null;
+}
+
 /** One tool call, as advanced mode draws it: a verb, what it worked on and what came of it. */
 export function callView(tool: Tool, live = false): CallView {
-  const bare = bareToolName(/^Run ([a-z][a-z0-9_]*)$/.exec(tool.name)?.[1] ?? tool.name);
+  const bare = bareToolName(RUN_TOOL.exec(tool.name)?.[1] ?? tool.name);
   const { fields, text } = parsed(tool.input);
   const kind = kindOf(tool, bare, fields);
   const state = callState(tool, live);
@@ -391,7 +399,7 @@ export function foldDiff(lines: readonly DiffLine[]): DiffLine[] {
 export type StepGroup =
   | { kind: "call"; message: Message; view: CallView }
   | { kind: "explore"; id: string; items: Array<{ message: Message; view: CallView }> }
-  | { kind: "note"; message: Message };
+  | { kind: "note"; message: Message; text: string };
 
 /** A turn's calls in order, each run of two or more reads, searches and fetches folded into one "Explored" group unless
  * `explore` is off. */
@@ -404,8 +412,9 @@ export function groupCalls(messages: readonly Message[], live: ReadonlySet<strin
     run = [];
   };
   for (const message of messages) {
-    if (!message.tool) {
-      if (message.text?.trim()) { flush(); groups.push({ kind: "note", message }); }
+    const note = message.tool ? noticeLine(message.tool) : message.text?.trim();
+    if (!message.tool || note) {
+      if (note) { flush(); groups.push({ kind: "note", message, text: note }); }
       continue;
     }
     const view = callView(message.tool, live.has(message.id));
@@ -446,7 +455,7 @@ export interface TurnTally { steps: number; failed: number; added: number; remov
 export function tallyCalls(messages: readonly Message[], live: ReadonlySet<string>): TurnTally {
   const tally: TurnTally = { steps: 0, failed: 0, added: 0, removed: 0, running: 0 };
   for (const message of messages) {
-    if (!message.tool) continue;
+    if (!message.tool || noticeLine(message.tool)) continue;
     const view = callView(message.tool, live.has(message.id));
     tally.steps++;
     if (view.state === "failed") tally.failed++;

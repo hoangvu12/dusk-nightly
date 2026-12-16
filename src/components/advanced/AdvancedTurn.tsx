@@ -132,7 +132,7 @@ function useFoldOutOfSight(section: RefObject<HTMLElement | null>, live: boolean
 }
 
 function StepGroupRow({ group, threadId, liveTail, cancelTool }: { group: StepGroup; threadId: string; liveTail?: readonly string[]; cancelTool?: (itemId: string) => void }) {
-  if (group.kind === "note") return <div data-mid={group.message.id} className="contents"><p dir="auto" className="adv-note">{group.message.text}</p></div>;
+  if (group.kind === "note") return <div data-mid={group.message.id} className="contents"><p dir="auto" className="adv-note">{group.text}</p></div>;
   if (group.kind === "explore") return <ExploreGroup items={group.items} threadId={threadId} />;
   const itemId = group.message.tool?.itemId;
   return (

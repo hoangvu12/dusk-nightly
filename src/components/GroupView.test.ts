@@ -45,7 +45,7 @@ describe("RoomToolChip", () => {
   });
 
   it("leaves an ordinary step as one folded tool row, not a link to a room", () => {
-    const markup = render(chip());
+    const markup = render(chip({ tool: { name: "posted in Standup", ok: true, itemId: "call_1" } }));
     expect(markup).toContain('data-testid="tool-activity"');
     expect(markup).toContain('aria-expanded="false"');
     expect(markup).toContain("posted in Standup");
