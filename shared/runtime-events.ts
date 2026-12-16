@@ -34,6 +34,9 @@ export interface RuntimeEventBase {
    * error it reports as a reply). Rendered like any other item, but not a
    * sign that the model received or acted on the prompt. */
   synthetic?: boolean;
+  /** The engine's own subagent this event belongs to (Claude's Task/Agent call id, Codex's agent thread id). Its tool
+   * calls, and the call that started it, show in that subagent's read-only view, never among the parent's steps. */
+  subagentId?: string;
 }
 
 export type RuntimeEvent = RuntimeEventBase &
@@ -218,6 +221,12 @@ export type RuntimeEvent = RuntimeEventBase &
     /** Something the person should know that did not fail the turn, for
      * example, a saved model the engine no longer offers was replaced. */
     | { type: "runtime.notice"; message: string }
+    /** The engine started a subagent of its own (`subagentId` names it): `title` is what it was asked, in a few words,
+     * `prompt` the whole ask when the engine reports it. */
+    | { type: "subagent.started"; subagentId: string; title: string; prompt?: string }
+    /** Something the subagent said: its own prose and its final report, never the parent's reply. */
+    | { type: "subagent.text"; subagentId: string; text: string }
+    | { type: "subagent.completed"; subagentId: string; ok: boolean }
   );
 
 export type RuntimeEventListener = (event: RuntimeEvent) => void;

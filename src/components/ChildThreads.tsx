@@ -1,9 +1,9 @@
-import { CornerDownRight, CornerUpLeft } from "../icons";
+import { CircleAlert, CornerDownRight, CornerUpLeft, Eye, Loader2 } from "../icons";
 import { childThreads, threadName, threadParent } from "@/lib/child-threads";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { localizedTaskTitle } from "@/lib/task-title";
-import { openThread, useStore, type Bot } from "@/state/store";
+import { openThread, useStore, type Bot, type Task } from "@/state/store";
 import { attentionRowStatus } from "./SidebarBotActivity";
 
 export function ChildThreads({ parentThreadId }: { parentThreadId: string }) {
@@ -13,7 +13,7 @@ export function ChildThreads({ parentThreadId }: { parentThreadId: string }) {
   return (
     <div role="group" data-child-threads={parentThreadId} aria-label={t("threads.children")} className="ml-4 flex flex-col gap-px border-l-[0.5px] border-edge pl-1.5">
       {children.map(({ bot, task }) => {
-        const status = attentionRowStatus({ ...task, queued: Boolean(state.pendingQueued[task.threadId]?.length) });
+        const status = attentionRowStatus({ ...task, busy: task.busy || task.subagent?.status === "running", queued: Boolean(state.pendingQueued[task.threadId]?.length) });
         const title = localizedTaskTitle(task.title);
         return (
           <button key={task.threadId} type="button" data-child-thread={task.threadId}
@@ -27,6 +27,22 @@ export function ChildThreads({ parentThreadId }: { parentThreadId: string }) {
           </button>
         );
       })}
+    </div>
+  );
+}
+
+const SUBAGENT_STATE = {
+  running: { Icon: Loader2, iconClass: "animate-spin text-success", key: "threads.subagent.running" },
+  done: { Icon: Eye, iconClass: "text-ink-secondary", key: "threads.subagent.done" },
+  failed: { Icon: CircleAlert, iconClass: "text-warning", key: "threads.subagent.failed" },
+} as const;
+
+export function SubagentReadOnly({ subagent }: { subagent: NonNullable<Task["subagent"]> }) {
+  const { Icon, iconClass, key } = SUBAGENT_STATE[subagent.status];
+  return (
+    <div role="status" data-subagent-footer={subagent.status} className="pointer-events-auto mx-5 mb-4 flex items-center justify-center gap-2 py-2">
+      <Icon size={16} aria-hidden="true" className={cn("shrink-0", iconClass)} />
+      <p className="min-w-0 text-[13px] text-ink-secondary">{t(key)}</p>
     </div>
   );
 }

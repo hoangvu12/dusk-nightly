@@ -594,6 +594,23 @@ describe("a guest's composer on a Cloud home", () => {
   });
 });
 
+describe("a subagent's view", () => {
+  const subagentView = (status: "running" | "done" | "failed"): Bot => ({
+    ...bot, tasks: [{ ...bot.tasks![0]!, parent: { botId: "bot", threadId: "main" }, subagent: { status } }],
+  });
+
+  it("has no composer, even where the device may write, and says the subagent is read-only", () => {
+    fixture.canWrite = true;
+    const working = renderToStaticMarkup(createElement(ChatView, { bot: subagentView("running") }));
+    expect(working).not.toContain("<textarea");
+    expect(working).toContain("The subagent is working. You can watch but not write here.");
+    const done = renderToStaticMarkup(createElement(ChatView, { bot: subagentView("done") }));
+    expect(done).not.toContain("<textarea");
+    expect(done).toContain("The subagent is done. You can read its work but not write here.");
+    fixture.canWrite = null;
+  });
+});
+
 const { awayFromMainThread, openBot } = await import("@/state/store");
 
 describe("the way back to the bot's own conversation", () => {

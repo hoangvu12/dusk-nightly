@@ -48,7 +48,8 @@
 //   FAKE_CLAUDE_SCRIPT  JSON array of steps each happy turn plays in order instead of its replies and tool calls:
 //     {"text": "..."} is an assistant message of its own, {"tool": {name, input?, ok?, output?, ms?}} a tool_use answered by its
 //     tool_result (output default "ok") ms later, {"waitMs": n} a pause; e.g. an ack, set_status with a search, a plan, a wait, a result;
-//     {"ifSteered": "..."} reads the messages steered in so far and says its text, only when there were any
+//     {"ifSteered": "..."} reads the messages steered in so far and says its text, only when there were any;
+//     {"frame": {...}} prints that stream-json frame as is, e.g. a Task subagent's frames with their parent_tool_use_id
 //   FAKE_CLAUDE_STREAM_CADENCE  "chars:ms" (happy mode): stream each scripted reply as
 //     text_delta chunks of `chars` chars every `ms` ms before its assistant message, after FAKE_CLAUDE_TOOL_CALLS_FILE's calls
 //   FAKE_CLAUDE_USES_CLOUD_COMPUTER  1: claim the mounted computer's control gate before continuing
@@ -197,7 +198,7 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
   }
 };
 const scriptedToolCallsAtStart = parseToolCalls(process.env.FAKE_CLAUDE_TOOL_CALLS);
-type ScriptStep = { text: string } | { tool: ScriptedToolCall } | { waitMs: number } | { ifSteered: string };
+type ScriptStep = { text: string } | { tool: ScriptedToolCall } | { waitMs: number } | { ifSteered: string } | { frame: Record<string, unknown> };
 const turnScript = ((): ScriptStep[] | null => {
   const raw = process.env.FAKE_CLAUDE_SCRIPT;
   if (!raw) return null;
@@ -206,11 +207,12 @@ const turnScript = ((): ScriptStep[] | null => {
   if (!Array.isArray(parsed)) throw new Error("FAKE_CLAUDE_SCRIPT must be a JSON array of steps");
   return parsed.map((step, index): ScriptStep => {
     if (typeof step?.text === "string") return { text: step.text };
+    if (step?.frame && typeof step.frame === "object" && !Array.isArray(step.frame)) return { frame: step.frame };
     if (typeof step?.ifSteered === "string") return { ifSteered: step.ifSteered };
     if (Number.isSafeInteger(step?.waitMs) && step.waitMs >= 0) return { waitMs: step.waitMs };
     const call = typeof step?.tool?.name === "string" ? parseToolCalls(JSON.stringify([step.tool]))?.[0] : undefined;
     if (call) return { tool: call };
-    throw new Error(`FAKE_CLAUDE_SCRIPT step ${index} is not {text}, {tool: {name}} or {waitMs}`);
+    throw new Error(`FAKE_CLAUDE_SCRIPT step ${index} is not {text}, {tool: {name}}, {frame} or {waitMs}`);
   });
 })();
 const turnToolCalls = (): ScriptedToolCall[] | null => {
@@ -950,6 +952,10 @@ const playScript = (steps: ScriptStep[], usage: object, done: () => void) => {
     const step = steps[index];
     if (!step) return done();
     if ("waitMs" in step) return void setTimeout(() => next(index + 1), step.waitMs);
+    if ("frame" in step) {
+      out(step.frame);
+      return next(index + 1);
+    }
     if ("ifSteered" in step) {
       if (!steered.length) return next(index + 1);
       steered = [];

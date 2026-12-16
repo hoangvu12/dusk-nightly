@@ -651,6 +651,14 @@ function decodeConfig(raw: unknown): ClaudeConfig {
   };
 }
 
+/** Claude Code's tool that runs a subagent: `Agent` in 2.1.332, `Task` before it. */
+const SUBAGENT_TOOLS = new Set(["Agent", "Task"]);
+
+function subagentTitle(input: { description?: unknown; subagent_type?: unknown } | undefined): string {
+  for (const value of [input?.description, input?.subagent_type]) if (typeof value === "string" && value.trim()) return value.trim();
+  return "Subagent";
+}
+
 function firstText(content: unknown): string {
   if (typeof content === "string") return content;
   return Array.isArray(content) ? content.filter((b) => b?.type === "text" && b.text).map((b) => b.text).join("") : "";
@@ -1415,6 +1423,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (session.sessionId) recordCostState(session.sessionId, state);
       };
 
+      const subagents = new Map<string, { background: boolean; said?: string }>();
       const handleLine = (line: string) => {
         if (session.closing) return;
         let o: any;
@@ -1431,6 +1440,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           clearTimeout(session.turn.continuationSilence);
           session.turn.continuationSilence = null;
         }
+        const subagentFrame: string | undefined = typeof o.parent_tool_use_id === "string" && o.parent_tool_use_id ? o.parent_tool_use_id : undefined;
+        const viewedSubagent = subagentFrame && subagents.has(subagentFrame) ? subagentFrame : undefined;
         switch (o.type) {
           case "system":
             if (o.subtype === "init") {
@@ -1475,11 +1486,18 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               session.volatile = null; // only the system prompt survives a compaction: the next turn re-sends the volatile half
             } else if (o.subtype === "thinking_tokens") {
               emit({ ...base(threadId, currentTurnId()), type: "item.updated", itemType: "reasoning", tokens: o.estimated_tokens });
+            } else if (o.subtype === "task_notification" && subagents.has(o.tool_use_id)) {
+              // 2.1.332 does not always send a subagent's closing message as a frame of its own; its report is this `summary`.
+              const subagent = subagents.get(o.tool_use_id)!, report = typeof o.summary === "string" ? o.summary.trim() : "";
+              if (report && report !== subagent.said) emit({ ...base(threadId, currentTurnId()), type: "subagent.text", subagentId: o.tool_use_id, text: report });
+              if (subagent.background) {
+                subagents.delete(o.tool_use_id);
+                emit({ ...base(threadId, currentTurnId()), type: "subagent.completed", subagentId: o.tool_use_id, ok: o.status === "completed" });
+              }
             }
             break;
           case "stream_event": {
-            // Subagent narration is dropped: parallel Tasks would interleave prose into one bubble.
-            if (o.parent_tool_use_id) break;
+            if (subagentFrame) break;
             const ev = o.event ?? {}, d = ev.delta ?? {}, draft = claudeToolDraft(session, ev);
             if (draft) emit({ ...base(threadId, currentTurnId()), ...draft });
             if (ev.type !== "content_block_delta") { const call = claudeCallUsage(session, ev); if (call) emit({ ...base(threadId, currentTurnId()), ...call }); break; }
@@ -1521,9 +1539,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               if (!session.turn?.stopRequested) emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: claudeApiErrorMessage(o, text) });
               break;
             }
-            // A Task subagent's prose, its closing report included, is for the bot that sent it, never the person:
-            // the bot relays what matters in its own reply. Its tool calls still show in the steps.
-            if (text.trim() && !o.parent_tool_use_id) {
+            if (subagentFrame) {
+              if (viewedSubagent && text.trim()) {
+                subagents.get(viewedSubagent)!.said = text.trim();
+                emit({ ...base(threadId, currentTurnId()), type: "subagent.text", subagentId: viewedSubagent, text });
+              }
+            } else if (text.trim()) {
               // fallback delta for CLIs/paths that never streamed the block
               if (!session.turn?.sawStreamDelta) emit({ ...base(threadId, currentTurnId()), type: "content.delta", streamKind: "assistant_text", delta: text });
               if (session.turn) session.turn.sawStreamDelta = false;
@@ -1531,8 +1552,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             }
             for (const b of Array.isArray(msg.content) ? msg.content : []) {
               if (b.type === "tool_use") {
+                if (!subagentFrame && SUBAGENT_TOOLS.has(b.name)) {
+                  subagents.set(b.id, { background: b.input?.run_in_background === true });
+                  emit({ ...base(threadId, currentTurnId()), type: "subagent.started", subagentId: b.id, title: subagentTitle(b.input),
+                    ...(typeof b.input?.prompt === "string" ? { prompt: b.input.prompt } : {}) });
+                }
+                const subagentId = subagentFrame ? viewedSubagent : subagents.has(b.id) ? b.id : undefined;
                 emit({
                   ...base(threadId, currentTurnId()),
+                  ...(subagentId ? { subagentId } : {}),
                   type: "item.started",
                   itemType: "tool",
                   itemId: b.id,
@@ -1565,7 +1593,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             }
             for (const b of Array.isArray(o.message?.content) ? o.message.content : []) {
               if (b.type === "tool_result") {
-                emit({ ...base(threadId, currentTurnId()), type: "item.completed", itemType: "tool", itemId: b.tool_use_id, ok: !b.is_error, output: toolDetailPreview(b.content) });
+                const started = subagentFrame ? undefined : subagents.get(b.tool_use_id);
+                const subagentId = subagentFrame ? viewedSubagent : started ? b.tool_use_id : undefined;
+                emit({ ...base(threadId, currentTurnId()), ...(subagentId ? { subagentId } : {}), type: "item.completed", itemType: "tool", itemId: b.tool_use_id, ok: !b.is_error, output: toolDetailPreview(b.content) });
+                if (started && !started.background) {
+                  subagents.delete(b.tool_use_id);
+                  emit({ ...base(threadId, currentTurnId()), type: "subagent.completed", subagentId: b.tool_use_id, ok: !b.is_error });
+                }
               }
             }
             break;

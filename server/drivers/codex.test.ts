@@ -793,6 +793,32 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(JSON.stringify(recorder.events)).not.toContain("FOREIGN");
   });
 
+  it("hands a spawned agent's own words and tool calls to its subagent view, apart from the parent's reply", async () => {
+    const parent = { threadId: "codex-thread-1", turnId: "turn-1" }, child = { threadId: "agent-thread-1", turnId: "agent-turn-1" };
+    const activity = (kind: string) => ({ method: "item/started", params: { ...parent, item: { type: "subAgentActivity", id: `activity-${kind}`, kind, agentThreadId: child.threadId, agentPath: "/root/check_alpha" } } });
+    process.env.FAKE_CODEX_REVIEW_EVENTS = JSON.stringify([
+      activity("started"),
+      { method: "item/completed", params: { ...child, item: { type: "agentMessage", id: "c-m1", text: "I'll run echo alpha.", phase: "commentary" } } },
+      { method: "item/started", params: { ...child, item: { type: "commandExecution", id: "c-x1", command: "/bin/bash -lc 'echo alpha'", status: "inProgress" } } },
+      { method: "item/completed", params: { ...child, item: { type: "commandExecution", id: "c-x1", command: "/bin/bash -lc 'echo alpha'", status: "completed", aggregatedOutput: "alpha\n", exitCode: 0 } } },
+      { method: "item/agentMessage/delta", params: { ...child, itemId: "c-m2", delta: "The command" } },
+      { method: "item/completed", params: { ...child, item: { type: "agentMessage", id: "c-m2", text: "The command printed alpha.", phase: "final_answer" } } },
+      { method: "turn/completed", params: { threadId: child.threadId, turn: { id: child.turnId, status: "completed" } } },
+      activity("completed"),
+    ]);
+    await create();
+    await instance.adapter.sendTurn({ threadId: "t-codex-subagent", text: "spawn one agent" });
+    await recorder.until((event) => event.type === "turn.completed");
+
+    const mine = recorder.events.filter((event) => event.subagentId === child.threadId);
+    expect(mine.map((event) => event.type === "subagent.text" ? `text: ${event.text}` : event.type === "item.started" ? `tool: ${event.title}` : event.type === "item.completed" && event.itemType === "tool" ? `done: ${event.ok}` : event.type === "subagent.started" ? `started: ${event.title}` : event.type))
+      .toEqual(["started: check alpha", "text: I'll run echo alpha.", "tool: /bin/bash -lc 'echo alpha'", "done: true", "text: The command printed alpha.", "subagent.completed"]);
+    expect(recorder.events.find((event) => event.type === "subagent.completed")).toMatchObject({ ok: true });
+    const reply = recorder.events.filter((event) => (event.type === "item.completed" && event.itemType === "assistant_text") || (event.type === "content.delta" && event.streamKind === "assistant_text"));
+    expect(JSON.stringify(reply)).not.toMatch(/alpha|The command/);
+    expect(recorder.events.filter((event) => event.type === "item.started" && !event.subagentId).map((event) => event.type === "item.started" && event.title)).toEqual(["ls -la", "web_search"]);
+  });
+
   it("retains parent notifications delivered before the turn/start response", async () => {
     await create({ mode: "early-turn-events" });
     await instance.adapter.sendTurn({ threadId: "t-early-events", text: "finish quickly" });

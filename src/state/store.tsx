@@ -172,7 +172,7 @@ export interface Message extends Pick<import("../../shared/wire").WireMessage, "
   reactions?: import("../../shared/wire").WireMessage["reactions"];
   reaction?: string;
   comm?: { groupId: string; threadId?: string; withBotId: string; withName: string; withColor: MausColor };
-  threadRef?: { botId: string; threadId: string; title: string; device?: string };
+  threadRef?: import("../../shared/wire").WireMessage["threadRef"];
   dataResult?: import("../../shared/wire").WireMessage["dataResult"];
   queued?: boolean;
   queueId?: string;
@@ -237,7 +237,7 @@ export interface ModelSelection {
   variant?: string;
 }
 
-export interface Task extends Pick<WireTask, "private" | "setupRequest" | "inbox" | "openAsks" | "backup" | "compacting" | "fallback" | "background" | "parent"> {
+export interface Task extends Pick<WireTask, "private" | "setupRequest" | "inbox" | "openAsks" | "backup" | "compacting" | "fallback" | "background" | "parent" | "subagent"> {
   waitingForTeammates?: boolean; sharedChat?: true;
   threadId: string;
   routineRunId?: string;

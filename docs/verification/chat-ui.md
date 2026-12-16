@@ -42,7 +42,9 @@ session named `dusk-ui-<port>`, and prints a handle:
 only once a message was steered in, `{"tool": {"name", "input"}}` a
 call answered "ok" (or its `output`), `{"waitMs": n}` a pause, so a turn can
 send an ack, set its status with `mcp__agents__set_status`, run a tool, send a
-plan, wait and reply. Pass `ui.json`
+plan, wait and reply. `{"frame": {...}}` prints one stream-json frame as is,
+for what the other steps can't say, such as an `Agent` call and its subagents'
+frames with their `parent_tool_use_id`. Pass `ui.json`
 to every other verb as `--ui`; there is no discovery, so a recipe cannot drive
 a browser it did not launch.
 

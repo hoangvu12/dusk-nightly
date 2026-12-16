@@ -73,6 +73,21 @@ describe("exchangeEntries", () => {
       threadRef: { botId: "server-a-helper", threadId: "count", title: "Count files", device: "server-a" } });
     expect(exchangeEntries([started], "me").has("started")).toBe(false);
   });
+
+  it("keeps each of the bot's own subagents as its own chip, not messages to the bot itself", () => {
+    const rows = ["alpha", "beta"].map((id) => msg(id, { kind: "activity", tool: { name: `Subagent #Check ${id}`, ok: true },
+      threadRef: { botId: "me", threadId: id, title: `Check ${id}`, subagent: true } }));
+    expect(exchangeEntries(rows, "me").size).toBe(0);
+  });
+
+  it("leaves a subagent's view unfolded: the ask came from the bot itself, not a teammate", () => {
+    const rows = [
+      msg("ask", { role: "user", text: "Run the API tests and report.", peerAsk: { botId: "me", name: "Me" } }),
+      msg("step", { kind: "activity", tool: { name: "Bash: npm test", ok: true } }),
+      msg("report", { text: "All 42 tests pass." }),
+    ];
+    expect(exchangeEntries(rows, "me").size).toBe(0);
+  });
 });
 
 describe("exchangeRuns", () => {

@@ -114,7 +114,7 @@ import { ScreenFrame } from "./ScreenFrame";
 import { noteMediaSizes } from "@/lib/image-cache";
 import { WeeklyLimitLine } from "./usage/WeeklyLimitLine";
 import { ChatHeadRole, chiefOfStaffBadge } from "./BotRole";
-import { ChatHeadPill } from "./ChatHeadPill"; import { useStoreRef } from "@/state/store-ref"; import { ParentThreadLink } from "./ChildThreads";
+import { ChatHeadPill } from "./ChatHeadPill"; import { useStoreRef } from "@/state/store-ref"; import { ParentThreadLink, SubagentReadOnly } from "./ChildThreads";
 import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated";
 import { ModelPicker } from "./ModelPicker";
 import { ChatHeaderMenu, ChatMoreMenu } from "./ChatMoreMenu"; import { TeamOwnHelperHeader, TeamPrivateFirstLine, TeamPrivateHeader, TeamSharedHeader } from "./TeamPrivateChatsLine";
@@ -1003,7 +1003,8 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
   const { headRef, identityRef, narrowHead } = useSettledHead(phone);
   const phoneMenu = phone && !remoteClient;
   const simpleHead = !remoteClient;
-  const canWrite = useCanWriteIn(bot.threadId, bot.yourAccess);
+  const subagent = bot.tasks?.find((task) => task.threadId === bot.threadId)?.subagent;
+  const writable = useCanWriteIn(bot.threadId, bot.yourAccess), canWrite = subagent ? false : writable;
 
   const browserPart = browserPartFor(state.browserPart, bot.id);
   const computerStarting = computerStartLine(state.computerStarts[bot.id], bot.name); useScreensWhile(Boolean(computerStarting));
@@ -1497,7 +1498,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
         <div className="pointer-events-auto">{!trailing?.failures.length && <ScreenAccessNotice bot={bot} />}</div>
       </ComposerNoticeSlot>
       {liveCallEnabled() && <LiveCallBar bot={bot} />}
-      {canWrite === false ? (
+      {subagent ? <SubagentReadOnly subagent={subagent} /> : canWrite === false ? (
         <NewConversationInstead bot={bot} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />
       ) : (
       <Composer

@@ -76,6 +76,13 @@ import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, directoryCallTarget } from "../m
 export { decodeCodexSelection, readCodexModelCatalog, STATIC_CODEX_MODELS } from "./codex-catalog.ts";
 
 const DRIVER_KIND = "codex";
+const CODEX_TOOL_ITEMS = new Set(["commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"]);
+
+/** codex-cli 0.177.4 names a spawned agent only by its path ("/root/check_alpha"); the ask itself never reaches the stream. */
+function codexSubagentTitle(agentPath: unknown): string {
+  const name = typeof agentPath === "string" ? agentPath.split("/").filter(Boolean).at(-1) : undefined;
+  return name?.replace(/[_-]+/g, " ").trim() || "Subagent";
+}
 
 /** A warm app-server holds the turn's thread under other settings than this turn asks for. */
 class StaleWarmThread extends Error {}
@@ -1046,6 +1053,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       };
 
       const seenReviews = new Set<string>();
+      const subagentThreads = new Set<string>();
       let reviewWarning = false;
       let teamToolsNoticed = false;
       let rolloutAt: RolloutMark | null = null; // where the native rollout ended when this turn began: a refused call's only trace
@@ -1097,6 +1105,58 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const errorCode = codexUsageCode(raw, message, codexErrorCode(error.codexErrorInfo));
         emit({ ...base(threadId, turnId), type: "runtime.error", message, ...(setup ? { setup: true } : {}), ...(errorCode ? { errorCode } : {}), ...codexLimitFacts(raw, route, error.codexErrorInfo) });
       };
+      const toolStarted = (item: any, subagentId?: string) => {
+        const runs = item.type === "mcpToolCall" && item.tool === CALL_TOOL && typeof item.server === "string" && directoryMounts.has(item.server)
+          ? directoryCallTarget(CALL_TOOL, item.arguments) : undefined;
+        const title =
+          item.type === "commandExecution"
+            ? String(item.command ?? "shell")
+            : item.type === "fileChange"
+              ? "edit"
+              : item.type === "mcpToolCall"
+                ? (runs ?? item.tool ?? item.name ?? "mcp")
+                : item.type === "webSearch"
+                  ? "web_search"
+                  : item.type === "dynamicToolCall" && typeof item.tool === "string"
+                    ? item.tool
+                    : null;
+        if (!title) return;
+        emit({
+          ...base(threadId, turnId),
+          ...(subagentId ? { subagentId } : {}),
+          type: "item.started",
+          itemType: "tool",
+          itemId: item.id,
+          title,
+          summary: item.type === "commandExecution" ? commandSummary({ command: item.command }) : undefined,
+          input: toolDetailPreview(item.type === "commandExecution" ? { command: item.command, cwd: item.cwd } : item.type === "mcpToolCall" || item.type === "dynamicToolCall" ? (runs ? item.arguments?.arguments ?? {} : item.arguments) : item.type === "fileChange" ? item.changes : item.query),
+        });
+      };
+      const toolCompleted = (item: any, subagentId?: string) => emit({
+        ...base(threadId, turnId),
+        ...(subagentId ? { subagentId } : {}),
+        type: "item.completed",
+        itemType: "tool",
+        itemId: item.id,
+        ok: item.status !== "failed" && item.status !== "declined",
+        output: toolDetailPreview(item.type === "commandExecution" ? { output: item.aggregatedOutput, exitCode: item.exitCode } : item.type === "mcpToolCall" ? item.error ?? item.result : item.type === "fileChange" ? item.changes : item.type === "dynamicToolCall" ? item.contentItems : item.action),
+      });
+      const subagentActivity = (item: any) => {
+        const id = typeof item.agentThreadId === "string" ? item.agentThreadId : undefined;
+        if (!id) return;
+        if (item.kind === "started" && !subagentThreads.has(id)) {
+          subagentThreads.add(id);
+          emit({ ...base(threadId, turnId), type: "subagent.started", subagentId: id, title: codexSubagentTitle(item.agentPath) });
+        } else if (item.kind === "completed" && subagentThreads.delete(id)) {
+          emit({ ...base(threadId, turnId), type: "subagent.completed", subagentId: id, ok: true });
+        }
+      };
+      const subagentItem = (method: string, item: any, subagentId: string) => {
+        if (method === "item/started") toolStarted(item, subagentId);
+        else if (item.type === "agentMessage" && typeof item.text === "string" && item.text.trim()) {
+          emit({ ...base(threadId, turnId), type: "subagent.text", subagentId, text: item.text });
+        } else if (CODEX_TOOL_ITEMS.has(item.type)) toolCompleted(item, subagentId);
+      };
       const handleNotification = (msg: any) => {
         const p = msg.params ?? {};
         // MCP servers start with the thread, before it has an id; this process serves this turn alone.
@@ -1111,6 +1171,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           // The app-server also notifies for native helper threads; only this request's parent writes or settles.
         const connectionError = msg.method === "error" &&
           !("threadId" in p) && !("turnId" in p);
+        const subagentId = codexTurnId && subagentThreads.has(p.threadId) ? p.threadId as string : undefined;
+        if (subagentId) {
+          if (msg.method === "item/started" || msg.method === "item/completed") subagentItem(msg.method, p.item ?? {}, subagentId);
+          else if (msg.method === "turn/completed" && p.turn?.status !== "completed" && subagentThreads.delete(subagentId)) {
+            emit({ ...base(threadId, turnId), type: "subagent.completed", subagentId, ok: false });
+          }
+          return;
+        }
         if (!connectionError) {
           if (!codexThreadId || p.threadId !== codexThreadId) return;
           if (!codexTurnId && msg.method === "thread/tokenUsage/updated" && p.tokenUsage?.total) {
@@ -1169,31 +1237,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           case "item/commandExecution/outputDelta": { const output = codexCommandOutput(p); if (output) emit({ ...base(threadId, turnId), ...output }); break; }
           case "item/started": {
             const item = p.item ?? {};
-            const runs = item.type === "mcpToolCall" && item.tool === CALL_TOOL && typeof item.server === "string" && directoryMounts.has(item.server)
-              ? directoryCallTarget(CALL_TOOL, item.arguments) : undefined;
-            const title =
-              item.type === "commandExecution"
-                ? String(item.command ?? "shell")
-                : item.type === "fileChange"
-                  ? "edit"
-                  : item.type === "mcpToolCall"
-                    ? (runs ?? item.tool ?? item.name ?? "mcp")
-                    : item.type === "webSearch"
-                      ? "web_search"
-                      : item.type === "dynamicToolCall" && typeof item.tool === "string"
-                        ? item.tool
-                        : null;
-            if (title) {
-              emit({
-                ...base(threadId, turnId),
-                type: "item.started",
-                itemType: "tool",
-                itemId: item.id,
-                title,
-                summary: item.type === "commandExecution" ? commandSummary({ command: item.command }) : undefined,
-                input: toolDetailPreview(item.type === "commandExecution" ? { command: item.command, cwd: item.cwd } : item.type === "mcpToolCall" || item.type === "dynamicToolCall" ? (runs ? item.arguments?.arguments ?? {} : item.arguments) : item.type === "fileChange" ? item.changes : item.query),
-              });
+            if (item.type === "subAgentActivity") {
+              subagentActivity(item);
+              break;
             }
+            toolStarted(item);
             break;
           }
           case "item/completed": {
@@ -1221,15 +1269,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
                   alt: typeof item.revisedPrompt === "string" ? item.revisedPrompt : undefined,
                 });
               }
-            } else if (["commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"].includes(item.type)) {
-              emit({
-                ...base(threadId, turnId),
-                type: "item.completed",
-                itemType: "tool",
-                itemId: item.id,
-                ok: item.status !== "failed" && item.status !== "declined",
-                output: toolDetailPreview(item.type === "commandExecution" ? { output: item.aggregatedOutput, exitCode: item.exitCode } : item.type === "mcpToolCall" ? item.error ?? item.result : item.type === "fileChange" ? item.changes : item.type === "dynamicToolCall" ? item.contentItems : item.action),
-              });
+            } else if (CODEX_TOOL_ITEMS.has(item.type)) {
+              toolCompleted(item);
             } else if (item.type === "reasoning") {
               emit({ ...base(threadId, turnId), type: "item.updated", itemType: "reasoning", tokens: null });
             }
