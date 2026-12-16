@@ -9,7 +9,7 @@ bot's Desktop in Docker there, as on an SSH box.
 The owner adds E2B once in Settings > Computers with an API key, which is kept in the vault on Home. A bot set to it in
 "Where it works" gets its own sandbox the first time it needs a screen.
 
-Template name: **not built yet**. Building it spends E2B credit and needs the owner's OK.
+Template name: **`dusk-desktop`**, built 2026-12-16. Rebuilding it spends E2B credit and needs the owner's OK.
 
 ## Build
 

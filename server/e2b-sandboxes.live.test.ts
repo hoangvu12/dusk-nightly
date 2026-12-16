@@ -50,7 +50,10 @@ describe.skipIf(!LIVE)("E2B sandboxes against the real E2B", () => {
   const asDesktopUser = (botId: string, argv: string[], timeoutMs?: number, detach = false) =>
     docker(botId, ["exec", ...(detach ? ["-d"] : []), "-u", "1000", "-e", `HOME=${BOT_DESKTOP_HOME}`, DESKTOP, ...argv], timeoutMs);
   const openPage = (botId: string) =>
-    asDesktopUser(botId, ["timeout", "60", "chromium", "--headless=new", "--use-mock-keychain", "--password-store=basic", "--dump-dom", `http://127.0.0.1:${PAGE_PORT}/`], 90_000);
+    asDesktopUser(botId, [
+      "timeout", "60", "/usr/lib/chromium/chromium", "--no-sandbox", `--user-data-dir=${BOT_DESKTOP_HOME}/.config/chromium`,
+      "--headless=new", "--use-mock-keychain", "--password-store=basic", "--dump-dom", `http://127.0.0.1:${PAGE_PORT}/`,
+    ], 90_000);
 
   beforeAll(() => {
     dataDir = mkdtempSync(join(tmpdir(), "dusk-e2b-live-"));
