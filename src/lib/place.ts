@@ -9,8 +9,9 @@ export type Place = "cloud" | "vm" | "local" | "browser";
 export const PLACES: readonly Place[] = ["cloud", "vm", "local", "browser"];
 export type EffectivePlace = Place | "auto" | "off";
 
-export function placeOffered(place: Place, config: { cloudHome?: boolean } & FeatureFlagConfig | null | undefined): boolean {
-  return (!config?.cloudHome || cloudHomeOffersPlace(place)) && buildOffersPlace(place, builtInBrowserEnabled(config));
+export function placeOffered(place: Place, config: { cloudHome?: boolean; offersThisComputer?: boolean } & FeatureFlagConfig | null | undefined): boolean {
+  return (!config?.cloudHome || cloudHomeOffersPlace(place)) && buildOffersPlace(place, builtInBrowserEnabled(config))
+    && (place !== "local" || config?.offersThisComputer !== false);
 }
 
 export function effectivePlace(bot: Pick<Bot, "computer">, task?: Pick<Task, "surface"> | null): EffectivePlace {

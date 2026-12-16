@@ -12,6 +12,10 @@ export function winuseExe(env: NodeJS.ProcessEnv = process.env): string | null {
   return folders.filter(Boolean).map((folder) => join(folder, "winuse.exe")).find((exe) => existsSync(exe)) ?? null;
 }
 
+export function offersThisComputer(driverGranted: boolean): boolean {
+  return process.platform !== "linux" || driverGranted;
+}
+
 export function winuseHere(input: { computer: ComputerWant; ownCloud: boolean; engineShell: boolean; cloudHome: boolean; driverGranted: boolean }): boolean {
   const auto = input.computer === undefined;
   return process.platform === "win32" && input.engineShell && !input.cloudHome && !input.driverGranted

@@ -140,6 +140,12 @@ describe("winuse as this PC's computer", { timeout: 60_000 }, () => {
     expect(prompt).not.toContain(NOT_INSTALLED);
   });
 
+  it("tells the app this computer is no place for bots on a Linux server the desktop app did not launch", async () => {
+    const config = await api("GET", "/api/config");
+    expect(config.status).toBe(200);
+    expect(config.body.offersThisComputer).toBe(process.platform !== "linux");
+  });
+
   it.runIf(!WINDOWS)("never gives winuse to a bot off Windows", async () => {
     const prompt = await systemPromptFor(await botWorkingOn(null), "open https://example.com in my browser");
     expect(prompt).not.toContain(WINUSE_SKILL);

@@ -165,6 +165,9 @@ export interface ConfigStatus {
   /** This server is a dusk bot Cloud home: it offers no "this computer" and no
    * Local VM (server/cloud-home.ts). Absent everywhere else. */
   cloudHome?: boolean;
+  /** False on a Linux server the desktop app did not launch: it has no screen to offer as "this computer". Absent from
+   * older servers. */
+  offersThisComputer?: boolean;
   /** A Team Cloud: the team this server is the home of, and the Plan page (dusk cloud) where its people and plan
    * are managed. Absent everywhere else. */
   team?: { id: string; name: string; cloudPage?: string };
