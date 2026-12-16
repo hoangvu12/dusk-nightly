@@ -13,6 +13,7 @@ export interface ComputerHosts {
   autoActivity(botId: string): void;
   threadComputerAlias(botId: string, threadId: string): string | null;
   label(host: string, owner: HostOwner | undefined): string | null;
+  inSshConfig(host: string): boolean;
 }
 
 export type HostOwner = { kind: "e2b"; computerId: string; botId: string } | { kind: "auto"; botId: string };
@@ -58,6 +59,10 @@ export function prepareHostForDesktop(host: string): Promise<void> | null {
 
 export function createdOnDesktopStart(host: string | null): boolean {
   return Boolean(host && ownersByHost.has(host));
+}
+
+export function awaitsFirstStart(host: string): boolean {
+  return Boolean(hosts && ownersByHost.has(host) && !hosts.inSshConfig(host));
 }
 
 export function hostLabel(host: string): string | null {

@@ -207,6 +207,10 @@ export function startComputers(deps: ComputersDeps) {
       const named = computers.find((computer) => computer.id === decided || aliasOf(computer) === host);
       return named?.name ?? (owner?.kind === "auto" ? computers.find((computer) => computer.kind === "ssh")?.name ?? null : null);
     },
+    inSshConfig(host) {
+      const config = join(sshDir, VPS_COMPUTERS_CONFIG);
+      return existsSync(config) && readFileSync(config, "utf8").split("\n").includes(`Host ${host}`);
+    },
   });
 
   let settling: Promise<void> | null = null;
@@ -214,8 +218,9 @@ export function startComputers(deps: ComputersDeps) {
     const bot = deps.store.bot(botId) as (BotRecord & { movedTo?: unknown }) | null | undefined;
     if (!bot) return "remove";
     if (bot.movedTo) return "leave";
-    const onAuto = !bot.vpsAlias && (bot.computer === undefined || bot.computer === "cloud");
-    return onAuto || bot.vpsAlias === aliasOf({ id: computerId, kind: "e2b" }) || choice.chosenByThreadsOf(botId).has(computerId) ? "keep" : "pause";
+    const onCloud = bot.computer === undefined || bot.computer === "cloud";
+    const onThisE2b = onCloud && (!bot.vpsAlias || bot.vpsAlias === aliasOf({ id: computerId, kind: "e2b" }));
+    return onThisE2b || choice.chosenByThreadsOf(botId).has(computerId) ? "keep" : "pause";
   };
 
   function apply(): void {

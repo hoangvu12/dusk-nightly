@@ -38,7 +38,7 @@ import {
 import { DATA_DIR, isValidSshAlias, vpsSshAlias, type AppConfig } from "./config.ts";
 import { augmentedPath } from "./env-path.ts";
 import { killCliTree, spawnCli } from "./procs.ts";
-import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts"; import { prepareHostForDesktop } from "./computer-hosts.ts";
+import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts"; import { awaitsFirstStart, prepareHostForDesktop } from "./computer-hosts.ts";
 import { boxChromeExecArgs, boxChromeRelay, forwardViewer, isThisServerVps } from "./vps-local.ts";
 import { sshViewer } from "./vps-viewer.ts";
 import { dockerUnreachableProblem, gateDockerHost, retryTransient } from "./vps-docker-transport.ts";
@@ -476,6 +476,7 @@ async function computeVpsComputerStatus(
   const alias = vpsSshAlias(cfg);
   const status = emptyStatus(botId, alias, prefer);
   if (!alias) return status;
+  if (awaitsFirstStart(alias)) return { ...status, daemonUp: true, problem: "No dusk bot container exists for this bot on the VPS" };
   viewerConnections.delete(`${alias}:${status.container_name}`);
   const run = (args: string[], timeoutMs = 10_000, input?: string) =>
     runner(vpsDockerArgs(alias, args), { timeoutMs, input });

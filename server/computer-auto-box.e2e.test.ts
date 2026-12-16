@@ -115,6 +115,17 @@ describe.skipIf(process.platform === "win32")("Auto uses the owner's SSH box fir
     expect((await notes(bot.threadId)).filter((line) => line?.includes("runs on E2B"))).toEqual([]);
   }, 120_000);
 
+  it("checks an Auto bot's computer before its first start without asking ssh for a host no config names", async () => {
+    const bot = await autoBot("Checked first");
+    const mark = sshCalls().length;
+    const checked = await api(`/api/bots/${bot.id}/computer`);
+    expect(checked.body).toMatchObject({ container: "missing", problem: "No dusk bot container exists for this bot on the VPS" });
+    expect(sshCalls().slice(mark).filter((call) => call.block.length === 0).map((call) => call.args.at(-2))).toEqual([]);
+
+    await provision(bot);
+    expect(container(bot.id)).toMatchObject({ State: { Running: true } });
+  }, 120_000);
+
   it("keeps an Auto bot that got E2B while the boxes were down on E2B once they are back, across a restart", async () => {
     boxIsDown(STUDIO, true);
     boxIsDown(ATTIC, true);

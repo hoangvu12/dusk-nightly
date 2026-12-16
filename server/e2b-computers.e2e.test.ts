@@ -86,8 +86,9 @@ describe("E2B added once in Computers", () => {
   it("checks a bot's computer the way the background upkeep does without creating or resuming its sandbox", async () => {
     const bot = await botOnE2b("Upkeep");
     const existing = new Set(fake.sandboxes.keys());
-    await api(`/api/bots/${bot.id}/computer`);
+    const first = await api(`/api/bots/${bot.id}/computer`);
     expect(fake.sandboxes.size, "a status check creates no sandbox").toBe(existing.size);
+    expect(first.body, "a sandbox not made yet is a computer to create, not one that can't be reached").toMatchObject({ container: "missing", problem: "No dusk bot container exists for this bot on the VPS" });
 
     await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
     const created = [...fake.sandboxes.values()].filter((one) => !existing.has(one.id));
@@ -104,6 +105,20 @@ describe("E2B added once in Computers", () => {
 
     await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
     expect(sandbox.state, "the bot's next screen action resumes it").toBe("running");
+  }, 120_000);
+
+  it("pauses a bot's sandbox when the bot is switched to another computer", async () => {
+    const bot = await botOnE2b("Switches off");
+    const existing = new Set(fake.sandboxes.keys());
+    await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
+    const sandbox = [...fake.sandboxes.values()].find((one) => !existing.has(one.id))!;
+    expect(sandbox.state).toBe("running");
+
+    const switched = await api(`/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "local" } });
+    expect(switched.status, JSON.stringify(switched.body)).toBe(200);
+    const deadline = Date.now() + 15_000;
+    while (sandbox.state !== "paused" && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(sandbox.state).toBe("paused");
   }, 120_000);
 
   it("deletes the bots' sandboxes when E2B is removed, and puts its bots back on choosing for themselves", async () => {
