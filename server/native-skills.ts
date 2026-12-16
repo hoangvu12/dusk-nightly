@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { DESCRIPTION_MAX, isSkillName, readSkillFrontmatter, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
-import { nativeSkillFolders, readFileNoFollow, type ImportedSkillView, type SkillTurnEngine } from "./imported-skills.ts";
+import {
+  nativeSkillFolders, piAgentDir, piSettingsSkillFolders, readFileNoFollow, type ImportedSkillView, type SkillTurnEngine,
+} from "./imported-skills.ts";
 import { entryExistsWithoutFollowing } from "./skill-storage.ts";
 import type { SkillListing } from "./skills.ts";
 
@@ -23,6 +25,42 @@ function projectSkillFolders(cwd: string, home: string): string[] {
     if (entryExistsWithoutFollowing(join(at, ".git")) || dirname(at) === at) break;
   }
   return folders;
+}
+
+function readJsonObject(path: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Pi (1.5.2) cannot ask over RPC whether to trust a folder: it trusts one only by the nearest entry of its trust.json,
+ * else by a defaultProjectTrust of "always". */
+function piTrusts(cwd: string, agentDir: string): boolean {
+  const trust = readJsonObject(join(agentDir, "trust.json"));
+  for (let at = cwd; ; at = dirname(at)) {
+    const decision = trust?.[at];
+    if (typeof decision === "boolean") return decision;
+    if (dirname(at) === at) break;
+  }
+  return readJsonObject(join(agentDir, "settings.json"))?.defaultProjectTrust === "always";
+}
+
+/** In a folder it trusts, Pi (1.5.2) also loads the skills paths of `.pi/settings.json`, `.pi/skills`, and `.agents/skills`
+ * from the folder and each one above it up to the nearest git root; these win a name over the person's own. */
+function piProjectSkillFolders(cwd: string, agentDir: string, home: string): string[] {
+  const start = resolve(cwd);
+  if (!piTrusts(start, agentDir)) return [];
+  let gitRoot: string | null = null;
+  for (let at = start; !gitRoot && dirname(at) !== at; at = dirname(at)) if (entryExistsWithoutFollowing(join(at, ".git"))) gitRoot = at;
+  const agents: string[] = [];
+  for (let at = start; ; at = dirname(at)) {
+    if (at !== resolve(home)) agents.push(join(at, ".agents", "skills"));
+    if (at === gitRoot || dirname(at) === at) break;
+  }
+  return [...piSettingsSkillFolders(join(start, ".pi"), home), join(start, ".pi", "skills"), ...agents];
 }
 
 /** A skill folder may be a link, as the engine follows it; SKILL.md itself must be a plain file of a skill's size. As in
@@ -52,9 +90,14 @@ export function nativeSkills(
   engine: SkillTurnEngine,
   options: { claudeUserSkills: boolean; cwd: string | null; home?: string },
 ): NativeSkill[] {
-  const project = engine.driverKind === "claudeAgent" && options.cwd ? projectSkillFolders(options.cwd, options.home ?? homedir()) : [];
+  const home = options.home ?? homedir();
+  const user = nativeSkillFolders(engine, options);
+  const roots = !options.cwd ? user
+    : engine.driverKind === "claudeAgent" ? [...user, ...projectSkillFolders(options.cwd, home)]
+    : engine.driverKind === "piAgent" ? [...piProjectSkillFolders(options.cwd, piAgentDir(engine, options), home), ...user]
+    : user;
   const seen = new Set<string>();
-  return [...nativeSkillFolders(engine, options), ...project].flatMap((root) => {
+  return roots.flatMap((root) => {
     let names: string[];
     try {
       names = readdirSync(root).filter(isSkillName).sort();

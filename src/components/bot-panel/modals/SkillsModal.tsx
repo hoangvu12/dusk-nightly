@@ -62,20 +62,29 @@ function SkillRows({ bot }: { bot: Bot }) {
                 : skills.skills.map((skill) => (
                   <div key={skill.name} data-panel-row={`skill:${skill.name}`} className={cn(rowCls, "group/row")}>
                     <RowText title={skill.name} hint={skillRowHint(skill)} />
-                    <RowIconButton
-                      reveal
-                      icon="trash"
-                      data-modal-action={`remove-skill:${skill.name}`}
-                      label={t("botPanel.skills.remove", { name: skill.name })}
-                      disabled={busy}
-                      onClick={() => void remove(skill)}
-                    />
-                    <Toggle
-                      checked={skill.enabled}
-                      disabled={busy}
-                      aria-label={t("botPanel.ui.botSettingsSimpleSkillToggle", { name: skill.name })}
-                      onClick={() => void skills.toggle(skill)}
-                    />
+                    {skill.origin === "native" && (
+                      <span title={t("skills.origin.nativeHint")} className="shrink-0 rounded bg-control px-1 py-px font-mono text-[10px] uppercase tracking-wide text-ink-secondary">
+                        {t("skills.origin.native")}
+                      </span>
+                    )}
+                    {skill.origin !== "native" && (
+                      <>
+                        <RowIconButton
+                          reveal
+                          icon="trash"
+                          data-modal-action={`remove-skill:${skill.name}`}
+                          label={t("botPanel.skills.remove", { name: skill.name })}
+                          disabled={busy}
+                          onClick={() => void remove(skill)}
+                        />
+                        <Toggle
+                          checked={skill.enabled}
+                          disabled={busy}
+                          aria-label={t("botPanel.ui.botSettingsSimpleSkillToggle", { name: skill.name })}
+                          onClick={() => void skills.toggle(skill)}
+                        />
+                      </>
+                    )}
                   </div>
                 ))}
           </Card>

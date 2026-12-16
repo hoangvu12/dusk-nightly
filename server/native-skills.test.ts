@@ -16,8 +16,10 @@ const HOME = join(DATA_DIR, "..");
 const USER_SKILLS = join(HOME, ".claude", "skills");
 const SHARED = join(TASK_WORKSPACES_DIR, ".claude", "skills");
 const PROJECTS = join(HOME, "projects");
+const PI_AGENT = join(HOME, ".pi", "agent");
+const AGENTS_SKILLS = join(HOME, ".agents", "skills");
 afterEach(() => {
-  for (const dir of [TASK_WORKSPACES_DIR, USER_SKILLS, PROJECTS]) rmSync(dir, { recursive: true, force: true });
+  for (const dir of [TASK_WORKSPACES_DIR, USER_SKILLS, PROJECTS, join(HOME, ".pi"), join(HOME, ".agents")]) rmSync(dir, { recursive: true, force: true });
 });
 
 const skillMd = (name: string) => `---\nname: ${name}\ndescription: Works with ${name}.\n---\n\nFollow the steps.\n`;
@@ -27,7 +29,7 @@ function plant(root: string, name: string): string {
   return join(root, name, "SKILL.md");
 }
 
-function hostFor(driverKind: string, options: { cfg?: AppConfig; cwd?: string; threadCwd?: string | null } = {}) {
+function hostFor(driverKind: string, options: { cfg?: AppConfig; cwd?: string; threadCwd?: string | null; environment?: Record<string, string> } = {}) {
   const id = `bot-${randomUUID().slice(0, 8)}`;
   const bot = { id, threadId: "main", modelSelection: { instanceId: "engine", model: "m" }, ...(options.cwd ? { cwd: options.cwd } : {}) } as BotRecord;
   const host = createSkillsLibraryHost({
@@ -39,6 +41,7 @@ function hostFor(driverKind: string, options: { cfg?: AppConfig; cwd?: string; t
     cfg: options.cfg ?? ({} as AppConfig),
     appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
     instanceOf: (instanceId) => ({ instanceId, driverKind }),
+    ...(options.environment ? { engineConfig: () => ({ environment: options.environment }) } : {}),
   });
   return { host, bot };
 }
@@ -150,5 +153,59 @@ describe("skills the engine loads by itself", () => {
     const other = hostFor("geminiAgent", { cfg: { features: { claudeUserSkills: true } } as AppConfig });
     expect(listed(other.host.listBotSkills(other.bot))).toEqual([]);
     expect(other.host.expandSkillCommand(other.bot, "main", "/shared-one", undefined, [], true)).toBe("/shared-one");
+  });
+
+  it("reach a Pi bot from its agent folder, ~/.agents/skills and the skills paths of its settings", () => {
+    const agentSkill = plant(join(PI_AGENT, "skills"), "pi-notes");
+    plant(AGENTS_SKILLS, "agents-notes");
+    plant(join(HOME, "more-skills"), "from-settings");
+    plant(join(PI_AGENT, "relative"), "relative-path");
+    plant(SHARED, "task-folder-skill");
+    writeFileSync(join(PI_AGENT, "settings.json"), JSON.stringify({ skills: ["~/more-skills", "relative", "!**/ignored"] }));
+
+    const { host, bot } = hostFor("piAgent");
+    expect(listed(host.listBotSkills(bot))).toEqual(["from-settings:native", "relative-path:native", "pi-notes:native", "agents-notes:native"]);
+    expect(host.listBotSkills(bot).find((skill) => skill.name === "pi-notes")).toMatchObject({ enabled: true, editable: false });
+    expect(host.readBotSkillFile(bot, "pi-notes")).toBe(skillMd("pi-notes"));
+    expect(host.expandSkillCommand(bot, "main", "/pi-notes go", undefined, [], true)).toContain(`Read ${JSON.stringify(agentSkill)}`);
+  });
+
+  it("reach a Pi instance with its own PI_CODING_AGENT_DIR from that folder, not ~/.pi/agent", () => {
+    plant(join(PI_AGENT, "skills"), "default-agent");
+    writeFileSync(join(PI_AGENT, "settings.json"), JSON.stringify({ skills: ["../../default-settings"] }));
+    plant(join(HOME, "default-settings"), "default-setting-skill");
+    const own = join(DATA_DIR, "providers", "pi-work");
+    plant(join(own, "skills"), "work-agent");
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, "settings.json"), JSON.stringify({ skills: ["extra"] }));
+    plant(join(own, "extra"), "work-setting-skill");
+
+    const { host, bot } = hostFor("piAgent", { environment: { PI_CODING_AGENT_DIR: own } });
+    expect(listed(host.listBotSkills(bot))).toEqual(["work-setting-skill:native", "work-agent:native"]);
+  });
+
+  it("reach a Pi bot from .pi/skills and .agents/skills up to the git root only in a folder Pi trusts", () => {
+    const repo = join(PROJECTS, "repo");
+    const app = join(repo, "app");
+    plant(join(PROJECTS, ".agents", "skills"), "above-the-repo");
+    plant(join(repo, ".agents", "skills"), "repo-skill");
+    plant(join(app, ".agents", "skills"), "app-skill");
+    plant(join(app, ".pi", "skills"), "app-pi-skill");
+    plant(join(repo, ".pi", "skills"), "repo-pi-skill");
+    plant(join(repo, "team-skills"), "team-skill");
+    writeFileSync(join(app, ".pi", "settings.json"), JSON.stringify({ skills: ["../../team-skills"] }));
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    plant(join(PI_AGENT, "skills"), "pi-notes");
+    const trusted = ["team-skill:native", "app-pi-skill:native", "app-skill:native", "repo-skill:native", "pi-notes:native"];
+
+    const project = hostFor("piAgent", { cwd: app });
+    expect(listed(project.host.listBotSkills(project.bot))).toEqual(["pi-notes:native"]);
+    writeFileSync(join(PI_AGENT, "trust.json"), JSON.stringify({ [repo]: true }));
+    expect(listed(project.host.listBotSkills(project.bot))).toEqual(trusted);
+    writeFileSync(join(PI_AGENT, "trust.json"), JSON.stringify({ [repo]: true, [app]: false }));
+    expect(listed(project.host.listBotSkills(project.bot))).toEqual(["pi-notes:native"]);
+    writeFileSync(join(PI_AGENT, "trust.json"), "{}");
+    writeFileSync(join(PI_AGENT, "settings.json"), JSON.stringify({ defaultProjectTrust: "always" }));
+    expect(listed(project.host.listBotSkills(project.bot))).toEqual(trusted);
   });
 });

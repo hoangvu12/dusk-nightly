@@ -21,6 +21,7 @@ import { ensureTaskWorkspace } from "./workspace.ts";
 afterEach(() => {
   rmSync(IMPORTED_SKILLS_DIR, { recursive: true, force: true });
   rmSync(join(DATA_DIR, "skill-state", "imported-skills.json"), { force: true });
+  for (const dir of [".agents", ".pi"]) rmSync(join(HOME, dir), { recursive: true, force: true });
 });
 
 const HOME = join(DATA_DIR, "..");
@@ -163,6 +164,17 @@ describe("skills brought in from this computer", () => {
     // Gone from ~/.claude/skills: Claude no longer has it, so the copy stays in.
     rmSync(join(HOME, ".claude", "skills", "pdf"), { recursive: true });
     expect(claude(true)).toEqual(["pdf", "review"]);
+  });
+
+  it("stays out of a Pi turn when Pi loads ~/.agents/skills or its agent folder's skills itself", () => {
+    store([input("agents-one", { source: "codex", root: join(HOME, ".agents", "skills") }), input("pi-one", { root: join(HOME, ".pi", "agent", "skills") })]);
+    mkdirSync(join(HOME, ".agents", "skills", "agents-one"), { recursive: true });
+    mkdirSync(join(HOME, ".pi", "agent", "skills", "pi-one"), { recursive: true });
+    const bot = newBot();
+    const pi = (environment?: Record<string, string>) =>
+      names(importedSkillsFor(bot, new Set(), nativeSkillFolders({ driverKind: "piAgent", ...(environment ? { environment } : {}) }, { claudeUserSkills: false, home: HOME, env: {} })));
+    expect(pi()).toEqual([]);
+    expect(pi({ PI_CODING_AGENT_DIR: join(DATA_DIR, "providers", "pi-work") })).toEqual(["pi-one"]);
   });
 
   it("keeps the links of a task folder to what the turn uses, and never touches a bot's own link or folder", () => {

@@ -57,3 +57,22 @@ describe("a bot's skills that did not load", () => {
     expect(text()).not.toContain("Couldn't load");
   });
 });
+
+describe("skills the bot's engine loads from a folder of its own", () => {
+  it("say so and can be neither switched off nor removed here", async () => {
+    fixture.request.mockResolvedValue({ skills: [
+      { name: "lead-research", description: "Research a lead", source: "/home/me/.pi/agent/skills", enabled: true, editable: false, warnings: [], origin: "native" },
+      { name: "invoice-chaser", description: "Chase unpaid invoices", source: "local", enabled: true, warnings: [] },
+    ] });
+    await act(async () => { root.render(createElement(SkillsModal, { bot: pepper, onClose: () => {} })); });
+    await flush();
+    await act(async () => { host.querySelector<HTMLElement>('[data-sheet-row="installed"]')!.click(); });
+    await flush();
+    const row = (name: string) => host.querySelector(`[data-panel-row="skill:${name}"]`)!;
+    expect(row("lead-research").textContent).toContain("AI");
+    expect(row("lead-research").querySelector('[data-modal-action^="remove-skill"]')).toBeNull();
+    expect(row("lead-research").querySelector('[role="switch"]')).toBeNull();
+    expect(row("invoice-chaser").querySelector('[data-modal-action^="remove-skill"]')).not.toBeNull();
+    expect(row("invoice-chaser").querySelector('[role="switch"]')).not.toBeNull();
+  });
+});

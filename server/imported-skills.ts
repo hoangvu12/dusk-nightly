@@ -359,8 +359,32 @@ export interface SkillTurnEngine {
   environment?: Record<string, string | undefined>;
 }
 
+const withHome = (path: string, home: string) => (path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path);
+
+/** Pi (1.5.2) keeps its settings, skills and trust.json in PI_CODING_AGENT_DIR, else ~/.pi/agent. */
+export function piAgentDir(engine: SkillTurnEngine, options: { home?: string; env?: Record<string, string | undefined> }): string {
+  const home = options.home ?? homedir();
+  const configured = withHome({ ...(options.env ?? process.env), ...engine.environment }.PI_CODING_AGENT_DIR ?? "", home);
+  return isAbsolute(configured) ? configured : join(home, ".pi", "agent");
+}
+
+/** The `skills` paths of Pi's settings.json in `settingsDir`, from that folder; Pi's `!`, `+`, `-` and glob entries are
+ * left out. */
+export function piSettingsSkillFolders(settingsDir: string, home: string): string[] {
+  let skills: unknown;
+  try {
+    skills = JSON.parse(readFileSync(join(settingsDir, "settings.json"), "utf8")).skills;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(skills)) return [];
+  return skills.flatMap((entry) =>
+    typeof entry === "string" && entry.trim() && !/^[!+-]|[*?]/.test(entry.trim()) ? [resolve(settingsDir, withHome(entry.trim(), home))] : []);
+}
+
 /** The skill folders a turn's engine loads in place: ~/.claude/skills for Claude Code with "Also use my Claude Code
- * skills" (or DUSK_CLAUDE_INHERIT_USER_CONFIG), and $CODEX_HOME/skills for Codex on the person's own CODEX_HOME. */
+ * skills" (or DUSK_CLAUDE_INHERIT_USER_CONFIG), $CODEX_HOME/skills for Codex on the person's own CODEX_HOME, and for Pi
+ * its settings' skills paths, its agent folder's skills and ~/.agents/skills. */
 export function nativeSkillFolders(
   engine: SkillTurnEngine | undefined,
   options: { claudeUserSkills: boolean; home?: string; env?: Record<string, string | undefined> },
@@ -369,6 +393,10 @@ export function nativeSkillFolders(
   const home = options.home ?? homedir();
   const env = { ...(options.env ?? process.env), ...engine.environment };
   const absolute = (value: string | undefined) => (value && isAbsolute(value) ? value : null);
+  if (engine.driverKind === "piAgent") {
+    const agentDir = piAgentDir(engine, options);
+    return [...piSettingsSkillFolders(agentDir, home), join(agentDir, "skills"), join(home, ".agents", "skills")];
+  }
   if (engine.driverKind === "claudeAgent") {
     if (env.DUSK_CLAUDE_INHERIT_USER_CONFIG === "1") return [join(absolute(env.CLAUDE_CONFIG_DIR) ?? join(home, ".claude"), "skills")];
     if (!options.claudeUserSkills) return [];
