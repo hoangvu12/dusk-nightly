@@ -162,6 +162,12 @@ export function createTokenApps(deps: TokenAppsDeps) {
     return () => clearInterval(timer);
   }
 
+  function keep(account: TokenAccount): void {
+    store.put(account);
+    if (deps.servers.names().includes(account.server)) deps.servers.replace(account.server, serverFor(account));
+    else deps.servers.add(account.server, serverFor(account));
+  }
+
   function remove(id: string): boolean {
     const gone = store.remove(id);
     if (gone) deps.servers.remove(gone.server);
@@ -338,7 +344,7 @@ fetch(location.pathname + location.search, { method: "POST", headers: { "content
     return true;
   }
 
-  return { store, status, connect, remove, beginDevice, checkDevice, callback, refreshDue, startAutoRefresh, routes, mcp, publicRoute, scrub, repointServers };
+  return { store, status, connect, keep, remove, beginDevice, checkDevice, callback, refreshDue, startAutoRefresh, routes, mcp, publicRoute, scrub, repointServers };
 }
 
 export type TokenApps = ReturnType<typeof createTokenApps>;

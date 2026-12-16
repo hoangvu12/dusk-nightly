@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
+import type { TokenApps } from "../app-tokens/service.ts";
+import type { TokenAccount } from "../app-tokens/store.ts";
 import type { ConnectorSync } from "../connector-sync.ts";
 import { LOGINS_FILE, type LoginStore } from "../login-store.ts";
 import { SAVED_SECRETS_FILE, type SavedSecretStore } from "../saved-secrets.ts";
@@ -85,6 +87,7 @@ export interface SharedDocsDeps {
   store: Pick<Store, "sections" | "changeEmptySection">;
   connectors: Pick<ConnectorSync, "list" | "definition" | "put" | "remove">;
   settings: Pick<SettingsSync, "ui" | "setUi">;
+  tokenApps: Pick<TokenApps, "store" | "keep" | "remove">;
   now?(): number;
 }
 
@@ -167,5 +170,20 @@ export function sharedDocs(deps: SharedDocsDeps): SharedDoc[] {
       (_, kept) => Object.fromEntries(SIDEBAR_PREFS.map((name) => [name, kept.find(([key]) => key === name)?.[1] ?? null])), byValue),
   });
 
-  return [vault, logins, sections, connectors, sidebar];
+  const pasted = () => deps.tokenApps.store.list().filter((account) => account.via === "token");
+  const tokenAccounts = z.object({ accounts: z.array(z.object({ id: z.string(), connectedAt: z.number() }).passthrough()) });
+  const appTokens: SharedDoc = {
+    name: "appTokens",
+    stamp: () => digest(JSON.stringify(pasted().map(({ id, connectedAt }) => [id, connectedAt]))),
+    read: () => ({ accounts: pasted() }),
+    write(value) {
+      const wanted = tokenAccounts.parse(value).accounts as TokenAccount[];
+      const here = pasted();
+      for (const account of wanted) if (!here.some((one) => one.id === account.id && one.connectedAt === account.connectedAt)) deps.tokenApps.keep(account);
+      for (const account of here) if (!wanted.some((one) => one.id === account.id)) deps.tokenApps.remove(account.id);
+    },
+    ...keyed(tokenAccounts.parse, (file) => file.accounts.map((account) => [account.id, account] as [string, typeof account]), (_, kept) => ({ accounts: kept.map(([, account]) => account) }), byConnect),
+  };
+
+  return [vault, logins, sections, connectors, sidebar, appTokens];
 }

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { HomeView } from "../shared/home.ts";
+import { TokenStore } from "./app-tokens/store.ts";
 import { createSealer } from "./home/seal.ts";
 import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 
@@ -13,6 +14,7 @@ const LAPTOP_PASSWORD = "on-the-laptop-c-meanwhile-5c8a";
 const LATER_PASSWORD = "after-the-move-3d0e";
 const SECRET = "vault-secret-value-9b2d";
 const COMPOSIO_KEY = "ak_composio-test-6e1f";
+const APP_TOKEN = "ntn_pasted-token-2c7d";
 const SECRETS = [PASSWORD, NEW_PASSWORD, LAPTOP_PASSWORD, LATER_PASSWORD, SECRET];
 const SETTLE_MS = 20_000;
 
@@ -47,7 +49,8 @@ const vaultLabels = (server: LinkedServer) => api<{ secrets: Array<{ label: stri
 const sections = (server: LinkedServer) => api<{ sections: string[] }>(server, "/api/sidebar-sections").then((answer) => answer.body.sections);
 const mcpServers = (server: LinkedServer) => api<{ servers: Array<{ name: string }> }>(server, "/api/mcp/servers").then((answer) => answer.body.servers.map((one) => one.name));
 const sidebarOrder = (server: LinkedServer) => api<{ prefs: Record<string, { value: string | null }> }>(server, "/api/settings-sync/ui").then((answer) => answer.body.prefs["duskbot.sidebarSectionOrder.v1"]?.value);
-const composioMode = (server: LinkedServer) => api(server, "/api/config").then((answer) => answer.body.composio?.mode);
+const appLabels = (server: LinkedServer) => api<{ accounts: Array<{ label: string }> }>(server, "/api/app-tokens").then((answer) => answer.body.accounts.map((account) => account.label));
+const composioMode =(server: LinkedServer) => api(server, "/api/config").then((answer) => answer.body.composio?.mode);
 const threadLimit =(server: LinkedServer) => api(server, "/api/config").then((answer) => answer.body.threads?.maxConcurrentPerBot);
 const addLogin = (server: LinkedServer, username: string, password: string) =>
   api(server, "/api/logins", { method: "POST", body: { site: "example.com", username, password, bots: "all" } });
@@ -137,6 +140,21 @@ describe("Home and shared settings", () => {
 
     expect((await api(desktopD, "/api/config", { method: "PATCH", body: { composio: { apiKey: "" } } })).status).toBe(200);
     for (const server of [laptopC, serverA]) expect(await within(() => composioMode(server), (mode) => mode !== "self-hosted"), server.host).not.toBe("self-hosted");
+  }, 90_000);
+
+  it("uses an app connected with a pasted token on one Device on every other, never in plain text there, until removed", async () => {
+    await desktopD.stop();
+    new TokenStore(desktopD.dataDir).put({ id: "a1b2c3d4e5f60718", app: "notion", label: "Owner's notes", server: "notion", fields: { token: APP_TOKEN },
+      mcpKey: "f".repeat(64), via: "token", connectedAt: Date.now() });
+    await desktopD.start();
+    expect(await within(() => appLabels(laptopC), (labels) => labels.length > 0)).toEqual(["Owner's notes"]);
+    expect(await mcpServers(laptopC)).toContain("notion");
+    for (const path of [laptopC, serverA].flatMap((server) => [...filesUnder(dirname(server.dataDir)), server.logPath])) {
+      expect(readFileSync(path).toString("latin1").includes(APP_TOKEN), path).toBe(false);
+    }
+
+    expect((await api(laptopC, "/api/app-tokens/accounts/a1b2c3d4e5f60718", { method: "DELETE" })).status).toBe(200);
+    expect(await within(() => appLabels(desktopD), (labels) => !labels.length)).toEqual([]);
   }, 90_000);
 
   it("keeps a per-Device setting on its own Device", async () => {
