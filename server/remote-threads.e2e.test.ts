@@ -27,6 +27,7 @@ type Bot = { id: string; name: string; threadId: string; hostsThreads?: true; ta
 const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
 const serverAHolder = async () => (await bots(serverA)).find((bot) => bot.hostsThreads)!;
 const serverATasks = async () => (await serverAHolder()).tasks;
+const serverATitles = async () => ((await bots(serverA)).find((bot) => bot.hostsThreads)?.tasks ?? []).map((task) => task.title);
 const messages = async (server: LinkedServer, botId: string, threadId: string): Promise<Array<{ role: string; kind: string; text?: string }>> =>
   ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: never[] }).messages;
 
@@ -92,7 +93,7 @@ describe("threads on another device", () => {
       await expect.poll(openCard, { timeout: 60_000 }).toBeDefined();
       const card = (await openCard())!;
       expect(card).toMatchObject({ title: "server-a", subtitle: "#Asked first\n\nDo Asked first." });
-      expect((await serverATasks()).some((task) => task.title === "Asked first")).toBe(false);
+      expect(await serverATitles()).not.toContain("Asked first");
       await fetch(`${desktopD.url}/api/threads/${main}/respond`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestId: card.requestId, behavior }) });
     };
     expect((await patch("ask")).status).toBe(200);
@@ -100,11 +101,11 @@ describe("threads on another device", () => {
     try {
       const [denied] = await Promise.all([desktopDTurn([startOnServerA("Asked first")]), answer("deny")]).then(([texts]) => texts);
       expect(denied).toContain("The person did not allow starting #Asked first on server-a, so it did not start.");
-      expect((await serverATasks()).some((task) => task.title === "Asked first")).toBe(false);
+      expect(await serverATitles()).not.toContain("Asked first");
 
       const [allowed] = await Promise.all([desktopDTurn([startOnServerA("Asked first")]), answer("allow")]).then(([texts]) => texts);
       expect(allowed).toMatch(/^Started thread #Asked first on server-a/);
-      expect((await serverATasks()).some((task) => task.title === "Asked first")).toBe(true);
+      expect(await serverATitles()).toContain("Asked first");
     } finally {
       writeFileSync(files().release, "");
       expect((await patch("full")).status).toBe(200);
