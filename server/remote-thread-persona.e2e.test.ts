@@ -7,9 +7,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DevicesView } from "../shared/device-link.ts";
 import { runControlDusk } from "../scripts/control-dusk.ts";
 import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
+import { startFakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
 import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-claude-cli.ts");
+const FAKE_MCP = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-mcp-server.ts");
+const ALMANAC_KEY = "almanac-key-for-the-test";
 const INSTRUCTION = "Sign every reply with the word Quillfeather.";
 const REMEMBERED = "The person's sister Odalys lives in Lisbon.";
 const SKILL = "When asked for a haiku, count syllables on your fingers first.";
@@ -241,6 +244,35 @@ describe("a bot's thread on another device", () => {
     await startAs("Limited", { toolScope: { deny: ["mcp:agents:memory_update"] } }, [{ server: "agents", name: "memory_update", input: { action: "append", text: "Forbidden note" } }]);
     expect(await serverAResult("Forbidden note")).toContain('"ok":false');
   }, 90_000);
+
+  it("gets the bot's own link MCP servers from its device, not the other device's, and no command or other bot's server", async () => {
+    const almanac = await startFakeHttpMcp({ tools: [{ name: "read_notes", inputSchema: { type: "object", properties: {} } }], requireHeader: { name: "x-almanac-key", value: ALMANAC_KEY } });
+    const serverAOwn = await startFakeHttpMcp();
+    try {
+      const { bot: vega } = await (await fetch(`${desktopD.url}/api/bots`, { method: "POST", ...json({ name: "Vega" }) })).json() as { bot: Bot };
+      const add = async (server: LinkedServer, body: Record<string, unknown>) => {
+        expect((await fetch(`${server.url}/api/mcp/servers`, { method: "POST", ...json(body) })).status).toBe(201);
+        expect((await fetch(`${server.url}/api/mcp/servers/${body.name}`, { method: "PATCH", ...json({ enabled: true }) })).status).toBe(200);
+      };
+      await add(desktopD, { name: "almanac", type: "http", url: almanac.url, headers: { "X-Almanac-Key": ALMANAC_KEY } });
+      await add(desktopD, { name: "desknotes", command: process.execPath, args: ["--experimental-strip-types", "--no-warnings", FAKE_MCP] });
+      await add(desktopD, { name: "vegas", type: "http", url: almanac.url, headers: { "X-Almanac-Key": ALMANAC_KEY }, bot: vega.id });
+      await add(serverA, { name: "serverown", type: "http", url: serverAOwn.url });
+      const serverAList = async () => ((await (await fetch(`${serverA.url}/api/mcp/servers`)).json()) as { servers: Array<{ name: string; url?: string; command?: string }> }).servers
+        .map(({ name, url, command }) => ({ name, url, command }));
+      const before = await serverAList();
+
+      await startAs("Reader", {}, [{ server: "almanac", name: "read_notes", input: {} }]);
+      const { mcpConfig } = JSON.parse(await dumpOf("Reader")) as { mcpConfig: { mcpServers: Record<string, unknown> } };
+      expect(Object.keys(mcpConfig.mcpServers)).toContain("almanac");
+      for (const absent of ["desknotes", "vegas", "serverown"]) expect(Object.keys(mcpConfig.mcpServers)).not.toContain(absent);
+      expect(await serverAResult('"server":"almanac"')).toContain("remote execution recorded");
+      expect(almanac.calls).toHaveLength(1);
+      expect(await serverAList()).toEqual(before);
+    } finally {
+      await Promise.all([almanac.close(), serverAOwn.close()]);
+    }
+  }, 120_000);
 
   it("shows a refusal for late memory and results when the bot moved", async () => {
     const { bot, threadId } = await startAs("Travelling", {}, [{ name: "Bash", input: { command: "true" }, hold: true }, { server: "agents", name: "memory_update", input: { action: "append", text: "Late garden note" } }]);
