@@ -1,4 +1,4 @@
-From 9728734e1a5722c2f721c55938e07a492c25c092 Mon Sep 17 00:00:00 2001
+From 5e1a8c7e0f7be97f7ab152db6f5a3996d9eb9f05 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 08:39:46 +0700
 Subject: [PATCH] Computers: add an SSH box once in Settings, kept on Home with
@@ -14,7 +14,7 @@ Settings > Computer lists the owner's computers (kind ssh for now). Each Device 
  server/vps-ssh.test.ts               |  30 ++++-
  server/vps-ssh.ts                    |  38 ++++--
  shared/computers.ts                  |  27 ++++
- src/components/ComputersSettings.tsx |  82 ++++++++++++
+ src/components/ComputersSettings.tsx |  84 +++++++++++++
  src/components/SettingsPanes.tsx     |   2 +
  src/lib/computers.ts                 |  16 +++
  src/locales/de.json                  |   1 +
@@ -34,7 +34,7 @@ Settings > Computer lists the owner's computers (kind ssh for now). Each Device 
  src/locales/vi.json                  |   1 +
  src/locales/zh-tw.json               |   1 +
  src/locales/zh.json                  |   1 +
- 28 files changed, 591 insertions(+), 35 deletions(-)
+ 28 files changed, 593 insertions(+), 35 deletions(-)
  create mode 100644 server/computers.e2e.test.ts
  create mode 100644 server/computers/computers.ts
  create mode 100644 shared/computers.ts
@@ -618,10 +618,10 @@ index 0000000000000000000000000000000000000000..ea77f0b737cdb5249c9a9e13825b02d5
 +export const COMPUTER_ALIAS_PREFIX = "dusk-computer-";
 diff --git a/src/components/ComputersSettings.tsx b/src/components/ComputersSettings.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..447f6677ba72e4dd188d59e220b840b198c51920
+index 0000000000000000000000000000000000000000..1d2f2567497f9a0a776a67451131ee90429aba4c
 --- /dev/null
 +++ b/src/components/ComputersSettings.tsx
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,84 @@
 +import { useState } from "react";
 +import { AnimatePresence } from "motion/react";
 +
@@ -693,6 +693,8 @@ index 0000000000000000000000000000000000000000..447f6677ba72e4dd188d59e220b840b1
 +            </FormField>
 +          </FormDialog>
 +        )}
++      </AnimatePresence>
++      <AnimatePresence>
 +        {removing && (
 +          <FormDialog key="remove" data-panel-modal="remove-computer" title={t("settings.computers.removeTitle", { name: removing.name })}
 +            description={t("settings.computers.removeHint")} saveLabel={t("settings.computers.remove")} busy={busy} error={error ?? undefined}

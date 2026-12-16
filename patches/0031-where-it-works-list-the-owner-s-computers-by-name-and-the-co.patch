@@ -1,4 +1,4 @@
-From 55ad6eb1306defc5601bbb4949dadba1ee97e0a3 Mon Sep 17 00:00:00 2001
+From b7edc31457ef6fa4fbfc7618290eea51214b802d Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 08:39:46 +0700
 Subject: [PATCH] Where it works: list the owner's computers by name, and the
