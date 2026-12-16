@@ -47,7 +47,7 @@ beforeAll(async () => {
   [desktopD, laptopC, serverA] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
   expect((await api(desktopD, "PUT", "/api/home", { home: serverA.id })).status).toBe(200);
   for (const server of [desktopD, laptopC]) {
-    await vi.waitFor(async () => { if ((await chat(server)).sharedList !== null) throw new Error(`${server.host} does not read the Index yet`); }, POLL);
+    await vi.waitFor(async () => { if ((await chat(server)).sharedList !== null) throw new Error(`${server.host} does not read the Index on the chosen Home yet`); }, { timeout: 3_000, interval: 100 });
   }
 }, 120_000);
 

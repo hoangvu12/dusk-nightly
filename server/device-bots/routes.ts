@@ -57,6 +57,8 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
   store: Pick<Store, "bots" | "reorderBots" | "onChange">; own: Loopback; home(): string | null }): { routes: RouteHandler; index: HomeIndex; botsElsewhere(): ListedRow[] } {
   const { link, broadcast, here, store } = deps;
   const online = new Set<string>();
+  const heard = new Set<string>();
+  const isOnline = (deviceId: string) => heard.has(deviceId) ? online.has(deviceId) : link.devices().some((device) => device.id === deviceId && device.online);
   const following = new Set<string>();
   const owners = { bots: new Map<string, string>(), groups: new Map<string, string>(), threads: new Map<string, string>() };
   const threadBots = new Map<string, string>();
@@ -76,7 +78,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     }
   };
 
-  const shown = ({ owner, ...row }: ListedRow): Wire => ({ ...elsewhere(row), chiefOfStaff: undefined, deviceOffline: !online.has(owner) });
+  const shown = ({ owner, ...row }: ListedRow): Wire => ({ ...elsewhere(row), chiefOfStaff: undefined, deviceOffline: !isOnline(owner) });
   const remoteBots = (view: IndexView | null) => (view?.bots ?? []).filter((row) => row.owner !== link.id && !here(row.id));
   const listedElsewhere = (view: IndexView | null) => remoteBots(view).filter((row) => (row.movedTo as { state?: string } | undefined)?.state !== "moved");
   const remoteGroups = (view: IndexView | null) => (view?.groups ?? []).filter((row) => row.owner !== link.id);
@@ -122,13 +124,12 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     for (const row of remoteBots(index.lastRead()).filter((one) => one.owner === deviceId)) broadcast({ kind: "bot", bot: shown(row), [RELAYED_FIELD]: deviceId });
     for (const row of remoteGroups(index.lastRead()).filter((one) => one.owner === deviceId)) broadcast({ kind: "group", group: shown(row), [RELAYED_FIELD]: deviceId });
   };
-  const wentOffline = (deviceId: string) => {
-    if (online.delete(deviceId)) announce(deviceId);
-  };
-  const cameOnline = (deviceId: string) => {
-    if (online.has(deviceId)) return;
-    online.add(deviceId);
-    announce(deviceId);
+  const heardFrom = (deviceId: string, answered: boolean) => {
+    const was = isOnline(deviceId);
+    heard.add(deviceId);
+    if (answered) online.add(deviceId);
+    else online.delete(deviceId);
+    if (was !== answered) announce(deviceId);
   };
 
   async function ask(deviceId: string, method: string, path: string, options: { body?: Buffer; type?: string; timeoutMs?: number } = {}) {
@@ -168,11 +169,11 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
           await link.call(deviceId, appEvents, { stream, after, waitMs: POLL_WAIT_MS }, { timeoutMs: POLL_WAIT_MS + 5_000 });
         stream = answer.stream;
         after = answer.last;
-        cameOnline(deviceId);
+        heardFrom(deviceId, true);
         for (const frame of answer.frames) relay(deviceId, frame.payload);
       } catch {
         stream = null;
-        wentOffline(deviceId);
+        heardFrom(deviceId, false);
         await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
       }
     }
@@ -231,7 +232,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
       res.end(answer.bytes);
     } catch (error) {
       const status = Number(Reflect.get(Object(error), "status")) || 502;
-      if (status >= 502) wentOffline(deviceId);
+      if (status >= 502) heardFrom(deviceId, false);
       const name = link.devices().find((device) => device.id === deviceId)?.name ?? "That device";
       const offline = status >= 502;
       const offlineReason = method === "GET" || method === "HEAD" ? `${name} is offline.` : `${name} is offline, so nothing was changed.`;

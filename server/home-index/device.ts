@@ -6,6 +6,7 @@ const WRITE_AFTER_MS = 150;
 const WATCH_WAIT_MS = 15_000;
 const READ_TIMEOUT_MS = 2_500;
 const RETRY_MS = 2_000;
+const HOME_CHECK_MS = 200;
 
 export function indexHome(link: Pick<DeviceLink, "devices">, chosen: string | null): string | null {
   const devices = link.devices();
@@ -72,12 +73,24 @@ export function startHomeIndex(deps: {
     }
   }
 
+  async function untilHomeMoves<T>(from: string | null, work: Promise<T>): Promise<T | "moved"> {
+    let check: ReturnType<typeof setInterval> | undefined;
+    const moved = new Promise<"moved">((resolve) => {
+      check = setInterval(() => { if (deps.home() !== from) resolve("moved"); }, HOME_CHECK_MS);
+    });
+    try {
+      return await Promise.race([work, moved]);
+    } finally {
+      clearInterval(check);
+    }
+  }
+
   async function watch(): Promise<void> {
     for (;;) {
       const home = deps.home();
       if (home && written?.home !== home) writeOwnRowsSoon();
-      const view = home ? await read(home, mirror && reachedHome === home ? mirror.version : 0, WATCH_WAIT_MS) : null;
-      if (!view) await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+      const view = home ? await untilHomeMoves(home, read(home, mirror && reachedHome === home ? mirror.version : 0, WATCH_WAIT_MS)) : null;
+      if (view === null) await untilHomeMoves(home, new Promise((resolve) => setTimeout(resolve, RETRY_MS)));
     }
   }
   void watch();
