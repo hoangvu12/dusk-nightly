@@ -34,6 +34,7 @@ export function createComputerChoice(deps: { dataDir: string; computers(): WireC
 
   return {
     alias: (botId: string, threadId: string): string | null => chosen(botId, threadId)?.alias ?? null,
+    chosenByThreadsOf: (botId: string): Set<string> => new Set(Object.entries(load()).filter(([pinned]) => pinned.startsWith(`${botId} `)).map(([, id]) => id)),
     async route(ctx: ComputerChoiceContext): Promise<typeof PASS | void> {
       if (ctx.path !== CHOICE) return PASS;
       const computers = deps.computers();

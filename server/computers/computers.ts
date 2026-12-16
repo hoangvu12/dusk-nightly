@@ -186,10 +186,21 @@ export function startComputers(deps: ComputersDeps) {
     },
   });
 
+  let forgetting: Promise<void> | null = null;
+  const usesSandboxOf = (computerId: string, botId: string) => {
+    const bot = deps.store.bots.find((one) => one.id === botId);
+    if (!bot) return false;
+    const onAuto = !bot.vpsAlias && (bot.computer === undefined || bot.computer === "cloud");
+    return onAuto || bot.vpsAlias === aliasOf({ id: computerId, kind: "e2b" }) || choice.chosenByThreadsOf(botId).has(computerId);
+  };
+
   function apply(): void {
     const list = load();
     moveBotsOffRemoved(list);
     writeSshHosts(list);
+    forgetting ??= e2b.forgetBots(usesSandboxOf, e2bIds(list))
+      .catch((error: unknown) => console.warn(`computers: ${(error as Error).message}`))
+      .finally(() => { forgetting = null; });
   }
 
   const timer = setInterval(() => {

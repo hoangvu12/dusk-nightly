@@ -19,6 +19,8 @@ let fake: Awaited<ReturnType<typeof startFakeE2b>>;
 let server: RestartableServer;
 let scratch: string;
 let toolsFile: string;
+let boxComputer: WireComputer;
+let e2bComputer: WireComputer;
 const ENV_KEYS = ["DUSK_E2B_API_URL", "DUSK_VERIFY_HOME_OUTSIDE", "FAKE_CLAUDE_MCP_TOOLS_FILE", "FAKE_CLAUDE_REPLIES"] as const;
 const envBefore = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
 
@@ -72,8 +74,10 @@ describe("Auto picks the owner's SSH box first and E2B when it can't, and select
     server = await launchRestartableServer({ pathFirst: sshDir() });
     const box = await api<{ computer: WireComputer }>("/api/computers", { method: "POST", body: { name: "Studio box", address: "dusk@127.0.0.1:1", secret: BOX_KEY } });
     expect(box.status, JSON.stringify(box.body)).toBe(201);
+    boxComputer = box.body.computer;
     const e2b = await api<{ computer: WireComputer }>("/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B", address: "", secret: E2B_KEY } });
     expect(e2b.status, JSON.stringify(e2b.body)).toBe(201);
+    e2bComputer = e2b.body.computer;
   }, 90_000);
 
   afterAll(async () => {
@@ -127,4 +131,22 @@ describe("Auto picks the owner's SSH box first and E2B when it can't, and select
     expect(resultJson(elsewhere)).toMatchObject({ chosenComputer: null });
   }, 240_000);
 
+  it("deletes a bot's sandbox once the bot is set to another computer or deleted", async () => {
+    const onE2b = async (name: string) => {
+      const bot = (await api<{ bot: Bot }>("/api/bots", { method: "POST", body: { name } })).body.bot;
+      expect((await api(`/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "cloud", vpsAlias: e2bComputer.alias, browser: false } })).status).toBe(200);
+      await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
+      expect(sandboxesOf(bot.id)).toHaveLength(1);
+      return bot;
+    };
+    const moving = await onE2b("Moves to the box");
+    expect((await api(`/api/bots/${moving.id}`, { method: "PATCH", body: { vpsAlias: boxComputer.alias } })).status).toBe(200);
+    await expect.poll(() => sandboxesOf(moving.id).length, { timeout: 20_000 }).toBe(0);
+
+    const leaving = await onE2b("Leaves");
+    const staying = await onE2b("Stays");
+    expect((await api(`/api/bots/${leaving.id}`, { method: "DELETE" })).status).toBe(200);
+    await expect.poll(() => sandboxesOf(leaving.id).length, { timeout: 20_000 }).toBe(0);
+    expect(sandboxesOf(staying.id), "a bot still set to E2B keeps its sandbox").toHaveLength(1);
+  }, 180_000);
 });

@@ -40,6 +40,12 @@ export function createE2bComputers(deps: E2bComputersDeps) {
     activity: (computerId: string, botId: string) => sandboxes.get(computerId)?.activity(botId),
     hostBlocks: (computerIds: string[]) => computerIds.map((id) => of(id).hostBlocks()).join(""),
     hostBlock: (computerId: string, botId: string, host: string) => of(computerId).hostBlock(botId, host),
+    async forgetBots(keep: (computerId: string, botId: string) => boolean, computerIds: string[]): Promise<void> {
+      for (const computerId of computerIds) {
+        const sandboxesHere = of(computerId);
+        for (const botId of sandboxesHere.bots()) if (!keep(computerId, botId)) await sandboxesHere.remove(botId);
+      }
+    },
     async remove(computerId: string): Promise<void> {
       const gone = of(computerId);
       await gone.removeEverywhere();
