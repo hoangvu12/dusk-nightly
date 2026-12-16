@@ -1,4 +1,4 @@
-import { e2bHostActivity } from "./e2b-hosts.ts";
+import { hostActivity } from "./computer-hosts.ts";
 import { compareVpsContainerStarts } from "./vps-container-start.ts";
 import { createVpsLifecycleManager, type VpsLifecycleResource, type VpsLifecycleScreen, type VpsLifecycleStage, type VpsLifecycleTarget } from "./vps-lifecycle.ts";
 import { createVpsLifecycleStore } from "./vps-lifecycle-store.ts";
@@ -108,7 +108,7 @@ export function createVpsLifecycleHost(deps: VpsLifecycleHostDeps) {
     ready: manager.ready,
     observe: (target: VpsLifecycleResource) => manager.observe(target),
     observeScreen: (target: VpsLifecycleResource, screen: VpsLifecycleScreen) => manager.observeScreen(target, screen),
-    activity: (target: VpsLifecycleResource, screen?: VpsLifecycleScreen) => { e2bHostActivity(target.sshAlias); manager.activity(target, screen); },
+    activity: (target: VpsLifecycleResource, screen?: VpsLifecycleScreen) => { hostActivity(target.sshAlias); manager.activity(target, screen); },
     cancel: manager.cancel,
     forgetScreen: manager.forgetScreen,
     configure: manager.configure,

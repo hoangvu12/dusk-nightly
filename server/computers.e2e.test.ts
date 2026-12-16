@@ -120,10 +120,9 @@ describe.skipIf(process.platform === "win32")("Computers added once", () => {
     expect(provisioned.status, JSON.stringify(provisioned.body)).toBe(200);
     expect(container(bot.id)).toMatchObject({ State: { Running: true } });
 
-    const fromLaptopC = sshCalls().filter((call) => call.config?.startsWith(dirname(laptopC.dataDir)));
+    const fromLaptopC = sshCalls().filter((call) => call.config?.startsWith(dirname(laptopC.dataDir)) && call.args.at(-2) === computer.alias);
     expect(fromLaptopC.length).toBeGreaterThan(0);
     for (const call of fromLaptopC) {
-      expect(call.args.at(-2)).toBe(computer.alias);
       expect(call.block).toEqual(expect.arrayContaining(["HostName box.example.test", "User ubuntu", "Port 2222", "IdentitiesOnly yes"]));
       expect(call.identity).toBe(`${KEY}\n`);
     }

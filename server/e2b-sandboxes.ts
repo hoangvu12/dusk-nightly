@@ -175,22 +175,23 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
       rmSync(botDir(botId), { recursive: true, force: true });
     },
     hostBlocks(): string {
-      const proxy = ensureProxyCommand(dir);
-      return Object.entries(readRecords()).map(([botId, record]) => {
-        const host = options.hostFor(botId);
-        return [
-          `Host ${host}`,
-          `  HostName ${record.sandboxId}`,
-          `  User ${SANDBOX_USER}`,
-          `  IdentityFile ${sshConfigPath(join(botDir(botId), "id_ed25519"))}`,
-          "  IdentitiesOnly yes",
-          `  ProxyCommand ${sshConfigPath(proxy)} ${sshConfigPath(join(botDir(botId), "bridge.json"))}`,
-          `  HostKeyAlias ${host}`,
-          `  UserKnownHostsFile ${sshConfigPath(join(botDir(botId), "known_hosts"))}`,
-          "  StrictHostKeyChecking accept-new",
-          "",
-        ].join("\n");
-      }).join("");
+      return Object.keys(readRecords()).map((botId) => this.hostBlock(botId, options.hostFor(botId))).join("");
+    },
+    hostBlock(botId: string, host: string): string {
+      const record = readRecords()[botId];
+      if (!record) return "";
+      return [
+        `Host ${host}`,
+        `  HostName ${record.sandboxId}`,
+        `  User ${SANDBOX_USER}`,
+        `  IdentityFile ${sshConfigPath(join(botDir(botId), "id_ed25519"))}`,
+        "  IdentitiesOnly yes",
+        `  ProxyCommand ${sshConfigPath(ensureProxyCommand(dir))} ${sshConfigPath(join(botDir(botId), "bridge.json"))}`,
+        `  HostKeyAlias ${options.hostFor(botId)}`,
+        `  UserKnownHostsFile ${sshConfigPath(join(botDir(botId), "known_hosts"))}`,
+        "  StrictHostKeyChecking accept-new",
+        "",
+      ].join("\n");
     },
     start(): void {
       sweeper ??= setInterval(() => { void this.sweep(); }, SWEEP_EVERY_MS);

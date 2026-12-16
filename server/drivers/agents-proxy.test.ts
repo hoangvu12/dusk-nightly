@@ -290,6 +290,12 @@ beforeAll(async () => {
       });
       return;
     }
+    if (req.url === "/api/internal/computer/choice") {
+      computerRequests.push({ method: req.method!, url: req.url!, body: null });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ computers: [], chosen: null }));
+      return;
+    }
     if (req.url === "/api/internal/computer/select") {
       let data = "";
       req.on("data", (chunk) => (data += chunk));
@@ -758,7 +764,7 @@ describe("agents-proxy MCP surface", () => {
     const response = await callTool("select_computer", {});
     expect(response.result.isError).toBeFalsy();
     expect(JSON.parse(response.result.content[0].text)).toEqual(computerResponse);
-    expect(computerRequests).toEqual([{ method: "GET", url: "/api/internal/computer/select", body: null }]);
+    expect(computerRequests).toEqual([{ method: "GET", url: "/api/internal/computer/select", body: null }, { method: "GET", url: "/api/internal/computer/choice", body: null }]);
     expect(lastAuth).toBe(`Bearer ${TOKEN}`);
     const list = await rpc("tools/list");
     const tool = list.result.tools.find((entry: { name: string }) => entry.name === "select_computer");

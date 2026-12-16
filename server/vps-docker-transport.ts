@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { hostLabel } from "./computer-hosts.ts";
 import { COMPUTER_UNREACHABLE } from "../shared/computer-unreachable.ts";
 
 /** Root's copy of the installer on a server the link service set up; `--repair` brings its units and docker gate back. */
@@ -35,7 +36,7 @@ export function dockerUnreachableProblem(
   if (where.thisServer) {
     return repairable() ? `${COMPUTER_UNREACHABLE} If it keeps happening, run ${SERVER_REPAIR_COMMAND} on the server.` : COMPUTER_UNREACHABLE;
   }
-  const box = where.alias ?? "The VPS";
+  const box = (where.alias && hostLabel(where.alias)) ?? where.alias ?? "The VPS";
   if (/cooldown/i.test(message)) {
     return `${box} is in a cooldown and refuses connections for now, so the bot has no computer until it ends. Try again later.`;
   }

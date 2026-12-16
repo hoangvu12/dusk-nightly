@@ -549,6 +549,10 @@
               "browser"
             ],
             "description": "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, local = user's own desktop, browser = built-in browser. Omit to list."
+          },
+          "computer": {
+            "type": "string",
+            "description": "One of the owner's computers, by name. Lasts for this conversation."
           }
         }
       }

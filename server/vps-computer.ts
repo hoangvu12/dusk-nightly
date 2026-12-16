@@ -38,7 +38,7 @@ import {
 import { DATA_DIR, isValidSshAlias, vpsSshAlias, type AppConfig } from "./config.ts";
 import { augmentedPath } from "./env-path.ts";
 import { killCliTree, spawnCli } from "./procs.ts";
-import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts"; import { prepareHostForDesktop } from "./e2b-hosts.ts";
+import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts"; import { prepareHostForDesktop } from "./computer-hosts.ts";
 import { boxChromeExecArgs, boxChromeRelay, forwardViewer, isThisServerVps } from "./vps-local.ts";
 import { sshViewer } from "./vps-viewer.ts";
 import { dockerUnreachableProblem, gateDockerHost, retryTransient } from "./vps-docker-transport.ts";

@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { E2B_COMPUTER_ALIAS_PREFIX } from "../../shared/computers.ts";
 import { createE2bSandboxes, type E2bSandboxes } from "../e2b-sandboxes.ts";
-import { e2bBotHost, type E2bHosts } from "../e2b-hosts.ts";
+import { e2bBotHost } from "../computer-hosts.ts";
 
 export interface E2bComputersDeps {
   dataDir: string;
@@ -32,17 +32,14 @@ export function createE2bComputers(deps: E2bComputersDeps) {
     return found;
   };
 
-  const hosts: E2bHosts = {
-    async wake(computerId, botId) {
+  return {
+    async wake(computerId: string, botId: string): Promise<void> {
       await of(computerId).wake(botId);
       deps.hostsChanged();
     },
-    activity: (computerId, botId) => sandboxes.get(computerId)?.activity(botId),
-  };
-
-  return {
-    hosts,
+    activity: (computerId: string, botId: string) => sandboxes.get(computerId)?.activity(botId),
     hostBlocks: (computerIds: string[]) => computerIds.map((id) => of(id).hostBlocks()).join(""),
+    hostBlock: (computerId: string, botId: string, host: string) => of(computerId).hostBlock(botId, host),
     async remove(computerId: string): Promise<void> {
       const gone = of(computerId);
       await gone.removeEverywhere();

@@ -4,13 +4,16 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { COMPUTER_ALIAS_PREFIX, E2B_COMPUTER_ALIAS_PREFIX, type WireComputer } from "../../shared/computers.ts";
-import { serveE2bHosts } from "../e2b-hosts.ts";
+import { autoHostName, serveComputerHosts } from "../computer-hosts.ts";
+import { loadEnvironmentId } from "../environment.ts";
+import { createAutoComputer, probeBox, type BoxTrouble } from "./auto-computer.ts";
 import { createE2bComputers } from "./e2b-computers.ts";
+import { createComputerChoice } from "./computer-choice.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
 import type { SharedDoc } from "../home/docs.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import { SavedSecretsUnavailable, type SavedSecretStore } from "../saved-secrets.ts";
-import { serverLine } from "../server-lines.ts";
+import { serverLine, type ServerLineKey } from "../server-lines.ts";
 import type { BotRecord, Store } from "../store.ts";
 import { VPS_COMPUTERS_CONFIG, VPS_SSH_DIR, sshConfigPath } from "../vps-ssh.ts";
 
@@ -68,12 +71,14 @@ function e2bComputer(body: NewBody): Made {
 export interface ComputersDeps {
   dataDir: string;
   vault: Pick<SavedSecretStore, "adopt" | "find" | "list" | "remove">;
-  store: Pick<Store, "bots" | "tasks" | "patchBot" | "patchTask" | "appendMessage">;
+  store: Pick<Store, "bots" | "bot" | "tasks" | "patchBot" | "patchTask" | "appendMessage">;
   language(): string | undefined;
   botChanged(bot: BotRecord): void;
 }
 
-export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: RouteHandler } {
+const FELL_BACK: Record<BoxTrouble, ServerLineKey> = { unreachable: "server.computers.autoUnreachable", cooldown: "server.computers.autoCooldown", full: "server.computers.autoFull" };
+
+export function startComputers(deps: ComputersDeps) {
   const file = join(deps.dataDir, "computers.json");
   const sshDir = join(deps.dataDir, VPS_SSH_DIR);
   const keysDir = join(sshDir, "keys");
@@ -112,25 +117,31 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
       throw error;
     }
     mkdirSync(keysDir, { recursive: true, mode: 0o700 });
+    const sshBlock = (computer: SshComputer, host: string) => [
+      `Host ${host}`,
+      `  HostName ${computer.host}`,
+      ...(computer.user ? [`  User ${computer.user}`] : []),
+      ...(computer.port ? [`  Port ${computer.port}`] : []),
+      `  IdentityFile ${sshConfigPath(join(keysDir, computer.id))}`,
+      "  IdentitiesOnly yes",
+      `  HostKeyAlias ${aliasOf(computer)}`,
+      `  UserKnownHostsFile ${sshConfigPath(join(sshDir, "known_hosts"))}`,
+      "  StrictHostKeyChecking accept-new",
+      "",
+    ].join("\n");
     const blocks = keys.map(({ computer, key }) => {
-      const keyFile = join(keysDir, computer.id);
-      writeFileAtomicIfChanged(keyFile, `${key.replace(/\r\n/g, "\n").trim()}\n`, { mode: 0o600 });
-      return [
-        `Host ${aliasOf(computer)}`,
-        `  HostName ${computer.host}`,
-        ...(computer.user ? [`  User ${computer.user}`] : []),
-        ...(computer.port ? [`  Port ${computer.port}`] : []),
-        `  IdentityFile ${sshConfigPath(keyFile)}`,
-        "  IdentitiesOnly yes",
-        `  UserKnownHostsFile ${sshConfigPath(join(sshDir, "known_hosts"))}`,
-        "  StrictHostKeyChecking accept-new",
-        "",
-      ].join("\n");
+      writeFileAtomicIfChanged(join(keysDir, computer.id), `${key.replace(/\r\n/g, "\n").trim()}\n`, { mode: 0o600 });
+      return sshBlock(computer, aliasOf(computer));
+    });
+    const autoBlocks = [...auto.choices()].map(([botId, choice]) => {
+      const box = keys.find(({ computer }) => computer.id === choice.computerId)?.computer;
+      if (box) return sshBlock(box, autoHostName(botId));
+      return list.computers.some((computer) => computer.id === choice.computerId) ? e2b.hostBlock(choice.computerId, botId, autoHostName(botId)) : "";
     });
     const kept = new Set(keys.map(({ computer }) => computer.id));
     for (const name of readdirSync(keysDir)) if (!kept.has(name)) rmSync(join(keysDir, name), { force: true });
     const config = join(sshDir, VPS_COMPUTERS_CONFIG);
-    const text = blocks.join("") + e2b.hostBlocks(e2bIds(list));
+    const text = blocks.join("") + e2b.hostBlocks(e2bIds(list)) + autoBlocks.join("");
     if (text) writeFileAtomicIfChanged(config, text, { mode: 0o600 });
     else if (existsSync(config)) rmSync(config);
   }
@@ -144,7 +155,36 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
     },
     hostsChanged: () => writeSshHosts(load()),
   });
-  serveE2bHosts(e2b.hosts);
+  const environmentId = loadEnvironmentId(deps.dataDir);
+  const auto = createAutoComputer({
+    computers: () => load().computers.map(wire),
+    probe: (boxAlias, botId) => probeBox(boxAlias, botId, environmentId),
+    wakeE2b: (computerId, botId) => e2b.wake(computerId, botId),
+    e2bActivity: (computerId, botId) => e2b.activity(computerId, botId),
+    fellBack(botId, box, trouble, sandbox) {
+      const bot = deps.store.bot(botId);
+      if (!bot) return;
+      const busy = deps.store.tasks(botId).filter((task) => task.busy).map((task) => task.threadId);
+      const line = serverLine(deps.language(), FELL_BACK[trouble], { box: box.name, e2b: sandbox.name });
+      for (const threadId of busy.length ? busy : [bot.threadId]) deps.store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } });
+    },
+    hostsChanged: () => writeSshHosts(load()),
+  });
+  const choice = createComputerChoice({ dataDir: deps.dataDir, computers: () => load().computers.map(wire) });
+  serveComputerHosts({
+    wake: (computerId, botId) => e2b.wake(computerId, botId),
+    activity: (computerId, botId) => e2b.activity(computerId, botId),
+    ownerHasComputers: () => load().computers.length > 0,
+    settleAuto: (botId) => auto.settle(botId),
+    autoActivity: (botId) => auto.activity(botId),
+    threadComputerAlias: (botId, threadId) => choice.alias(botId, threadId),
+    label(host, owner) {
+      const computers = load().computers;
+      const decided = owner?.kind === "auto" ? auto.choices().get(owner.botId)?.computerId : owner?.computerId;
+      const named = computers.find((computer) => computer.id === decided || aliasOf(computer) === host);
+      return named?.name ?? (owner?.kind === "auto" ? computers.find((computer) => computer.kind === "ssh")?.name ?? null : null);
+    },
+  });
 
   function apply(): void {
     const list = load();
@@ -218,5 +258,5 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
     return json(res, 200, { computers: load().computers.map(wire) });
   };
 
-  return { doc, routes };
+  return { doc, routes, choice: choice.route };
 }
