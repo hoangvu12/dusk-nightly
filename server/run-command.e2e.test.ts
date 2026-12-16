@@ -128,6 +128,6 @@ describe("run_command on another Device", () => {
     await serverA.stop();
     await expect.poll(async () => (await api<DevicesView>(desktopD, "GET", "/api/devices")).devices.find((device) => device.id === serverA.id)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
     expect(await runCommand(bot, { device: "server-a", command: "hostname" }))
-      .toEqual({ ok: false, text: "server-a is offline, so the command did not run there." });
+      .toEqual({ ok: false, text: "server-a is offline." });
   }, 120_000);
 });

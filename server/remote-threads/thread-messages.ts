@@ -42,7 +42,6 @@ export interface ThreadMessagesDeps {
 }
 
 export function createThreadMessages({ link, store, families, threadBusy, drainQueue, roomReply }: ThreadMessagesDeps) {
-  const here = () => link.devices()[0]!.name;
   const label = (botId: string, threadId: string) => {
     const room = store.groupByThread(threadId);
     if (room) return `#${room.name}`;
@@ -56,7 +55,7 @@ export function createThreadMessages({ link, store, families, threadBusy, drainQ
     if (!bot || (!room?.memberIds.includes(botId) && !store.taskByThread(botId, threadId) && bot.threadId !== threadId)) throw new DeviceLinkError(404, `Thread ${threadId} was deleted.`);
     const { from } = input;
     const text = `From ${FROM[relation]} ${from.label} on ${from.device} [thread id: ${from.threadId}]:\n\n${input.text}`;
-    if (room) return { label: `#${room.name}`, device: here(), running: roomReply(room.id, threadId, botId, text) };
+    if (room) return { label: `#${room.name}`, device: link.name, running: roomReply(room.id, threadId, botId, text) };
     const running = threadBusy(botId, threadId);
     queueSteeredMessage(botId, threadId, text, {
       peerAsk: { botId: from.botId, name: from.botName },
@@ -64,7 +63,7 @@ export function createThreadMessages({ link, store, families, threadBusy, drainQ
       prompt: `${text}\n\n(This comes from another thread of the same work, not the person's words. To answer it, call message_thread with thread id ${from.threadId}.)`,
     });
     drainQueue();
-    return { label: label(botId, threadId), device: here(), running };
+    return { label: label(botId, threadId), device: link.name, running };
   }
 
   link.handle(threadMessage, async (input, caller) => {
@@ -88,7 +87,7 @@ export function createThreadMessages({ link, store, families, threadBusy, drainQ
     let sent: Sent;
     try {
       sent = await link.call(deviceId, threadMessage, {
-        from: { botId: from.id, botName: from.name, threadId: fromThreadId, label: label(from.id, fromThreadId), device: here() },
+        from: { botId: from.id, botName: from.name, threadId: fromThreadId, label: label(from.id, fromThreadId), device: link.name },
         toThreadId, text, origin: origin.kind === "user" ? { kind: "user", request: origin.request } : origin,
       });
     } catch (error) {

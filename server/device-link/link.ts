@@ -30,10 +30,20 @@ type Handler = (input: unknown, caller: LinkCaller) => Promise<unknown>;
 
 export interface DeviceLink {
   readonly id: string;
+  readonly name: string;
   devices(): WireDevice[];
   call<In extends z.ZodType, Out extends z.ZodType>(deviceId: string, route: LinkRoute<In, Out>, input: z.input<In>, options?: { timeoutMs?: number }): Promise<z.output<Out>>;
   handle<In extends z.ZodType, Out extends z.ZodType>(route: LinkRoute<In, Out>, handler: (input: z.output<In>, caller: LinkCaller) => Promise<z.input<Out>>): void;
   routes: RouteHandler;
+}
+
+export function onlineDevice(link: Pick<DeviceLink, "devices">, wanted: string) {
+  const devices = link.devices();
+  const key = wanted.trim();
+  const device = devices.find((one) => one.id === key) ?? devices.find((one) => one.name.trim().toLowerCase() === key.toLowerCase());
+  if (!device) return new DeviceLinkError(404, `No device is named "${key}". Your devices: ${devices.map((one) => one.name).join(", ")}.`);
+  if (!device.online) return new DeviceLinkError(503, `${device.name} is offline.`);
+  return device;
 }
 
 function linkPort(): number {
@@ -200,6 +210,7 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
 
   const link: DeviceLink = {
     id,
+    get name() { return selfIdentity().name; },
     devices,
     call,
     handle(route, handler) {

@@ -2,11 +2,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
-import type { WireDevice } from "../../shared/device-link.ts";
 import { viewersDefaultBot } from "../../shared/default-bot.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
 import { botMoveRefusal } from "../bot-moves.ts";
-import type { DeviceLink } from "../device-link/link.ts";
+import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
 import { canReach } from "../peer-roster.ts";
 import { workOrigin, workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
@@ -91,11 +90,6 @@ function lastOutcome(path: readonly Message[]): { messageId: string; ok: boolean
   return { messageId: last.id, ok: false, result: failure ?? "The thread ended without a reply." };
 }
 
-function findDevice(devices: WireDevice[], wanted: string): WireDevice | undefined {
-  const key = wanted.trim().toLowerCase();
-  return devices.find((device) => device.id === wanted.trim()) ?? devices.find((device) => device.name.trim().toLowerCase() === key);
-}
-
 export function createRemoteThreads(deps: RemoteThreadsDeps) {
   const { link, store } = deps;
   const file = join(deps.dataDir, "remote-threads.json");
@@ -173,7 +167,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
 
   link.handle(startRemoteThread, async (input, caller) => {
     const helper = viewersDefaultBot(store.bots.filter((bot) => !bot.hidden));
-    if (!helper) throw new DeviceLinkError(409, `${link.devices()[0]!.name} has no helper bot to run the thread.`);
+    if (!helper) throw new DeviceLinkError(409, `${link.name} has no helper bot to run the thread.`);
     const picked = input.modelSelection ? deps.checkModel(input.modelSelection) : null;
     if (picked && !picked.ok) throw new DeviceLinkError(400, picked.error);
     const task = store.createTask(helper.id, input.title, false, undefined, undefined, undefined, picked?.ok ? picked.selection : undefined);
@@ -234,12 +228,9 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     const message = typeof body.message === "string" ? body.message.trim() : "";
     if (!wanted.trim() || !title || !message) return { status: 400, body: { error: "device, title and message are required" } };
     if (title.length > 80 || /[\r\n]/.test(title)) return { status: 400, body: { error: "title must be one line of at most 80 characters" } };
-    const devices = link.devices();
-    const device = findDevice(devices, wanted);
-    const others = devices.filter((one) => !one.self).map((one) => `${one.name}${one.online ? "" : " (offline)"}`);
-    if (!device) return { status: 404, body: { error: `No device is named "${wanted.trim()}". ${others.length ? `Your other devices: ${others.join(", ")}.` : "This device sees no other devices."}` } };
+    const device = onlineDevice(link, wanted);
+    if (device instanceof DeviceLinkError) return { status: device.status, body: { error: device.message } };
     if (device.self) return { status: 400, body: { error: `${device.name} is this device: leave device out to start a thread here.` } };
-    if (!device.online) return { status: 503, body: { error: `${device.name} is offline, so the thread was not started there.` } };
     const worker = body.teammate === undefined ? from : store.bots.find((bot) => bot.id === body.teammate && canReach(from, bot));
     if (!worker) return { status: 403, body: { error: "That teammate is not available to you." } };
     const parent = { botId: from.id, botName: from.name, threadId: fromThreadId };

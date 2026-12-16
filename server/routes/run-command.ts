@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { RunCommandAnswer } from "../device-command-ask.ts";
 import { runCommandRoute } from "../device-commands.ts";
-import type { DeviceLink } from "../device-link/link.ts";
+import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
 import { RUN_COMMAND_DEFAULT_SECONDS, RUN_COMMAND_MAX_SECONDS } from "../drivers/agents-device-tools.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -37,10 +37,8 @@ export function createRunCommandRoutes(deps: {
     const parsed = body.safeParse(await readBody(req));
     if (!parsed.success) return json(res, 400, { error: z.prettifyError(parsed.error) });
     const { device: wanted, command, timeout_seconds: seconds } = parsed.data;
-    const devices = deps.link.devices();
-    const device = devices.find((one) => one.id === wanted) ?? devices.find((one) => one.name.toLowerCase() === wanted.toLowerCase());
-    if (!device) return json(res, 404, { error: `There is no device called ${wanted}. Your devices: ${devices.map((one) => one.name).join(", ")}.` });
-    if (!device.online) return json(res, 409, { error: `${device.name} is offline, so the command did not run there.` });
+    const device = onlineDevice(deps.link, wanted);
+    if (device instanceof DeviceLinkError) return json(res, device.status, { error: device.message });
     if (deps.asksFirst()) {
       const ended = new AbortController();
       res.once("close", () => ended.abort());

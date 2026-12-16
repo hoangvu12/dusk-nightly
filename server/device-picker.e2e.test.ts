@@ -85,7 +85,7 @@ describe("choosing the Device for a new bot or thread", () => {
     expect(refused).toMatchObject({ status: 502, error: "server-a did not answer." });
     expect(await named(laptopC, "Nowhere")).toBeUndefined();
     expect(await api(laptopC, "POST", `/api/bots/${stays.id}/device-threads`, { device: serverA.id, threadId: stays.threadId, message: "Go" }))
-      .toMatchObject({ status: 503, error: "server-a is offline, so the thread was not started there." });
+      .toMatchObject({ status: 503, error: "server-a is offline." });
 
     await serverA.start();
     await expect.poll(async () => (await named(serverA, "Nowhere")), { timeout: 5_000 }).toBeUndefined();
