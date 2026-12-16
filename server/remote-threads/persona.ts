@@ -112,7 +112,7 @@ export function createPersonas({ dataDir, link, store, skills }: PersonasDeps) {
       } catch (error) {
         if (!(error instanceof DeviceLinkError)) throw error;
         const why = error.status === 504 || error.status === 503 ? `${owner}, where your memory lives, is offline` : `${owner} refused it: ${error.message}`;
-        return json(res, 502, { error: `Not saved: ${why}. Put this in your result instead.` });
+        return json(res, 502, { error: `Not saved: ${why.replace(/\.$/, "")}. Put this in your result instead.` });
       }
     };
 

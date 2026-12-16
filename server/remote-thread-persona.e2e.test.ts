@@ -197,7 +197,7 @@ describe("a bot's thread on another device", () => {
     expect((await fetch(route, { method: "POST", ...json({ deviceId: serverA.id }) })).status).toBe(202);
     await expect.poll(async () => ((await (await fetch(route)).json()) as { move: { state: string } }).move.state, { timeout: 60_000 }).toBe("moved");
     writeFileSync(files().release, "");
-    expect.soft(await serverAResult("Late garden note")).toContain("Travelling lives in server-a now");
+    expect(await serverAResult("Late garden note")).toContain("Not saved: desktop-d refused it: Travelling lives in server-a now. Put this in your result instead.");
     await expect.poll(async () => (await rows(threadId)).map((line) => line.tool), { timeout: 15_000 }).toContainEqual({ name: expect.stringContaining("Travelling lives in server-a now"), ok: false });
     rmSync(files().release, { force: true });
   }, 120_000);
@@ -208,7 +208,7 @@ describe("a bot's thread on another device", () => {
     await desktopD.stop();
     await otherOffline(serverA);
     writeFileSync(files().release, "");
-    expect(await serverAResult("Not saved")).toContain("Not saved: desktop-d, where your memory lives, is offline. Put this in your result instead.");
+    expect(await serverAResult(WHILE_AWAY)).toContain("Not saved: desktop-d, where your memory lives, is offline. Put this in your result instead.");
     await desktopD.start();
     const main = (await bots(desktopD)).find((bot) => bot.id === nova)!.threadId;
     await expect.poll(async () => (await messages(desktopD, nova, main)).some((message) => message.role === "user" && message.text?.includes("#Tidy the shed on server-a finished")), { timeout: 60_000 }).toBe(true);
