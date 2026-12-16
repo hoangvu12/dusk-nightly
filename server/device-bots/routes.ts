@@ -101,6 +101,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
       if (JSON.stringify(was) !== JSON.stringify(row)) broadcast({ kind: "bot", bot: shown(row), [RELAYED_FIELD]: row.owner });
     }
     if (JSON.stringify(view.order) !== JSON.stringify(before?.order)) showOrder(everyBot(view).map((bot) => bot.id));
+    if (JSON.stringify(view.sections) !== JSON.stringify(before?.sections)) broadcast({ kind: "sections", sections: view.sections });
   }
 
   async function ownRows(): Promise<OwnRows> {

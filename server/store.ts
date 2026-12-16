@@ -8,7 +8,7 @@ import { commitRegistryChange, keptRevocation, saveRegistryFor, touchesPermissio
 import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts";
 import { reorderStable } from "../shared/bot-order.ts"; import { normalizeGroupDefaultResponder } from "./group-responder.ts";
 import { botOwner, chiefConflict, chiefScope, ownerEmail } from "../shared/bot-owner.ts";
-import { ensureSections, readSections, changeEmptySection } from "./section-context.ts";
+import { FILE_SECTIONS, type SectionList } from "./section-context.ts";
 import type { TeamComputers } from "./team-computers.ts";
 import { removeBotFolder, soulFile, soulHash, writeSoulMirror } from "./bot-folder.ts";
 import type { BotProfilePatch } from "./bot-profile.ts";
@@ -672,11 +672,13 @@ export class Store {
     }))));
   }
 
-  get sections(): string[] { return readSections(); }
+  private sectionList: SectionList = FILE_SECTIONS;
+  keepSectionsIn(list: SectionList): void { this.sectionList = list; }
+  get sections(): string[] { return this.sectionList.read(); }
 
-  private rememberSections(names: (string | undefined)[]) {
+  rememberSections(names: (string | undefined)[]) {
     try {
-      if (ensureSections(names)) this.emit({ type: "sections" });
+      if (this.sectionList.add(names)) this.emit({ type: "sections" });
     } catch (error) {
       if (!this.registeringInitialSections) throw error;
       console.warn(`[teams] Startup could not register team names; saved teams and shared instructions were left unchanged: ${(error as Error).message}`);
@@ -705,7 +707,7 @@ export class Store {
       this.saveBots(nextBots, false);
       this.saveGroups(nextGroups, false);
       computerChanged = computers?.renameSection(name, nextName) ?? false;
-      changeEmptySection(name, nextName);
+      this.sectionList.change(name, nextName);
     } catch (error) {
       this.saveBots(this.bots, false);
       this.saveGroups(this.groups, false);
@@ -730,7 +732,7 @@ export class Store {
       return "A section with that name already exists";
     }
     if (nextName === name) return undefined;
-    changeEmptySection(name, nextName);
+    this.sectionList.change(name, nextName);
     this.emit({ type: "sections" });
     return undefined;
   }
@@ -747,7 +749,7 @@ export class Store {
     try {
       this.saveBots(nextBots);
       this.saveGroups(nextGroups);
-      changeEmptySection(name, null);
+      this.sectionList.change(name, null);
     } catch (error) {
       this.saveBots();
       this.saveGroups();
@@ -759,6 +761,18 @@ export class Store {
     for (const group of rooms) this.emit({ type: "group", groupId: group.id });
     this.emit({ type: "sections" });
     return undefined;
+  }
+
+  /** Files this server's bots and rooms in `name` under `nextName`, or under none, as the section list already says. */
+  followSection(name: string, nextName: string | null): void {
+    const bots = this.bots.filter(bot => sectionKey(bot.section) === name);
+    const rooms = this.groups.filter(group => sectionKey(group.section) === name);
+    if (!bots.length && !rooms.length) return;
+    const section = nextName ?? undefined;
+    this.saveBots(this.bots.map(bot => bots.includes(bot) ? { ...bot, section } : bot), false);
+    this.saveGroups(this.groups.map(group => rooms.includes(group) ? { ...group, section } : group), false);
+    for (const bot of bots) { bot.section = section; this.emit({ type: "bot", botId: bot.id }); }
+    for (const room of rooms) { room.section = section; this.emit({ type: "group", groupId: room.id }); }
   }
 
   onChange(listener: (change: StoreChange) => void): () => void {

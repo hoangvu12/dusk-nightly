@@ -21,6 +21,8 @@ import { SYNCED_UI_PREFS } from "../shared/synced-prefs.ts";
 import { ADVANCED_FEATURE_KEYS } from "../shared/advanced-features.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { addressHere } from "./cloud-connections.ts";
+import { HOME_AWAY, type SidebarOnHome } from "./home/sidebar-on-home.ts";
+import { HomeOffline } from "./home/vault.ts";
 import type { AppConfig } from "./config.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { PASS, type RouteHandler } from "./routes/table.ts";
@@ -95,6 +97,8 @@ export interface SettingsSyncDeps {
   frozen?(): boolean;
   /** A setting changed here, by hand or from another place. */
   changed?(): void;
+  /** The page's preferences another Device keeps: this place keeps no value for them. */
+  heldOnHome?(): readonly string[];
   now?(): number;
 }
 
@@ -107,6 +111,8 @@ export function createSettingsSync(deps: SettingsSyncDeps) {
   const write = (state: Seen) => { try { writeFileAtomic(file, JSON.stringify(state), { mode: 0o600 }); } catch {} };
 
   const local = (value: unknown) => typeof value === "string" && value.trim() !== "" && addressHere(value);
+  const held = () => deps.heldOnHome?.() ?? [];
+  const ownPrefs = () => SYNCED_UI_PREFS.filter((name) => !held().includes(name));
   const SLUG = /^[a-z0-9_-]{1,80}$/u;
 
   /** Every setting this place has an opinion on, by key, read now. */
@@ -115,7 +121,7 @@ export function createSettingsSync(deps: SettingsSyncDeps) {
     const out = new Map<string, unknown>();
     for (const key of [...WHOLE, ...FIELDS, ...SYNCED_SECRETS]) out.set(key, at(cfg, key));
     for (const key of ENDPOINTS) if (!local(at(cfg, key))) out.set(key, at(cfg, key));
-    for (const name of SYNCED_UI_PREFS) out.set(`ui.${name}`, state.ui[name]);
+    for (const name of ownPrefs()) out.set(`ui.${name}`, state.ui[name]);
     if (deps.usageSignals) out.set("usageSignals.enabled", deps.usageSignals.get());
     if (deps.appAccounts) {
       const defaults = deps.appAccounts.defaults();
@@ -128,6 +134,10 @@ export function createSettingsSync(deps: SettingsSyncDeps) {
   /** Brings the digests up to date; a value that changed since it was last read changed now. True when one did. */
   function settle(state: Seen): boolean {
     let moved = false;
+    for (const name of held()) {
+      delete state.ui[name];
+      delete state.seen[`ui.${name}`];
+    }
     for (const [key, value] of current(state)) {
       const digest = settingDigest(key, value);
       const seen = state.seen[key];
@@ -188,7 +198,7 @@ export function createSettingsSync(deps: SettingsSyncDeps) {
     let done: Applied = { ok: true };
     if (key.startsWith("ui.")) {
       const name = key.slice(3);
-      if (!(SYNCED_UI_PREFS as readonly string[]).includes(name)) return refuse(400, "not a setting that follows the person");
+      if (!(ownPrefs() as readonly string[]).includes(name)) return refuse(400, "not a setting that follows the person");
       if (value !== null && value !== undefined && typeof value !== "string") return refuse(400, "a preference is text");
       if (typeof value === "string") state.ui[name] = value; else delete state.ui[name];
     } else if (key === "usageSignals.enabled") {
@@ -232,7 +242,7 @@ export function createSettingsSync(deps: SettingsSyncDeps) {
   function ui(): Record<string, { value: string | null; at: number }> {
     const state = read();
     settle(state);
-    return Object.fromEntries(SYNCED_UI_PREFS.map((name) => [name, { value: state.ui[name] ?? null, at: state.seen[`ui.${name}`]?.at ?? 0 }]));
+    return Object.fromEntries(ownPrefs().map((name) => [name, { value: state.ui[name] ?? null, at: state.seen[`ui.${name}`]?.at ?? 0 }]));
   }
 
   /** The page changed one of its preferences at `when` (its clock); an older change than the one kept is refused. */
@@ -273,6 +283,11 @@ export function answerSettingsHandoff(sync: SettingsSync, what: SettingsHandoffW
   return { ok: true, settings: { values: sync.values(what.keys, true) } };
 }
 
+const awayFromHome = <T>(answer: () => T) => (error: unknown): T => {
+  if (error instanceof HomeOffline) return answer();
+  throw error;
+};
+
 /**
  * The person's settings, at this place:
  *   GET  /api/settings-sync                       every setting by digest and when it changed
@@ -291,6 +306,8 @@ export function createSettingsSyncRoutes(deps: {
   team?: boolean;
   /** The page's preferences changed: tell its other windows. */
   uiChanged?(): void;
+  /** The page's preferences Home keeps, read and changed there. */
+  onHome?: Pick<SidebarOnHome, "heldOnHome" | "order" | "placeOrder">;
 }): RouteHandler {
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (path !== "/api/settings-sync" && !path.startsWith("/api/settings-sync/")) return PASS;
@@ -330,13 +347,20 @@ export function createSettingsSyncRoutes(deps: {
       return json(res, 200, { ok: true });
     }
     if (path === "/api/settings-sync/ui") {
-      if (method === "GET") return json(res, 200, { prefs: deps.sync.ui() });
+      if (method === "GET") return json(res, 200, { prefs: { ...deps.sync.ui(), ...(deps.onHome?.heldOnHome().length ? await deps.onHome.order().catch(awayFromHome(() => ({}))) : {}) } });
       if (method !== "PUT") return json(res, 405, { error: "method not allowed" });
       const sent = await body();
       const changed = when(sent?.at);
       if (typeof sent?.name !== "string" || !(SYNCED_UI_PREFS as readonly string[]).includes(sent.name) || changed === null
         || (sent.value !== null && (typeof sent.value !== "string" || sent.value.length > 16_384))) return json(res, 400, { error: "send {name, value, at}" });
-      const done = deps.sync.setUi(sent.name, sent.value as string | null, changed);
+      let done: { ok: boolean; at: number };
+      if (deps.onHome?.heldOnHome().includes(sent.name)) {
+        try {
+          done = await deps.onHome.placeOrder(sent.name, sent.value as string | null, changed);
+        } catch (error) {
+          return awayFromHome(() => json(res, 503, { error: HOME_AWAY }))(error);
+        }
+      } else done = deps.sync.setUi(sent.name, sent.value as string | null, changed);
       if (done.ok) deps.uiChanged?.();
       return json(res, 200, done);
     }

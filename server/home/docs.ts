@@ -8,9 +8,6 @@ import type { TokenAccount } from "../app-tokens/store.ts";
 import type { ConnectorSync } from "../connector-sync.ts";
 import { LOGINS_FILE, type LoginStore } from "../login-store.ts";
 import { SAVED_SECRETS_FILE, type SavedSecretStore } from "../saved-secrets.ts";
-import { ensureSections } from "../section-context.ts";
-import type { SettingsSync } from "../settings-sync.ts";
-import type { Store } from "../store.ts";
 
 export type AgreedVersions = Record<string, string>;
 
@@ -24,8 +21,6 @@ export interface SharedDoc {
   seen?(value: unknown): AgreedVersions;
   handToHome?: { heldHere(): boolean; clearHere(): void };
 }
-
-export const SIDEBAR_PREFS = ["duskbot.sidebarSectionOrder.v1", "duskbot.sidebarSectionOrder.simple.v1"] as const;
 
 const digest = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
 const fileStamp = (file: string) => (existsSync(file) ? digest(readFileSync(file)) : "");
@@ -85,9 +80,7 @@ export interface SharedDocsDeps {
   dataDir: string;
   savedSecrets: Pick<SavedSecretStore, "exportAll" | "importAll" | "clearHere">;
   logins: Pick<LoginStore, "exportAll" | "importAll" | "clearHere">;
-  store: Pick<Store, "sections" | "changeEmptySection">;
   connectors: Pick<ConnectorSync, "list" | "definition" | "put" | "remove">;
-  settings: Pick<SettingsSync, "ui" | "setUi">;
   tokenApps: Pick<TokenApps, "store" | "keep" | "remove">;
   now?(): number;
 }
@@ -125,18 +118,6 @@ export function sharedDocs(deps: SharedDocsDeps): SharedDoc[] {
     },
   };
 
-  const names = z.array(z.string().trim().min(1).max(60));
-  const sections = plain({
-    name: "sections",
-    read: () => deps.store.sections,
-    write(value) {
-      const wanted = names.parse(value);
-      for (const name of deps.store.sections) if (!wanted.includes(name)) deps.store.changeEmptySection(name, null);
-      ensureSections(wanted);
-    },
-    ...keyed(names.parse, (list) => list.map((name) => [name, name] as [string, string]), (_, kept) => kept.map(([name]) => name), byValue),
-  });
-
   const servers = z.record(z.string(), z.record(z.string(), z.unknown()));
   const connectors = plain({
     name: "connectors",
@@ -157,22 +138,6 @@ export function sharedDocs(deps: SharedDocsDeps): SharedDoc[] {
     ...keyed(servers.parse, Object.entries, (_, kept) => Object.fromEntries(kept), byValue),
   });
 
-  const prefs = z.object(Object.fromEntries(SIDEBAR_PREFS.map((name) => [name, z.string().nullable()])));
-  const sidebar = plain({
-    name: "sidebar",
-    read() {
-      const ui = deps.settings.ui();
-      return Object.fromEntries(SIDEBAR_PREFS.map((name) => [name, ui[name]?.value ?? null]));
-    },
-    write(value) {
-      const wanted = prefs.parse(value);
-      const here = sidebar.read() as Record<string, string | null>;
-      for (const name of SIDEBAR_PREFS) if (wanted[name] !== here[name]) deps.settings.setUi(name, wanted[name] ?? null, now());
-    },
-    ...keyed(prefs.parse, (set) => Object.entries(set).filter(([, value]) => value !== null),
-      (_, kept) => Object.fromEntries(SIDEBAR_PREFS.map((name) => [name, kept.find(([key]) => key === name)?.[1] ?? null])), byValue),
-  });
-
   const pasted = () => deps.tokenApps.store.list().filter((account) => account.via === "token");
   const tokenAccounts = z.object({ accounts: z.array(z.object({ id: z.string(), connectedAt: z.number() }).passthrough()) });
   const appTokens: SharedDoc = {
@@ -188,5 +153,5 @@ export function sharedDocs(deps: SharedDocsDeps): SharedDoc[] {
     ...keyed(tokenAccounts.parse, (file) => file.accounts.map((account) => [account.id, account] as [string, typeof account]), (_, kept) => ({ accounts: kept.map(([, account]) => account) }), byConnect),
   };
 
-  return [vault, logins, sections, connectors, sidebar, appTokens];
+  return [vault, logins, connectors, appTokens];
 }
