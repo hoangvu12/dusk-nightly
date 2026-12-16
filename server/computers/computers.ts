@@ -7,7 +7,7 @@ import { COMPUTER_ALIAS_PREFIX, E2B_COMPUTER_ALIAS_PREFIX, type WireComputer } f
 import { autoHostName, serveComputerHosts } from "../computer-hosts.ts";
 import { loadEnvironmentId } from "../environment.ts";
 import { createAutoComputer, probeBox, type Trouble } from "./auto-computer.ts";
-import { createE2bComputers } from "./e2b-computers.ts";
+import { createE2bComputers, type SandboxPlan } from "./e2b-computers.ts";
 import { installKeyWithPassword } from "./ssh-password.ts";
 import { createComputerChoice } from "./computer-choice.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
@@ -209,12 +209,13 @@ export function startComputers(deps: ComputersDeps) {
     },
   });
 
-  let forgetting: Promise<void> | null = null;
-  const usesSandboxOf = (computerId: string, botId: string) => {
-    const bot = deps.store.bots.find((one) => one.id === botId);
-    if (!bot) return false;
+  let settling: Promise<void> | null = null;
+  const sandboxPlan = (computerId: string, botId: string): SandboxPlan => {
+    const bot = deps.store.bot(botId) as (BotRecord & { movedTo?: unknown }) | null | undefined;
+    if (!bot) return "remove";
+    if (bot.movedTo) return "leave";
     const onAuto = !bot.vpsAlias && (bot.computer === undefined || bot.computer === "cloud");
-    return onAuto || bot.vpsAlias === aliasOf({ id: computerId, kind: "e2b" }) || choice.chosenByThreadsOf(botId).has(computerId);
+    return onAuto || bot.vpsAlias === aliasOf({ id: computerId, kind: "e2b" }) || choice.chosenByThreadsOf(botId).has(computerId) ? "keep" : "pause";
   };
 
   function apply(): void {
@@ -222,9 +223,9 @@ export function startComputers(deps: ComputersDeps) {
     moveBotsOffRemoved(list);
     auto.keepOnly(new Set(deps.store.bots.map((bot) => bot.id)));
     writeSshHosts(list);
-    forgetting ??= e2b.forgetBots(usesSandboxOf, e2bIds(list))
+    settling ??= e2b.settleBots(sandboxPlan, e2bIds(list))
       .catch((error: unknown) => console.warn(`computers: ${(error as Error).message}`))
-      .finally(() => { forgetting = null; });
+      .finally(() => { settling = null; });
   }
 
   const timer = setInterval(() => {

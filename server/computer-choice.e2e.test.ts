@@ -131,22 +131,29 @@ describe("Auto picks the owner's SSH box first and E2B when it can't, and select
     expect(resultJson(elsewhere)).toMatchObject({ chosenComputer: null });
   }, 240_000);
 
-  it("deletes a bot's sandbox once the bot is set to another computer or deleted", async () => {
+  it("pauses a bot's sandbox when it is set to another computer, resumes the same one when set back, and deletes it with the bot", async () => {
+    const setTo = (bot: Bot, computer: WireComputer) => api(`/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "cloud", vpsAlias: computer.alias, browser: false } });
     const onE2b = async (name: string) => {
       const bot = (await api<{ bot: Bot }>("/api/bots", { method: "POST", body: { name } })).body.bot;
-      expect((await api(`/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "cloud", vpsAlias: e2bComputer.alias, browser: false } })).status).toBe(200);
+      expect((await setTo(bot, e2bComputer)).status).toBe(200);
       await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
       expect(sandboxesOf(bot.id)).toHaveLength(1);
       return bot;
     };
-    const moving = await onE2b("Moves to the box");
-    expect((await api(`/api/bots/${moving.id}`, { method: "PATCH", body: { vpsAlias: boxComputer.alias } })).status).toBe(200);
-    await expect.poll(() => sandboxesOf(moving.id).length, { timeout: 20_000 }).toBe(0);
-
-    const leaving = await onE2b("Leaves");
+    const moving = await onE2b("Moves to the box and back");
     const staying = await onE2b("Stays");
-    expect((await api(`/api/bots/${leaving.id}`, { method: "DELETE" })).status).toBe(200);
-    await expect.poll(() => sandboxesOf(leaving.id).length, { timeout: 20_000 }).toBe(0);
-    expect(sandboxesOf(staying.id), "a bot still set to E2B keeps its sandbox").toHaveLength(1);
+    const [sandbox] = sandboxesOf(moving.id);
+    expect((await setTo(moving, boxComputer)).status).toBe(200);
+    await expect.poll(() => sandbox!.state, { timeout: 20_000 }).toBe("paused");
+    expect(sandboxesOf(moving.id)).toEqual([sandbox]);
+
+    expect((await setTo(moving, e2bComputer)).status).toBe(200);
+    await api(`/api/bots/${moving.id}/computer/provision`, { method: "POST", body: {} });
+    expect(sandboxesOf(moving.id), "set back to E2B, it resumes the sandbox it had").toEqual([sandbox]);
+    expect(sandbox!.state).toBe("running");
+
+    expect((await api(`/api/bots/${moving.id}`, { method: "DELETE" })).status).toBe(200);
+    await expect.poll(() => sandboxesOf(moving.id).length, { timeout: 20_000 }).toBe(0);
+    expect(sandboxesOf(staying.id).map((one) => one.state), "a bot still set to E2B keeps its sandbox running").toEqual(["running"]);
   }, 180_000);
 });

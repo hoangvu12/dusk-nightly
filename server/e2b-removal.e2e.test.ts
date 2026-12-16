@@ -36,12 +36,13 @@ async function within<T>(read: () => Promise<T>, done: (value: T) => boolean): P
   }
 }
 
-async function sandboxFor(server: LinkedServer, computer: WireComputer, name: string): Promise<void> {
+async function sandboxFor(server: LinkedServer, computer: WireComputer, name: string): Promise<{ id: string }> {
   const bot = (await api<{ bot: { id: string } }>(server, "/api/bots", { method: "POST", body: { name } })).body.bot;
   expect((await api(server, `/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "cloud", vpsAlias: computer.alias, browser: false } })).status).toBe(200);
   const before = fake.sandboxes.size;
   await api(server, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
   expect(fake.sandboxes.size).toBe(before + 1);
+  return bot;
 }
 
 const sshDir = () => dirname(execFileSync(process.platform === "win32" ? "where" : "which", ["ssh-keygen"], { encoding: "utf8" }).split(/\r?\n/)[0]!);
@@ -75,5 +76,27 @@ describe("removing E2B from Computers", () => {
     const removed = await api(desktopD, `/api/computers/${computer.id}`, { method: "DELETE" });
     expect(removed.status, JSON.stringify(removed.body)).toBe(200);
     expect([...fake.sandboxes.values()].map((sandbox) => sandbox.state)).toEqual([]);
+  }, 180_000);
+
+  it("pauses a bot's sandbox when the bot moves to another Device, where the bot resumes that same sandbox", async () => {
+    const added = await api<{ computer: WireComputer }>(desktopD, "/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B again", address: "", secret: KEY } });
+    expect(added.status, JSON.stringify(added.body)).toBe(201);
+    const computer = added.body.computer;
+    expect(await within(() => api<{ computers: WireComputer[] }>(laptopC, "/api/computers").then((answer) => answer.body.computers), (list) => list[0]?.id === computer.id)).toEqual([computer]);
+    const bot = await sandboxFor(desktopD, computer, "Moves");
+    const [sandbox] = [...fake.sandboxes.values()];
+    const keyOnDesktopD = sandbox!.files.get("/home/user/.ssh/authorized_keys")?.content;
+
+    expect((await api(desktopD, `/api/device-moves/${bot.id}`, { method: "POST", body: { deviceId: laptopC.id } })).status).toBe(202);
+    const moved = await within(() => api<{ move: { state: string } | null }>(desktopD, `/api/device-moves/${bot.id}`).then((answer) => answer.body.move), (move) => move?.state !== "moving");
+    expect(moved).toMatchObject({ state: "moved" });
+    expect(await within(async () => sandbox!.state, (state) => state === "paused")).toBe("paused");
+
+    const connections = fake.sshdConnections();
+    await api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
+    expect(fake.sshdConnections(), "Laptop C's Desktop commands reach the sandbox").toBeGreaterThan(connections);
+    expect([...fake.sandboxes.values()], "no second sandbox").toEqual([sandbox]);
+    expect(sandbox!.state).toBe("running");
+    expect(sandbox!.files.get("/home/user/.ssh/authorized_keys")?.content, "Laptop C's own key reaches it").not.toBe(keyOnDesktopD);
   }, 180_000);
 });

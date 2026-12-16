@@ -23,6 +23,7 @@ const CREATE_BLOCK_MS = 15 * 60_000;
 interface SandboxRecord {
   sandboxId: string;
   runningSince: number;
+  paused?: true;
 }
 
 interface Running {
@@ -73,9 +74,24 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
     return { api: createE2bApi(endpoints, key), key };
   };
 
+  const authorize = async (e2b: E2bApi, sandbox: E2bSandbox, botId: string) =>
+    e2b.uploadFile(sandbox, `/home/${SANDBOX_USER}/.ssh/authorized_keys`, SANDBOX_USER, await ensureKey(botDir(botId)));
+
+  async function adopt(e2b: E2bApi, botId: string): Promise<{ sandbox: E2bSandbox; record: SandboxRecord } | null> {
+    const [sandboxId] = await e2b.list({ ...SANDBOX_TAG, duskBot: botHash(botId), ...options.tags }).catch((error: unknown) => {
+      throw new Error(keyRefused(error) ? KEY_REFUSED : `E2B could not list this bot's sandboxes: ${apiMessage(error)}`, { cause: error });
+    });
+    if (!sandboxId) return null;
+    const { sandbox } = await e2b.connect(sandboxId, E2B_TIMEOUT_SECONDS);
+    await authorize(e2b, sandbox, botId);
+    const record = { sandboxId, runningSince: now() };
+    setRecord(botId, record);
+    return { sandbox, record };
+  }
+
   async function create(e2b: E2bApi, key: string, botId: string): Promise<{ sandbox: E2bSandbox; record: SandboxRecord }> {
     if (createBlock && createBlock.key === key && now() < createBlock.until) throw new Error(createBlock.message);
-    const publicKey = await ensureKey(botDir(botId));
+    await ensureKey(botDir(botId));
     let sandbox: E2bSandbox;
     try {
       sandbox = await e2b.create({
@@ -91,7 +107,7 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
       throw new Error(message, { cause: error });
     }
     try {
-      await e2b.uploadFile(sandbox, `/home/${SANDBOX_USER}/.ssh/authorized_keys`, SANDBOX_USER, publicKey);
+      await authorize(e2b, sandbox, botId);
     } catch (error) {
       await e2b.kill(sandbox.sandboxID).catch(() => undefined);
       throw new Error(`E2B's new sandbox did not take this bot's SSH key: ${apiMessage(error)}`, { cause: error });
@@ -109,8 +125,8 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
       try {
         const connected = await e2b.connect(record.sandboxId, E2B_TIMEOUT_SECONDS);
         sandbox = connected.sandbox;
-        if (connected.resumed) {
-          record = { ...record, runningSince: now() };
+        if (connected.resumed || record.paused) {
+          record = { sandboxId: record.sandboxId, runningSince: connected.resumed ? now() : record.runningSince };
           setRecord(botId, record);
         }
       } catch (error) {
@@ -119,18 +135,18 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
         record = undefined;
       }
     }
-    if (!sandbox || !record) ({ sandbox, record } = await create(e2b, key, botId));
+    if (!sandbox || !record) ({ sandbox, record } = await adopt(e2b, botId) ?? await create(e2b, key, botId));
     writeFileSync(join(botDir(botId), "bridge.json"), JSON.stringify(sandboxAddress(endpoints, sandbox, SSH_BRIDGE_PORT, "wss")), { mode: 0o600 });
     running.set(botId, { runningSince: record.runningSince, lastActivity: now() });
   }
 
   async function pause(botId: string): Promise<void> {
     const record = readRecords()[botId];
-    if (!record) return;
+    if (!record || record.paused) return;
     const { api: e2b } = await api();
     const outcome = await e2b.pause(record.sandboxId).then(() => "paused" as const, pauseOutcome);
     if (outcome === "retryNextSweep") return;
-    if (outcome === "gone") setRecord(botId, null);
+    setRecord(botId, outcome === "gone" ? null : { ...record, paused: true });
     running.delete(botId);
   }
 
@@ -157,6 +173,13 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
       await Promise.all(due.map(([botId]) => pause(botId).catch(() => undefined)));
     },
     bots: (): string[] => Object.keys(readRecords()),
+    pause: (botId: string) => inFlight.has(botId) ? Promise.resolve() : pause(botId),
+    async leave(botId: string): Promise<void> {
+      await this.pause(botId);
+      if (!readRecords()[botId]?.paused) return;
+      setRecord(botId, null);
+      rmSync(botDir(botId), { recursive: true, force: true });
+    },
     async removeEverywhere(): Promise<void> {
       const { api: e2b } = await api();
       const ids = new Set([...Object.values(readRecords()).map((record) => record.sandboxId), ...await e2b.list({ ...SANDBOX_TAG, ...options.tags })]);
@@ -220,8 +243,11 @@ function apiMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const KEY_REFUSED = "E2B did not accept the API key. Check the E2B key in Settings > Computers.";
+const keyRefused = (error: unknown) => error instanceof E2bApiError && error.status === 401;
+
 function createRefusal(error: unknown): string {
-  if (error instanceof E2bApiError && error.status === 401) return "E2B did not accept the API key. Check the E2B key in Settings > Computers.";
+  if (keyRefused(error)) return KEY_REFUSED;
   const detail = apiMessage(error);
   if (error instanceof E2bApiError && (error.status === 402 || error.status === 403 || /credit|billing|quota|limit/i.test(detail))) {
     return `E2B refused to create a sandbox (${detail}). The E2B account may be out of credit or at its sandbox limit; add credit or free a sandbox in the E2B dashboard. dusk bot will not try again for 15 minutes.`;
