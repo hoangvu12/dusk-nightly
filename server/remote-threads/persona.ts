@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { botMoveRefusal } from "../bot-moves.ts";
 import type { McpServerSpec, RemoteMcpSpec } from "../contracts.ts";
-import type { DeviceLink } from "../device-link/link.ts";
+import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
 import { botMemoryUpdate, type WriteTrust } from "../memory-forget.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
@@ -93,6 +93,18 @@ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hoste
     };
   }
 
+  const unreadable = (owner: string, error: DeviceLinkError) => {
+    const why = error.status === 504 || error.status === 503 ? `${owner} is offline` : `${owner} refused it: ${error.message.replace(/\.$/, "")}`;
+    return Object.assign(new Error(`the bot's instructions and memory can't be read: ${why}`), { status: 409 });
+  };
+
+  function assertOwnerOnline(threadId: string): void {
+    const record = hosted(threadId);
+    if (!record?.bot || record.plain) return;
+    const device = onlineDevice(link, record.bot.ownerDeviceId);
+    if (device instanceof DeviceLinkError) throw unreadable(deviceName(record.bot.ownerDeviceId), device);
+  }
+
   async function read(threadId: string): Promise<void> {
     const record = hosted(threadId);
     if (!record?.bot || record.plain) return;
@@ -102,8 +114,7 @@ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hoste
       thisTurn.set(threadId, shown(owner, await link.call(bot.ownerDeviceId, readPersona, { botId: bot.botId })));
     } catch (error) {
       if (!(error instanceof DeviceLinkError)) throw error;
-      const why = error.status === 504 || error.status === 503 ? `${owner} is offline` : `${owner} refused it: ${error.message.replace(/\.$/, "")}`;
-      throw Object.assign(new Error(`the bot's instructions and memory can't be read: ${why}`), { status: 409 });
+      throw unreadable(owner, error);
     }
   }
 
@@ -131,5 +142,5 @@ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hoste
       }
     };
 
-  return { read, of, memoryRoutes };
+  return { assertOwnerOnline, read, of, memoryRoutes };
 }

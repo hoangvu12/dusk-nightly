@@ -49,7 +49,7 @@ async function desktopDTurn(calls: Array<{ tool: string; arguments?: Record<stri
   writeFileSync(tools, JSON.stringify(calls.map((call) => ({ server: "agents", name: call.tool, input: call.arguments ?? {} }))));
   const before = existsSync(results) ? readFileSync(results, "utf8").split("\n").filter(Boolean).length : 0;
   const main = (await bots(desktopD)).find((bot) => bot.id === desktopDBot)!.threadId;
-  await runControlDusk(["send", "--bot", desktopDBot, "--text", "go", "--url", desktopD.url]);
+  await runControlDusk(["send", "--bot", desktopDBot, "--text", "Take the next scripted step.", "--url", desktopD.url]);
   await expect.poll(() => existsSync(results) ? readFileSync(results, "utf8").split("\n").filter(Boolean).length : 0, { timeout: 60_000 }).toBeGreaterThanOrEqual(before + calls.length);
   writeFileSync(tools, "[]");
   await runControlDusk(["wait", "--bot", desktopDBot, "--task", main, "--timeout", "60", "--url", desktopD.url]);
@@ -154,11 +154,11 @@ describe("threads on another device", () => {
     const queued = titles.filter((title) => listed.includes(`#${title} (on device server-a, queued)`));
 
     writeFileSync(files().release, "");
-    await expect.poll(async () => (await batch()).filter((task) => task.busy).length, { timeout: 60_000 }).toBe(0);
     for (const title of queued) {
       const task = (await batch()).find((one) => one.title === title)!;
-      expect((await messages(serverA, (await serverAHolder()).id, task.threadId)).some((message) => message.role === "bot" && message.text === "released")).toBe(true);
+      await expect.poll(async () => (await messages(serverA, (await serverAHolder()).id, task.threadId)).some((message) => message.role === "bot" && message.text === "released"), { timeout: 60_000 }).toBe(true);
     }
+    await expect.poll(async () => (await batch()).filter((task) => task.busy).length, { timeout: 60_000 }).toBe(0);
     await expect.poll(async () => ((await desktopDTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device server-a, done\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
   }, 300_000);
 
