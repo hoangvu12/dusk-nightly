@@ -2,6 +2,7 @@ import type { Action } from "./action.ts";
 import { BOTS } from "./bots.ts";
 import { CHATS } from "./chats.ts";
 import { COMPUTERS } from "./computers.ts";
+import { DESKTOP_APP } from "./desktop-app.ts";
 import { DEVICES } from "./devices.ts";
 import { KEYS } from "./keys.ts";
 import { MCP } from "./mcp.ts";
@@ -10,7 +11,7 @@ import { PEOPLE } from "./people.ts";
 export type { Action, Method, Risk } from "./action.ts";
 export { BORDERLINE } from "./borderline.ts";
 
-export const ACTION_CATALOG: readonly Action[] = [...BOTS, ...CHATS, ...COMPUTERS, ...DEVICES, ...KEYS, ...MCP, ...PEOPLE];
+export const ACTION_CATALOG: readonly Action[] = [...BOTS, ...CHATS, ...COMPUTERS, ...DESKTOP_APP, ...DEVICES, ...KEYS, ...MCP, ...PEOPLE];
 
 const BY_ID = new Map(ACTION_CATALOG.map((action) => [action.id, action]));
 
@@ -28,18 +29,19 @@ export const ACTIONS_WITHOUT_ENTRY: readonly { reason: string; actions: readonly
     ],
   },
   {
-    reason: "Set inside the desktop app, with no server route yet",
+    reason: "Done in the desktop app with the person at it: a folder picker, a pairing code, a sign-in, or a file saved or opened there",
     actions: [
-      "Linux local control", "Add your own server", "Let my cloud bots use this Mac", "Reach the linked server over SSH",
-      "Connect this app to another computer", "Switch workspace", "Remove a workspace", "Add a workspace", "Forget a linked server",
-      "Back up a linked server", "Restore a linked server's backup", "Answer files deleted on the Cloud", "Locate or open a shared folder",
-      "Send bots' outputs to this computer", "Download a desktop app update", "Restart the desktop app to update",
-      "Move the app to Applications", "Export diagnostics or open the logs folder", "Export the usage log for support",
-      "Add, switch or sign out of an account", "Island on or off", "Island size", "Bot dock on or off", "Island and dock display",
-      "Hold-to-talk on or off", "Hold-to-talk key", "Talk shortcut", "Open at login", "App menu entry", "Keep the Mac awake before routines",
-      "Keep the Mac awake while plugged in", "Cancel a pending Cloud purchase or sign-in", "Open the account dashboard",
-      "Sign in to or out of the dusk cloud account", "Set the workspace colour", "Move this computer's bots to My Cloud",
-      "Move a server's bots to My Cloud", "Bring bots back home", "Share a folder with My Cloud",
+      "Add your own server", "Reach the linked server over SSH", "Connect this app to another computer", "Add a workspace",
+      "Locate or open a shared folder", "Share a folder with My Cloud", "Move the app to Applications", "Export diagnostics or open the logs folder",
+      "Export the usage log for support", "Add, switch or sign out of an account", "Cancel a pending Cloud purchase or sign-in",
+      "Open the account dashboard", "Sign in to or out of the dusk cloud account",
+    ],
+  },
+  {
+    reason: "A move or backup the desktop app drives step by step between computers",
+    actions: [
+      "Forget a linked server", "Back up a linked server", "Restore a linked server's backup",
+      "Move this computer's bots to My Cloud", "Move a server's bots to My Cloud", "Bring bots back home",
     ],
   },
   {

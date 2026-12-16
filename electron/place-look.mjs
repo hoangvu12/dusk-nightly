@@ -93,7 +93,8 @@ export function installPlaceLook({ ipcMain, guard, place, session, setColor, sav
     return { outcome: "saved", look: pageLook(now()) };
   };
   ipcMain.handle("workspaces:look", guard(() => pageLook(look())));
-  ipcMain.handle("workspaces:color", guard((_event, swatch) => recolor(place(), look, swatch)));
+  const color = swatch => recolor(place(), look, swatch);
+  ipcMain.handle("workspaces:color", guard((_event, swatch) => color(swatch)));
   if (rail) ipcMain.handle("workspaces:recolor", (event, id, swatch) => {
     if (!rail.owns(event)) throw new Error("workspaces:recolor is only available to the window's rail");
     if (!rail.places().some(listed => listed.id === id && listed.paint)) return Promise.reject(new Error("That place isn't here any more."));
@@ -102,5 +103,5 @@ export function installPlaceLook({ ipcMain, guard, place, session, setColor, sav
       : listedLook(session().clouds?.find(cloud => `${SIGNED_IN}${cloud.id}` === id && cloud.managed === false) ?? null));
     return recolor(entry, now, swatch);
   });
-  return { look };
+  return { look, color };
 }

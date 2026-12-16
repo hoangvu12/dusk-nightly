@@ -106,10 +106,10 @@ export function createOpenAtLogin({ app, file, platform = process.platform, env 
   return login;
 }
 
-/** Settings' switch, on this computer's own page or My Cloud's page once it is home (`guard`); `changed` redraws the
- * app menu's item. */
 export function installOpenAtLogin({ ipcMain, guard, loginItem, changed }) {
   const state = () => ({ available: loginItem.available(), on: loginItem.chosen() });
+  const set = (on) => { loginItem.choose(on === true); const now = state(); changed(now); return now; };
   ipcMain.handle("open-at-login:state", guard("open-at-login:state", state));
-  ipcMain.handle("open-at-login:set", guard("open-at-login:set", (_event, on) => { loginItem.choose(on === true); changed(); return state(); }));
+  ipcMain.handle("open-at-login:set", guard("open-at-login:set", (_event, on) => set(on)));
+  return set;
 }

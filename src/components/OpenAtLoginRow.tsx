@@ -12,7 +12,8 @@ export function OpenAtLoginRow({ simple = false }: { simple?: boolean }) {
   useEffect(() => {
     let alive = true;
     void bridge?.state().then((next) => { if (alive) setState(next); }).catch(() => {});
-    return () => { alive = false; };
+    const stop = bridge?.onChanged?.(setState);
+    return () => { alive = false; stop?.(); };
   }, [bridge]);
   if (!bridge || !state?.available) return null;
   const set = (on: boolean) => {

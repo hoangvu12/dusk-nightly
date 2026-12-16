@@ -220,11 +220,12 @@ export function installAmbient({ ipcMain, BrowserWindow, page, origin, file, ope
   };
   ipcMain.handle("ambient:wanted", event => event.sender === appPage() && wanted());
   ipcMain.handle("ambient:prefs", fromApp("ambient:prefs", () => view()));
-  ipcMain.handle("ambient:set", fromApp("ambient:set", change => {
+  const setPrefs = change => {
     save(applyPrefsChange(stored(), change, platform));
     relayout("settings");
     return view();
-  }));
+  };
+  ipcMain.handle("ambient:set", fromApp("ambient:set", setPrefs));
 
   const changed = (why = "display or server") => { try { relayout(typeof why === "string" ? why : "display or server"); } catch (error) { log(`ambient relayout failed: ${error?.message ?? error}`); } };
   // a display came, went or changed: placed now, and again once macOS has finished moving windows around
@@ -236,6 +237,7 @@ export function installAmbient({ ipcMain, BrowserWindow, page, origin, file, ope
     settleTimer.unref?.();
   };
   return {
+    setPrefs,
     /** Once the app is ready: `screen` exists only then. */
     start(electronScreen) {
       if (started) return;

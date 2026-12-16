@@ -497,6 +497,18 @@ export async function requestComputerUse() {
   return ensureLinuxRuntime().getStatus();
 }
 
+export async function setLinuxControl(on) {
+  if (process.platform !== "linux") {
+    return { enabled: false, status: "unavailable", reasonCode: "unsupported-platform" };
+  }
+  try {
+    await (on ? ensureLinuxRuntime().enable() : ensureLinuxRuntime().disable());
+  } catch (error) {
+    console.error(`[cua] Linux ${on ? "enable" : "disable"} failed:`, error);
+  }
+  return ensureLinuxRuntime().getStatus();
+}
+
 export function registerCuaIpc() {
   ipcMain.handle("cua:connection", localOnly("cua:connection", () => connectionStore.get()));
   ipcMain.handle("cua:permissions", localOnly("cua:permissions", () => cuaPermissionsStatus()));
@@ -505,28 +517,8 @@ export function registerCuaIpc() {
       ? ensureLinuxRuntime().getStatus()
       : { enabled: false, status: "unavailable", reasonCode: "unsupported-platform" },
   ));
-  ipcMain.handle("cua:linux-enable", localOnly("cua:linux-enable", async () => {
-    if (process.platform !== "linux") {
-      return { enabled: false, status: "unavailable", reasonCode: "unsupported-platform" };
-    }
-    try {
-      await ensureLinuxRuntime().enable();
-    } catch (error) {
-      console.error("[cua] Linux enable failed:", error);
-    }
-    return ensureLinuxRuntime().getStatus();
-  }));
-  ipcMain.handle("cua:linux-disable", localOnly("cua:linux-disable", async () => {
-    if (process.platform !== "linux") {
-      return { enabled: false, status: "unavailable", reasonCode: "unsupported-platform" };
-    }
-    try {
-      await ensureLinuxRuntime().disable();
-    } catch (error) {
-      console.error("[cua] Linux disable failed:", error);
-    }
-    return ensureLinuxRuntime().getStatus();
-  }));
+  ipcMain.handle("cua:linux-enable", localOnly("cua:linux-enable", () => setLinuxControl(true)));
+  ipcMain.handle("cua:linux-disable", localOnly("cua:linux-disable", () => setLinuxControl(false)));
   ipcMain.handle("cua:linux-retry", localOnly("cua:linux-retry", async () => {
     if (process.platform === "darwin" || process.platform === "win32") return restartCua();
     if (process.platform !== "linux") {

@@ -37,10 +37,11 @@ export function installTalk({ ipcMain, localOnly, placePage, BrowserWindow, appl
     if (nativeSpeech) speech.finish(BrowserWindow.fromWebContents(event.sender));
   }));
   ipcMain.handle("talk-shortcut:state", localOnly("talk-shortcut:state", () => shortcut?.state() ?? TALK_SHORTCUT_UNAVAILABLE));
-  ipcMain.handle("talk-shortcut:set", localOnly("talk-shortcut:set", (_event, change) => shortcut?.set({
+  const setShortcut = change => shortcut?.set({
     enabled: typeof change?.enabled === "boolean" ? change.enabled : undefined,
     key: typeof change?.key === "string" ? change.key : undefined,
-  }) ?? TALK_SHORTCUT_UNAVAILABLE));
+  }) ?? TALK_SHORTCUT_UNAVAILABLE;
+  ipcMain.handle("talk-shortcut:set", localOnly("talk-shortcut:set", (_event, change) => setShortcut(change)));
   ipcMain.handle("call:active", localOrPlace("call:active", (event, active) => {
     callPresence.set(event.sender, active === true);
   }));
@@ -51,6 +52,7 @@ export function installTalk({ ipcMain, localOnly, placePage, BrowserWindow, appl
   };
 
   return {
+    setShortcut,
     /** `remote()`: this desktop is a remote client of another computer. `away()`: this computer's bots moved to My Cloud,
      * so its own copy is frozen. `starting()`: this computer's server is on its way up. `dataDir()`: the data folder
      * this process runs. */

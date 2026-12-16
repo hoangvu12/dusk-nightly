@@ -437,6 +437,7 @@ import { shellTimeoutHookResult } from "./shell-timeout-hint.ts";
 import { spillToolResult, threadToolResultsDir } from "./tool-result-spill.ts";
 import { gatedLocalComputer } from "./local-computer.ts";
 import { desktopComputer, missingScreenPermissions, screenGrantWanted, thisComputerNotReady } from "./desktop-computer.ts";
+import { createDesktopApp } from "./desktop-app.ts";
 import { dismissRetiredCards } from "./retired-cards.ts";
 import { askToUseYourComputer, cancelYourComputerAsks, claimWithYourComputerConsent, dismissStaleYourComputerCards, yourComputerCallFrom, yourComputerWaiting } from "./your-computer-consent.ts"; import { askToUseMac, cancelMacAsks, dismissStaleMacCards, MAC_ASK_ENDED_TEXT, MAC_ASK_UNANSWERED_TEXT, MAC_DENIED_TEXT } from "./mac-control/cloud-ask.ts"; import { askFirst, dismissStaleAskFirstCards, resolveAskFirst, type AskFirstRequest } from "./ask-first.ts"; import { serveDeviceCommands } from "./device-commands.ts"; import { createRunCommandRoutes } from "./routes/run-command.ts";
 import { discoverExistingPerBotLocalVms, localVmInventoryEntry } from "./local-vm-inventory.ts";
@@ -1519,6 +1520,7 @@ const browserCleanup: BrowserCleanupCoordinator = new BrowserCleanupCoordinator(
 const browsersFlush = createBrowsersFlush({ flush: (final) => flushBrowsers(final), reply: (message) => { postDesktopPrivateMessage(message); }, log: (line) => console.warn(line) });
 const phoneSecrets = new PhoneSecretBridge(postDesktopPrivateMessage);
 const companionEndpoints = createCompanionEndpointsBridge(postDesktopPrivateMessage);
+ROUTES.push(createDesktopApp({ port: utilityParentPort, deviceName: () => deviceLink.name }).routes);
 utilityParentPort?.on("message", (event) => {
   const message = event?.data;
   try {

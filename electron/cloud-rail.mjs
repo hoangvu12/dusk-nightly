@@ -174,22 +174,26 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, pla
   };
   // This computer is the one place every page of the window may ask for, the rail's list or not: a server's or a Cloud's
   // page has no list (above), so without this its Settings had no way back here. It names nothing and reads nothing.
-  ipcMain.handle("workspaces:open", guard((event, id) => {
+  const openPlace = id => {
     if (plain(id) === environments.LOCAL_ID) return open(environments.LOCAL_ID);
-    if (!lists(event)) throw new Error("workspaces:open is only available in this app's window");
     const place = places().find(entry => entry.id === plain(id) && entry.opens);
     if (!place) throw new Error("That place isn't here any more.");
     return place.account ? switchingTo(place) : opening(place);
+  };
+  ipcMain.handle("workspaces:open", guard((event, id) => {
+    if (plain(id) !== environments.LOCAL_ID && !lists(event)) throw new Error("workspaces:open is only available in this app's window");
+    return openPlace(id);
   }));
   // Remove from list, from a circle's menu (the page asked the person first): only a Cloud or a server saved by hand that
   // main listed as removable. A server is forgotten here; a Cloud is taken off the person's list at the Admin.
-  listed("workspaces:remove", async (_event, id) => {
+  const removePlace = async id => {
     const place = places().find(entry => entry.id === plain(id) && entry.removable && (entry.cloudId || entry.forget));
     if (!place) throw new Error("That place isn't here any more.");
     if (place.forget) return { outcome: forget ? ((await forget(place.id)) === false ? "failed" : "removed") : "unsupported" };
     const client = account();
     return { outcome: client?.hideCloud ? (await client.hideCloud(place.cloudId)).outcome : "unsupported" };
-  });
+  };
+  listed("workspaces:remove", (_event, id) => removePlace(id));
   // Make … my home, from a circle's menu: only a server main listed with it, by main's own word for it.
   listed("workspaces:make-home", (_event, id) => {
     const place = places().find(entry => entry.id === plain(id) && entry.makeHome);
@@ -246,6 +250,8 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, pla
     if (sheetOpen && typeof page?.once === "function") for (const done of ["did-navigate", "destroyed"]) page.once(done, () => { sheetOpen = false; });
   });
   return {
+    openPlace,
+    removePlace,
     sheetOpen: () => sheetOpen,
     /** The places or the sign-in changed: the rail's page and the window's page read them again (a signal only, never
      * the list). */

@@ -132,5 +132,12 @@ export function installCloudMac(deps) {
   tick();
   const timer = setInterval(tick, FOLLOW_MS);
   timer.unref?.();
-  return { view: core.view, close() { clearInterval(timer); core.close(); indicator?.destroy(); indicator = null; } };
+  const set = async ({ enabled, mode, limitFolders, screen }) => {
+    if (enabled !== undefined) await handlers.setEnabled(enabled);
+    if (mode !== undefined) await handlers.setMode(mode);
+    if (limitFolders !== undefined) await handlers.setLimitFolders(limitFolders);
+    if (screen !== undefined) await handlers.setScreen(screen);
+    return core.view();
+  };
+  return { view: core.view, set, close() { clearInterval(timer); core.close(); indicator?.destroy(); indicator = null; } };
 }

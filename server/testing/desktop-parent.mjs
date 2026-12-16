@@ -6,15 +6,30 @@
 // DUSK_TEST_DESKTOP_CUA_CONNECTION: a file holding the app's driver record; the app hands it to its own server, and again
 // each time the file changes, as the real app does each time its driver changes.
 import { readFileSync, unwatchFile, watchFile } from "node:fs";
+import { join } from "node:path";
+
+import { createDesktopCommands } from "../../electron/desktop-commands.mjs";
+import { createOpenAtLogin, installOpenAtLogin } from "../../electron/open-at-login.mjs";
 
 const token = process.env.DUSK_TEST_DESKTOP_OWNER_TOKEN;
 const pages = process.env.DUSK_TEST_DESKTOP_PAGES_ACCESS;
 const artifacts = process.env.DUSK_TEST_DESKTOP_ARTIFACTS_ACCESS;
 const cuaFile = process.env.DUSK_TEST_DESKTOP_CUA_CONNECTION;
+const appDir = process.env.DUSK_TEST_DESKTOP_APP;
 delete process.env.DUSK_TEST_DESKTOP_OWNER_TOKEN;
 delete process.env.DUSK_TEST_DESKTOP_PAGES_ACCESS;
 delete process.env.DUSK_TEST_DESKTOP_ARTIFACTS_ACCESS;
 delete process.env.DUSK_TEST_DESKTOP_CUA_CONNECTION;
+delete process.env.DUSK_TEST_DESKTOP_APP;
+
+function packagedLinuxAppWithOpenAtLogin(dir) {
+  const commands = createDesktopCommands({ isCurrent: () => true });
+  const app = { isPackaged: true, getLoginItemSettings: () => ({}), setLoginItemSettings() {} };
+  const loginItem = createOpenAtLogin({ app, file: join(dir, "open-at-login.json"), platform: "linux", env: { XDG_CONFIG_HOME: dir }, home: dir, execPath: "/opt/dusk/dusk" });
+  const setOpenAtLogin = installOpenAtLogin({ ipcMain: { handle() {} }, guard: (_channel, handler) => handler, loginItem, changed() {} });
+  commands.add("open-at-login", ({ on }) => setOpenAtLogin(on));
+  return commands;
+}
 
 const cuaGrant = () => {
   let connection = null;
@@ -24,8 +39,10 @@ const cuaGrant = () => {
   return { type: "duskbot:local-computer", connection };
 };
 
-if (token || cuaFile || artifacts) {
+if (token || cuaFile || artifacts || appDir) {
   const listeners = [];
+  const app = appDir ? packagedLinuxAppWithOpenAtLogin(appDir) : null;
+  const server = { postMessage: (message) => queueMicrotask(() => { for (const listener of listeners) listener({ data: message }); }) };
   if (cuaFile) {
     watchFile(cuaFile, { interval: 25, persistent: false }, () => {
       const grant = cuaGrant();
@@ -43,7 +60,7 @@ if (token || cuaFile || artifacts) {
         if (artifacts) queueMicrotask(() => listener({ data: { type: "duskbot:included-artifacts", access: JSON.parse(artifacts) } }));
         if (cuaFile) queueMicrotask(() => listener({ data: cuaGrant() }));
       },
-      postMessage() {},
+      postMessage(message) { app?.receive(server, message); },
     },
   });
 }

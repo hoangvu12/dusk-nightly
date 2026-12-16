@@ -110,6 +110,8 @@ export function createAppImageMenuEntry({ platform = process.platform, env = pro
 /** Settings' switch on this computer's own page (`guard`) */
 export function installAppImageMenuEntry({ ipcMain, guard, entry }) {
   const state = () => ({ available: entry.available(), on: entry.on() });
+  const set = (on) => { entry.set(on === true); return state(); };
   ipcMain.handle("app-menu-entry:state", guard("app-menu-entry:state", state));
-  ipcMain.handle("app-menu-entry:set", guard("app-menu-entry:set", (_event, on) => { entry.set(on === true); return state(); }));
+  ipcMain.handle("app-menu-entry:set", guard("app-menu-entry:set", (_event, on) => set(on)));
+  return set;
 }

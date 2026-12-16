@@ -59,12 +59,14 @@ export function installCloudFiles({ app, ipcMain, dialog, shell, powerMonitor, f
     return value;
   };
   handle("files:stop", (_event, id) => service.stopSharing(folderId(id)));
-  handle("files:deletes", (_event, id, remove) => service.answerDeletes(folderId(id), remove === true));
+  const answerDeletes = (id, remove) => service.answerDeletes(folderId(id), remove === true);
+  const setOutputs = (enabled) => service.setOutputs(enabled === true);
+  handle("files:deletes", (_event, id, remove) => answerDeletes(id, remove));
   handle("files:locate", async (_event, id) => {
     const picked = await pick();
     return picked ? service.relocate(folderId(id), picked) : service.state();
   });
-  handle("files:outputs", (_event, enabled) => service.setOutputs(enabled === true));
+  handle("files:outputs", (_event, enabled) => setOutputs(enabled));
   handle("files:open", async (_event, target) => {
     const folder = service.localFolder(target?.outputs === true ? { outputs: true } : { folderId: folderId(target?.folderId) });
     if (folder) await shell.openPath(folder);
@@ -86,5 +88,5 @@ export function installCloudFiles({ app, ipcMain, dialog, shell, powerMonitor, f
     tokens.clear();
     if (started) service.start();
   };
-  return { start, accountChanged, running: () => service.running(), close: () => service.close() };
+  return { start, accountChanged, answerDeletes, setOutputs, running: () => service.running(), close: () => service.close() };
 }
