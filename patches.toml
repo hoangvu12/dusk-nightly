@@ -323,3 +323,43 @@ file = "patches/0077-sidebar-bot-order-is-shared-through-home-so-every-device-sh
 [[patch]]
 name = "claude-and-codex-bots-go-through-the-proxy-their-clis-are-se"
 file = "patches/0078-claude-and-codex-bots-go-through-the-proxy-their-clis-are-se.patch"
+
+[[patch]]
+name = "this-pc-on-windows-uses-winuse-in-the-desktop-app-s-own-serv"
+file = "patches/0079-this-pc-on-windows-uses-winuse-in-the-desktop-app-s-own-serv.patch"
+
+[[patch]]
+name = "chat-an-activity-with-no-call-behind-it-no-input-result-or-i"
+file = "patches/0080-chat-an-activity-with-no-call-behind-it-no-input-result-or-i.patch"
+
+[[patch]]
+name = "computers-a-bot-s-own-auto-or-e2b-host-is-not-asked-over-ssh"
+file = "patches/0081-computers-a-bot-s-own-auto-or-e2b-host-is-not-asked-over-ssh.patch"
+
+[[patch]]
+name = "screen-a-status-check-that-finds-the-desktop-slow-to-answer"
+file = "patches/0082-screen-a-status-check-that-finds-the-desktop-slow-to-answer.patch"
+
+[[patch]]
+name = "composer-a-ring-left-of-the-mic-shows-how-full-the-conversat"
+file = "patches/0083-composer-a-ring-left-of-the-mic-shows-how-full-the-conversat.patch"
+
+[[patch]]
+name = "computers-an-auto-bot-s-vps-desktop-wakes-only-when-a-turn-c"
+file = "patches/0084-computers-an-auto-bot-s-vps-desktop-wakes-only-when-a-turn-c.patch"
+
+[[patch]]
+name = "queue-a-bot-s-engine-subagents-show-as-read-only-threads-und"
+file = "patches/0085-queue-a-bot-s-engine-subagents-show-as-read-only-threads-und.patch"
+
+[[patch]]
+name = "phone-tools-load-only-with-dusk-phone-tools-1-so-no-session"
+file = "patches/0086-phone-tools-load-only-with-dusk-phone-tools-1-so-no-session.patch"
+
+[[patch]]
+name = "mcp-a-server-can-be-kept-to-one-bot-in-settings-for-a-link-o"
+file = "patches/0087-mcp-a-server-can-be-kept-to-one-bot-in-settings-for-a-link-o.patch"
+
+[[patch]]
+name = "mcp-the-settings-row-of-a-server-kept-to-one-bot-is-covered"
+file = "patches/0088-mcp-the-settings-row-of-a-server-kept-to-one-bot-is-covered.patch"

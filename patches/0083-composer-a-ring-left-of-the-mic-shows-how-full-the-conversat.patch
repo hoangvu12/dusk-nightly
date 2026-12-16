@@ -1,0 +1,681 @@
+From f96253a14a0dfcfc64a3361072b6cf8abfe2fb99 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 15:15:37 +0000
+Subject: [PATCH] Composer: a ring left of the mic shows how full the
+ conversation's context is, with the token counts on hover, focus or a click
+
+---
+ src/components/Composer.tsx                   |   4 +-
+ .../ComposerContextRing.dom.test.ts           |  57 +++++++++
+ src/components/ComposerContextRing.tsx        | 120 ++++++++++++++++++
+ src/locales/de.json                           |   4 +
+ src/locales/en.json                           |   4 +
+ src/locales/es.json                           |   4 +
+ src/locales/fr.json                           |   4 +
+ src/locales/hi.json                           |   4 +
+ src/locales/it.json                           |   4 +
+ src/locales/ja.json                           |   4 +
+ src/locales/ko.json                           |   4 +
+ src/locales/pl.json                           |   4 +
+ src/locales/pt-br.json                        |   4 +
+ src/locales/ru.json                           |   4 +
+ src/locales/source-hashes.json                |  90 ++++++++++---
+ src/locales/tr.json                           |   4 +
+ src/locales/uk.json                           |   4 +
+ src/locales/vi.json                           |   4 +
+ src/locales/zh-tw.json                        |   4 +
+ src/locales/zh.json                           |   4 +
+ 20 files changed, 318 insertions(+), 17 deletions(-)
+ create mode 100644 src/components/ComposerContextRing.dom.test.ts
+ create mode 100644 src/components/ComposerContextRing.tsx
+
+diff --git a/src/components/Composer.tsx b/src/components/Composer.tsx
+index 592133f3366231a040939c0dd3c9ab7250f3220f..a316a2905bf413fcc32c33d1cb5791c34a8495d0 100644
+--- a/src/components/Composer.tsx
++++ b/src/components/Composer.tsx
+@@ -83,7 +83,7 @@ import "@/styles/composer.css";
+ import { ComposerReplyStrip, ComposerSelectionQuote } from "./ReplyQuote";
+ import { SelectionAskPill } from "./SelectionAskPill";
+ import { setSelectionQuote, useSelectionQuote, withSelectionQuote } from "@/lib/selection-quote";
+-import { ComposerVoiceStrip } from "./ComposerVoiceStrip";
++import { ComposerVoiceStrip } from "./ComposerVoiceStrip"; import { ComposerContextRing } from "./ComposerContextRing";
+ import { useSendHold } from "./use-send-hold";
+ import { useSlotHandoff } from "./use-slot-handoff";
+ import { VoiceFirstRunSheet } from "./VoiceFirstRunSheet";
+@@ -1143,7 +1143,7 @@ export const Composer = memo(function Composer({
+               className={singleRow ? "flex-1 py-1.5" : "mb-px mt-[3px] flex-1"}
+             />
+           )}
+-          <div ref={actionsRef} data-composer-actions className={cn("flex items-center", simpleDock ? "relative gap-2" : cn("gap-1", singleRow && "relative"), !singleRow && !simpleDock && "@max-[30rem]/composer:ml-auto", stacked && "ml-auto")}>{followUpHinted && <FollowUpKeyHint id={followUpHintId} enter={steersNow ? "steer" : "queue"} sendKey={sendKey} />}
++          <div ref={actionsRef} data-composer-actions className={cn("flex items-center", simpleDock ? "relative gap-2" : cn("gap-1", singleRow && "relative"), !singleRow && !simpleDock && "@max-[30rem]/composer:ml-auto", stacked && "ml-auto")}>{followUpHinted && <FollowUpKeyHint id={followUpHintId} enter={steersNow ? "steer" : "queue"} sendKey={sendKey} />}{simpleDock && !locked && !group && <ComposerContextRing usage={bot?.tasks?.find((task) => task.threadId === threadId)?.usage} />}
+         {!locked && recording && (
+           <button
+             type="button"
+diff --git a/src/components/ComposerContextRing.dom.test.ts b/src/components/ComposerContextRing.dom.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b475a421ecd35f64e79b3c8c8ebd816b6ec1014f
+--- /dev/null
++++ b/src/components/ComposerContextRing.dom.test.ts
+@@ -0,0 +1,57 @@
++// @vitest-environment happy-dom
++import { act, createElement } from "react";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it } from "vitest";
++import type { TaskUsage } from "@/state/store";
++import { ComposerContextRing } from "./ComposerContextRing";
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++
++let root: ReturnType<typeof createRoot> | null = null;
++
++const usageWith = (context?: TaskUsage["context"]): TaskUsage => ({ input: 0, output: 0, costUsd: null, turns: 1, ...(context ? { context } : {}) });
++const render = async (usage: TaskUsage | undefined) => { await act(async () => root!.render(createElement(ComposerContextRing, { usage }))); };
++const ring = () => document.querySelector<HTMLButtonElement>("button");
++const card = () => document.querySelector('[role="tooltip"]');
++const lines = () => Array.from(card()?.querySelectorAll("span, div:not(:has(*))") ?? [], (node) => node.textContent).filter(Boolean);
++
++beforeEach(() => { root = createRoot(document.body.appendChild(document.createElement("div"))); });
++afterEach(async () => { await act(async () => root?.unmount()); root = null; document.body.replaceChildren(); });
++
++describe("the composer's context ring", () => {
++  it("names how full the conversation's context is", async () => {
++    await render(usageWith({ tokens: 338_043, window: 1_000_000 }));
++    expect(ring()?.getAttribute("aria-label")).toBe("Context window, 34% full");
++    expect(card()).toBeNull();
++  });
++
++  it("shows the share, the tokens used of the window and the tokens left when pressed", async () => {
++    await render(usageWith({ tokens: 338_043, window: 1_000_000 }));
++    await act(async () => ring()!.click());
++    expect(lines()).toEqual(["Context window", "34%", "338,043 / 1,000,000 tokens", "661,957 tokens remaining"]);
++    expect(ring()!.getAttribute("aria-describedby")).toBe(card()!.id);
++  });
++
++  it("closes on Escape", async () => {
++    await render(usageWith({ tokens: 21_008, window: 258_400 }));
++    await act(async () => ring()!.click());
++    expect(card()).not.toBeNull();
++    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
++    expect(card()).toBeNull();
++  });
++
++  it("never reports fewer than no tokens left once the context has outgrown its window", async () => {
++    await render(usageWith({ tokens: 260_000, window: 258_400 }));
++    await act(async () => ring()!.click());
++    expect(lines().at(-1)).toBe("0 tokens remaining");
++  });
++
++  it("is absent while the conversation has no context reading, or no window to measure it against", async () => {
++    await render(undefined);
++    expect(ring()).toBeNull();
++    await render(usageWith());
++    expect(ring()).toBeNull();
++    await render(usageWith({ tokens: 21_008 }));
++    expect(ring()).toBeNull();
++  });
++});
+diff --git a/src/components/ComposerContextRing.tsx b/src/components/ComposerContextRing.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..03ca16b95198c6d46f5dbb9cb38633dd64c4f9f7
+--- /dev/null
++++ b/src/components/ComposerContextRing.tsx
+@@ -0,0 +1,120 @@
++import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
++import { createPortal } from "react-dom";
++import { cn } from "@/lib/cn";
++import { CONTEXT_WARNING_PERCENT } from "@/lib/context-warning";
++import { activeLocale, t } from "@/lib/i18n";
++import { contextShare } from "@/lib/usage";
++import type { TaskUsage } from "@/state/store";
++import { HOVER_CLOSE_GRACE_MS, HOVER_OPEN_DELAY_MS, placeCard } from "./LinkHoverCard";
++
++const RING_SIZE = 18;
++const RING_STROKE = 2;
++const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
++const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
++
++export function ComposerContextRing({ usage }: { usage: TaskUsage | undefined }) {
++  const share = usage ? contextShare(usage) : null;
++  const [open, setOpen] = useState(false);
++  const id = useId();
++  const ringRef = useRef<HTMLButtonElement | null>(null);
++  const cardRef = useRef<HTMLDivElement | null>(null);
++  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
++  const later = (value: boolean, ms: number) => {
++    clearTimeout(timer.current);
++    timer.current = setTimeout(() => setOpen(value), ms);
++  };
++  const now = (value: boolean) => {
++    clearTimeout(timer.current);
++    setOpen(value);
++  };
++  useEffect(() => () => clearTimeout(timer.current), []);
++
++  useLayoutEffect(() => {
++    if (!open) return;
++    const place = () => {
++      const ring = ringRef.current, card = cardRef.current;
++      if (!ring || !card) return;
++      const at = ring.getBoundingClientRect();
++      const box = ring.closest("[data-tour='composer']")?.getBoundingClientRect() ?? at;
++      const spot = placeCard({ left: at.left, right: at.right, width: at.width, top: box.top, bottom: box.bottom, height: box.height },
++        { width: card.offsetWidth, height: card.offsetHeight }, { width: window.innerWidth, height: window.innerHeight });
++      card.style.left = `${Math.min(spot.left, Math.max(0, box.right - card.offsetWidth))}px`;
++      card.style.top = `${spot.top}px`;
++      card.style.visibility = "visible";
++    };
++    place();
++    const outside = (event: PointerEvent) => {
++      const target = event.target as Node;
++      if (!ringRef.current?.contains(target) && !cardRef.current?.contains(target)) setOpen(false);
++    };
++    const escape = (event: KeyboardEvent) => {
++      if (event.key !== "Escape") return;
++      event.stopPropagation();
++      clearTimeout(timer.current);
++      setOpen(false);
++    };
++    window.addEventListener("resize", place);
++    document.addEventListener("pointerdown", outside, true);
++    document.addEventListener("keydown", escape, true);
++    return () => {
++      window.removeEventListener("resize", place);
++      document.removeEventListener("pointerdown", outside, true);
++      document.removeEventListener("keydown", escape, true);
++    };
++  }, [open]);
++
++  if (!share?.window || share.percent === undefined) return null;
++  const { tokens, window: size, percent } = share;
++  const full = Math.min(1, tokens / size);
++  const near = percent >= CONTEXT_WARNING_PERCENT;
++  const count = (value: number) => new Intl.NumberFormat(activeLocale()).format(value);
++  const percentLabel = new Intl.NumberFormat(activeLocale(), { style: "percent", maximumFractionDigits: 0 }).format(percent / 100);
++
++  return (
++    <>
++      <button
++        ref={ringRef}
++        type="button"
++        data-context-ring=""
++        aria-label={t("composer.context.name", { percent: percentLabel })}
++        aria-describedby={open ? id : undefined}
++        onPointerEnter={(event) => { if (event.pointerType !== "touch") later(true, HOVER_OPEN_DELAY_MS); }}
++        onPointerLeave={(event) => { if (event.pointerType !== "touch") later(false, HOVER_CLOSE_GRACE_MS); }}
++        onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) now(true); }}
++        onBlur={() => now(false)}
++        onClick={() => now(!open)}
++        className={cn("-mx-[5px] flex size-7 shrink-0 items-center justify-center rounded-full", near ? "text-warning" : "text-ink/[0.56] hover:text-ink")}
++      >
++        <svg width={RING_SIZE} height={RING_SIZE} viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`} fill="none" aria-hidden="true" className="-rotate-90">
++          <circle cx={RING_SIZE / 2} cy={RING_SIZE / 2} r={RING_RADIUS} stroke="currentColor" strokeWidth={RING_STROKE} opacity={0.25} />
++          <circle cx={RING_SIZE / 2} cy={RING_SIZE / 2} r={RING_RADIUS} stroke="currentColor" strokeWidth={RING_STROKE} strokeLinecap="round"
++            strokeDasharray={RING_LENGTH} strokeDashoffset={RING_LENGTH * (1 - full)} />
++        </svg>
++      </button>
++      {open && createPortal(
++        <div
++          ref={cardRef}
++          id={id}
++          role="tooltip"
++          data-context-card=""
++          data-state="open"
++          className="link-preview popover-surface fixed z-50 flex w-64 origin-bottom flex-col rounded-[16px] border-[0.5px] border-ink/10 p-3 text-[13px] leading-5 text-ink shadow-(--shadow-popover)"
++          style={{ left: 0, top: 0, visibility: "hidden" }}
++          onPointerEnter={(event) => { if (event.pointerType !== "touch") clearTimeout(timer.current); }}
++          onPointerLeave={(event) => { if (event.pointerType !== "touch") later(false, HOVER_CLOSE_GRACE_MS); }}
++        >
++          <div className="flex items-baseline justify-between gap-3">
++            <span className="text-ink-secondary">{t("composer.context.title")}</span>
++            <span className="tabular-nums">{percentLabel}</span>
++          </div>
++          <div aria-hidden="true" className="mt-2 h-1 overflow-hidden rounded-full bg-ink/10">
++            <div className={cn("h-full rounded-full", near ? "bg-warning" : "bg-ink/60")} style={{ width: `${full * 100}%` }} />
++          </div>
++          <div className="mt-2.5 tabular-nums">{t("composer.context.used", { tokens: count(tokens), window: count(size) })}</div>
++          <div className="tabular-nums text-ink-secondary">{t("composer.context.remaining", { tokens: count(Math.max(0, size - tokens)) })}</div>
++        </div>,
++        document.body,
++      )}
++    </>
++  );
++}
+diff --git a/src/locales/de.json b/src/locales/de.json
+index 2b3f3f910c9bd6a7505ae544ccf08d646971cfa5..c521409aefdb38d85e41bb4f655db19dbc24606b 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -2636,6 +2636,10 @@
+   "composer.dictation.stopHint": "Diktieren stoppen (Esc)",
+   "composer.dictation.discard": "Diktat verwerfen",
+   "composer.resizeAria": "Größe des Nachrichtenfelds ändern",
++  "composer.context.title": "Kontextfenster",
++  "composer.context.name": "Kontextfenster, {percent} voll",
++  "composer.context.used": "{tokens} / {window} Tokens",
++  "composer.context.remaining": "{tokens} Tokens übrig",
+   "composer.dictation.hint": "Diktieren",
+   "composer.voice.hint": "Sprechen statt tippen ({key})",
+   "composer.voice.stopHint": "Fertig ({key})",
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 9799e021ee4e6c0ad0931268e3e0e67615cccb3c..d65c781b276051fb306f3a2b290486dab50bb466 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -2680,6 +2680,10 @@
+   "composer.dictation.stopHint": "Stop dictation (esc)",
+   "composer.dictation.discard": "Discard dictation",
+   "composer.resizeAria": "Resize message box",
++  "composer.context.title": "Context window",
++  "composer.context.name": "Context window, {percent} full",
++  "composer.context.used": "{tokens} / {window} tokens",
++  "composer.context.remaining": "{tokens} tokens remaining",
+   "composer.dictation.hint": "Dictate",
+   "composer.voice.hint": "Talk to type ({key})",
+   "composer.voice.stopHint": "Done ({key})",
+diff --git a/src/locales/es.json b/src/locales/es.json
+index b177d49418ab0c67d82b7b38e4289054bfd56ba2..a401d92b8ef13ca0533af719c1486a34717f6624 100644
+--- a/src/locales/es.json
++++ b/src/locales/es.json
+@@ -2595,6 +2595,10 @@
+   "composer.dictation.stopHint": "Detener el dictado (Esc)",
+   "composer.dictation.discard": "Descartar el dictado",
+   "composer.resizeAria": "Cambiar el tamaño del cuadro de mensaje",
++  "composer.context.title": "Ventana de contexto",
++  "composer.context.name": "Ventana de contexto, {percent} ocupada",
++  "composer.context.used": "{tokens} / {window} tokens",
++  "composer.context.remaining": "Quedan {tokens} tokens",
+   "composer.dictation.hint": "Dictar",
+   "composer.voice.hint": "Habla para escribir ({key})",
+   "composer.voice.stopHint": "Listo ({key})",
+diff --git a/src/locales/fr.json b/src/locales/fr.json
+index 17cd633e26720f3dcd54ba6e4349e5a44d7c3919..17fb15e37f9b10448a9a9952ebc334e98ca8a35d 100644
+--- a/src/locales/fr.json
++++ b/src/locales/fr.json
+@@ -841,6 +841,10 @@
+   "composer.dictation.stopHint": "Arrêter la dictée (Échap)",
+   "composer.dictation.discard": "Annuler la dictée",
+   "composer.resizeAria": "Redimensionner la zone de message",
++  "composer.context.title": "Fenêtre de contexte",
++  "composer.context.name": "Fenêtre de contexte, remplie à {percent}",
++  "composer.context.used": "{tokens} / {window} jetons",
++  "composer.context.remaining": "{tokens} jetons restants",
+   "composer.dictation.hint": "Dicter",
+   "composer.failed.notSent": "Non envoyé : « {text} »",
+   "composer.failed.attachment": "Pièce jointe",
+diff --git a/src/locales/hi.json b/src/locales/hi.json
+index a132806d3fd1663fa9bcc171d08af317cecc083d..cf1bb3d9931c2457843fcfbe41bafb5ea3d73e2e 100644
+--- a/src/locales/hi.json
++++ b/src/locales/hi.json
+@@ -841,6 +841,10 @@
+   "composer.dictation.stopHint": "श्रुतलेख रोकें (Esc)",
+   "composer.dictation.discard": "श्रुतलेख हटाएं",
+   "composer.resizeAria": "संदेश बॉक्स का आकार बदलें",
++  "composer.context.title": "कॉन्टेक्स्ट विंडो",
++  "composer.context.name": "कॉन्टेक्स्ट विंडो, {percent} भरी",
++  "composer.context.used": "{tokens} / {window} टोकन",
++  "composer.context.remaining": "{tokens} टोकन बाकी",
+   "composer.dictation.hint": "बोलकर लिखें",
+   "composer.failed.notSent": "नहीं भेजा गया: “{text}”",
+   "composer.failed.attachment": "अटैचमेंट",
+diff --git a/src/locales/it.json b/src/locales/it.json
+index 29130f5523aeb8ebef0c5e431680e3cb940b8b5c..4f3efb87656c856a4ba1ef12b5d9bae6d093587a 100644
+--- a/src/locales/it.json
++++ b/src/locales/it.json
+@@ -1790,6 +1790,10 @@
+   "composer.dictation.stopHint": "Interrompi la dettatura (Esc)",
+   "composer.dictation.discard": "Scarta la dettatura",
+   "composer.resizeAria": "Ridimensiona la casella del messaggio",
++  "composer.context.title": "Finestra di contesto",
++  "composer.context.name": "Finestra di contesto, piena al {percent}",
++  "composer.context.used": "{tokens} / {window} token",
++  "composer.context.remaining": "{tokens} token rimanenti",
+   "composer.dictation.hint": "Detta",
+   "composer.failed.notSent": "Non inviato: “{text}”",
+   "composer.failed.attachment": "Allegato",
+diff --git a/src/locales/ja.json b/src/locales/ja.json
+index 8ae65c16daea149ce0cfd14fcf797e5f76fdb3c5..ac963b8fe5e8bd4f67d0b13af3d4987df2817abe 100644
+--- a/src/locales/ja.json
++++ b/src/locales/ja.json
+@@ -1878,6 +1878,10 @@
+   "composer.dictation.stopHint": "音声入力を停止（Esc）",
+   "composer.dictation.discard": "音声入力を破棄",
+   "composer.resizeAria": "メッセージ欄のサイズを変更",
++  "composer.context.title": "コンテキストウィンドウ",
++  "composer.context.name": "コンテキストウィンドウ、{percent} 使用中",
++  "composer.context.used": "{tokens} / {window} トークン",
++  "composer.context.remaining": "残り {tokens} トークン",
+   "composer.dictation.hint": "音声入力",
+   "composer.failed.notSent": "未送信: 「{text}」",
+   "composer.failed.attachment": "添付ファイル",
+diff --git a/src/locales/ko.json b/src/locales/ko.json
+index be781118bab39c2261679899f765bbfcb4af8882..f24e44a5757a04c18a840ad7dca40b8587e75557 100644
+--- a/src/locales/ko.json
++++ b/src/locales/ko.json
+@@ -1975,6 +1975,10 @@
+   "composer.dictation.stopHint": "받아쓰기 중지(Esc)",
+   "composer.dictation.discard": "받아쓰기 취소",
+   "composer.resizeAria": "메시지 입력란 크기 조정",
++  "composer.context.title": "맥락 창",
++  "composer.context.name": "맥락 창, {percent} 참",
++  "composer.context.used": "{tokens} / {window} 토큰",
++  "composer.context.remaining": "{tokens} 토큰 남음",
+   "composer.dictation.hint": "받아쓰기",
+   "composer.failed.notSent": "보내지 못함: “{text}”",
+   "composer.failed.attachment": "첨부 파일",
+diff --git a/src/locales/pl.json b/src/locales/pl.json
+index f4a92cbefe19599f75abbd0794749b91d0a445c9..1953765d6fc35bf28760c24a2954b06e0cb920c5 100644
+--- a/src/locales/pl.json
++++ b/src/locales/pl.json
+@@ -1828,6 +1828,10 @@
+   "composer.dictation.stopHint": "Zatrzymaj dyktowanie (Esc)",
+   "composer.dictation.discard": "Odrzuć dyktowanie",
+   "composer.resizeAria": "Zmień rozmiar pola wiadomości",
++  "composer.context.title": "Okno kontekstu",
++  "composer.context.name": "Okno kontekstu, zapełnione w {percent}",
++  "composer.context.used": "Tokeny: {tokens} / {window}",
++  "composer.context.remaining": "Pozostałe tokeny: {tokens}",
+   "composer.dictation.hint": "Dyktuj",
+   "composer.failed.notSent": "Nie wysłano: „{text}”",
+   "composer.failed.attachment": "Załącznik",
+diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
+index a2ccbec9e2050c120f2c2a60bd0d4b0cb2976fac..3dcf1921100cb6ab6502e2ed51551c84118c7e48 100644
+--- a/src/locales/pt-br.json
++++ b/src/locales/pt-br.json
+@@ -1793,6 +1793,10 @@
+   "composer.dictation.stopHint": "Parar o ditado (Esc)",
+   "composer.dictation.discard": "Descartar o ditado",
+   "composer.resizeAria": "Redimensionar a caixa de mensagem",
++  "composer.context.title": "Janela de contexto",
++  "composer.context.name": "Janela de contexto, {percent} cheia",
++  "composer.context.used": "{tokens} / {window} tokens",
++  "composer.context.remaining": "{tokens} tokens restantes",
+   "composer.dictation.hint": "Ditar",
+   "composer.failed.notSent": "Não enviada: “{text}”",
+   "composer.failed.attachment": "Anexo",
+diff --git a/src/locales/ru.json b/src/locales/ru.json
+index 7d9f356c7dd9f0bdf8c073177f698dbe986ce6d8..d6902f1e6a84ab8654df796f39d71ff1b8c8c8a9 100644
+--- a/src/locales/ru.json
++++ b/src/locales/ru.json
+@@ -1862,6 +1862,10 @@
+   "composer.dictation.stopHint": "Остановить диктовку (Esc)",
+   "composer.dictation.discard": "Отменить диктовку",
+   "composer.resizeAria": "Изменить размер поля сообщения",
++  "composer.context.title": "Окно контекста",
++  "composer.context.name": "Окно контекста, заполнено на {percent}",
++  "composer.context.used": "Токены: {tokens} / {window}",
++  "composer.context.remaining": "Осталось токенов: {tokens}",
+   "composer.dictation.hint": "Диктовать",
+   "composer.failed.notSent": "Не отправлено: «{text}»",
+   "composer.failed.attachment": "Вложение",
+diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
+index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661ecfba19a 100644
+--- a/src/locales/source-hashes.json
++++ b/src/locales/source-hashes.json
+@@ -9903,7 +9903,11 @@
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+       "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+-      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad",
++      "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
++      "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
++      "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
+     },
+     "es": {
+       "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
+@@ -19760,7 +19764,11 @@
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+       "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+-      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad",
++      "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
++      "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
++      "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
+     },
+     "fr": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -23198,7 +23206,11 @@
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+       "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+-      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad",
++      "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
++      "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
++      "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
+     },
+     "hi": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -26634,7 +26646,11 @@
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+       "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+-      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad",
++      "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
++      "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
++      "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
+     },
+     "it": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -32741,7 +32757,11 @@
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+       "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+-      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad",
++      "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
++      "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
++      "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
+     },
+     "ja": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -39034,7 +39054,11 @@
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+       "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+-      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad",
++      "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
++      "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
++      "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
+     },
+     "ko": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -45712,7 +45736,11 @@
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+       "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+-      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad",
++      "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
++      "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
++      "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
+     },
+     "pl": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -51979,7 +52007,11 @@
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+       "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+-      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad",
++      "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
++      "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
++      "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
+     },
+     "pt-br": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -58123,7 +58155,11 @@
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+       "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+-      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad",
++      "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
++      "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
++      "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
+     },
+     "ru": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -64397,7 +64433,11 @@
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+       "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+-      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad",
++      "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
++      "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
++      "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
+     },
+     "tr": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -69656,7 +69696,11 @@
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+       "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+-      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad",
++      "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
++      "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
++      "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
+     },
+     "uk": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -73393,7 +73437,11 @@
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+       "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+-      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad",
++      "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
++      "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
++      "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
+     },
+     "vi": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -78652,7 +78700,11 @@
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+       "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+-      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad",
++      "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
++      "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
++      "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
+     },
+     "zh": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -86437,7 +86489,11 @@
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+       "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+-      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad",
++      "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
++      "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
++      "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
+     },
+     "zh-tw": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -92673,7 +92729,11 @@
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+       "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
+-      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad",
++      "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
++      "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
++      "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
+     }
+   }
+ }
+diff --git a/src/locales/tr.json b/src/locales/tr.json
+index 2d2f9adb8396ed1cd5cd64aefe919d62883aabec..0d1f554a56820b5d17adfb8d6292f56ad4c6c90b 100644
+--- a/src/locales/tr.json
++++ b/src/locales/tr.json
+@@ -1510,6 +1510,10 @@
+   "composer.dictation.stopHint": "Dikteyi durdur (Esc)",
+   "composer.dictation.discard": "Dikteyi at",
+   "composer.resizeAria": "Mesaj kutusunu yeniden boyutlandır",
++  "composer.context.title": "Bağlam penceresi",
++  "composer.context.name": "Bağlam penceresi, {percent} dolu",
++  "composer.context.used": "{tokens} / {window} token",
++  "composer.context.remaining": "{tokens} token kaldı",
+   "composer.dictation.hint": "Dikte et",
+   "composer.failed.notSent": "Gönderilemedi: “{text}”",
+   "composer.failed.attachment": "Ek",
+diff --git a/src/locales/uk.json b/src/locales/uk.json
+index 3cc223256e741e28282a2473f3526427469f9756..b5dcd38b01a704aed17986fcd54437f1d017447b 100644
+--- a/src/locales/uk.json
++++ b/src/locales/uk.json
+@@ -974,6 +974,10 @@
+   "composer.dictation.stopHint": "Зупинити диктування (Esc)",
+   "composer.dictation.discard": "Скасувати диктування",
+   "composer.resizeAria": "Змінити розмір поля повідомлення",
++  "composer.context.title": "Вікно контексту",
++  "composer.context.name": "Вікно контексту, заповнено на {percent}",
++  "composer.context.used": "Токени: {tokens} / {window}",
++  "composer.context.remaining": "Залишилося токенів: {tokens}",
+   "composer.dictation.hint": "Диктувати",
+   "composer.failed.notSent": "Не надіслано: «{text}»",
+   "composer.failed.attachment": "Вкладення",
+diff --git a/src/locales/vi.json b/src/locales/vi.json
+index a21a6e6c659eba3b72200773eefb9e7665c579c7..d31ca02081afd92d4b903dee9e6bc1876f2456fa 100644
+--- a/src/locales/vi.json
++++ b/src/locales/vi.json
+@@ -1510,6 +1510,10 @@
+   "composer.dictation.stopHint": "Dừng đọc chính tả (Esc)",
+   "composer.dictation.discard": "Bỏ đọc chính tả",
+   "composer.resizeAria": "Đổi kích thước ô tin nhắn",
++  "composer.context.title": "Cửa sổ ngữ cảnh",
++  "composer.context.name": "Cửa sổ ngữ cảnh, đã đầy {percent}",
++  "composer.context.used": "{tokens} / {window} token",
++  "composer.context.remaining": "Còn lại {tokens} token",
+   "composer.dictation.hint": "Đọc chính tả",
+   "composer.failed.notSent": "Chưa gửi: “{text}”",
+   "composer.failed.attachment": "Tệp đính kèm",
+diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
+index a57ebd5bc85f22c6e9738e78d88fc26326aa272a..746019367b6feda81df58466cef37475cc6ca023 100644
+--- a/src/locales/zh-tw.json
++++ b/src/locales/zh-tw.json
+@@ -1701,6 +1701,10 @@
+   "composer.dictation.stopHint": "停止語音輸入（Esc）",
+   "composer.dictation.discard": "捨棄語音輸入",
+   "composer.resizeAria": "調整訊息框大小",
++  "composer.context.title": "上下文視窗",
++  "composer.context.name": "上下文視窗，已使用 {percent}",
++  "composer.context.used": "{tokens} / {window} token",
++  "composer.context.remaining": "剩餘 {tokens} token",
+   "composer.dictation.hint": "語音輸入",
+   "composer.voice.transcribing": "正在轉錄…",
+   "composer.voice.firstRun.mac": "暫時使用 Mac 內建的語音轉文字",
+diff --git a/src/locales/zh.json b/src/locales/zh.json
+index b84512c378a0b4377605cf762976d91b12eac25d..87c540afffce584ced82cdd962640beeceb8b60c 100644
+--- a/src/locales/zh.json
++++ b/src/locales/zh.json
+@@ -2145,6 +2145,10 @@
+   "composer.dictation.stopHint": "停止听写（Esc）",
+   "composer.dictation.discard": "放弃听写",
+   "composer.resizeAria": "调整消息框大小",
++  "composer.context.title": "上下文窗口",
++  "composer.context.name": "上下文窗口，已占用 {percent}",
++  "composer.context.used": "{tokens} / {window} token",
++  "composer.context.remaining": "剩余 {tokens} token",
+   "composer.dictation.hint": "听写",
+   "composer.voice.transcribing": "正在转录…",
+   "composer.voice.firstRun.mac": "暂时使用 Mac 内置的语音转文字",

@@ -1,0 +1,50 @@
+From 5b75248c43675055b4c53356bd841e336d4e65dc Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Wed, 16 Dec 2026 18:14:15 +0000
+Subject: [PATCH] Phone tools load only with DUSK_PHONE_TOOLS=1, so no session
+ spawns the USB phone helper by default
+
+---
+ server/index.test.ts           | 1 +
+ server/index.ts                | 2 +-
+ server/phone-claim.e2e.test.ts | 2 +-
+ 3 files changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/server/index.test.ts b/server/index.test.ts
+index 430247824f4dc8b77534a97f1d48002644d282de..a55d05c7d963141b402090d19f1311ede4f63039 100644
+--- a/server/index.test.ts
++++ b/server/index.test.ts
+@@ -1059,6 +1059,7 @@ beforeAll(async () => {
+       DUSK_AGENT_BROWSER_PATH: join(home, "fake-agent-browser"),
+       // Production uses 15 s; the real timer path stays, but fast.
+       DUSK_SSE_HEARTBEAT_MS: "50",
++      DUSK_PHONE_TOOLS: "1",
+       FAKE_CLAUDE_MODE: "hang",
+       FAKE_CLAUDE_DUMP: fakeClaudeDump,
+       FAKE_CLAUDE_PROMPTS: fakeClaudePrompts,
+diff --git a/server/index.ts b/server/index.ts
+index 716a5bb89318167b6aa451ea52b5771870d1a1cb..ade0542b61f2d8333c20001f20cacb5b868e1f43 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -1440,7 +1440,7 @@ const bundledSkills = loadBundledSkills();
+ const availableSkills = () => mergeSkills(bundledSkills, loadUserSkills(join(DATA_DIR, "skills")));
+ /** a Cloud home has no USB port; bundled phone skills are offered only elsewhere. */
+ const usbPhoneOffered = (instance: { adapter: { capabilities: { phoneMcp?: boolean } } }, skills: readonly BundledSkill[]) => instance.adapter.capabilities.phoneMcp === true &&
+-  !CLOUD_HOME && skills.some(({ manifest }) => manifest.defaultEnabled && manifest.requiredCapabilities.includes("phoneMcp"));
++  process.env.DUSK_PHONE_TOOLS === "1" && !CLOUD_HOME && skills.some(({ manifest }) => manifest.defaultEnabled && manifest.requiredCapabilities.includes("phoneMcp"));
+ 
+ type UtilityParentPort = {
+   on(event: "message", listener: (event: { data?: object }) => void): void;
+diff --git a/server/phone-claim.e2e.test.ts b/server/phone-claim.e2e.test.ts
+index 0b72223145eac1b6bf20b9624011b405d0845dcb..91ebdedd8fa786aee89f45768068eeac0bcb1d83 100644
+--- a/server/phone-claim.e2e.test.ts
++++ b/server/phone-claim.e2e.test.ts
+@@ -128,7 +128,7 @@ beforeAll(async () => {
+       PATH: engineFreePath(fixtureHome, process.env.PATH), DUSK_TEST_SEALED_PATH: "1", HOME: fixtureHome, USERPROFILE: fixtureHome, DUSK_DATA_DIR: data,
+       APPDATA: join(fixtureHome, "appdata"), LOCALAPPDATA: join(fixtureHome, "localappdata"),
+       TEMP: fixtureHome, TMP: fixtureHome, TMPDIR: fixtureHome,
+-      DUSK_PORT: String(port), DUSK_WEBHOOK_PORT: String(port + 1), DUSK_STATIC_DIR: ui,
++      DUSK_PORT: String(port), DUSK_WEBHOOK_PORT: String(port + 1), DUSK_STATIC_DIR: ui, DUSK_PHONE_TOOLS: "1",
+     }, stdio: ["ignore", "pipe", "pipe"],
+   });
+   child.stdout!.on("data", () => {});

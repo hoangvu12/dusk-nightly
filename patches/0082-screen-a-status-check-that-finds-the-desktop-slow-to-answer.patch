@@ -1,0 +1,136 @@
+From 87d57156a2b841e4b53e0f5219fe70298333ddd4 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 15:22:40 +0000
+Subject: [PATCH] Screen: a status check that finds the desktop slow to answer
+ while its live picture is showing leaves the live view open
+
+---
+ src/components/ComputerPanel.tsx              |  3 +
+ src/components/ComputerPanel.watching.test.ts | 97 +++++++++++++++++++
+ 2 files changed, 100 insertions(+)
+ create mode 100644 src/components/ComputerPanel.watching.test.ts
+
+diff --git a/src/components/ComputerPanel.tsx b/src/components/ComputerPanel.tsx
+index e144c200d813857db2a0a2cac65c770ae6bf7413..a5c657a3ebdc951153a3d285e1abf67bada26eef 100644
+--- a/src/components/ComputerPanel.tsx
++++ b/src/components/ComputerPanel.tsx
+@@ -298,6 +298,8 @@ export function ComputerPanel({
+   const [decodedDesktop, setDecodedDesktop] = useState<{ key: string; ready: boolean } | null>(null);
+   const [screenAspect, setScreenAspect] = useState(COMPUTER_SCREEN_ASPECT);
+   const desktopDecoded = decodedDesktop?.key === viewerConnectionKey && decodedDesktop.ready;
++  const liveDesktopShown = useRef(desktopDecoded);
++  liveDesktopShown.current = desktopDecoded;
+   /** The live view failed for this computer and has not shown a frame since; its automatic retries keep it set. */
+   const [liveDownKey, setLiveDownKey] = useState<string | null>(null);
+   // a dropped live watch comes back by itself, sooner after a blip and less often while it stays down
+@@ -567,6 +569,7 @@ export function ComputerPanel({
+           setPhase("vps-stopped");
+           return;
+         }
++        if (liveDesktopShown.current && status.container === "running") return;
+         if ((status.state === "starting" || (status.container === "running" && status.managed && (status.imageMatches || status.outdated))) && vpsReadinessAttempts.current < STARTING_POLLS) {
+           vpsReadinessAttempts.current++;
+           setError(null);
+diff --git a/src/components/ComputerPanel.watching.test.ts b/src/components/ComputerPanel.watching.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2de4c7134661303051a2024ec405e407a221a300
+--- /dev/null
++++ b/src/components/ComputerPanel.watching.test.ts
+@@ -0,0 +1,97 @@
++// @vitest-environment happy-dom
++import { createElement, useEffect } from "react";
++import { flushSync } from "react-dom";
++import { createRoot, type Root } from "react-dom/client";
++import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
++import type { AppState, Bot, InstanceInfo } from "@/state/store";
++
++const viewer = vi.hoisted(() => ({ opened: 0, closed: 0, status: {} as Record<string, unknown> }));
++vi.mock("./DesktopCapabilities", async (importOriginal) => ({
++  ...await importOriginal<typeof import("./DesktopCapabilities")>(),
++  useCaptionChrome: () => ({ padClass: undefined }),
++  useDesktopCapabilities: () => ({
++    ready: true,
++    capabilities: {
++      host: { platform: "darwin", label: "Host", session: "unknown", packaged: true, homeDir: "/Users/me" },
++      windowChrome: "native",
++      screenPreview: { available: false, interaction: "none" },
++      dictation: { available: false, engine: "none", onDevice: false },
++      localComputer: { available: false, support: "unsupported", enabled: false, status: "unavailable" },
++    },
++  }),
++}));
++vi.mock("./BrowserPanel", () => ({ BrowserPanel: () => null }));
++vi.mock("./LiveDesktop", () => ({
++  LiveDesktop: ({ onReadyChange }: { onReadyChange: (ready: boolean) => void }) => {
++    useEffect(() => { viewer.opened++; onReadyChange(true); return () => { viewer.closed++; }; }, []);
++    return createElement("div", { "data-watching": "" });
++  },
++}));
++vi.mock("./bot-settings/RoutinesSection", () => ({ RoutinesSection: () => null }));
++vi.mock("@/state/store", async (importOriginal) => ({
++  ...await importOriginal<typeof import("@/state/store")>(),
++  api: async (path: string) => {
++    if (path.startsWith("/api/bots/bot/computer/control")) return { held: false, helpReason: null };
++    if (path.startsWith("/api/bots/bot/computer?")) return viewer.status;
++    return {};
++  },
++}));
++
++const { ComputerPanel } = await import("./ComputerPanel");
++const { BotEditorStore, initialState } = await import("@/state/store");
++const { publishLiveFrame } = await import("@/lib/live-events");
++
++const RESOURCE = "computer:vps:box:bot";
++const READY = { configured: true, ready: true, managed: true, imageMatches: true, container: "running", resourceKey: RESOURCE };
++const bot = {
++  id: "bot", threadId: "thread", name: "Fixture", title: "", description: "", color: "green",
++  notifications: true, unread: false, busy: true, computer: "cloud", messages: [],
++  modelSelection: { instanceId: "claude", model: "m" },
++  tasks: [{ threadId: "thread", title: "Thread", createdAt: 1, approvalMode: "ask" }],
++} as unknown as Bot;
++const engine = {
++  instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", access: "subscription",
++  snapshot: { state: "available", version: "1", authenticated: true },
++  models: { default: "m", options: [{ id: "m", label: "M" }] },
++  capabilities: { computerMcp: true, browserMcp: true },
++} as InstanceInfo;
++
++let root: Root;
++const settle = async () => {
++  for (let i = 0; i < 10; i++) {
++    await vi.advanceTimersByTimeAsync(0);
++    await new Promise((resolve) => setImmediate(resolve));
++  }
++};
++const botUsedItsComputer = () => flushSync(() => publishLiveFrame({ kind: "computer-state", botId: "bot", resourceKey: RESOURCE, state: "ready" }));
++
++beforeAll(async () => {
++  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
++  viewer.status = READY;
++  const state: AppState = { ...initialState, bots: [bot], selectedId: bot.id, instances: [engine], config: { vps: { configured: true } } as AppState["config"] };
++  const value = { state, dispatch: vi.fn(), flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
++  root = createRoot(document.body.appendChild(document.createElement("div")));
++  flushSync(() => root.render(createElement(BotEditorStore, { value, children: createElement(ComputerPanel, { bot, inline: true }) })));
++  await settle();
++});
++afterAll(() => {
++  root.unmount();
++  vi.useRealTimers();
++});
++
++describe("watching the bot's screen while it works", () => {
++  it("keeps the live view open when a check after the bot's action finds the desktop slow to answer", async () => {
++    expect(document.querySelector("[data-watching]")).not.toBeNull();
++    const opened = viewer.opened;
++
++    viewer.status = { ...READY, ready: false, desktopReady: false, desktop_error: "cua-driver health check timed out" };
++    botUsedItsComputer();
++    await settle();
++    viewer.status = READY;
++    await vi.advanceTimersByTimeAsync(3_000);
++    await settle();
++
++    expect(document.querySelector("[data-watching]")).not.toBeNull();
++    expect({ opened: viewer.opened - opened, closed: viewer.closed }).toEqual({ opened: 0, closed: 0 });
++  });
++});

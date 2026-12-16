@@ -1,0 +1,885 @@
+From 3517e0a2fd7d2e1664f0ad66a2bee54c0e3e0b12 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 14:08:47 +0000
+Subject: [PATCH] This PC on Windows uses winuse in the desktop app's own
+ server when the app's driver is unavailable
+
+The app always hands its own server a driver record, so the server took any grant as a driver and turned winuse off. Only a working or starting driver now keeps winuse off. The Computer panel no longer says bots can't use this PC when winuse runs it, and says how to install winuse while it is missing.
+---
+ server/desktop-computer.test.ts  |  12 +++
+ server/desktop-computer.ts       |   2 +
+ server/index.ts                  |   7 +-
+ server/winuse.e2e.test.ts        | 169 +++++++++++++++++++------------
+ server/winuse.ts                 |  10 +-
+ shared/winuse.ts                 |   1 +
+ src/components/ComputerPanel.tsx |   6 +-
+ src/components/PlaceChip.tsx     |   2 +-
+ src/lib/local-computer.test.ts   |  13 +++
+ src/lib/local-computer.ts        |  10 +-
+ src/locales/de.json              |   1 +
+ src/locales/en.json              |   1 +
+ src/locales/es.json              |   1 +
+ src/locales/fr.json              |   1 +
+ src/locales/hi.json              |   1 +
+ src/locales/it.json              |   1 +
+ src/locales/ja.json              |   1 +
+ src/locales/ko.json              |   1 +
+ src/locales/pl.json              |   1 +
+ src/locales/pt-br.json           |   1 +
+ src/locales/ru.json              |   1 +
+ src/locales/source-hashes.json   |  45 +++++---
+ src/locales/tr.json              |   1 +
+ src/locales/uk.json              |   1 +
+ src/locales/vi.json              |   1 +
+ src/locales/zh-tw.json           |   1 +
+ src/locales/zh.json              |   1 +
+ src/state/config-status.ts       |   3 +
+ 28 files changed, 206 insertions(+), 90 deletions(-)
+ create mode 100644 shared/winuse.ts
+
+diff --git a/server/desktop-computer.test.ts b/server/desktop-computer.test.ts
+index 23ef36d66cfeab60d429137fcb9adc4fe0e859ed..cf3155f7a11e2d5beb4aced54df6236dba7605be 100644
+--- a/server/desktop-computer.test.ts
++++ b/server/desktop-computer.test.ts
+@@ -98,6 +98,18 @@ describe("this computer, only for the desktop app's own server", () => {
+     expect(thisComputerNotReady(desktop)).toBe("dusk bot can't use this computer yet: make sure dusk bot has the permissions it asks for, then restart it");
+   });
+ 
++  it("has a driver only while the app's grant is a working or starting one, never one it says is unavailable", () => {
++    const desktop = createDesktopComputer({ platform: "win32" });
++    expect(desktop.driverWorkingOrStarting()).toBe(false);
++    desktop.receive({ type: DESKTOP_COMPUTER_GRANT, connection: null });
++    expect(desktop.driverWorkingOrStarting()).toBe(true);
++    desktop.receive({ type: DESKTOP_COMPUTER_GRANT, connection: { mode: "unavailable", reason: "cua-driver binary not found" } });
++    expect(desktop.granted()).toBe(true);
++    expect(desktop.driverWorkingOrStarting()).toBe(false);
++    desktop.receive({ type: DESKTOP_COMPUTER_GRANT, connection: READY });
++    expect(desktop.driverWorkingOrStarting()).toBe(true);
++  });
++
+   it.each([
+     "no running cua-driver daemon; run `cua-driver serve` or grant via `cua-driver permissions grant`",
+     "embedded host failed: launch failed: /private/fixture/cua-driver --socket /private/fixture.sock",
+diff --git a/server/desktop-computer.ts b/server/desktop-computer.ts
+index a6cb3420aeae5df3fd0b198be041f3f0e6dcfe99..772ccdb5ecb6a1a71c47587b5fb733413cbd7cf3 100644
+--- a/server/desktop-computer.ts
++++ b/server/desktop-computer.ts
+@@ -16,6 +16,7 @@ export interface DesktopComputer {
+   waitForConnection(options?: { signal?: AbortSignal; timeoutMs?: number; isCurrent?: () => boolean }): Promise<LocalComputerConnection | null>;
+   /** Whether the desktop app has spoken: false on any server it did not launch. */
+   granted(): boolean;
++  driverWorkingOrStarting(): boolean;
+   unavailableReason(): string | null;
+ }
+ 
+@@ -73,6 +74,7 @@ export function createDesktopComputer({
+       });
+     },
+     granted: () => heard,
++    driverWorkingOrStarting: () => heard && (record === null || connection() !== null),
+     unavailableReason: () => (record ? cuaUnavailableReason(record, platform) : null),
+   };
+ }
+diff --git a/server/index.ts b/server/index.ts
+index a43d425512a823b5024f28773f7a034ab9e0a18b..3cda2a522706f3ae3945809cca4537ec35a900f6 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -673,7 +673,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
+ import { createWebhookRoutes } from "./routes/webhooks.ts";
+ import { withBrowserFallback, withScopeHint } from "./connector-scope-hint.ts";
+ import { connectorRequestItems } from "./connector-request-items.ts";
+-import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { offersThisComputer, winuseExe, winuseHere, winuseNote } from "./winuse.ts";
++import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { offersThisComputer, winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts";
+ import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
+ 
+ let recheckRemoteViewers = () => {};
+@@ -6711,7 +6711,7 @@ async function selectableComputers(bot: BotRecord) {
+         ownDesktopAwaitsUpdate ||= updating;
+         reason = (updating ? LOCAL_VM_UPDATING_PROBLEM : status.problem) ?? reason;
+       } else if (surface === "local") {
+-        ready = winuseHere({ computer: "local", ownCloud: false, engineShell: Boolean(instance && supportsWorkspaceFiles(instance.driverKind)), cloudHome: Boolean(CLOUD_HOME), driverGranted: desktopComputer.granted() }) || shouldMountLocalComputer({ requested: "local", hostPlatform: process.platform,
++        ready = winuseHere({ computer: "local", ownCloud: false, engineShell: Boolean(instance && supportsWorkspaceFiles(instance.driverKind)), cloudHome: Boolean(CLOUD_HOME), driverGranted: desktopComputer.driverWorkingOrStarting() }) || shouldMountLocalComputer({ requested: "local", hostPlatform: process.platform,
+           providerSupportsLocal: caps?.localComputerMcp === true }) && Boolean(desktopComputer.connection());
+       } else if (surface === "browser") {
+         ready = browserSelectable(bot);
+@@ -8989,7 +8989,7 @@ async function beginTurn(
+ 
+       const integrations: NonNullable<Parameters<typeof instance.adapter.sendTurn>[0]["integrations"]> = {};
+       let browser: Awaited<ReturnType<typeof browserIntegration>> = null; let browserMissing: BrowserMissing | null = null;
+-      const skills = availableSkills(), phoneOffered = usbPhoneOffered(instance, skills) && !proactive.fence.confines(threadId) && !botApiThread(threadId), winuse = winuseHere({ computer: computerSkipped ? "off" : plan.computer, ownCloud: Boolean(vpsSshAliasForBot(cfg, bot) || inheritedTeamComputer(bot)), engineShell: supportsWorkspaceFiles(instance.driverKind), cloudHome: Boolean(CLOUD_HOME), driverGranted: desktopComputer.granted() });
++      const skills = availableSkills(), phoneOffered = usbPhoneOffered(instance, skills) && !proactive.fence.confines(threadId) && !botApiThread(threadId), winuse = winuseHere({ computer: computerSkipped ? "off" : plan.computer, ownCloud: Boolean(vpsSshAliasForBot(cfg, bot) || inheritedTeamComputer(bot)), engineShell: supportsWorkspaceFiles(instance.driverKind), cloudHome: Boolean(CLOUD_HOME), driverGranted: desktopComputer.driverWorkingOrStarting() });
+       const selectedSkills = selectBundledSkills(
+         providerText,
+         [
+@@ -12951,6 +12951,7 @@ function configStatus() {
+     profile: CLOUD_TEAM ? NOBODY_PROFILE : { name: cfg.profile?.name ?? "", email: cfg.profile?.email ?? "", aboutMe: cfg.profile?.aboutMe ?? "", ...(cfg.profile?.avatarUrl ? { avatarUrl: cfg.profile.avatarUrl } : {}),
+       ...(cfg.profile?.accountName ? { accountName: cfg.profile.accountName } : {}), ...(cfg.profile?.accountFace ? { accountFace: cfg.profile.accountFace } : {}) },
+     managedPolicy: managedPolicy.summary(), offersThisComputer: offersThisComputer(desktopComputer.granted()),
++    ...(winuseRunsThisComputer({ cloudHome: Boolean(CLOUD_HOME), driverGranted: desktopComputer.driverWorkingOrStarting() }) ? { thisComputerWinuse: { installed: Boolean(winuseExe()) } } : {}),
+     ...(CLOUD_HOME ? { cloudHome: true } : {}), ...(CLOUD_TEAM ? { team: { id: CLOUD_TEAM.id, name: CLOUD_TEAM.name, ...(CLOUD_HOME ? { cloudPage: `${CLOUD_HOME.adminOrigin}/cloud` } : {}) } } : {}),
+     language: appLanguage() ?? "", computerName: cfg.computerName ?? "", talkingStyle: talkingStyleOf(cfg.talkingStyle),
+     rooms: { turnTimeoutMinutes: roomTurnTimeoutMinutes(cfg), postsPerTurn: roomPostsPerTurn(cfg) },
+diff --git a/server/winuse.e2e.test.ts b/server/winuse.e2e.test.ts
+index c97a7f19d225ed753c86b1036342e081939dfccf..2c4fd8aa28e2b68331d827555aeb81784b271b80 100644
+--- a/server/winuse.e2e.test.ts
++++ b/server/winuse.e2e.test.ts
+@@ -2,37 +2,30 @@ import { spawn, type ChildProcess } from "node:child_process";
+ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { dirname, join } from "node:path";
+-import { fileURLToPath } from "node:url";
++import { fileURLToPath, pathToFileURL } from "node:url";
+ 
+ import { afterAll, beforeAll, describe, expect, it } from "vitest";
+ 
++import { WINUSE_INSTALL } from "../shared/winuse.ts";
+ import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+ import { freePortBlock } from "./testing/ports.ts";
+-import { WINUSE_INSTALL } from "./winuse.ts";
+ 
+ const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
+ const ROOT = join(SERVER_DIR, "..");
+ const FAKE_CLAUDE = join(SERVER_DIR, "testing", "fake-claude-cli.ts");
++const DESKTOP_PARENT = pathToFileURL(join(SERVER_DIR, "testing", "desktop-parent.mjs")).href;
+ const WINUSE_SKILL = '<dusk-skill id="winuse"';
+ const NOT_INSTALLED = "winuse is not installed here";
+ const WINDOWS = process.platform === "win32";
++const OPEN_PAGE = "open https://example.com in my browser";
+ 
+-let child: ChildProcess;
+-let home = "";
+-let base = "";
+-let output = "";
+-let dump = "";
+-let appData = "";
+-
+-const api = async (method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> => {
+-  const response = await fetch(`${base}${path}`, {
+-    method,
+-    headers: body ? { "content-type": "application/json" } : {},
+-    body: body ? JSON.stringify(body) : undefined,
+-  });
+-  const text = await response.text();
+-  return { status: response.status, body: text ? JSON.parse(text) : null };
+-};
++interface TestServer {
++  appData: string;
++  api(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }>;
++  botWorkingOn(computer: "local" | null): Promise<{ id: string; threadId: string }>;
++  systemPromptFor(bot: { id: string; threadId: string }, text: string): Promise<string>;
++  stop(): Promise<void>;
++}
+ 
+ const waitFor = async <T>(read: () => Promise<T>, done: (value: T) => boolean, ms = 20_000): Promise<T> => {
+   const deadline = Date.now() + ms;
+@@ -44,39 +37,19 @@ const waitFor = async <T>(read: () => Promise<T>, done: (value: T) => boolean, m
+   return value;
+ };
+ 
+-const botReplies = async (threadId: string): Promise<number> =>
+-  (await api("GET", `/api/threads/${threadId}/messages`)).body.messages
+-    .filter((message: { role: string; kind: string }) => message.role === "bot" && message.kind === "text").length;
+-
+-async function botWorkingOn(computer: "local" | null): Promise<{ id: string; threadId: string }> {
+-  const { bot } = (await api("POST", "/api/bots", {
+-    name: `pc-${computer ?? "auto"}`, title: "Helper", greeting: false, useDefaults: false,
+-    modelSelection: { instanceId: "fake", model: "claude-sonnet-5" },
+-  })).body;
+-  const patched = await api("PATCH", `/api/bots/${bot.id}`, { memoryUpkeep: false, browser: false, computer, acknowledgeLocalAuto: true });
+-  expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+-  return bot;
+-}
+-
+-async function systemPromptFor(bot: { id: string; threadId: string }, text: string): Promise<string> {
+-  const before = await botReplies(bot.threadId);
+-  expect((await api("POST", `/api/bots/${bot.id}/messages`, { text })).status).toBeLessThan(300);
+-  const replies = await waitFor(() => botReplies(bot.threadId), (count) => count > before);
+-  expect(replies, output).toBeGreaterThan(before);
+-  return (JSON.parse(readFileSync(dump, "utf8")) as { systemPrompt: string }).systemPrompt;
+-}
+-
+-beforeAll(async () => {
+-  home = mkdtempSync(join(tmpdir(), "dusk-this-pc-"));
++async function startServer(launchedByApp?: { grant: object }): Promise<TestServer> {
++  const home = mkdtempSync(join(tmpdir(), "dusk-this-pc-"));
+   const data = join(home, ".duskbot");
+   const staticDir = join(home, "static");
+-  appData = join(home, "AppData", "Local");
++  const appData = join(home, "AppData", "Local");
++  const dump = join(home, "dump.json");
++  const grantFile = join(home, "cua-connection.json");
+   mkdirSync(data, { recursive: true });
+   mkdirSync(appData, { recursive: true });
+   mkdirSync(join(staticDir, "assets"), { recursive: true });
+   writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>winuse test</title>");
+   writeFileSync(join(staticDir, "assets", "smoke.css"), "body{}");
+-  dump = join(home, "dump.json");
++  if (launchedByApp) writeFileSync(grantFile, JSON.stringify(launchedByApp.grant));
+   writeFileSync(join(data, "config.json"), JSON.stringify({
+     instances: {
+       fake: {
+@@ -85,9 +58,10 @@ beforeAll(async () => {
+       },
+     },
+   }));
+-  const port = await freePortBlock([0, 1]);
+-  base = `http://127.0.0.1:${port}`;
+-  child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
++  const port = await freePortBlock([0, 1, 2]);
++  const base = `http://127.0.0.1:${port}`;
++  let output = "";
++  const child: ChildProcess = spawn(process.execPath, [...(launchedByApp ? ["--import", DESKTOP_PARENT] : []), join(SERVER_DIR, "index.ts")], {
+     cwd: ROOT,
+     env: {
+       PATH: dirname(process.execPath),
+@@ -97,33 +71,81 @@ beforeAll(async () => {
+       LOCALAPPDATA: appData,
+       DUSK_PORT: String(port),
+       DUSK_WEBHOOK_PORT: String(port + 1),
++      DUSK_LINK_PORT: String(port + 2),
+       DUSK_STATIC_DIR: staticDir,
++      ...(launchedByApp ? { DUSK_TEST_DESKTOP_CUA_CONNECTION: grantFile } : {}),
+     },
+     stdio: ["ignore", "pipe", "pipe"],
+   });
+   child.stdout!.on("data", (chunk) => (output += chunk));
+   child.stderr!.on("data", (chunk) => (output += chunk));
++  const stop = async () => {
++    await waitForExit(child, { signal: "SIGTERM" });
++    await removeTempDir(home);
++  };
+   const deadline = Date.now() + 20_000;
+   for (;;) {
+-    if (child.exitCode !== null) throw new Error(`server exited ${child.exitCode}: ${output}`);
++    if (child.exitCode !== null || Date.now() >= deadline) {
++      await stop();
++      throw new Error(`server never became healthy (exit ${child.exitCode}): ${output}`);
++    }
+     try {
+       if ((await fetch(`${base}/api/health`)).status === 200) break;
+     } catch {
+     }
+-    if (Date.now() >= deadline) throw new Error(`server never became healthy: ${output}`);
+     await new Promise((resolve) => setTimeout(resolve, 100));
+   }
+-}, 30_000);
+ 
+-afterAll(async () => {
+-  if (child) await waitForExit(child, { signal: "SIGTERM" });
+-  if (home) await removeTempDir(home);
+-});
++  const api = async (method: string, path: string, body?: unknown) => {
++    const response = await fetch(`${base}${path}`, {
++      method,
++      headers: body ? { "content-type": "application/json" } : {},
++      body: body ? JSON.stringify(body) : undefined,
++    });
++    const text = await response.text();
++    return { status: response.status, body: text ? JSON.parse(text) : null };
++  };
++  const botReplies = async (threadId: string): Promise<number> =>
++    (await api("GET", `/api/threads/${threadId}/messages`)).body.messages
++      .filter((message: { role: string; kind: string }) => message.role === "bot" && message.kind === "text").length;
++  return {
++    appData,
++    api,
++    stop,
++    async botWorkingOn(computer) {
++      const { bot } = (await api("POST", "/api/bots", {
++        name: `pc-${computer ?? "auto"}`, title: "Helper", greeting: false, useDefaults: false,
++        modelSelection: { instanceId: "fake", model: "claude-sonnet-5" },
++      })).body;
++      const patched = await api("PATCH", `/api/bots/${bot.id}`, { memoryUpkeep: false, browser: false, computer, acknowledgeLocalAuto: true });
++      expect(patched.status, JSON.stringify(patched.body)).toBe(200);
++      return bot;
++    },
++    async systemPromptFor(bot, text) {
++      const before = await botReplies(bot.threadId);
++      expect((await api("POST", `/api/bots/${bot.id}/messages`, { text })).status).toBeLessThan(300);
++      const replies = await waitFor(() => botReplies(bot.threadId), (count) => count > before);
++      expect(replies, output).toBeGreaterThan(before);
++      return (JSON.parse(readFileSync(dump, "utf8")) as { systemPrompt: string }).systemPrompt;
++    },
++  };
++}
++
++function installWinuse(server: TestServer): string {
++  const exe = join(server.appData, "winuse", "winuse.exe");
++  mkdirSync(dirname(exe), { recursive: true });
++  writeFileSync(exe, "");
++  return exe;
++}
++
++describe("winuse as this PC's computer, on a server the app did not launch", { timeout: 60_000 }, () => {
++  let server: TestServer;
++  beforeAll(async () => { server = await startServer(); }, 30_000);
++  afterAll(async () => { await server?.stop(); });
+ 
+-describe("winuse as this PC's computer", { timeout: 60_000 }, () => {
+   it.runIf(WINDOWS)("gives a bot on This PC or Auto the winuse skill, and says how to install winuse while it is missing", async () => {
+     for (const computer of ["local", null] as const) {
+-      const prompt = await systemPromptFor(await botWorkingOn(computer), "open https://example.com in my browser");
++      const prompt = await server.systemPromptFor(await server.botWorkingOn(computer), OPEN_PAGE);
+       expect(prompt).toContain(WINUSE_SKILL);
+       expect(prompt).toContain(NOT_INSTALLED);
+       expect(prompt).toContain(WINUSE_INSTALL);
+@@ -131,24 +153,47 @@ describe("winuse as this PC's computer", { timeout: 60_000 }, () => {
+   });
+ 
+   it.runIf(WINDOWS)("points the bot at the installed winuse once it is there", async () => {
+-    const exe = join(appData, "winuse", "winuse.exe");
+-    mkdirSync(dirname(exe), { recursive: true });
+-    writeFileSync(exe, "");
+-    const prompt = await systemPromptFor(await botWorkingOn("local"), "open https://example.com in my browser");
++    const exe = installWinuse(server);
++    const prompt = await server.systemPromptFor(await server.botWorkingOn("local"), OPEN_PAGE);
+     expect(prompt).toContain(WINUSE_SKILL);
+     expect(prompt).toContain(`winuse at ${exe}`);
+     expect(prompt).not.toContain(NOT_INSTALLED);
+   });
+ 
+   it("tells the app this computer is no place for bots on a Linux server the desktop app did not launch", async () => {
+-    const config = await api("GET", "/api/config");
++    const config = await server.api("GET", "/api/config");
+     expect(config.status).toBe(200);
+     expect(config.body.offersThisComputer).toBe(process.platform !== "linux");
+   });
+ 
+   it.runIf(!WINDOWS)("never gives winuse to a bot off Windows", async () => {
+-    const prompt = await systemPromptFor(await botWorkingOn(null), "open https://example.com in my browser");
++    const prompt = await server.systemPromptFor(await server.botWorkingOn(null), OPEN_PAGE);
+     expect(prompt).not.toContain(WINUSE_SKILL);
+     expect(prompt).not.toContain("winuse");
+   });
+ });
++
++describe("winuse as this PC's computer, in the app's own server when the app's driver is unavailable", { timeout: 60_000 }, () => {
++  let server: TestServer;
++  beforeAll(async () => { server = await startServer({ grant: { mode: "unavailable", reason: "cua-driver binary not found" } }); }, 30_000);
++  afterAll(async () => { await server?.stop(); });
++
++  it.runIf(WINDOWS)("gives a bot on This PC or Auto the winuse skill, and tells the app whether winuse is installed", async () => {
++    expect((await server.api("GET", "/api/config")).body.thisComputerWinuse).toEqual({ installed: false });
++    for (const computer of ["local", null] as const) {
++      const prompt = await server.systemPromptFor(await server.botWorkingOn(computer), OPEN_PAGE);
++      expect(prompt).toContain(WINUSE_SKILL);
++      expect(prompt).toContain(NOT_INSTALLED);
++      expect(prompt).toContain(WINUSE_INSTALL);
++    }
++    const exe = installWinuse(server);
++    expect((await server.api("GET", "/api/config")).body.thisComputerWinuse).toEqual({ installed: true });
++    expect(await server.systemPromptFor(await server.botWorkingOn("local"), OPEN_PAGE)).toContain(`winuse at ${exe}`);
++  });
++
++  it.runIf(!WINDOWS)("tells the app nothing about winuse off Windows", async () => {
++    const config = await server.api("GET", "/api/config");
++    expect(config.status).toBe(200);
++    expect(config.body.thisComputerWinuse).toBeUndefined();
++  });
++});
+diff --git a/server/winuse.ts b/server/winuse.ts
+index 1ddc0a56500ac0cc0cd539d134a80f3977a1d3a8..1ad231f664967332f76cf99fa4cb9da250377b4f 100644
+--- a/server/winuse.ts
++++ b/server/winuse.ts
+@@ -1,10 +1,9 @@
+ import { existsSync } from "node:fs";
+ import { delimiter, join } from "node:path";
+ 
++import { WINUSE_INSTALL } from "../shared/winuse.ts";
+ import type { ComputerWant } from "./surface.ts";
+ 
+-export const WINUSE_INSTALL = "irm https://raw.githubusercontent.com/hoangvu12/winuse/main/install.ps1 | iex";
+-
+ /** winuse's installer puts it in %LOCALAPPDATA%\winuse and adds that folder to the user PATH, which a server started
+  * before the install does not see. */
+ export function winuseExe(env: NodeJS.ProcessEnv = process.env): string | null {
+@@ -16,10 +15,13 @@ export function offersThisComputer(driverGranted: boolean): boolean {
+   return process.platform !== "linux" || driverGranted;
+ }
+ 
++export function winuseRunsThisComputer(input: { cloudHome: boolean; driverGranted: boolean }): boolean {
++  return process.platform === "win32" && !input.cloudHome && !input.driverGranted;
++}
++
+ export function winuseHere(input: { computer: ComputerWant; ownCloud: boolean; engineShell: boolean; cloudHome: boolean; driverGranted: boolean }): boolean {
+   const auto = input.computer === undefined;
+-  return process.platform === "win32" && input.engineShell && !input.cloudHome && !input.driverGranted
+-    && (input.computer === "local" || (auto && !input.ownCloud));
++  return winuseRunsThisComputer(input) && input.engineShell && (input.computer === "local" || (auto && !input.ownCloud));
+ }
+ 
+ export function winuseNote(exe: string | null): string {
+diff --git a/shared/winuse.ts b/shared/winuse.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..db07b662ecba25eea7aaeb154d621f8618c88ea3
+--- /dev/null
++++ b/shared/winuse.ts
+@@ -0,0 +1 @@
++export const WINUSE_INSTALL = "irm https://raw.githubusercontent.com/hoangvu12/winuse/main/install.ps1 | iex";
+diff --git a/src/components/ComputerPanel.tsx b/src/components/ComputerPanel.tsx
+index 01c2db7db7def77abb456a728a7459adb0a31561..e144c200d813857db2a0a2cac65c770ae6bf7413 100644
+--- a/src/components/ComputerPanel.tsx
++++ b/src/components/ComputerPanel.tsx
+@@ -171,11 +171,10 @@ export function ComputerPanel({
+     `/api/bots/${profileBot.id}/${suffix}?threadId=${encodeURIComponent(profileBot.threadId)}`,
+   [profileBot.id, profileBot.threadId]);
+   const { capabilities, ready: capabilitiesReady } = useDesktopCapabilities();
+-  const localAvailable = capabilities.localComputer.available;
+   const isLinux = capabilities.host.platform === "linux";
+   const providerSupportsLocal = instanceSupportsLocalComputer(state.instances, bot);
+   const localSelectable = placeOffered("local", state.config) && localComputerSelectable({ capabilities, providerSupportsLocal });
+-  const localDisabledReason = localComputerDisabledReason({ capabilities, providerSupportsLocal });
++  const localDisabledReason = localComputerDisabledReason({ capabilities, providerSupportsLocal, winuse: state.config?.thisComputerWinuse });
+   const placeSeat = usePlaceSeat(state.config, capabilities.host.platform);
+   const canManageCloud = placeSeat.role === "admin" && (livePlace === "cloud" || livePlace === "auto");
+   const canManageVm = placeSeat.role === "admin" && profileBot.computer === "vm" && livePlace === "vm";
+@@ -453,7 +452,7 @@ export function ComputerPanel({
+       if (!providerSupportsLocal) {
+         setError(new LocalizedPanelError("computer.err.localEngine"));
+       }
+-      setPhase(capabilitiesReady && localAvailable && providerSupportsLocal ? "local" : "local-unavailable");
++      setPhase(capabilitiesReady && localDisabledReason === null ? "local" : "local-unavailable");
+       setResolvedComputerSelection({ botId: bot.id, threadId: bot.threadId, computer: bot.computer, cloudBackend });
+       return;
+     }
+@@ -601,6 +600,7 @@ export function ComputerPanel({
+     retry,
+     capabilitiesReady,
+     localSelectable,
++    localDisabledReason,
+     isLinux,
+     providerSupportsLocal,
+     selectedInstance?.driverKind,
+diff --git a/src/components/PlaceChip.tsx b/src/components/PlaceChip.tsx
+index 24dfbc27239352a59405242f3794777d9c21e24b..ad6d21a18185ae5df179e7f58b1434a452f4a64a 100644
+--- a/src/components/PlaceChip.tsx
++++ b/src/components/PlaceChip.tsx
+@@ -24,7 +24,7 @@ export function usePlaceViews(bot: Bot): Record<Place, { view: PlaceView; reacha
+   const providerSupportsLocal = instanceSupportsLocalComputer(state.instances, bot);
+   const local = {
+     ready: localComputerSelectable({ capabilities, providerSupportsLocal }),
+-    reason: localComputerDisabledReason({ capabilities, providerSupportsLocal }) ?? t("computer.unavailableLocal"),
++    reason: localComputerDisabledReason({ capabilities, providerSupportsLocal, winuse: state.config?.thisComputerWinuse }) ?? t("computer.unavailableLocal"),
+   };
+   const entry = (place: Place) => {
+     const view = placeViewFor(placeFacts({ bot, place, seat, config: state.config, instances: state.instances, local }));
+diff --git a/src/lib/local-computer.test.ts b/src/lib/local-computer.test.ts
+index 1c70a6a22c04a15fe12892888cdca4866a560930..0a9a7543ad0a2ef8bc258eb91707c26dcd959d67 100644
+--- a/src/lib/local-computer.test.ts
++++ b/src/lib/local-computer.test.ts
+@@ -77,6 +77,19 @@ describe("local computer UI eligibility", () => {
+     );
+   });
+ 
++  it("on a PC that runs on winuse, has nothing against This PC once winuse is there, and says how to install it until then", () => {
++    const capabilities = {
++      host: { platform: "win32" as const, label: "Windows" },
++      localComputer: { available: false, enabled: false, status: "unavailable", reasonCode: "cua-driver-blocked" },
++    } as DesktopCapabilities;
++    expect(localComputerSelectable({ capabilities, providerSupportsLocal: true })).toBe(true);
++    expect(localComputerDisabledReason({ capabilities, providerSupportsLocal: true, winuse: { installed: true } })).toBeNull();
++    expect(localComputerDisabledReason({ capabilities, providerSupportsLocal: true, winuse: { installed: false } })).toBe(
++      "Bots use this PC through winuse, which isn't installed yet. To install it, run this in PowerShell: irm https://raw.githubusercontent.com/hoangvu12/winuse/main/install.ps1 | iex",
++    );
++    expect(localComputerDisabledReason({ capabilities, providerSupportsLocal: false, winuse: { installed: true } })).toBe(en["computer.problem.localAiCannot"]);
++  });
++
+   it("states that Linux Auto never selects this computer", () => {
+     expect(
+       autoSelectsLocalComputer({
+diff --git a/src/lib/local-computer.ts b/src/lib/local-computer.ts
+index 5afcd2a9b5b721ce113ddd7926ee6fdebfee0e3a..56ccbfa6653f11efd2871307973359cbbc433b92 100644
+--- a/src/lib/local-computer.ts
++++ b/src/lib/local-computer.ts
+@@ -1,5 +1,6 @@
+ import { t } from "./i18n";
+-import type { Bot, InstanceInfo } from "@/state/store";
++import type { Bot, ConfigStatus, InstanceInfo } from "@/state/store";
++import { WINUSE_INSTALL } from "../../shared/winuse";
+ 
+ export function instanceSupportsLocalComputer(
+   instances: InstanceInfo[],
+@@ -29,9 +30,11 @@ export function localComputerSelectable({
+ export function localComputerDisabledReason({
+   capabilities,
+   providerSupportsLocal,
++  winuse,
+ }: {
+   capabilities: DesktopCapabilities;
+   providerSupportsLocal: boolean;
++  winuse?: ConfigStatus["thisComputerWinuse"];
+ }): string | null {
+   if (!providerSupportsLocal) return t("computer.problem.localAiCannot");
+   if (capabilities.localComputer.available) return null;
+@@ -43,7 +46,10 @@ export function localComputerDisabledReason({
+     return capabilities.localComputer.message ?? t("computer.problem.localNotReady");
+   }
+   if (capabilities.host.label === "browser") return t("computer.problem.localNeedsApp");
+-  if (capabilities.host.platform === "win32") return t("computer.problem.localWindows");
++  if (capabilities.host.platform === "win32") {
++    if (!winuse) return t("computer.problem.localWindows");
++    return winuse.installed ? null : t("computer.problem.localWinuseMissing", { command: WINUSE_INSTALL });
++  }
+   return t("computer.problem.localMac");
+ }
+ 
+diff --git a/src/locales/de.json b/src/locales/de.json
+index 1ddfa3ec2165c20d16ab9b539e6ab036f45e8b0b..2b3f3f910c9bd6a7505ae544ccf08d646971cfa5 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -5022,6 +5022,7 @@
+   "computer.problem.localNotReady": "Bots können diesen Computer noch nicht benutzen. Starte {app} neu und versuche es noch einmal.",
+   "computer.problem.localNeedsApp": "Nur die {app}-App auf diesem Computer kann einen Bot ihn benutzen lassen. Öffne die App hier, um ihn zu benutzen.",
+   "computer.problem.localWindows": "Bots können diesen PC gerade nicht benutzen. Starte {app} neu, und wenn das nicht hilft, öffne Einstellungen → Updates → Diagnose.",
++  "computer.problem.localWinuseMissing": "Bots benutzen diesen PC über winuse, das noch nicht installiert ist. Führe zum Installieren diesen Befehl in PowerShell aus: {command}",
+   "computer.problem.localMac": "Bots können diesen Mac noch nicht nutzen. Prüfe unter Systemeinstellungen → Datenschutz & Sicherheit, ob Dusk Bot die Berechtigungen für Bildschirmaufnahme und Bedienungshilfen hat, und starte die App dann neu.",
+   "computer.problem.localRemoteServer": "Bots auf deinem eigenen Server können diesen Computer nicht nutzen. Wechsle zurück zu diesem Computer, um ihn zu nutzen.",
+   "computer.problem.oldImage": "Update bereit",
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 4d648443678ad986637d6829f4b31cbee303f7fa..9799e021ee4e6c0ad0931268e3e0e67615cccb3c 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -5228,6 +5228,7 @@
+   "computer.problem.localNotReady": "Bots can't use this computer yet. Restart {app} and try again.",
+   "computer.problem.localNeedsApp": "Only the {app} app on this computer can let a bot use it. Open the app here to use it.",
+   "computer.problem.localWindows": "Bots can't use this PC right now. Restart {app}, and if that doesn't help, open settings → updates → diagnostics.",
++  "computer.problem.localWinuseMissing": "Bots use this PC through winuse, which isn't installed yet. To install it, run this in PowerShell: {command}",
+   "computer.problem.localMac": "Bots can't use this Mac yet. Check that Dusk Bot is allowed under Screen Recording and Accessibility in System Settings → Privacy & Security, then restart it.",
+   "computer.problem.localRemoteServer": "Bots on your own server can't use this computer. Switch back to this computer to use it.",
+   "computer.problem.oldImage": "Update ready",
+diff --git a/src/locales/es.json b/src/locales/es.json
+index 31b8eab6b018adb1712d9114c5b278f5fe9a7329..b177d49418ab0c67d82b7b38e4289054bfd56ba2 100644
+--- a/src/locales/es.json
++++ b/src/locales/es.json
+@@ -4981,6 +4981,7 @@
+   "computer.problem.localNotReady": "Los bots todavía no pueden usar este equipo. Reinicia {app} y vuelve a intentarlo.",
+   "computer.problem.localNeedsApp": "Solo la app de {app} en este equipo puede dejar que un bot lo use. Abre la app aquí para usarlo.",
+   "computer.problem.localWindows": "Los bots no pueden usar este PC ahora mismo. Reinicia {app} y, si no se arregla, abre Ajustes → Updates → Diagnóstico.",
++  "computer.problem.localWinuseMissing": "Los bots usan este PC a través de winuse, que aún no está instalado. Para instalarlo, ejecuta esto en PowerShell: {command}",
+   "computer.problem.localMac": "Los bots aún no pueden usar este Mac. Comprueba que Dusk Bot tenga permiso en Grabación de pantalla y Accesibilidad, en Ajustes del Sistema → Privacidad y seguridad, y luego reinícialo.",
+   "computer.problem.localRemoteServer": "Los bots de tu propio servidor no pueden usar este equipo. Vuelve a este equipo para usarlo.",
+   "computer.problem.oldImage": "Actualización disponible",
+diff --git a/src/locales/fr.json b/src/locales/fr.json
+index 4d3bad39a14df281bb14de2be542e748990795cb..17cd633e26720f3dcd54ba6e4349e5a44d7c3919 100644
+--- a/src/locales/fr.json
++++ b/src/locales/fr.json
+@@ -2280,6 +2280,7 @@
+   "computer.problem.localNotReady": "Les bots ne peuvent pas encore utiliser cet ordinateur. Redémarrez {app} et réessayez.",
+   "computer.problem.localNeedsApp": "Seule l'app {app} sur cet ordinateur peut laisser un bot l'utiliser. Ouvrez l'app ici pour l'utiliser.",
+   "computer.problem.localWindows": "Les bots ne peuvent pas utiliser ce PC pour le moment. Redémarrez {app} et, si cela ne suffit pas, ouvrez Paramètres → Updates → Diagnostic.",
++  "computer.problem.localWinuseMissing": "Les bots utilisent ce PC via winuse, qui n'est pas encore installé. Pour l'installer, exécutez ceci dans PowerShell : {command}",
+   "computer.problem.localMac": "Les bots ne peuvent pas encore utiliser ce Mac. Vérifiez que Dusk Bot est autorisé dans les rubriques Enregistrement de l'écran et Accessibilité des réglages système → Confidentialité et sécurité, puis redémarrez-le.",
+   "place.view.vm.short": "Séparé de votre écran",
+   "place.view.browserOff.short": "Désactivé",
+diff --git a/src/locales/hi.json b/src/locales/hi.json
+index 467807c79675f24fe812707d683c891d7850a5d4..a132806d3fd1663fa9bcc171d08af317cecc083d 100644
+--- a/src/locales/hi.json
++++ b/src/locales/hi.json
+@@ -2280,6 +2280,7 @@
+   "computer.problem.localNotReady": "बॉट अभी इस कंप्यूटर का इस्तेमाल नहीं कर सकते। {app} को फिर से शुरू करें और दोबारा कोशिश करें।",
+   "computer.problem.localNeedsApp": "सिर्फ़ इस कंप्यूटर पर मौजूद {app} ऐप ही किसी बॉट को इसका इस्तेमाल करने दे सकता है। इसे इस्तेमाल करने के लिए यहाँ ऐप खोलें।",
+   "computer.problem.localWindows": "बॉट अभी इस PC का इस्तेमाल नहीं कर सकते। {app} को फिर से शुरू करें, और अगर इससे बात न बने तो सेटिंग्स → Updates → डायग्नोस्टिक्स खोलें।",
++  "computer.problem.localWinuseMissing": "बॉट इस PC का इस्तेमाल winuse के ज़रिए करते हैं, जो अभी इंस्टॉल नहीं है। इसे इंस्टॉल करने के लिए PowerShell में यह चलाएँ: {command}",
+   "computer.problem.localMac": "बॉट अभी इस Mac का इस्तेमाल नहीं कर सकते। जाँचें कि सिस्टम सेटिंग्स → गोपनीयता और सुरक्षा में स्क्रीन रिकॉर्डिंग और ऐक्सेसिबिलिटी के तहत Dusk Bot को अनुमति मिली है, फिर इसे दोबारा शुरू करें।",
+   "place.view.vm.short": "आपकी स्क्रीन से अलग",
+   "place.view.browserOff.short": "बंद है",
+diff --git a/src/locales/it.json b/src/locales/it.json
+index 7f5b1f69bae936a134c27561a011ac87308b9b3b..29130f5523aeb8ebef0c5e431680e3cb940b8b5c 100644
+--- a/src/locales/it.json
++++ b/src/locales/it.json
+@@ -5092,6 +5092,7 @@
+   "computer.problem.localNotReady": "I bot non possono ancora usare questo computer. Riavvia {app} e riprova.",
+   "computer.problem.localNeedsApp": "Solo l'app {app} su questo computer può farlo usare a un bot. Apri l'app qui per usarlo.",
+   "computer.problem.localWindows": "Al momento i bot non possono usare questo PC. Riavvia {app} e, se non basta, apri Impostazioni → Updates → Diagnostica.",
++  "computer.problem.localWinuseMissing": "I bot usano questo PC tramite winuse, che non è ancora installato. Per installarlo, esegui questo comando in PowerShell: {command}",
+   "computer.problem.localMac": "I bot non possono ancora usare questo Mac. Verifica che Dusk Bot sia autorizzato in Registrazione schermo e Accessibilità in Impostazioni di Sistema → Privacy e sicurezza, poi riavvialo.",
+   "ask.header.asks": "{name} chiede",
+   "ask.settled.chose": "Hai scelto:",
+diff --git a/src/locales/ja.json b/src/locales/ja.json
+index 786e6c6bbe3cf8086a1e6e3292cfeb3b13eef4bb..8ae65c16daea149ce0cfd14fcf797e5f76fdb3c5 100644
+--- a/src/locales/ja.json
++++ b/src/locales/ja.json
+@@ -5280,6 +5280,7 @@
+   "computer.problem.localNotReady": "ボットはまだこのコンピューターを使えません。{app} を再起動して、もう一度お試しください。",
+   "computer.problem.localNeedsApp": "ボットにこのコンピューターを使わせることができるのは、ここにある {app} アプリだけです。使うには、ここでアプリを開いてください。",
+   "computer.problem.localWindows": "ボットは今この PC を使えません。{app} を再起動し、それでも直らない場合は「設定 → Updates → 診断情報」を開いてください。",
++  "computer.problem.localWinuseMissing": "ボットは winuse を通してこの PC を使いますが、winuse はまだインストールされていません。インストールするには、PowerShell で次を実行してください: {command}",
+   "computer.problem.localMac": "ボットはまだこの Mac を使えません。システム設定 → プライバシーとセキュリティで、Dusk Bot の画面収録とアクセシビリティが許可されていることを確認し、Dusk Bot を再起動してください。",
+   "ask.header.asks": "{name}からの質問",
+   "ask.settled.chose": "選んだ回答:",
+diff --git a/src/locales/ko.json b/src/locales/ko.json
+index c161929c2d70fdada25980897d95583f2daf6725..be781118bab39c2261679899f765bbfcb4af8882 100644
+--- a/src/locales/ko.json
++++ b/src/locales/ko.json
+@@ -3727,6 +3727,7 @@
+   "computer.problem.localNotReady": "아직 봇이 이 컴퓨터를 쓸 수 없어요. {app}을 다시 시작한 뒤 다시 시도하세요.",
+   "computer.problem.localNeedsApp": "이 컴퓨터의 {app} 앱만 봇이 이 컴퓨터를 쓰게 할 수 있어요. 쓰려면 여기서 앱을 여세요.",
+   "computer.problem.localWindows": "지금은 봇이 이 PC를 쓸 수 없어요. {app}을 다시 시작하고, 그래도 안 되면 설정 → 업데이트 → 진단을 여세요.",
++  "computer.problem.localWinuseMissing": "봇은 winuse로 이 PC를 사용하는데, winuse가 아직 설치되지 않았어요. 설치하려면 PowerShell에서 다음을 실행하세요: {command}",
+   "computer.problem.localMac": "봇이 아직 이 Mac을 사용할 수 없어요. 시스템 설정 → 개인정보 보호 및 보안의 화면 기록과 손쉬운 사용에서 Dusk Bot이 허용되어 있는지 확인한 뒤, 앱을 다시 시작하세요.",
+   "computer.problem.localRemoteServer": "내 서버에 있는 봇은 이 컴퓨터를 쓸 수 없어요. 쓰려면 이 컴퓨터로 돌아오세요.",
+   "computer.problem.oldImage": "업데이트 준비됨",
+diff --git a/src/locales/pl.json b/src/locales/pl.json
+index b7b3b35ded89aa39a3dc2a1f06672f31c0476773..f4a92cbefe19599f75abbd0794749b91d0a445c9 100644
+--- a/src/locales/pl.json
++++ b/src/locales/pl.json
+@@ -5253,6 +5253,7 @@
+   "computer.problem.localNotReady": "Boty nie mogą jeszcze korzystać z tego komputera. Uruchom ponownie {app} i spróbuj jeszcze raz.",
+   "computer.problem.localNeedsApp": "Tylko aplikacja {app} na tym komputerze może pozwolić botowi z niego korzystać. Otwórz tu aplikację, aby z niego korzystać.",
+   "computer.problem.localWindows": "Boty nie mogą teraz korzystać z tego komputera PC. Uruchom ponownie {app}, a jeśli to nie pomoże, otwórz Ustawienia → Updates → Diagnostyka.",
++  "computer.problem.localWinuseMissing": "Boty korzystają z tego komputera PC przez winuse, którego jeszcze nie zainstalowano. Aby go zainstalować, uruchom to w PowerShell: {command}",
+   "computer.problem.localMac": "Boty nie mogą jeszcze korzystać z tego Maca. Sprawdź, czy Dusk Bot ma uprawnienia do nagrywania ekranu i dostępności w Ustawieniach systemowych → Prywatność i ochrona, a następnie uruchom aplikację ponownie.",
+   "ask.header.asks": "{name} pyta",
+   "ask.settled.chose": "Wybrano:",
+diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
+index ae7b7ca4c3ab16e4b34ba1b1213798cadd398c97..a2ccbec9e2050c120f2c2a60bd0d4b0cb2976fac 100644
+--- a/src/locales/pt-br.json
++++ b/src/locales/pt-br.json
+@@ -5130,6 +5130,7 @@
+   "computer.problem.localNotReady": "Os bots ainda não podem usar este computador. Reinicie o {app} e tente de novo.",
+   "computer.problem.localNeedsApp": "Só o app {app} neste computador pode deixar um bot usá-lo. Abra o app aqui para usá-lo.",
+   "computer.problem.localWindows": "Os bots não podem usar este PC agora. Reinicie o {app} e, se não resolver, abra Configurações → Updates → Diagnóstico.",
++  "computer.problem.localWinuseMissing": "Os bots usam este PC pelo winuse, que ainda não está instalado. Para instalá-lo, execute isto no PowerShell: {command}",
+   "computer.problem.localMac": "Os bots ainda não podem usar este Mac. Confira se o Dusk Bot tem permissão de gravação de tela e acessibilidade em ajustes do sistema → privacidade e segurança e reinicie o app.",
+   "ask.header.asks": "{name} pergunta",
+   "ask.settled.chose": "Você escolheu:",
+diff --git a/src/locales/ru.json b/src/locales/ru.json
+index 0c870f42441ebd5d9837919e3d993d5bc6992fc4..7d9f356c7dd9f0bdf8c073177f698dbe986ce6d8 100644
+--- a/src/locales/ru.json
++++ b/src/locales/ru.json
+@@ -5261,6 +5261,7 @@
+   "computer.problem.localNotReady": "Боты пока не могут пользоваться этим компьютером. Перезапустите {app} и попробуйте ещё раз.",
+   "computer.problem.localNeedsApp": "Разрешить боту пользоваться этим компьютером может только приложение {app} на нём. Откройте приложение здесь, чтобы им пользоваться.",
+   "computer.problem.localWindows": "Сейчас боты не могут пользоваться этим ПК. Перезапустите {app}, а если это не поможет, откройте Настройки → Updates → Диагностика.",
++  "computer.problem.localWinuseMissing": "Боты пользуются этим ПК через winuse, но он ещё не установлен. Чтобы установить его, выполните в PowerShell: {command}",
+   "computer.problem.localMac": "Боты пока не могут использовать этот Mac. Проверьте, что для Dusk Bot разрешены запись экрана и универсальный доступ в разделе «Системные настройки → Конфиденциальность и безопасность», затем перезапустите приложение.",
+   "ask.header.asks": "{name} спрашивает",
+   "ask.settled.chose": "Вы выбрали:",
+diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
+index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf94a88ee10 100644
+--- a/src/locales/source-hashes.json
++++ b/src/locales/source-hashes.json
+@@ -9902,7 +9902,8 @@
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
+     },
+     "es": {
+       "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
+@@ -19758,7 +19759,8 @@
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
+     },
+     "fr": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -23195,7 +23197,8 @@
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
+     },
+     "hi": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -26630,7 +26633,8 @@
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
+     },
+     "it": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -32736,7 +32740,8 @@
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
+     },
+     "ja": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -39028,7 +39033,8 @@
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
+     },
+     "ko": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -45705,7 +45711,8 @@
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
+     },
+     "pl": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -51971,7 +51978,8 @@
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
+     },
+     "pt-br": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -58114,7 +58122,8 @@
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
+     },
+     "ru": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -64387,7 +64396,8 @@
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
+     },
+     "tr": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -69645,7 +69655,8 @@
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
+     },
+     "uk": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -73381,7 +73392,8 @@
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
+     },
+     "vi": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -78639,7 +78651,8 @@
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
+     },
+     "zh": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -86423,7 +86436,8 @@
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
+     },
+     "zh-tw": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -92658,7 +92672,8 @@
+       "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
+       "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
+       "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
+-      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3"
++      "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
++      "computer.problem.localWinuseMissing": "13d53985538d08e4b68dee981e166cf3153989d6931501845fd2d436a33c88ad"
+     }
+   }
+ }
+diff --git a/src/locales/tr.json b/src/locales/tr.json
+index 0481c7dbd7c3fad6177e88700886165940ad84e1..2d2f9adb8396ed1cd5cd64aefe919d62883aabec 100644
+--- a/src/locales/tr.json
++++ b/src/locales/tr.json
+@@ -4185,6 +4185,7 @@
+   "computer.problem.localNotReady": "Botlar bu bilgisayarı henüz kullanamaz. {app}'u yeniden başlatıp tekrar deneyin.",
+   "computer.problem.localNeedsApp": "Bir botun bu bilgisayarı kullanmasına yalnızca buradaki {app} uygulaması izin verebilir. Kullanmak için uygulamayı burada açın.",
+   "computer.problem.localWindows": "Botlar şu anda bu PC'yi kullanamıyor. {app}'u yeniden başlatın; işe yaramazsa Ayarlar → Updates → Tanılama bölümünü açın.",
++  "computer.problem.localWinuseMissing": "Botlar bu PC'yi winuse üzerinden kullanır, ancak winuse henüz yüklü değil. Yüklemek için PowerShell'de şunu çalıştırın: {command}",
+   "computer.problem.localMac": "Botlar henüz bu Mac'i kullanamıyor. Sistem Ayarları → Gizlilik ve Güvenlik bölümünde Ekran Kaydı ve Erişilebilirlik izinlerinin Dusk Bot için açık olduğunu kontrol et, ardından uygulamayı yeniden başlat.",
+   "cloudBuy.color.slate": "Arduvaz",
+   "cloudBuy.extra.defaultName": "Cloud {number}",
+diff --git a/src/locales/uk.json b/src/locales/uk.json
+index 63af4ab1b02fefb6551e629eabf8b2cc128860b2..3cc223256e741e28282a2473f3526427469f9756 100644
+--- a/src/locales/uk.json
++++ b/src/locales/uk.json
+@@ -2581,6 +2581,7 @@
+   "computer.problem.localNotReady": "Боти поки не можуть користуватися цим комп’ютером. Перезапустіть {app} і спробуйте ще раз.",
+   "computer.problem.localNeedsApp": "Дозволити боту користуватися цим комп’ютером може лише застосунок {app} на ньому. Відкрийте застосунок тут, щоб ним користуватися.",
+   "computer.problem.localWindows": "Зараз боти не можуть користуватися цим ПК. Перезапустіть {app}, а якщо це не допоможе, відкрийте Налаштування → Updates → Діагностика.",
++  "computer.problem.localWinuseMissing": "Боти користуються цим ПК через winuse, але його ще не встановлено. Щоб установити його, виконайте в PowerShell: {command}",
+   "computer.problem.localMac": "Боти ще не можуть користуватися цим Mac. Перевірте, чи надано Dusk Bot дозволи на запис екрана й доступність у розділі «Системні параметри → Приватність і безпека», а потім перезапустіть застосунок.",
+   "place.view.vm.short": "Окремо від вашого екрана",
+   "place.view.browserOff.short": "Вимкнено",
+diff --git a/src/locales/vi.json b/src/locales/vi.json
+index 8b5c7c6ea1a5961e3aff3a11078a53b92420ec26..a21a6e6c659eba3b72200773eefb9e7665c579c7 100644
+--- a/src/locales/vi.json
++++ b/src/locales/vi.json
+@@ -4185,6 +4185,7 @@
+   "computer.problem.localNotReady": "Bot chưa dùng được máy tính này. Hãy khởi động lại {app} rồi thử lại.",
+   "computer.problem.localNeedsApp": "Chỉ ứng dụng {app} trên máy tính này mới cho bot dùng nó được. Hãy mở ứng dụng ở đây để dùng.",
+   "computer.problem.localWindows": "Hiện bot không dùng được PC này. Hãy khởi động lại {app}, nếu vẫn không được thì mở Cài đặt → Updates → Chẩn đoán.",
++  "computer.problem.localWinuseMissing": "Bot dùng PC này qua winuse, nhưng winuse chưa được cài. Để cài, hãy chạy lệnh này trong PowerShell: {command}",
+   "computer.problem.localMac": "Bot chưa thể sử dụng máy Mac này. Hãy kiểm tra để đảm bảo Dusk Bot được cấp quyền trong mục Ghi màn hình và Trợ năng tại Cài đặt hệ thống → Quyền riêng tư & bảo mật, rồi khởi động lại ứng dụng.",
+   "cloudBuy.color.slate": "Xám đá",
+   "cloudBuy.extra.defaultName": "Cloud {number}",
+diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
+index 353c131e0d66b09e0d2af82610d4b47363b63785..a57ebd5bc85f22c6e9738e78d88fc26326aa272a 100644
+--- a/src/locales/zh-tw.json
++++ b/src/locales/zh-tw.json
+@@ -3186,6 +3186,7 @@
+   "computer.problem.localNotReady": "機器人目前還無法使用這台電腦。請重新啟動 {app} 後再試一次。",
+   "computer.problem.localNeedsApp": "只有這台電腦上的 {app} 應用程式能讓機器人使用它。請在這裡開啟應用程式來使用。",
+   "computer.problem.localWindows": "機器人目前無法使用這台 PC。請重新啟動 {app}；若仍無法解決，請開啟「設定 → Updates → 診斷資訊」。",
++  "computer.problem.localWinuseMissing": "機器人透過 winuse 使用這台 PC，但 winuse 尚未安裝。若要安裝，請在 PowerShell 中執行：{command}",
+   "computer.problem.localMac": "機器人目前還無法使用這台 Mac。請到系統設定 → 隱私權與安全性，確認已在螢幕錄製和輔助使用中允許 Dusk Bot，然後重新啟動 Dusk Bot。",
+   "computer.problem.oldImage": "更新已就緒",
+   "computer.problem.publicViewer": "私人桌面的檢視器對網路公開；請更換它",
+diff --git a/src/locales/zh.json b/src/locales/zh.json
+index e096c233fb8a006d6762755892903217bcf529bd..b84512c378a0b4377605cf762976d91b12eac25d 100644
+--- a/src/locales/zh.json
++++ b/src/locales/zh.json
+@@ -4055,6 +4055,7 @@
+   "computer.problem.localNotReady": "机器人暂时还不能使用这台电脑。请重启 {app} 后再试一次。",
+   "computer.problem.localNeedsApp": "只有这台电脑上的 {app} 应用才能让机器人使用它。请在这里打开应用来使用。",
+   "computer.problem.localWindows": "机器人现在无法使用这台 PC。请重启 {app}；如果仍不行，请打开「设置 → 更新 → 诊断信息」。",
++  "computer.problem.localWinuseMissing": "机器人通过 winuse 使用这台 PC，但 winuse 尚未安装。要安装它，请在 PowerShell 中运行：{command}",
+   "computer.problem.localMac": "机器人暂时无法使用这台 Mac。请在「系统设置 → 隐私与安全性」中检查是否已授予 Dusk Bot「屏幕录制」和「辅助功能」权限，然后重启 Dusk Bot。",
+   "computer.problem.localRemoteServer": "你自己的服务器上的机器人无法使用这台电脑。请切换回「这台电脑」后再使用。",
+   "computer.problem.oldImage": "更新已就绪",
+diff --git a/src/state/config-status.ts b/src/state/config-status.ts
+index 2b1ca725e7b8c9e22a3081845b260c0f1c0afbcd..37b05a028bef1be3d9d29e6f10c4bae5f428ba5d 100644
+--- a/src/state/config-status.ts
++++ b/src/state/config-status.ts
+@@ -162,6 +162,9 @@ export interface ConfigStatus {
+   /** False on a Linux server the desktop app did not launch: it has no screen to offer as "this computer". Absent from
+    * older servers. */
+   offersThisComputer?: boolean;
++  /** Present on a Windows server whose "this computer" is winuse, because no computer-use driver was handed to it;
++   * `installed` says whether winuse.exe is there yet. */
++  thisComputerWinuse?: { installed: boolean };
+   /** A Team Cloud: the team this server is the home of, and the Plan page (dusk cloud) where its people and plan
+    * are managed. Absent everywhere else. */
+   team?: { id: string; name: string; cloudPage?: string };

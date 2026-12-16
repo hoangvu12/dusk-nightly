@@ -1,0 +1,27 @@
+From 099974b9f7b702d07ba29c6f0f01cb419a0dcd9d Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Wed, 16 Dec 2026 19:17:39 +0000
+Subject: [PATCH] MCP: the Settings row of a server kept to one bot is covered
+ by the panel test
+
+---
+ src/components/McpServersPanel.add.test.ts | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/components/McpServersPanel.add.test.ts b/src/components/McpServersPanel.add.test.ts
+index a64d8acc953163578e4ac814269fc894de53eaf1..1622c232494e32f4d203752cb108b39eca34050e 100644
+--- a/src/components/McpServersPanel.add.test.ts
++++ b/src/components/McpServersPanel.add.test.ts
+@@ -266,6 +266,12 @@ describe("Keeping a server to one bot", () => {
+     expect(calls("PUT", `/api/mcp/servers/${name}`)[0]?.body, "an edit that leaves the choice alone sends none").not.toHaveProperty("bot");
+     expect(host.querySelector("[data-mcp-own-bot]")?.textContent).toBe("Only for Frost Context");
+ 
++    await act(async () => root.render(createElement(() => McpServersPanel({ rows: true }))));
++    await settle();
++    expect(host.querySelector("[data-mcp-own-bot]")?.textContent, "the row Settings shows").toBe(" · Only for Frost Context");
++    await act(async () => root.render(createElement(() => McpServersPanel())));
++    await settle();
++
+     await act(async () => host.querySelector<HTMLButtonElement>(`[aria-label='Edit ${name}']`)!.click());
+     await settle();
+     await choose("");

@@ -1,0 +1,167 @@
+From 12d7f6d1d9286cb89d8e3196728e155924798063 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 15:18:37 +0000
+Subject: [PATCH] Computers: a bot's own Auto or E2B host is not asked over ssh
+ before its first start makes it, and a bot switched to another computer has
+ its E2B sandbox paused
+
+---
+ server/computer-auto-box.e2e.test.ts | 11 +++++++++++
+ server/computer-hosts.ts             |  5 +++++
+ server/computers/computers.ts        |  9 +++++++--
+ server/e2b-computers.e2e.test.ts     | 17 ++++++++++++++++-
+ server/index.ts                      |  4 ++--
+ server/vps-computer.ts               |  3 ++-
+ 6 files changed, 43 insertions(+), 6 deletions(-)
+
+diff --git a/server/computer-auto-box.e2e.test.ts b/server/computer-auto-box.e2e.test.ts
+index f46200b293ecb120cf703e5b93fa87a5a4bf844d..7550c44bac901f96a72e9d0fc9f30d8e39c670cc 100644
+--- a/server/computer-auto-box.e2e.test.ts
++++ b/server/computer-auto-box.e2e.test.ts
+@@ -115,6 +115,17 @@ describe.skipIf(process.platform === "win32")("Auto uses the owner's SSH box fir
+     expect((await notes(bot.threadId)).filter((line) => line?.includes("runs on E2B"))).toEqual([]);
+   }, 120_000);
+ 
++  it("checks an Auto bot's computer before its first start without asking ssh for a host no config names", async () => {
++    const bot = await autoBot("Checked first");
++    const mark = sshCalls().length;
++    const checked = await api(`/api/bots/${bot.id}/computer`);
++    expect(checked.body).toMatchObject({ container: "missing", problem: "No dusk bot container exists for this bot on the VPS" });
++    expect(sshCalls().slice(mark).filter((call) => call.block.length === 0).map((call) => call.args.at(-2))).toEqual([]);
++
++    await provision(bot);
++    expect(container(bot.id)).toMatchObject({ State: { Running: true } });
++  }, 120_000);
++
+   it("keeps an Auto bot that got E2B while the boxes were down on E2B once they are back, across a restart", async () => {
+     boxIsDown(STUDIO, true);
+     boxIsDown(ATTIC, true);
+diff --git a/server/computer-hosts.ts b/server/computer-hosts.ts
+index a8035ae39cd6d9b797ef741443579d38348b743e..5a7ffc452fe762bffab87bcc4d072391b727176b 100644
+--- a/server/computer-hosts.ts
++++ b/server/computer-hosts.ts
+@@ -13,6 +13,7 @@ export interface ComputerHosts {
+   autoActivity(botId: string): void;
+   threadComputerAlias(botId: string, threadId: string): string | null;
+   label(host: string, owner: HostOwner | undefined): string | null;
++  inSshConfig(host: string): boolean;
+ }
+ 
+ export type HostOwner = { kind: "e2b"; computerId: string; botId: string } | { kind: "auto"; botId: string };
+@@ -60,6 +61,10 @@ export function createdOnDesktopStart(host: string | null): boolean {
+   return Boolean(host && ownersByHost.has(host));
+ }
+ 
++export function awaitsFirstStart(host: string): boolean {
++  return Boolean(hosts && ownersByHost.has(host) && !hosts.inSshConfig(host));
++}
++
+ export function hostLabel(host: string): string | null {
+   return hosts?.label(host, ownersByHost.get(host)) ?? null;
+ }
+diff --git a/server/computers/computers.ts b/server/computers/computers.ts
+index 960ff1d0ff1290f71aca76e33e482b077bf0b5f5..eda3ffc285d1c22047a08e01e0617337efc11c2e 100644
+--- a/server/computers/computers.ts
++++ b/server/computers/computers.ts
+@@ -207,6 +207,10 @@ export function startComputers(deps: ComputersDeps) {
+       const named = computers.find((computer) => computer.id === decided || aliasOf(computer) === host);
+       return named?.name ?? (owner?.kind === "auto" ? computers.find((computer) => computer.kind === "ssh")?.name ?? null : null);
+     },
++    inSshConfig(host) {
++      const config = join(sshDir, VPS_COMPUTERS_CONFIG);
++      return existsSync(config) && readFileSync(config, "utf8").split("\n").includes(`Host ${host}`);
++    },
+   });
+ 
+   let settling: Promise<void> | null = null;
+@@ -214,8 +218,9 @@ export function startComputers(deps: ComputersDeps) {
+     const bot = deps.store.bot(botId) as (BotRecord & { movedTo?: unknown }) | null | undefined;
+     if (!bot) return "remove";
+     if (bot.movedTo) return "leave";
+-    const onAuto = !bot.vpsAlias && (bot.computer === undefined || bot.computer === "cloud");
+-    return onAuto || bot.vpsAlias === aliasOf({ id: computerId, kind: "e2b" }) || choice.chosenByThreadsOf(botId).has(computerId) ? "keep" : "pause";
++    const onCloud = bot.computer === undefined || bot.computer === "cloud";
++    const onThisE2b = onCloud && (!bot.vpsAlias || bot.vpsAlias === aliasOf({ id: computerId, kind: "e2b" }));
++    return onThisE2b || choice.chosenByThreadsOf(botId).has(computerId) ? "keep" : "pause";
+   };
+ 
+   function apply(): void {
+diff --git a/server/e2b-computers.e2e.test.ts b/server/e2b-computers.e2e.test.ts
+index ed4832d78c2595f51988af958e0589b25cf2bdd4..aa058c66f9c82168fc53bb51f3977afc199f41cb 100644
+--- a/server/e2b-computers.e2e.test.ts
++++ b/server/e2b-computers.e2e.test.ts
+@@ -86,8 +86,9 @@ describe("E2B added once in Computers", () => {
+   it("checks a bot's computer the way the background upkeep does without creating or resuming its sandbox", async () => {
+     const bot = await botOnE2b("Upkeep");
+     const existing = new Set(fake.sandboxes.keys());
+-    await api(`/api/bots/${bot.id}/computer`);
++    const first = await api(`/api/bots/${bot.id}/computer`);
+     expect(fake.sandboxes.size, "a status check creates no sandbox").toBe(existing.size);
++    expect(first.body, "a sandbox not made yet is a computer to create, not one that can't be reached").toMatchObject({ container: "missing", problem: "No dusk bot container exists for this bot on the VPS" });
+ 
+     await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
+     const created = [...fake.sandboxes.values()].filter((one) => !existing.has(one.id));
+@@ -106,6 +107,20 @@ describe("E2B added once in Computers", () => {
+     expect(sandbox.state, "the bot's next screen action resumes it").toBe("running");
+   }, 120_000);
+ 
++  it("pauses a bot's sandbox when the bot is switched to another computer", async () => {
++    const bot = await botOnE2b("Switches off");
++    const existing = new Set(fake.sandboxes.keys());
++    await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
++    const sandbox = [...fake.sandboxes.values()].find((one) => !existing.has(one.id))!;
++    expect(sandbox.state).toBe("running");
++
++    const switched = await api(`/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "local" } });
++    expect(switched.status, JSON.stringify(switched.body)).toBe(200);
++    const deadline = Date.now() + 15_000;
++    while (sandbox.state !== "paused" && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 250));
++    expect(sandbox.state).toBe("paused");
++  }, 120_000);
++
+   it("deletes the bots' sandboxes when E2B is removed, and puts its bots back on choosing for themselves", async () => {
+     const removed = await api<{ computers: WireComputer[] }>(`/api/computers/${computer.id}`, { method: "DELETE" });
+     expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+diff --git a/server/index.ts b/server/index.ts
+index 3cda2a522706f3ae3945809cca4537ec35a900f6..b1a8871543dafac7364061e140313debfa1d417a 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -220,7 +220,7 @@ import {
+   newId,
+ } from "./contracts.ts";
+ import { retryLine } from "./retry-line.ts";
+-import { automaticBackups, recoveryCapabilityError, startupBackups } from "./automatic-recovery.ts"; import { backupsWithout, createTurnModels } from "./own-models.ts"; import { createdOnDesktopStart, withThreadComputer } from "./computer-hosts.ts"; import { createGoneModel } from "./host/gone-model.ts"; import { chatBackups } from "./chat-backups.ts";
++import { automaticBackups, recoveryCapabilityError, startupBackups } from "./automatic-recovery.ts"; import { backupsWithout, createTurnModels } from "./own-models.ts"; import { awaitsFirstStart, createdOnDesktopStart, withThreadComputer } from "./computer-hosts.ts"; import { createGoneModel } from "./host/gone-model.ts"; import { chatBackups } from "./chat-backups.ts";
+ import { createQuotaSwitchHost } from "./host/quota-switch.ts"; import { quotaSwitchEnabled } from "./quota-switch.ts";
+ import { decodeGeneratedImage } from "./generated-image.ts";
+ import { isDiskFull } from "./sqlite-rollback.ts"; import { configureDiskRoom, guardDiskFullRejections, reserveBytesFromEnv } from "./disk-room.ts"; import { createStorageHost } from "./host/storage-host.ts"; import { createMcpServersHost } from "./host/mcp-servers-host.ts"; import { createLimitTakeover, signedOutStop } from "./host/limit-takeover.ts"; import { createRateLimitWaits } from "./rate-limit-wait.ts";
+@@ -6166,7 +6166,7 @@ setVpsCapacityHost(createVpsCapacityHost({ containerName: vps.vpsContainerName,
+ 
+ // after a server update, and every so often: each outdated bot desktop nothing uses is replaced on its home volume
+ const vpsDesktopTargets = () => [
+-  ...store.bots.filter(bot => !inheritedTeamComputer(bot) && vpsSshAliasForBot(cfg, bot)).map(bot => ({ ownerId: bot.id, label: bot.name, config: vpsConfigForBot(cfg, bot) })),
++  ...store.bots.filter(bot => { const alias = !inheritedTeamComputer(bot) && vpsSshAliasForBot(cfg, bot); return alias && !awaitsFirstStart(alias); }).map(bot => ({ ownerId: bot.id, label: bot.name, config: vpsConfigForBot(cfg, bot) })),
+   ...teamComputers.list().map(computer => ({ ...teamComputerVpsTarget(cfg, computer), label: computer.name })).filter(target => vpsSshAlias(target.config)),
+ ]; const desktopInUse = (target: { ownerId: string }) => remoteComputerLifecycleBusyOwners.has(target.ownerId) || managedVpsOwners().some(owner => owner.botId === target.ownerId && owner.inUse);
+ const vpsDesktopUpdates = createVpsDesktopUpdater({
+diff --git a/server/vps-computer.ts b/server/vps-computer.ts
+index dd0e224f7fe729a8773e6235d9b316b51ee43d42..3ecd008055c38c57d82907d416c3a9b385d4f681 100644
+--- a/server/vps-computer.ts
++++ b/server/vps-computer.ts
+@@ -38,7 +38,7 @@ import {
+ import { DATA_DIR, isValidSshAlias, vpsSshAlias, type AppConfig } from "./config.ts";
+ import { augmentedPath } from "./env-path.ts";
+ import { killCliTree, spawnCli } from "./procs.ts";
+-import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts"; import { prepareHostForDesktop } from "./computer-hosts.ts";
++import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts"; import { awaitsFirstStart, prepareHostForDesktop } from "./computer-hosts.ts";
+ import { boxChromeExecArgs, boxChromeRelay, forwardViewer, isThisServerVps } from "./vps-local.ts";
+ import { sshViewer } from "./vps-viewer.ts";
+ import { dockerUnreachableProblem, gateDockerHost, retryTransient } from "./vps-docker-transport.ts";
+@@ -476,6 +476,7 @@ async function computeVpsComputerStatus(
+   const alias = vpsSshAlias(cfg);
+   const status = emptyStatus(botId, alias, prefer);
+   if (!alias) return status;
++  if (awaitsFirstStart(alias)) return { ...status, daemonUp: true, problem: "No dusk bot container exists for this bot on the VPS" };
+   viewerConnections.delete(`${alias}:${status.container_name}`);
+   const run = (args: string[], timeoutMs = 10_000, input?: string) =>
+     runner(vpsDockerArgs(alias, args), { timeoutMs, input });

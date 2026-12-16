@@ -1,0 +1,389 @@
+From 3c4d25b7e1f07c462e9051688e4191cc419ee522 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Wed, 16 Dec 2026 17:05:03 +0000
+Subject: [PATCH] Computers: an Auto bot's VPS desktop wakes only when a turn
+ calls a computer tool or the person asks for the screen, not before every
+ handoff, routine or new bot's first turn
+
+A turn that cannot pick its computer (a handoff, a coordination resume, a routine, a new bot's intro, a teammate's ask) mounted the desktop by starting it before the model ran. On Auto it now mounts the asleep desktop's tools, and the first computer call wakes it in that turn. A computer the person chose, and the turn that continues the bot's own pick, still start up front.
+
+The background prewake read the whole turn text, so a coordination brief ("a connected app, the web, a signed-in browser, then the computer") woke every teammate. It now reads only the person's own message, for computer, desktop, screen or screenshot; on Auto a turn after computer work no longer wakes it in advance.
+---
+ server/computer-prewake.test.ts      | 54 +++++++++++++++++-----------
+ server/computer-prewake.ts           | 20 +++++++----
+ server/index.ts                      | 16 +++++----
+ server/vps-capacity.test.ts          | 15 +++++---
+ server/vps-turn-start.ts             | 14 +++-----
+ server/vps-wakes-on-call.e2e.test.ts | 53 +++++++++++++++++++++++++++
+ 6 files changed, 124 insertions(+), 48 deletions(-)
+
+diff --git a/server/computer-prewake.test.ts b/server/computer-prewake.test.ts
+index 1eb9ac8d8e40bbeb524e9b993eabb4d8046042dc..5cd663708338b58c6bb9c7e7ef23c33acec24019 100644
+--- a/server/computer-prewake.test.ts
++++ b/server/computer-prewake.test.ts
+@@ -1,70 +1,84 @@
+ import { describe, expect, it, vi } from "vitest";
+-import { lastTurnUsedComputer, prewakeComputer, rememberComputerTurn, shouldPrewakeComputer, takeComputerLikely, type ComputerPrewakeInput } from "./computer-prewake.ts";
++import { computerLikely, lastTurnUsedComputer, prewakeComputer, rememberComputerTurn, takeComputerLikely, type ComputerPrewakeInput } from "./computer-prewake.ts";
+ import { ComputerToolLists, createComputerRelay, type RelayBridge } from "./vps-computer-relay.ts";
+ 
+ const owner = { threadId: "thread", generation: "turn" };
+-const input: ComputerPrewakeInput = { place: "auto", ownComputer: true, enabled: true, message: "hello", history: [] };
++const input: ComputerPrewakeInput = { place: "auto", ownComputer: true, enabled: true, personMessage: "hello", history: [] };
+ const row = (id: string, turnId: string, tool?: string) => ({ id, turnId, role: "bot" as const, kind: "activity" as const, ...(tool ? { tool: { name: tool } } : {}) });
+ 
+ function mockRelay(asleep = true) { return { asleep: vi.fn(() => asleep), wake: vi.fn(async () => {}) }; }
+ 
+ describe("computer prewake", () => {
+-  it.each(["computer", "browser", "open", "website", "app", "tab", "screen", "download"])("wakes for %s without waiting", (keyword) => {
++  it.each(["computer", "desktop", "screen", "screenshot"])("wakes for %s without waiting", (keyword) => {
+     const relay = mockRelay();
+     relay.wake.mockImplementation(() => new Promise(() => {}));
+-    expect(prewakeComputer(relay, owner, { ...input, message: `Please ${keyword.toUpperCase()} now` })).toBeUndefined();
++    expect(prewakeComputer(relay, owner, { ...input, personMessage: `Please ${keyword.toUpperCase()} now` })).toBeUndefined();
+     expect(relay.wake).toHaveBeenCalledWith(owner);
+   });
+ 
++  it.each(["open the app in a new tab", "download the report", "check the website", "use a signed-in browser"])("does not wake for everyday words: %s", (personMessage) => {
++    const relay = mockRelay();
++    prewakeComputer(relay, owner, { ...input, personMessage });
++    expect(relay.wake).not.toHaveBeenCalled();
++  });
++
+   it.each(["local", "vm", "off"] as const)("does not wake for the %s place", (place) => {
+     const relay = mockRelay();
+-    prewakeComputer(relay, owner, { ...input, place, message: "open browser" });
++    prewakeComputer(relay, owner, { ...input, place, personMessage: "take a screenshot" });
+     expect(relay.wake).not.toHaveBeenCalled();
+   });
+ 
+   it("skips unrelated chat, shared computers, disabled lifecycle and awake computers", () => {
+-    for (const override of [{}, { message: "application table" }, { message: "open", ownComputer: false }, { message: "open", enabled: false }]) {
++    for (const override of [{}, { personMessage: "screening table" }, { personMessage: "screen", ownComputer: false }, { personMessage: "screen", enabled: false }]) {
+       const relay = mockRelay();
+       prewakeComputer(relay, owner, { ...input, ...override });
+       expect(relay.wake).not.toHaveBeenCalled();
+     }
+     const relay = mockRelay(false);
+-    prewakeComputer(relay, owner, { ...input, message: "open" });
++    prewakeComputer(relay, owner, { ...input, personMessage: "screen" });
+     expect(relay.wake).not.toHaveBeenCalled();
+   });
+ 
+   it("uses only the previous turn, including computer shell tools and persisted history", () => {
+     const history = [row("1", "old", "mcp__computer__click"), row("2", "last", "computer_computer_exec"), row("3", "last")];
+     expect(lastTurnUsedComputer(history)).toBe(true);
+-    const relay = mockRelay();
+-    prewakeComputer(relay, owner, { ...input, place: "cloud", history });
+-    expect(relay.wake).toHaveBeenCalledOnce();
++    expect(computerLikely({ ...input, place: "cloud", history })).toBe(true);
+     expect(lastTurnUsedComputer([...history, row("4", "new", "mcp__browser__navigate")])).toBe(false);
+     expect(lastTurnUsedComputer([...history, row("4", "new", "Read")])).toBe(false);
+     expect(lastTurnUsedComputer([...history, { id: "now", role: "user", kind: "text" }], "now")).toBe(true);
+   });
+ 
++  it("on Auto leaves the computer asleep after a computer turn until the person asks for it; a chosen computer wakes", () => {
++    const history = [row("1", "last", "mcp__computer__click")];
++    const auto = mockRelay();
++    prewakeComputer(auto, owner, { ...input, place: "cloud", history });
++    expect(auto.wake).not.toHaveBeenCalled();
++    const chosen = mockRelay();
++    prewakeComputer(chosen, owner, { ...input, place: "cloud", personChoseComputer: true, history });
++    expect(chosen.wake).toHaveBeenCalledOnce();
++    const unlikely = mockRelay();
++    prewakeComputer(unlikely, owner, { ...input, place: "cloud", personChoseComputer: true });
++    expect(unlikely.wake).not.toHaveBeenCalled();
++  });
++
+   it("remembers the bot's last turn across threads and clears an older computer hint", () => {
+     const botId = "cross-thread-fixture";
+     rememberComputerTurn(botId, [row("other-thread", "other-turn", "mcp__computer__click")], "other-turn");
+-    const relay = mockRelay();
+-    prewakeComputer(relay, owner, { ...input, botId });
+-    expect(relay.wake).toHaveBeenCalledOnce();
++    expect(computerLikely({ ...input, botId })).toBe(true);
+     rememberComputerTurn(botId, [row("text-only", "newer-turn")], "newer-turn");
+-    prewakeComputer(relay, owner, { ...input, botId, history: [row("old-thread", "old-turn", "click")] });
+-    expect(relay.wake).toHaveBeenCalledOnce();
++    expect(computerLikely({ ...input, botId, history: [row("old-thread", "old-turn", "click")] })).toBe(false);
+   });
+ 
+   it("tells the turn being set up, once, whether its bot will likely use the computer", () => {
+-    shouldPrewakeComputer({ ...input, botId: "likely", message: "open dusk.bot" });
+-    shouldPrewakeComputer({ ...input, botId: "unlikely", message: "what is 2 + 2" });
++    computerLikely({ ...input, botId: "likely", personMessage: "take a screenshot of dusk.bot" });
++    computerLikely({ ...input, botId: "unlikely", personMessage: "what is 2 + 2" });
+     expect([takeComputerLikely("likely"), takeComputerLikely("likely"), takeComputerLikely("unlikely"), takeComputerLikely("never")]).toEqual([true, false, false, false]);
+   });
+ 
+   it("absorbs a failed background wake", async () => {
+     const relay = mockRelay();
+     relay.wake.mockRejectedValue(new Error("offline"));
+-    prewakeComputer(relay, owner, { ...input, message: "open" });
++    prewakeComputer(relay, owner, { ...input, personMessage: "screen" });
+     await Promise.resolve();
+     expect(relay.wake).toHaveBeenCalledOnce();
+   });
+@@ -75,7 +89,7 @@ describe("computer prewake", () => {
+     const request = vi.fn(async () => ({ result: { content: [] } }));
+     const relay = createComputerRelay({ lists: new ComputerToolLists(), open: () => ({ closed: false, request, close() {} }) });
+     relay.open(owner, { bridge: () => null, wake, toolsKey: "fixture" });
+-    prewakeComputer(relay, owner, { ...input, message: "open browser" });
++    prewakeComputer(relay, owner, { ...input, personMessage: "use the computer" });
+     const call = relay.request(owner, { method: "tools/call", params: { name: "screenshot" } });
+     expect(wake).toHaveBeenCalledOnce();
+     expect(request).not.toHaveBeenCalled();
+@@ -92,7 +106,7 @@ describe("computer prewake", () => {
+       const relay = createComputerRelay({ lists: new ComputerToolLists(), budgetMs: 120_000,
+         open: () => ({ closed: false, request, close() {} }) });
+       relay.open(owner, { bridge: () => null, wake: () => new Promise(() => {}), toolsKey: "fixture" });
+-      prewakeComputer(relay, owner, { ...input, message: "open" });
++      prewakeComputer(relay, owner, { ...input, personMessage: "screen" });
+       await vi.advanceTimersByTimeAsync(100_000);
+       const call = relay.request(owner, { method: "tools/call", params: { name: "screenshot" } });
+       await vi.advanceTimersByTimeAsync(20_000);
+diff --git a/server/computer-prewake.ts b/server/computer-prewake.ts
+index 71179d0d6e98f5e9a1e725cae4a5e1963b82d265..76c2f612ca01253dfe60674d0a11fc4b41d92625 100644
+--- a/server/computer-prewake.ts
++++ b/server/computer-prewake.ts
+@@ -11,7 +11,8 @@ export interface ComputerPrewakeInput {
+   place: "cloud" | "auto" | "local" | "vm" | "off" | undefined;
+   ownComputer: boolean;
+   enabled: boolean;
+-  message: string;
++  personMessage: string;
++  personChoseComputer?: boolean;
+   history: readonly HistoryRow[];
+   currentMessageId?: string;
+ }
+@@ -37,21 +38,26 @@ export function rememberComputerTurn(botId: string, history: readonly HistoryRow
+   lastComputerTurns.set(botId, history.some(row => row.turnId === turnId && row.role === "bot" && row.tool && toolSurfaceKind(row.tool.name) === "computer"));
+ }
+ 
+-export function shouldPrewakeComputer(input: ComputerPrewakeInput): boolean {
+-  const likely = input.enabled && input.ownComputer && (input.place === undefined || input.place === "auto" || input.place === "cloud")
+-    && (/\b(?:computer|browser|open|website|app|tab|screen|download)\b/i.test(input.message)
+-      || ((input.botId ? lastComputerTurns.get(input.botId) : undefined) ?? lastTurnUsedComputer(input.history, input.currentMessageId)));
++const ownComputerHere = (input: ComputerPrewakeInput) =>
++  input.enabled && input.ownComputer && (input.place === undefined || input.place === "auto" || input.place === "cloud");
++const asksForComputer = (message: string) => /\b(?:computer|desktop|screen|screenshot)\b/i.test(message);
++
++export function computerLikely(input: ComputerPrewakeInput): boolean {
++  const likely = ownComputerHere(input) && (asksForComputer(input.personMessage)
++    || ((input.botId ? lastComputerTurns.get(input.botId) : undefined) ?? lastTurnUsedComputer(input.history, input.currentMessageId)));
+   if (input.botId) likelyThisTurn.set(input.botId, likely);
+   return likely;
+ }
+ 
+-/** Whether the turn being set up for this bot will likely use its computer (the last shouldPrewakeComputer answer), once. */
+ export function takeComputerLikely(botId: string): boolean {
+   const likely = likelyThisTurn.get(botId) ?? false;
+   likelyThisTurn.delete(botId);
+   return likely;
+ }
+ 
++const wantsComputerNow = (input: ComputerPrewakeInput) =>
++  input.personChoseComputer ? computerLikely(input) : ownComputerHere(input) && asksForComputer(input.personMessage);
++
+ export function prewakeComputer(relay: Pick<ComputerRelay, "asleep" | "wake">, owner: RelayOwner, input: ComputerPrewakeInput): void {
+-  if (shouldPrewakeComputer(input) && relay.asleep(owner)) void relay.wake(owner).catch(() => {});
++  if (wantsComputerNow(input) && relay.asleep(owner)) void relay.wake(owner).catch(() => {});
+ }
+diff --git a/server/index.ts b/server/index.ts
+index b1a8871543dafac7364061e140313debfa1d417a..859d9377c1980e79963cad16a7c8501194c6fcfa 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -103,7 +103,7 @@ import { initialVpsMode, sharedVpsDefaults } from "./shared-vps-defaults.ts";
+ import type { BotDesktopProgress } from "./bot-desktop.ts";
+ import { createVpsLifecycleHost } from "./vps-lifecycle-host.ts";
+ import { createVpsCapacityHost, knownScreenCapacity, setVpsCapacityHost } from "./vps-capacity.ts";
+-import { prewakeComputer, shouldPrewakeComputer, rememberComputerTurn, takeComputerLikely } from "./computer-prewake.ts"; import { LAZY_VPS_NOTE, vpsTurnStartPlan, WAKES_ON_CALL_VPS_NOTE } from "./vps-turn-start.ts"; import { ComputerToolLists, createComputerRelay, relayedComputerSpec, vpsToolsKey, type RelayBridge, type RelayTurn } from "./vps-computer-relay.ts";
++import { computerLikely, prewakeComputer, rememberComputerTurn, takeComputerLikely } from "./computer-prewake.ts"; import { LAZY_VPS_NOTE, vpsTurnStartPlan, WAKES_ON_CALL_VPS_NOTE } from "./vps-turn-start.ts"; import { ComputerToolLists, createComputerRelay, relayedComputerSpec, vpsToolsKey, type RelayBridge, type RelayTurn } from "./vps-computer-relay.ts";
+ import type { VpsLifecycleResource, VpsLifecycleTarget, VpsLifecycleStage } from "./vps-lifecycle.ts";
+ import { closeVpsBrowser } from "./vps-browser-close.ts";
+ import { NO_EXEC_COMPUTER, VPS_EXEC_CHANGED, vpsContainerExec, withVpsGuestFile } from "./vps-exec.ts";
+@@ -6543,7 +6543,7 @@ function announceDesktopBuild(threadId: string): (step: BotDesktopProgress) => v
+ async function mountBotVps(
+   bot: BotRecord,
+   owner: TurnOwner,
+-  opts: { start: boolean; lazy?: boolean; prewake?: boolean; onClaimed: (capture: () => Promise<{ png: string; format: string }>) => void; onRejected?: (failure: string) => void },
++  opts: { start: boolean; lazy?: boolean; wakesOnCall?: boolean; onClaimed: (capture: () => Promise<{ png: string; format: string }>) => void; onRejected?: (failure: string) => void },
+ ) {
+   const botVpsConfig = vpsConfigForBot(cfg, bot), alias = vpsSshAlias(botVpsConfig)!, current = () => activeInternalGenerationByThread.get(owner.threadId) === owner.generation, vpsResource = `computer:vps:${vpsSshAliasForBot(cfg, bot)}:${bot.id}`;
+   const provision = () => vps.vpsComputerAction("provision", botVpsConfig, bot.id, undefined, { stillAllowed: current, onStarting: () => computerStateChanged(bot.id, alias, "starting"), onProgress: announceDesktopBuild(owner.threadId) });
+@@ -6565,9 +6565,10 @@ async function mountBotVps(
+     return (await attach(remote, remote.sshAlias, true)).bridge;
+   }).catch((error: unknown) => { if (turnVpsTargets.get(owner.threadId)?.generation !== owner.generation) vpsThreadEnded(bot.id, owner.threadId); throw error; });
+   return prepareVpsTurn(owner, bot.id, alias, async () => {
+-    let remote = await (opts.start && !opts.prewake ? provision() : vps.inspectVpsForAuto(botVpsConfig, bot.id));
++    let remote = await (opts.start && !opts.wakesOnCall ? provision() : vps.inspectVpsForAuto(botVpsConfig, bot.id));
+     // an outdated desktop that updates itself is asleep: the first call wakes it, which updates it on its home volume
+-    const asleep = Boolean((opts.lazy || opts.prewake) && !remote?.ready && remote?.daemonUp && (!vpsDesktopOutdated(remote) || vpsDesktopSelfUpdates(remote))); if (!asleep && opts.start && opts.prewake && !remote?.ready) remote = await provision();
++    const asleep = Boolean((opts.lazy || opts.wakesOnCall) && !remote?.ready && remote?.daemonUp && (!vpsDesktopOutdated(remote) || vpsDesktopSelfUpdates(remote))
++      && (!opts.start || computerRelay.knowsTools(vpsToolsKey(remote)))); if (!asleep && opts.start && opts.wakesOnCall && !remote?.ready) remote = await provision();
+     if (asleep && !computerRelay.knowsTools(vpsToolsKey(remote))) { computerRelay.open(owner, { bridge: () => attached?.bridge ?? null, wake, toolsKey: vpsToolsKey(remote) }); return { asleep: true as const }; }
+     if (!asleep && (!remote?.ready || !remote.sshAlias)) return { problem: remote?.problem ?? null, reachable: remote?.daemonUp === true, outdated: vpsDesktopOutdated(remote) && !vpsDesktopSelfUpdates(remote) };
+     if (asleep) vpsThreadEnded(bot.id, owner.threadId); else await attach(remote, remote.sshAlias!, opts.start, botBox.enabled());
+@@ -9261,8 +9262,9 @@ async function beginTurn(
+         if ((wants === "cloud" || (wants === undefined && managedPolicy.computerAllowed("vps"))) && !teamComputer && !deferredSharedComputer && Boolean(vpsSshAliasForBot(cfg, bot)) &&
+             canWorkOnCloud(cloudEngine(instance))) {
+           vpsThreadStarted(bot.id, threadId);
+-          const vpsStart = vpsTurnStartPlan({ wants, autoStart: vpsDefaults().autoStart, autoStartVps: bot.autoStartVps ?? true, automationSource: opts?.automationSource, canSelect: canSelectComputer, chosen: placeSource !== undefined && placeSource !== "auto-pin" });
+-          const mounted = await mountBotVps(bot, resourceOwner, { start: vpsStart === "start", lazy: vpsStart === "lazy", prewake: shouldPrewakeComputer({ botId: bot.id, place: wants, ownComputer: true, enabled: vpsStart !== "inspect", message: resolvedImages.text, history: store.activePath(threadId), currentMessageId: userMessage.id }),
++          const vpsStart = vpsTurnStartPlan({ wants, autoStart: vpsDefaults().autoStart, autoStartVps: bot.autoStartVps ?? true, automationSource: opts?.automationSource, canSelect: canSelectComputer, chosen: placeSource !== undefined && placeSource !== "auto-pin", computerSelectionContinuation: opts?.computerSelectionContinuation });
++          const prewakeInput = { botId: bot.id, place: wants, ownComputer: true, enabled: vpsStart !== "inspect", personMessage: personLine ? resolvedImages.text : "", personChoseComputer: vpsStart === "start", history: store.activePath(threadId), currentMessageId: userMessage.id };
++          const mounted = await mountBotVps(bot, resourceOwner, { start: vpsStart === "start" || vpsStart === "wakes-on-call", lazy: vpsStart === "lazy", wakesOnCall: computerLikely(prewakeInput) || vpsStart === "wakes-on-call",
+             onClaimed: (vpsCapture) => {
+               pinAutoSurface("cloud");
+               adoptClaimedCapture(vpsCapture);
+@@ -9284,7 +9286,7 @@ async function beginTurn(
+               autoVpsProblem = mounted.problem ?? "the VPS computer could not be reached";
+               autoVpsReachable = mounted.reachable; autoVpsOutdated = "outdated" in mounted && mounted.outdated === true;
+             }
+-          } prewakeComputer(computerRelay, resourceOwner, { botId: bot.id, place: wants, ownComputer: true, enabled: vpsStart !== "inspect", message: resolvedImages.text, history: store.activePath(threadId), currentMessageId: userMessage.id });
++          } prewakeComputer(computerRelay, resourceOwner, prewakeInput);
+         }
+ 
+         if (teamComputer && !deferredSharedComputer) {
+diff --git a/server/vps-capacity.test.ts b/server/vps-capacity.test.ts
+index 0be54e9f8d00580742fd9ecc50aae638cd9741e2..b0ef866b4d0c0c04719c9d3fe6610828042210a5 100644
+--- a/server/vps-capacity.test.ts
++++ b/server/vps-capacity.test.ts
+@@ -145,13 +145,18 @@ describe("waking a bot's own desktop at turn start", () => {
+     expect(vpsTurnStartPlan({ ...base, wants: undefined, canSelect: true })).toBe("lazy");
+     expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: true, chosen: false })).toBe("lazy");
+   });
+-  it("starts it when the person chose this computer", () => {
++  it("starts it when the person chose this computer, whatever started the turn", () => {
+     expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: true, chosen: true })).toBe("start");
++    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: true })).toBe("start");
++    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: true, automationSource: "schedule" })).toBe("start");
+   });
+-  it("starts it for turns that cannot pick: a schedule, a handoff, the continuation after a pick", () => {
+-    expect(vpsTurnStartPlan({ ...base, wants: undefined, canSelect: true, automationSource: "routine" })).toBe("start");
+-    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false })).toBe("start");
+-    expect(vpsTurnStartPlan({ ...base, wants: undefined, canSelect: false })).toBe("start");
++  it("starts it for the turn that continues the bot's own pick of it", () => {
++    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: false, computerSelectionContinuation: true })).toBe("start");
++  });
++  it("leaves it asleep until a computer tool is called on Auto turns that cannot pick: a schedule, a handoff, a teammate's ask", () => {
++    expect(vpsTurnStartPlan({ ...base, wants: undefined, canSelect: true, automationSource: "routine" })).toBe("wakes-on-call");
++    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false })).toBe("wakes-on-call");
++    expect(vpsTurnStartPlan({ ...base, wants: undefined, canSelect: false })).toBe("wakes-on-call");
+   });
+   it("only looks when starting is switched off", () => {
+     expect(vpsTurnStartPlan({ ...base, autoStart: false, wants: "cloud", canSelect: false })).toBe("inspect");
+diff --git a/server/vps-turn-start.ts b/server/vps-turn-start.ts
+index a265039b4742bf50ce212ac0f12be752d4d5a5fc..d9d2b31a94975a89ad919b77d7618511e1bf467b 100644
+--- a/server/vps-turn-start.ts
++++ b/server/vps-turn-start.ts
+@@ -1,12 +1,5 @@
+ import { vpsStartsForTurn } from "./vps-computer.ts";
+ 
+-/**
+- * What a turn does with a bot's own VPS desktop before the model runs. "start" wakes or creates it now, "lazy" mounts it
+- * only when it is already awake and otherwise leaves it asleep until the bot asks for it with select_computer, "inspect"
+- * only looks. On Auto, and on a place the bot picked itself earlier, a chat turn that can pick its computer is lazy, so a
+- * plain reply never wakes a desktop. A place the person chose, and turns that cannot pick (a schedule, a handoff, the
+- * continuation after a pick), start it as before; idle sleep and the host cap bound those.
+- */
+ export function vpsTurnStartPlan(input: {
+   wants: "cloud" | "vm" | "local" | "off" | undefined;
+   autoStart: boolean;
+@@ -15,9 +8,12 @@ export function vpsTurnStartPlan(input: {
+   canSelect: boolean;
+   /** the person chose this computer (Works on, their own pin, a routine), rather than Auto or the bot's own earlier pick */
+   chosen?: boolean;
+-}): "start" | "lazy" | "inspect" {
++  computerSelectionContinuation?: boolean;
++}): "start" | "lazy" | "wakes-on-call" | "inspect" {
+   if (!input.autoStart || !vpsStartsForTurn(input)) return "inspect";
+-  return input.canSelect && !input.automationSource && (input.wants === undefined || (input.wants === "cloud" && !input.chosen)) ? "lazy" : "start";
++  const onAuto = input.wants === undefined || (input.wants === "cloud" && !input.chosen);
++  if (!onAuto || input.computerSelectionContinuation) return "start";
++  return input.canSelect && !input.automationSource ? "lazy" : "wakes-on-call";
+ }
+ 
+ export const LAZY_VPS_NOTE = " This bot's own VPS computer is asleep and starts on demand. Keep ordinary conversation computer-free. When the task needs files on that computer, desktop actions, or browsing your connected tools and built-in browser cannot do, call select_computer with surface=cloud yourself; it wakes the computer and continues this request.";
+diff --git a/server/vps-wakes-on-call.e2e.test.ts b/server/vps-wakes-on-call.e2e.test.ts
+index 5b2b15190213f952548402e10b4de55281fb276a..cf0b63d9d64a00df093293e3787ec2b29c880ccd 100644
+--- a/server/vps-wakes-on-call.e2e.test.ts
++++ b/server/vps-wakes-on-call.e2e.test.ts
+@@ -22,6 +22,8 @@ let vpsStateFile = "";
+ let dumpFile = "";
+ let callsFile = "";
+ let driverLog = "";
++let leadDump = "";
++let leadReplies = "";
+ const readVpsState = (): { containers?: Record<string, string>; actions?: Array<{ action: string; ownerId: string }>; execs?: string[] } =>
+   JSON.parse(readFileSync(vpsStateFile, "utf8"));
+ const vpsState = (state: ReturnType<typeof readVpsState> = {}) => writeFileAtomic(vpsStateFile, JSON.stringify(state));
+@@ -54,6 +56,8 @@ beforeAll(async () => {
+   dumpFile = join(home, "dump.json");
+   callsFile = join(home, "calls.json");
+   driverLog = join(home, "driver.log");
++  leadDump = join(home, "lead-dump.json");
++  leadReplies = join(home, "lead-replies");
+   vpsState();
+   writeFileAtomic(join(home, "vm.json"), "{}");
+   mkdirSync(data);
+@@ -68,6 +72,10 @@ beforeAll(async () => {
+   writeFileSync(join(data, "config.json"), JSON.stringify({ features: { llmThreadTitles: false }, vps: { sshAlias: "fixture-vps", mode: "per-bot" }, instances: { claude: {
+     driver: "claudeAgent", config: { cli: join(ROOT, "server/testing/fake-claude-cli.ts") },
+     environment: { FAKE_CLAUDE_DUMP: dumpFile, FAKE_CLAUDE_TOOL_CALLS_FILE: callsFile },
++  }, lead: {
++    driver: "claudeAgent", config: { cli: join(ROOT, "server/testing/fake-claude-cli.ts") },
++    environment: { FAKE_CLAUDE_DUMP: leadDump, FAKE_CLAUDE_REPLY_STATE: leadReplies, FAKE_CLAUDE_REPLIES: JSON.stringify(["Handed it to Ember.", "Ember is done."]),
++      FAKE_CLAUDE_TOOL_CALLS_BY_TURN: JSON.stringify([[{ name: "coordinate_bots", server: "agents", input: { bot_ids: ["Ember fixture"], message: "Write the release note for the new screen reader support." } }], []]) },
+   } } }));
+   const port = await freePortBlock([0, 1]);
+   base = `http://127.0.0.1:${port}`;
+@@ -149,3 +157,48 @@ describe("a bot's own VPS computer asleep at turn start", () => {
+     expect(driverCalls().map((entry) => entry.call.name)).toEqual(["launch_app", "screenshot", "screenshot"]);
+   }, 60_000);
+ });
++
++describe("an Auto bot's own VPS computer on a handoff turn", () => {
++  let lead: any, helper: any;
++  const handOff = async (helperCalls: unknown[]) => {
++    vpsState({ containers: { [helper.id]: "stopped" } });
++    rmSync(driverLog, { force: true });
++    writeFileSync(callsFile, JSON.stringify(helperCalls));
++    writeFileSync(leadReplies, "0");
++    rmSync(dumpFile, { force: true });
++    await api("POST", `/api/bots/${lead.id}/messages`, { text: "ask Ember fixture for the release note" });
++    const sent: any = await dump();
++    await until(() => readFileSync(leadReplies, "utf8"), (count) => count === "2");
++    await idle(lead.id);
++    await idle(helper.id);
++    return sent;
++  };
++  beforeAll(async () => {
++    ({ bot: lead } = await api("POST", "/api/bots", { name: "Lead fixture", modelSelection: { instanceId: "lead", model: "claude-sonnet-5" } }));
++    ({ bot: helper } = await api("POST", "/api/bots", { name: "Ember fixture", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } }));
++    for (const bot of [lead, helper]) await api("PATCH", `/api/bots/${bot.id}`, { computer: null, browser: false });
++  }, 30_000);
++
++  it("stays asleep through a handoff that never touches it", async () => {
++    const sent = await handOff([]);
++    expect(sent.mcpConfig.mcpServers.computer.args.at(-1)).toBe("computer");
++    expect(sent.systemPrompt).toContain(WAKES_ON_CALL_VPS_NOTE.trim());
++    expect(readVpsState().actions ?? []).toEqual([]);
++    expect(driverCalls()).toEqual([]);
++  }, 60_000);
++
++  it("starts up front on a handoff when the person set it to work on its VPS computer", async () => {
++    await api("PATCH", `/api/bots/${helper.id}`, { computer: "cloud" });
++    try {
++      const sent = await handOff([]);
++      expect(sent.systemPrompt).not.toContain(WAKES_ON_CALL_VPS_NOTE.trim());
++      expect(readVpsState().actions).toEqual([{ action: "start", ownerId: helper.id }]);
++    } finally { await api("PATCH", `/api/bots/${helper.id}`, { computer: null }); }
++  }, 60_000);
++
++  it("wakes at the handoff turn's first computer call, which runs in that turn", async () => {
++    await handOff([{ name: "screenshot", server: "computer", input: {} }]);
++    expect(readVpsState().actions).toEqual([{ action: "start", ownerId: helper.id }]);
++    expect(driverCalls().map((entry) => [entry.ownerId, entry.call.name])).toEqual([[helper.id, "screenshot"]]);
++  }, 60_000);
++});

@@ -1,0 +1,1374 @@
+From 5c0b1fe5a0fa8cf2eeef9eee17405ae75191fed4 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 17:04:46 +0000
+Subject: [PATCH] Queue: a bot's engine subagents show as read-only threads
+ under the conversation that started them (issue 15)
+
+Claude's Agent/Task subagents (parallel ones too) and Codex's spawned agents each get their own
+conversation with the ask, the subagent's words, its tool calls and its report. The parent shows
+one "Subagent #Title" row per subagent that opens it, and the subagent's prose stays out of the
+parent's reply. The view has no composer and the send route refuses it, so nothing typed there
+reaches the engine. The views list under their parent in the Conversations list.
+---
+ docs/verification/chat-ui.md             |   4 +-
+ scripts/testing/control-dusk-ui.ts       |   7 +-
+ server/drivers/claude.ts                 |  46 ++++++++--
+ server/drivers/codex.test.ts             |  26 ++++++
+ server/drivers/codex.ts                  | 107 ++++++++++++++++-------
+ server/host/subagent-views.ts            | 100 +++++++++++++++++++++
+ server/index.ts                          |   3 +
+ server/routes/bot-messages.ts            |   1 +
+ server/store.ts                          |   2 +-
+ server/subagent-views.e2e.test.ts        |  96 ++++++++++++++++++++
+ server/testing/fake-claude-cli.ts        |  12 ++-
+ shared/runtime-events.ts                 |   9 ++
+ shared/wire.ts                           |  14 ++-
+ src/components/ChatView.controls.test.ts |  17 ++++
+ src/components/ChatView.tsx              |   7 +-
+ src/components/ChildThreads.tsx          |  22 ++++-
+ src/lib/peer-exchange.test.ts            |  15 ++++
+ src/lib/peer-exchange.ts                 |   4 +-
+ src/locales/de.json                      |   4 +
+ src/locales/en.json                      |   4 +
+ src/locales/es.json                      |   4 +
+ src/locales/fr.json                      |   4 +
+ src/locales/hi.json                      |   4 +
+ src/locales/it.json                      |   4 +
+ src/locales/ja.json                      |   4 +
+ src/locales/ko.json                      |   4 +
+ src/locales/pl.json                      |   4 +
+ src/locales/pt-br.json                   |   4 +
+ src/locales/ru.json                      |   4 +
+ src/locales/source-hashes.json           |  90 +++++++++++++++----
+ src/locales/tr.json                      |   4 +
+ src/locales/uk.json                      |   4 +
+ src/locales/vi.json                      |   4 +
+ src/locales/zh-tw.json                   |   4 +
+ src/locales/zh.json                      |   4 +
+ src/state/store.tsx                      |   4 +-
+ 36 files changed, 575 insertions(+), 75 deletions(-)
+ create mode 100644 server/host/subagent-views.ts
+ create mode 100644 server/subagent-views.e2e.test.ts
+
+diff --git a/docs/verification/chat-ui.md b/docs/verification/chat-ui.md
+index 7c19df43ecd11b44f2edb67b2bfee286725e2f9c..d8b6f158f10b033ae91f169d3c79e6702517f533 100644
+--- a/docs/verification/chat-ui.md
++++ b/docs/verification/chat-ui.md
+@@ -42,7 +42,9 @@ session named `dusk-ui-<port>`, and prints a handle:
+ only once a message was steered in, `{"tool": {"name", "input"}}` a
+ call answered "ok" (or its `output`), `{"waitMs": n}` a pause, so a turn can
+ send an ack, set its status with `mcp__agents__set_status`, run a tool, send a
+-plan, wait and reply. Pass `ui.json`
++plan, wait and reply. `{"frame": {...}}` prints one stream-json frame as is,
++for what the other steps can't say, such as an `Agent` call and its subagents'
++frames with their `parent_tool_use_id`. Pass `ui.json`
+ to every other verb as `--ui`; there is no discovery, so a recipe cannot drive
+ a browser it did not launch.
+ 
+diff --git a/scripts/testing/control-dusk-ui.ts b/scripts/testing/control-dusk-ui.ts
+index c15b8d0912ab2719a636007b3630c42844c15a25..2b4733c1be140db0fe4e1250bf163cba1a1a1c3f 100644
+--- a/scripts/testing/control-dusk-ui.ts
++++ b/scripts/testing/control-dusk-ui.ts
+@@ -446,11 +446,12 @@ export async function launchUi(
+     let steps: unknown;
+     try { steps = JSON.parse(String(values.script)); } catch { steps = undefined; }
+     const step = (value: unknown) => {
+-      const s = value as { text?: unknown; ifSteered?: unknown; waitMs?: unknown; tool?: { name?: unknown } } | null;
+-      return typeof s?.text === "string" || typeof s?.ifSteered === "string" || (Number.isSafeInteger(s?.waitMs) && Number(s?.waitMs) >= 0) || typeof s?.tool?.name === "string";
++      const s = value as { text?: unknown; ifSteered?: unknown; waitMs?: unknown; tool?: { name?: unknown }; frame?: unknown } | null;
++      return typeof s?.text === "string" || typeof s?.ifSteered === "string" || (Number.isSafeInteger(s?.waitMs) && Number(s?.waitMs) >= 0) || typeof s?.tool?.name === "string"
++        || (typeof s?.frame === "object" && s.frame !== null && !Array.isArray(s.frame));
+     };
+     if (!Array.isArray(steps) || !steps.every(step)) {
+-      throw new ControlDuskError("--script must be a JSON array of {text}, {ifSteered}, {tool: {name, input?, ok?, output?}} or {waitMs}",
++      throw new ControlDuskError("--script must be a JSON array of {text}, {ifSteered}, {tool: {name, input?, ok?, output?}}, {frame} or {waitMs}",
+         'example: --script \'[{"text":"On it."},{"tool":{"name":"mcp__agents__set_status","input":{"status":"checking prices"}}},{"text":"Done."}]\'');
+     }
+     fakeEnv.FAKE_CLAUDE_SCRIPT = JSON.stringify(steps);
+diff --git a/server/drivers/claude.ts b/server/drivers/claude.ts
+index 7dda640be1b271b46bee815df3e983f8cf197407..f68d6d380587889f895dabe2d75a3780d2292b16 100644
+--- a/server/drivers/claude.ts
++++ b/server/drivers/claude.ts
+@@ -651,6 +651,14 @@ function decodeConfig(raw: unknown): ClaudeConfig {
+   };
+ }
+ 
++/** Claude Code's tool that runs a subagent: `Agent` in 2.1.332, `Task` before it. */
++const SUBAGENT_TOOLS = new Set(["Agent", "Task"]);
++
++function subagentTitle(input: { description?: unknown; subagent_type?: unknown } | undefined): string {
++  for (const value of [input?.description, input?.subagent_type]) if (typeof value === "string" && value.trim()) return value.trim();
++  return "Subagent";
++}
++
+ function firstText(content: unknown): string {
+   if (typeof content === "string") return content;
+   return Array.isArray(content) ? content.filter((b) => b?.type === "text" && b.text).map((b) => b.text).join("") : "";
+@@ -1415,6 +1423,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+         if (session.sessionId) recordCostState(session.sessionId, state);
+       };
+ 
++      const subagents = new Map<string, { background: boolean; said?: string }>();
+       const handleLine = (line: string) => {
+         if (session.closing) return;
+         let o: any;
+@@ -1431,6 +1440,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+           clearTimeout(session.turn.continuationSilence);
+           session.turn.continuationSilence = null;
+         }
++        const subagentFrame: string | undefined = typeof o.parent_tool_use_id === "string" && o.parent_tool_use_id ? o.parent_tool_use_id : undefined;
++        const viewedSubagent = subagentFrame && subagents.has(subagentFrame) ? subagentFrame : undefined;
+         switch (o.type) {
+           case "system":
+             if (o.subtype === "init") {
+@@ -1475,11 +1486,18 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+               session.volatile = null; // only the system prompt survives a compaction: the next turn re-sends the volatile half
+             } else if (o.subtype === "thinking_tokens") {
+               emit({ ...base(threadId, currentTurnId()), type: "item.updated", itemType: "reasoning", tokens: o.estimated_tokens });
++            } else if (o.subtype === "task_notification" && subagents.has(o.tool_use_id)) {
++              // 2.1.332 does not always send a subagent's closing message as a frame of its own; its report is this `summary`.
++              const subagent = subagents.get(o.tool_use_id)!, report = typeof o.summary === "string" ? o.summary.trim() : "";
++              if (report && report !== subagent.said) emit({ ...base(threadId, currentTurnId()), type: "subagent.text", subagentId: o.tool_use_id, text: report });
++              if (subagent.background) {
++                subagents.delete(o.tool_use_id);
++                emit({ ...base(threadId, currentTurnId()), type: "subagent.completed", subagentId: o.tool_use_id, ok: o.status === "completed" });
++              }
+             }
+             break;
+           case "stream_event": {
+-            // Subagent narration is dropped: parallel Tasks would interleave prose into one bubble.
+-            if (o.parent_tool_use_id) break;
++            if (subagentFrame) break;
+             const ev = o.event ?? {}, d = ev.delta ?? {}, draft = claudeToolDraft(session, ev);
+             if (draft) emit({ ...base(threadId, currentTurnId()), ...draft });
+             if (ev.type !== "content_block_delta") { const call = claudeCallUsage(session, ev); if (call) emit({ ...base(threadId, currentTurnId()), ...call }); break; }
+@@ -1521,9 +1539,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+               if (!session.turn?.stopRequested) emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: claudeApiErrorMessage(o, text) });
+               break;
+             }
+-            // A Task subagent's prose, its closing report included, is for the bot that sent it, never the person:
+-            // the bot relays what matters in its own reply. Its tool calls still show in the steps.
+-            if (text.trim() && !o.parent_tool_use_id) {
++            if (subagentFrame) {
++              if (viewedSubagent && text.trim()) {
++                subagents.get(viewedSubagent)!.said = text.trim();
++                emit({ ...base(threadId, currentTurnId()), type: "subagent.text", subagentId: viewedSubagent, text });
++              }
++            } else if (text.trim()) {
+               // fallback delta for CLIs/paths that never streamed the block
+               if (!session.turn?.sawStreamDelta) emit({ ...base(threadId, currentTurnId()), type: "content.delta", streamKind: "assistant_text", delta: text });
+               if (session.turn) session.turn.sawStreamDelta = false;
+@@ -1531,8 +1552,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+             }
+             for (const b of Array.isArray(msg.content) ? msg.content : []) {
+               if (b.type === "tool_use") {
++                if (!subagentFrame && SUBAGENT_TOOLS.has(b.name)) {
++                  subagents.set(b.id, { background: b.input?.run_in_background === true });
++                  emit({ ...base(threadId, currentTurnId()), type: "subagent.started", subagentId: b.id, title: subagentTitle(b.input),
++                    ...(typeof b.input?.prompt === "string" ? { prompt: b.input.prompt } : {}) });
++                }
++                const subagentId = subagentFrame ? viewedSubagent : subagents.has(b.id) ? b.id : undefined;
+                 emit({
+                   ...base(threadId, currentTurnId()),
++                  ...(subagentId ? { subagentId } : {}),
+                   type: "item.started",
+                   itemType: "tool",
+                   itemId: b.id,
+@@ -1565,7 +1593,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+             }
+             for (const b of Array.isArray(o.message?.content) ? o.message.content : []) {
+               if (b.type === "tool_result") {
+-                emit({ ...base(threadId, currentTurnId()), type: "item.completed", itemType: "tool", itemId: b.tool_use_id, ok: !b.is_error, output: toolDetailPreview(b.content) });
++                const started = subagentFrame ? undefined : subagents.get(b.tool_use_id);
++                const subagentId = subagentFrame ? viewedSubagent : started ? b.tool_use_id : undefined;
++                emit({ ...base(threadId, currentTurnId()), ...(subagentId ? { subagentId } : {}), type: "item.completed", itemType: "tool", itemId: b.tool_use_id, ok: !b.is_error, output: toolDetailPreview(b.content) });
++                if (started && !started.background) {
++                  subagents.delete(b.tool_use_id);
++                  emit({ ...base(threadId, currentTurnId()), type: "subagent.completed", subagentId: b.tool_use_id, ok: !b.is_error });
++                }
+               }
+             }
+             break;
+diff --git a/server/drivers/codex.test.ts b/server/drivers/codex.test.ts
+index 718d1ab9de24f70f63dd5662d994b04f2e392f14..e0a30b62fe5b9f2496bc6bf4f1aa4a6e1e2b947c 100644
+--- a/server/drivers/codex.test.ts
++++ b/server/drivers/codex.test.ts
+@@ -792,6 +792,32 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
+     expect(JSON.stringify(recorder.events)).not.toContain("FOREIGN");
+   });
+ 
++  it("hands a spawned agent's own words and tool calls to its subagent view, apart from the parent's reply", async () => {
++    const parent = { threadId: "codex-thread-1", turnId: "turn-1" }, child = { threadId: "agent-thread-1", turnId: "agent-turn-1" };
++    const activity = (kind: string) => ({ method: "item/started", params: { ...parent, item: { type: "subAgentActivity", id: `activity-${kind}`, kind, agentThreadId: child.threadId, agentPath: "/root/check_alpha" } } });
++    process.env.FAKE_CODEX_REVIEW_EVENTS = JSON.stringify([
++      activity("started"),
++      { method: "item/completed", params: { ...child, item: { type: "agentMessage", id: "c-m1", text: "I'll run echo alpha.", phase: "commentary" } } },
++      { method: "item/started", params: { ...child, item: { type: "commandExecution", id: "c-x1", command: "/bin/bash -lc 'echo alpha'", status: "inProgress" } } },
++      { method: "item/completed", params: { ...child, item: { type: "commandExecution", id: "c-x1", command: "/bin/bash -lc 'echo alpha'", status: "completed", aggregatedOutput: "alpha\n", exitCode: 0 } } },
++      { method: "item/agentMessage/delta", params: { ...child, itemId: "c-m2", delta: "The command" } },
++      { method: "item/completed", params: { ...child, item: { type: "agentMessage", id: "c-m2", text: "The command printed alpha.", phase: "final_answer" } } },
++      { method: "turn/completed", params: { threadId: child.threadId, turn: { id: child.turnId, status: "completed" } } },
++      activity("completed"),
++    ]);
++    await create();
++    await instance.adapter.sendTurn({ threadId: "t-codex-subagent", text: "spawn one agent" });
++    await recorder.until((event) => event.type === "turn.completed");
++
++    const mine = recorder.events.filter((event) => event.subagentId === child.threadId);
++    expect(mine.map((event) => event.type === "subagent.text" ? `text: ${event.text}` : event.type === "item.started" ? `tool: ${event.title}` : event.type === "item.completed" && event.itemType === "tool" ? `done: ${event.ok}` : event.type === "subagent.started" ? `started: ${event.title}` : event.type))
++      .toEqual(["started: check alpha", "text: I'll run echo alpha.", "tool: /bin/bash -lc 'echo alpha'", "done: true", "text: The command printed alpha.", "subagent.completed"]);
++    expect(recorder.events.find((event) => event.type === "subagent.completed")).toMatchObject({ ok: true });
++    const reply = recorder.events.filter((event) => (event.type === "item.completed" && event.itemType === "assistant_text") || (event.type === "content.delta" && event.streamKind === "assistant_text"));
++    expect(JSON.stringify(reply)).not.toMatch(/alpha|The command/);
++    expect(recorder.events.filter((event) => event.type === "item.started" && !event.subagentId).map((event) => event.type === "item.started" && event.title)).toEqual(["ls -la", "web_search"]);
++  });
++
+   it("retains parent notifications delivered before the turn/start response", async () => {
+     await create({ mode: "early-turn-events" });
+     await instance.adapter.sendTurn({ threadId: "t-early-events", text: "finish quickly" });
+diff --git a/server/drivers/codex.ts b/server/drivers/codex.ts
+index 765a3a96e2cfd7b78b65748c603fd46f4712c78a..cdc53422846aaa8dd89e23ca3a41f59dea4ab672 100644
+--- a/server/drivers/codex.ts
++++ b/server/drivers/codex.ts
+@@ -76,6 +76,13 @@ import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, directoryCallTarget } from "../m
+ export { decodeCodexSelection, readCodexModelCatalog, STATIC_CODEX_MODELS } from "./codex-catalog.ts";
+ 
+ const DRIVER_KIND = "codex";
++const CODEX_TOOL_ITEMS = new Set(["commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"]);
++
++/** codex-cli 0.177.4 names a spawned agent only by its path ("/root/check_alpha"); the ask itself never reaches the stream. */
++function codexSubagentTitle(agentPath: unknown): string {
++  const name = typeof agentPath === "string" ? agentPath.split("/").filter(Boolean).at(-1) : undefined;
++  return name?.replace(/[_-]+/g, " ").trim() || "Subagent";
++}
+ 
+ /** A warm app-server holds the turn's thread under other settings than this turn asks for. */
+ class StaleWarmThread extends Error {}
+@@ -1045,6 +1052,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
+       };
+ 
+       const seenReviews = new Set<string>();
++      const subagentThreads = new Set<string>();
+       let reviewWarning = false;
+       let teamToolsNoticed = false;
+       let rolloutAt: RolloutMark | null = null; // where the native rollout ended when this turn began: a refused call's only trace
+@@ -1096,6 +1104,58 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
+         const errorCode = codexUsageCode(raw, message, codexErrorCode(error.codexErrorInfo));
+         emit({ ...base(threadId, turnId), type: "runtime.error", message, ...(setup ? { setup: true } : {}), ...(errorCode ? { errorCode } : {}), ...codexLimitFacts(raw, route, error.codexErrorInfo) });
+       };
++      const toolStarted = (item: any, subagentId?: string) => {
++        const runs = item.type === "mcpToolCall" && item.tool === CALL_TOOL && typeof item.server === "string" && directoryMounts.has(item.server)
++          ? directoryCallTarget(CALL_TOOL, item.arguments) : undefined;
++        const title =
++          item.type === "commandExecution"
++            ? String(item.command ?? "shell")
++            : item.type === "fileChange"
++              ? "edit"
++              : item.type === "mcpToolCall"
++                ? (runs ?? item.tool ?? item.name ?? "mcp")
++                : item.type === "webSearch"
++                  ? "web_search"
++                  : item.type === "dynamicToolCall" && typeof item.tool === "string"
++                    ? item.tool
++                    : null;
++        if (!title) return;
++        emit({
++          ...base(threadId, turnId),
++          ...(subagentId ? { subagentId } : {}),
++          type: "item.started",
++          itemType: "tool",
++          itemId: item.id,
++          title,
++          summary: item.type === "commandExecution" ? commandSummary({ command: item.command }) : undefined,
++          input: toolDetailPreview(item.type === "commandExecution" ? { command: item.command, cwd: item.cwd } : item.type === "mcpToolCall" || item.type === "dynamicToolCall" ? (runs ? item.arguments?.arguments ?? {} : item.arguments) : item.type === "fileChange" ? item.changes : item.query),
++        });
++      };
++      const toolCompleted = (item: any, subagentId?: string) => emit({
++        ...base(threadId, turnId),
++        ...(subagentId ? { subagentId } : {}),
++        type: "item.completed",
++        itemType: "tool",
++        itemId: item.id,
++        ok: item.status !== "failed" && item.status !== "declined",
++        output: toolDetailPreview(item.type === "commandExecution" ? { output: item.aggregatedOutput, exitCode: item.exitCode } : item.type === "mcpToolCall" ? item.error ?? item.result : item.type === "fileChange" ? item.changes : item.type === "dynamicToolCall" ? item.contentItems : item.action),
++      });
++      const subagentActivity = (item: any) => {
++        const id = typeof item.agentThreadId === "string" ? item.agentThreadId : undefined;
++        if (!id) return;
++        if (item.kind === "started" && !subagentThreads.has(id)) {
++          subagentThreads.add(id);
++          emit({ ...base(threadId, turnId), type: "subagent.started", subagentId: id, title: codexSubagentTitle(item.agentPath) });
++        } else if (item.kind === "completed" && subagentThreads.delete(id)) {
++          emit({ ...base(threadId, turnId), type: "subagent.completed", subagentId: id, ok: true });
++        }
++      };
++      const subagentItem = (method: string, item: any, subagentId: string) => {
++        if (method === "item/started") toolStarted(item, subagentId);
++        else if (item.type === "agentMessage" && typeof item.text === "string" && item.text.trim()) {
++          emit({ ...base(threadId, turnId), type: "subagent.text", subagentId, text: item.text });
++        } else if (CODEX_TOOL_ITEMS.has(item.type)) toolCompleted(item, subagentId);
++      };
+       const handleNotification = (msg: any) => {
+         const p = msg.params ?? {};
+         // MCP servers start with the thread, before it has an id; this process serves this turn alone.
+@@ -1110,6 +1170,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
+           // The app-server also notifies for native helper threads; only this request's parent writes or settles.
+         const connectionError = msg.method === "error" &&
+           !("threadId" in p) && !("turnId" in p);
++        const subagentId = codexTurnId && subagentThreads.has(p.threadId) ? p.threadId as string : undefined;
++        if (subagentId) {
++          if (msg.method === "item/started" || msg.method === "item/completed") subagentItem(msg.method, p.item ?? {}, subagentId);
++          else if (msg.method === "turn/completed" && p.turn?.status !== "completed" && subagentThreads.delete(subagentId)) {
++            emit({ ...base(threadId, turnId), type: "subagent.completed", subagentId, ok: false });
++          }
++          return;
++        }
+         if (!connectionError) {
+           if (!codexThreadId || p.threadId !== codexThreadId) return;
+           if (!codexTurnId && msg.method === "thread/tokenUsage/updated" && p.tokenUsage?.total) {
+@@ -1168,31 +1236,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
+           case "item/commandExecution/outputDelta": { const output = codexCommandOutput(p); if (output) emit({ ...base(threadId, turnId), ...output }); break; }
+           case "item/started": {
+             const item = p.item ?? {};
+-            const runs = item.type === "mcpToolCall" && item.tool === CALL_TOOL && typeof item.server === "string" && directoryMounts.has(item.server)
+-              ? directoryCallTarget(CALL_TOOL, item.arguments) : undefined;
+-            const title =
+-              item.type === "commandExecution"
+-                ? String(item.command ?? "shell")
+-                : item.type === "fileChange"
+-                  ? "edit"
+-                  : item.type === "mcpToolCall"
+-                    ? (runs ?? item.tool ?? item.name ?? "mcp")
+-                    : item.type === "webSearch"
+-                      ? "web_search"
+-                      : item.type === "dynamicToolCall" && typeof item.tool === "string"
+-                        ? item.tool
+-                        : null;
+-            if (title) {
+-              emit({
+-                ...base(threadId, turnId),
+-                type: "item.started",
+-                itemType: "tool",
+-                itemId: item.id,
+-                title,
+-                summary: item.type === "commandExecution" ? commandSummary({ command: item.command }) : undefined,
+-                input: toolDetailPreview(item.type === "commandExecution" ? { command: item.command, cwd: item.cwd } : item.type === "mcpToolCall" || item.type === "dynamicToolCall" ? (runs ? item.arguments?.arguments ?? {} : item.arguments) : item.type === "fileChange" ? item.changes : item.query),
+-              });
++            if (item.type === "subAgentActivity") {
++              subagentActivity(item);
++              break;
+             }
++            toolStarted(item);
+             break;
+           }
+           case "item/completed": {
+@@ -1220,15 +1268,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
+                   alt: typeof item.revisedPrompt === "string" ? item.revisedPrompt : undefined,
+                 });
+               }
+-            } else if (["commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"].includes(item.type)) {
+-              emit({
+-                ...base(threadId, turnId),
+-                type: "item.completed",
+-                itemType: "tool",
+-                itemId: item.id,
+-                ok: item.status !== "failed" && item.status !== "declined",
+-                output: toolDetailPreview(item.type === "commandExecution" ? { output: item.aggregatedOutput, exitCode: item.exitCode } : item.type === "mcpToolCall" ? item.error ?? item.result : item.type === "fileChange" ? item.changes : item.type === "dynamicToolCall" ? item.contentItems : item.action),
+-              });
++            } else if (CODEX_TOOL_ITEMS.has(item.type)) {
++              toolCompleted(item);
+             } else if (item.type === "reasoning") {
+               emit({ ...base(threadId, turnId), type: "item.updated", itemType: "reasoning", tokens: null });
+             }
+diff --git a/server/host/subagent-views.ts b/server/host/subagent-views.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f400a9e97aa3e516e750e35b3a8650898448111
+--- /dev/null
++++ b/server/host/subagent-views.ts
+@@ -0,0 +1,100 @@
++import { bridgedToolTitle } from "../agents-bridge-switch.ts";
++import type { RuntimeEvent } from "../contracts.ts";
++import { scrubHeldSecrets } from "../redact.ts";
++import { conversationLanguage, serverLine } from "../server-lines.ts";
++import type { Message, Store } from "../store.ts";
++
++type Row = NonNullable<Message["tool"]>;
++
++interface View {
++  botId: string;
++  threadId: string;
++  parentThreadId: string;
++  subagentId: string;
++  row: { id: string; tool: Row };
++  tools: Map<string, { id: string; at: number; tool: Row }>;
++}
++
++export function createSubagentViews(store: Store) {
++  const views = new Map<string, View>();
++  const viewKey = (threadId: string, subagentId: string) => `${threadId}\n${subagentId}`;
++
++  for (const bot of store.bots) {
++    for (const task of bot.tasks ?? []) {
++      if (task.subagent?.status === "running") store.patchTask(bot.id, task.threadId, { subagent: { status: "failed" } });
++    }
++  }
++
++  const open = (botId: string, event: Extract<RuntimeEvent, { type: "subagent.started" }>) => {
++    const bot = store.bot(botId);
++    const task = bot && store.createTask(botId, event.title, false);
++    if (!bot || !task) return;
++    store.patchTask(botId, task.threadId, { parent: { botId, threadId: event.threadId }, subagent: { status: "running" } });
++    if (event.prompt?.trim()) {
++      store.appendMessage(task.threadId, { role: "user", kind: "text", text: scrubHeldSecrets(event.prompt), peerAsk: { botId, name: bot.name } });
++    }
++    const tool: Row = { name: serverLine(conversationLanguage(event.threadId), "server.subagents.row", { title: task.title }), itemId: event.subagentId };
++    const row = store.appendMessage(event.threadId, {
++      role: "bot", kind: "activity", tool, threadRef: { botId, threadId: task.threadId, title: task.title, subagent: true }, ...(event.turnId ? { turnId: event.turnId } : {}),
++    });
++    views.set(viewKey(event.threadId, event.subagentId), { botId, threadId: task.threadId, parentThreadId: event.threadId, subagentId: event.subagentId, row: { id: row.id, tool }, tools: new Map() });
++  };
++
++  const finish = (key: string, view: View, ok: boolean) => {
++    views.delete(key);
++    store.markTerminalAssistantMessage(view.threadId, view.subagentId);
++    store.patchTask(view.botId, view.threadId, { subagent: { status: ok ? "done" : "failed" } });
++    store.patchMessage(view.parentThreadId, view.row.id, { tool: { ...view.row.tool, ok } });
++  };
++
++  const failStillRunning = (parentThreadId: string) => {
++    for (const [key, view] of views) if (view.parentThreadId === parentThreadId) finish(key, view, false);
++  };
++
++  return {
++    routeToView(botId: string, event: RuntimeEvent): boolean {
++      if (event.type === "turn.completed") {
++        failStillRunning(event.threadId);
++        return false;
++      }
++      if (event.type === "subagent.started") {
++        if (!views.has(viewKey(event.threadId, event.subagentId))) open(botId, event);
++        return true;
++      }
++      if (!event.subagentId) return false;
++      const key = viewKey(event.threadId, event.subagentId);
++      const view = views.get(key);
++      if (!view) return false;
++      switch (event.type) {
++        case "subagent.text":
++          store.appendMessage(view.threadId, { role: "bot", kind: "text", text: event.text, turnId: event.subagentId });
++          return true;
++        case "subagent.completed":
++          finish(key, view, event.ok);
++          return true;
++        case "item.started": {
++          if (event.itemType !== "tool" || !event.itemId || event.itemId === event.subagentId) return true;
++          const tool: Row = {
++            name: bridgedToolTitle(event.threadId, event.title ?? "tool", event.input), itemId: event.itemId,
++            ...(event.summary ? { summary: event.summary } : {}), ...(event.input === undefined ? {} : { input: scrubHeldSecrets(event.input) }),
++          };
++          const message = store.appendMessage(view.threadId, { role: "bot", kind: "activity", tool, turnId: event.subagentId });
++          view.tools.set(event.itemId, { id: message.id, at: message.at, tool });
++          return true;
++        }
++        case "item.completed": {
++          if (event.itemType !== "tool" || !event.itemId) return true;
++          const row = view.tools.get(event.itemId);
++          if (!row) return true;
++          view.tools.delete(event.itemId);
++          store.patchMessage(view.threadId, row.id, {
++            tool: { ...row.tool, ok: event.ok, ms: Math.max(0, Date.now() - row.at), ...(event.output === undefined ? {} : { output: scrubHeldSecrets(event.output) }) },
++          });
++          return true;
++        }
++        default:
++          return false;
++      }
++    },
++  };
++}
+diff --git a/server/index.ts b/server/index.ts
+index 859d9377c1980e79963cad16a7c8501194c6fcfa..716a5bb89318167b6aa451ea52b5771870d1a1cb 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -303,6 +303,7 @@ import { cancelPeerApprovalsFor, cancelPeerApprovalsForThread, dismissStalePeerC
+ import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "./peer-delivery.ts";
+ import { createRoomAccess, PRIVATE_CHAT_ROOM_WRITE } from "./host/room-access.ts";
+ import { outsideRoomNote, sentRow, teammateResultRow } from "./host/handoff-sent.ts";
++import { createSubagentViews } from "./host/subagent-views.ts";
+ import { createWebhookRoomPost } from "./host/webhook-room-deps.ts";
+ import { createRoomJobs, parallelRoomJobsEnabled, type RoomRoundLine } from "./host/room-jobs.ts";
+ import { createDelegatedLevel } from "./host/delegated-level.ts";
+@@ -7106,6 +7107,7 @@ store.onChange((change) => {
+   }
+ });
+ bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) usageTrace.observe(event); });
++const subagentViews = createSubagentViews(store);
+ bus.subscribe((event: RuntimeEvent) => {
+   if (shouldIgnoreProviderEvent(event)) return;
+   const localVmTarget = localVmThreadTargets.get(event.threadId);
+@@ -7233,6 +7235,7 @@ bus.subscribe((event: RuntimeEvent) => {
+   if (requestOwner && event.turnId && !requestOwner.turnId && event.type === "turn.started" &&
+       directTurnDispatchClaims.get(event.threadId)?.id === requestOwner.generation) requestOwner.turnId = event.turnId;
+   const liveTurnId = event.turnId ?? liveTurnByThread.get(event.threadId);
++  if (bot && subagentViews.routeToView(bot.id, event)) return;
+   switch (event.type) {
+     case "turn.started":
+       turnStartedAt.set(event.threadId, Date.now()); turnFirstReplyAt.delete(event.threadId);
+diff --git a/server/routes/bot-messages.ts b/server/routes/bot-messages.ts
+index aceb0e256495fec74ac44483db410f4d29a58158..452ff5e344621f78629cb8cae0b0f4055a3e0629 100644
+--- a/server/routes/bot-messages.ts
++++ b/server/routes/bot-messages.ts
+@@ -251,6 +251,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
+       const threadId = body.threadId ?? bot.threadId;
+       const notYours = cloudGuestSendRefusal(auth, threadId);
+       if (notYours) return json(res, 403, { error: notYours });
++      if (store.taskByThread(bot.id, threadId)?.subagent) return json(res, 403, { error: "This is a subagent's work, shown read-only: write in the conversation that started it." });
+       if (body.mode !== undefined && body.mode !== "chat" && body.mode !== "goal") return json(res, 400, { error: "mode must be chat or goal" });
+       // `/new` and `/compact [focus]` act on the conversation instead of reaching the bot (shared/chat-commands.ts)
+       const command = !guarded && !pressed && !fromAnApp && !pointing && !referring && !voiceCall && body.mode !== "goal" ? parseChatCommand(typed) : null;
+diff --git a/server/store.ts b/server/store.ts
+index a696a7d81caa3d0fdef9df37ef06109584197a99..04e57ae7e4922e535053fa8a1200d510dd59eb1b 100644
+--- a/server/store.ts
++++ b/server/store.ts
+@@ -105,7 +105,7 @@ const ASK_NOW = { approvalMode: "ask" as const, autoApprove: false, alwaysAllow:
+ const TASK_PATCH_FIELDS = [
+   "title", "projectId", "modelSelection", "fallback", "approvalMode", "autoApprove", "alwaysAllow",
+   "unread", "lastReadMessageId", "rewound", "archivedAt", "pinned", "pinnedMessageId", "resumeCursors", "lastInstanceId", "cwd",
+-  "routineRunId", "background", "side", "parent", "surface", "surfaceSource", "snoozedUntil", "modelChosen", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "setupRequest", "botApi", "outside",
++  "routineRunId", "background", "side", "parent", "subagent", "surface", "surfaceSource", "snoozedUntil", "modelChosen", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "setupRequest", "botApi", "outside",
+ ] as const satisfies readonly (keyof TaskRecord)[];
+ export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number]>>;
+ 
+diff --git a/server/subagent-views.e2e.test.ts b/server/subagent-views.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4b90ea2bb7af7d71d1adc690bf4c2ca53bc84a3e
+--- /dev/null
++++ b/server/subagent-views.e2e.test.ts
+@@ -0,0 +1,96 @@
++import { afterAll, beforeAll, describe, expect, it } from "vitest";
++import { launchVerificationServer, runControlDusk, type VerificationServer } from "../scripts/control-dusk.ts";
++
++type Task = { threadId: string; title: string; parent?: { threadId: string }; subagent?: { status: string } };
++type Message = { role: string; kind: string; text?: string; tool?: { name: string; ok?: boolean; input?: string; output?: string }; threadRef?: { threadId: string; title: string }; peerAsk?: { name: string }; turnTerminal?: boolean };
++
++const agentCall = (id: string, description: string, command: string) =>
++  ({ type: "tool_use", id, name: "Agent", input: { description, subagent_type: "general-purpose", prompt: `Run \`${command}\` and report its output.` } });
++const fromSubagent = (parent: string, role: "assistant" | "user", content: unknown[]) =>
++  ({ frame: { type: role, parent_tool_use_id: parent, message: { role, content } } });
++
++const SCRIPT = [
++  { frame: { type: "assistant", message: { id: "m-1", role: "assistant", content: [agentCall("toolu_alpha", "Check alpha", "echo alpha"), agentCall("toolu_beta", "Check beta", "echo beta")] } } },
++  fromSubagent("toolu_alpha", "assistant", [{ type: "tool_use", id: "toolu_a1", name: "Bash", input: { command: "echo alpha" } }]),
++  fromSubagent("toolu_beta", "assistant", [{ type: "tool_use", id: "toolu_b1", name: "Bash", input: { command: "echo beta" } }]),
++  fromSubagent("toolu_alpha", "user", [{ type: "tool_result", tool_use_id: "toolu_a1", content: "alpha" }]),
++  { frame: { type: "stream_event", parent_tool_use_id: "toolu_beta", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Beta streams" } } } },
++  fromSubagent("toolu_beta", "user", [{ type: "tool_result", tool_use_id: "toolu_b1", content: "beta" }]),
++  fromSubagent("toolu_alpha", "assistant", [{ type: "text", text: "Alpha report: it printed alpha." }]),
++  { frame: { type: "system", subtype: "task_notification", tool_use_id: "toolu_beta", status: "completed", summary: "Beta report: it printed beta." } },
++  { frame: { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_alpha", content: [{ type: "text", text: "Alpha report: it printed alpha." }] }] } } },
++  { frame: { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_beta", content: [{ type: "text", text: "Beta report: it printed beta." }] }] } } },
++  { text: "Both checks passed." },
++];
++
++let fixture: VerificationServer;
++let botId: string;
++let mainThread: string;
++const get = async <T>(path: string): Promise<T> => (await (await fetch(`${fixture.info.url}${path}`, { headers: { origin: fixture.info.url } })).json()) as T;
++const messages = async (threadId: string) => (await get<{ messages: Message[] }>(`/api/threads/${threadId}/messages?limit=200`)).messages;
++const subagentsOf = async (threadId: string) => (await get<{ bots: Array<{ id: string; tasks: Task[] }> }>("/api/bots?messages=0")).bots
++  .find((bot) => bot.id === botId)!.tasks.filter((task) => task.parent?.threadId === threadId).sort((a, b) => a.title.localeCompare(b.title));
++
++beforeAll(async () => {
++  fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_SCRIPT: JSON.stringify(SCRIPT) });
++  const cli = (...args: string[]) => runControlDusk([...args, "--url", fixture.info.url]) as Promise<any>;
++  const { bot } = await cli("new-bot", "--name", "Sage");
++  botId = bot.id;
++  mainThread = bot.activeTaskId;
++  await cli("send", "--bot", botId, "--task", mainThread, "--text", "Check alpha and beta at once.");
++  await cli("wait", "--bot", botId, "--task", mainThread, "--timeout", "60");
++}, 120_000);
++
++afterAll(async () => {
++  await fixture?.close();
++}, 60_000);
++
++describe("a Claude bot's Task subagents", () => {
++  it("each get a read-only view of their own under the conversation that started them, finished once they report back", async () => {
++    const views = await subagentsOf(mainThread);
++    expect(views.map(({ title, subagent }) => ({ title, subagent }))).toEqual([
++      { title: "Check alpha", subagent: { status: "done" } },
++      { title: "Check beta", subagent: { status: "done" } },
++    ]);
++  });
++
++  it("show in the parent as one row each that opens the view, and the parent's reply keeps only its own words", async () => {
++    const views = await subagentsOf(mainThread);
++    const all = await messages(mainThread);
++    const parent = all.slice(all.findIndex((m) => m.role === "user"));
++    expect(parent.filter((m) => m.role === "bot" && m.kind === "text").map((m) => m.text)).toEqual(["Both checks passed."]);
++    const rows = parent.filter((m) => m.kind === "activity");
++    expect(rows.map((m) => ({ name: m.tool?.name, ok: m.tool?.ok, opens: m.threadRef?.threadId }))).toEqual([
++      { name: "Subagent #Check alpha", ok: true, opens: views[0]!.threadId },
++      { name: "Subagent #Check beta", ok: true, opens: views[1]!.threadId },
++    ]);
++  });
++
++  it("keep each subagent's ask, tool calls and report in its own view, never mixed with the other's, even a report sent only as its summary", async () => {
++    const [alpha, beta] = await subagentsOf(mainThread);
++    const shown = (list: Message[]) => list.map((m) => m.kind === "activity" ? `${m.tool?.name}: ${m.tool?.input ?? ""} -> ${m.tool?.output ?? ""} (${m.tool?.ok})` : `${m.role}${m.peerAsk ? ` from ${m.peerAsk.name}` : ""}${m.turnTerminal ? " (reply)" : ""}: ${m.text}`);
++    const alphaView = shown(await messages(alpha!.threadId));
++    const betaView = shown(await messages(beta!.threadId));
++    expect(alphaView).toEqual([
++      "user from Sage: Run `echo alpha` and report its output.",
++      expect.stringMatching(/^Bash: .*"echo alpha".* -> alpha \(true\)$/s),
++      "bot (reply): Alpha report: it printed alpha.",
++    ]);
++    expect(betaView).toEqual([
++      "user from Sage: Run `echo beta` and report its output.",
++      expect.stringMatching(/^Bash: .*"echo beta".* -> beta \(true\)$/s),
++      "bot (reply): Beta report: it printed beta.",
++    ]);
++  });
++
++  it("refuse anything written in a subagent's view, so nothing reaches the engine", async () => {
++    const [alpha] = await subagentsOf(mainThread);
++    const before = await messages(alpha!.threadId);
++    const sent = await fetch(`${fixture.info.url}/api/bots/${botId}/messages`, {
++      method: "POST", headers: { "content-type": "application/json", origin: fixture.info.url },
++      body: JSON.stringify({ threadId: alpha!.threadId, text: "Also check gamma." }),
++    });
++    expect(sent.status).toBe(403);
++    expect(await messages(alpha!.threadId)).toEqual(before);
++  });
++});
+diff --git a/server/testing/fake-claude-cli.ts b/server/testing/fake-claude-cli.ts
+index 33cba2ca3c09a5fe5b35daf652d39739c18ac54f..dbf1b369709928aabd77b292e5eefba44a6eed9f 100755
+--- a/server/testing/fake-claude-cli.ts
++++ b/server/testing/fake-claude-cli.ts
+@@ -48,7 +48,8 @@
+ //   FAKE_CLAUDE_SCRIPT  JSON array of steps each happy turn plays in order instead of its replies and tool calls:
+ //     {"text": "..."} is an assistant message of its own, {"tool": {name, input?, ok?, output?, ms?}} a tool_use answered by its
+ //     tool_result (output default "ok") ms later, {"waitMs": n} a pause; e.g. an ack, set_status with a search, a plan, a wait, a result;
+-//     {"ifSteered": "..."} reads the messages steered in so far and says its text, only when there were any
++//     {"ifSteered": "..."} reads the messages steered in so far and says its text, only when there were any;
++//     {"frame": {...}} prints that stream-json frame as is, e.g. a Task subagent's frames with their parent_tool_use_id
+ //   FAKE_CLAUDE_STREAM_CADENCE  "chars:ms" (happy mode): stream each scripted reply as
+ //     text_delta chunks of `chars` chars every `ms` ms before its assistant message, after FAKE_CLAUDE_TOOL_CALLS_FILE's calls
+ //   FAKE_CLAUDE_USES_CLOUD_COMPUTER  1: claim the mounted computer's control gate before continuing
+@@ -195,7 +196,7 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
+   }
+ };
+ const scriptedToolCallsAtStart = parseToolCalls(process.env.FAKE_CLAUDE_TOOL_CALLS);
+-type ScriptStep = { text: string } | { tool: ScriptedToolCall } | { waitMs: number } | { ifSteered: string };
++type ScriptStep = { text: string } | { tool: ScriptedToolCall } | { waitMs: number } | { ifSteered: string } | { frame: Record<string, unknown> };
+ const turnScript = ((): ScriptStep[] | null => {
+   const raw = process.env.FAKE_CLAUDE_SCRIPT;
+   if (!raw) return null;
+@@ -204,11 +205,12 @@ const turnScript = ((): ScriptStep[] | null => {
+   if (!Array.isArray(parsed)) throw new Error("FAKE_CLAUDE_SCRIPT must be a JSON array of steps");
+   return parsed.map((step, index): ScriptStep => {
+     if (typeof step?.text === "string") return { text: step.text };
++    if (step?.frame && typeof step.frame === "object" && !Array.isArray(step.frame)) return { frame: step.frame };
+     if (typeof step?.ifSteered === "string") return { ifSteered: step.ifSteered };
+     if (Number.isSafeInteger(step?.waitMs) && step.waitMs >= 0) return { waitMs: step.waitMs };
+     const call = typeof step?.tool?.name === "string" ? parseToolCalls(JSON.stringify([step.tool]))?.[0] : undefined;
+     if (call) return { tool: call };
+-    throw new Error(`FAKE_CLAUDE_SCRIPT step ${index} is not {text}, {tool: {name}} or {waitMs}`);
++    throw new Error(`FAKE_CLAUDE_SCRIPT step ${index} is not {text}, {tool: {name}}, {frame} or {waitMs}`);
+   });
+ })();
+ const turnToolCalls = (): ScriptedToolCall[] | null => {
+@@ -948,6 +950,10 @@ const playScript = (steps: ScriptStep[], usage: object, done: () => void) => {
+     const step = steps[index];
+     if (!step) return done();
+     if ("waitMs" in step) return void setTimeout(() => next(index + 1), step.waitMs);
++    if ("frame" in step) {
++      out(step.frame);
++      return next(index + 1);
++    }
+     if ("ifSteered" in step) {
+       if (!steered.length) return next(index + 1);
+       steered = [];
+diff --git a/shared/runtime-events.ts b/shared/runtime-events.ts
+index b5e28f8df6ac102c71cd5cdac9f9b1039f396410..5a2eaf63e9ffc9587e92c67badfb7749d5b63758 100644
+--- a/shared/runtime-events.ts
++++ b/shared/runtime-events.ts
+@@ -34,6 +34,9 @@ export interface RuntimeEventBase {
+    * error it reports as a reply). Rendered like any other item, but not a
+    * sign that the model received or acted on the prompt. */
+   synthetic?: boolean;
++  /** The engine's own subagent this event belongs to (Claude's Task/Agent call id, Codex's agent thread id). Its tool
++   * calls, and the call that started it, show in that subagent's read-only view, never among the parent's steps. */
++  subagentId?: string;
+ }
+ 
+ export type RuntimeEvent = RuntimeEventBase &
+@@ -218,6 +221,12 @@ export type RuntimeEvent = RuntimeEventBase &
+     /** Something the person should know that did not fail the turn, for
+      * example, a saved model the engine no longer offers was replaced. */
+     | { type: "runtime.notice"; message: string }
++    /** The engine started a subagent of its own (`subagentId` names it): `title` is what it was asked, in a few words,
++     * `prompt` the whole ask when the engine reports it. */
++    | { type: "subagent.started"; subagentId: string; title: string; prompt?: string }
++    /** Something the subagent said: its own prose and its final report, never the parent's reply. */
++    | { type: "subagent.text"; subagentId: string; text: string }
++    | { type: "subagent.completed"; subagentId: string; ok: boolean }
+   );
+ 
+ export type RuntimeEventListener = (event: RuntimeEvent) => void;
+diff --git a/shared/wire.ts b/shared/wire.ts
+index 845626c9dc32e120a67ad15247bfa7a7d3d26af1..07cbdae13c3c9aff37ec85eeb654b26fa168071e 100644
+--- a/shared/wire.ts
++++ b/shared/wire.ts
+@@ -150,7 +150,10 @@ export interface WireTask extends InboxTask {
+   /** Detached routine execution, reachable through its visible results card. */ routineRunId?: string; /** The bot works here apart from the person's chats and no list shows it: what it ends with, and a card it waits on, lands in its starred chat (server/background-threads.ts). Only the person makes a visible chat. */ background?: true;
+   /** Work from outside (a webhook, an app's event) reached this conversation: what it starts or runs stays confined, for good. */ outside?: true;
+   /** An outside caller opened this thread through the bot's API, so only it may continue it; such a thread is outside too. */ botApi?: true;
+-  /** Set when a bot, not a person, opened this thread. */ openedBy?: TaskOpenedBy; /** The thread on another Device that started this one. */ parent?: { botId: string; threadId: string }; /** Started by the person beside another open conversation (/new): writing here never makes it main. */ side?: true;
++  /** Set when a bot, not a person, opened this thread. */ openedBy?: TaskOpenedBy; /** The thread that started this one: on another Device, or as its engine's subagent. */ parent?: { botId: string; threadId: string };
++  /** The view of a subagent the bot's engine ran in `parent` (Claude's Task/Agent, Codex's spawn_agent): read-only, nobody
++   * writes here, and its own words never reach the engine. `status`: running until the subagent reports back. */
++  subagent?: { status: "running" | "done" | "failed" }; /** Started by the person beside another open conversation (/new): writing here never makes it main. */ side?: true;
+   /** On a team's server: one person's conversation, seen by them alone (never by another member or an admin). */
+   private?: true;
+   /** Set by close_thread; absent while the thread is open. */
+@@ -645,7 +648,10 @@ export interface WireMessage extends HelperIntroField, SetupCardFields, WaitLine
+   /** On a Team Cloud, a line in its person's inbox: who it is from and where it came from. */
+   inbox?: InboxItem;
+   /** thread chips: "Opened thread #Title on @X". */
+-  threadRef?: { botId: string; threadId: string; title: string; /** The thread runs on this other Device. */ device?: string };
++  threadRef?: {
++    botId: string; threadId: string; title: string; /** The thread runs on this other Device. */ device?: string;
++    /** The thread is this bot's own engine subagent at work, not a message to a teammate. */ subagent?: true;
++  };
+   /** A "Sent to" row for work addressed into a room the bot `name` isn't in, so it went to the bot directly. `room`
+    * names that room when this row is not in it. Clients say it in their own words; `tool.name` is the English. */
+   sentDirectly?: { name: string; room?: string };
+@@ -681,7 +687,9 @@ export function orderedThreadList<T extends { pinned?: boolean; lastThreadOrderA
+ /** 0 is the "until new activity" sentinel. The event stream never drops an expired snooze, so check the clock too. */
+ export const isSnoozed = (task: Pick<WireTask, "snoozedUntil">, now = Date.now()): boolean => task.snoozedUntil !== undefined && (task.snoozedUntil === 0 || task.snoozedUntil > now);
+ 
+-/** A thread no list of conversations shows (sidebar, panel, switcher, search): a run's own, or one the bot works in apart. */ export const apartThread = (task: { routineRunId?: unknown; background?: unknown }): boolean => Boolean(task.routineRunId || task.background);
++/** A thread no list of conversations shows (sidebar, panel, switcher, search): a run's own, one the bot works in apart, or
++ * a subagent's view, which shows only under the conversation that started it. */
++export const apartThread = (task: { routineRunId?: unknown; background?: unknown; subagent?: unknown }): boolean => Boolean(task.routineRunId || task.background || task.subagent);
+ type OpenThreadCandidate = Pick<WireTask, "routineRunId" | "background" | "archivedAt" | "closedBy" | "openedBy" | "snoozedUntil" | "pinned" | "lastThreadOrderAt" | "createdAt">;
+ 
+ /** The top row of the bot's thread list, so deleting the open thread never pulls a hidden one into view. */
+diff --git a/src/components/ChatView.controls.test.ts b/src/components/ChatView.controls.test.ts
+index ceaf17a3b01453cb7b923532a0a14333323023f4..7bb26e7121c29ae634d69e3682b1840955ec193b 100644
+--- a/src/components/ChatView.controls.test.ts
++++ b/src/components/ChatView.controls.test.ts
+@@ -594,6 +594,23 @@ describe("a guest's composer on a Cloud home", () => {
+   });
+ });
+ 
++describe("a subagent's view", () => {
++  const subagentView = (status: "running" | "done" | "failed"): Bot => ({
++    ...bot, tasks: [{ ...bot.tasks![0]!, parent: { botId: "bot", threadId: "main" }, subagent: { status } }],
++  });
++
++  it("has no composer, even where the device may write, and says the subagent is read-only", () => {
++    fixture.canWrite = true;
++    const working = renderToStaticMarkup(createElement(ChatView, { bot: subagentView("running") }));
++    expect(working).not.toContain("<textarea");
++    expect(working).toContain("The subagent is working. You can watch but not write here.");
++    const done = renderToStaticMarkup(createElement(ChatView, { bot: subagentView("done") }));
++    expect(done).not.toContain("<textarea");
++    expect(done).toContain("The subagent is done. You can read its work but not write here.");
++    fixture.canWrite = null;
++  });
++});
++
+ const { awayFromMainThread, openBot } = await import("@/state/store");
+ 
+ describe("the way back to the bot's own conversation", () => {
+diff --git a/src/components/ChatView.tsx b/src/components/ChatView.tsx
+index 26acd83e1a21dee52bfb3ce3cc57135221b6e2d5..0ae2d39d1462a03e33219bbc0a9c3dc82c2e764f 100644
+--- a/src/components/ChatView.tsx
++++ b/src/components/ChatView.tsx
+@@ -114,7 +114,7 @@ import { ScreenFrame } from "./ScreenFrame";
+ import { noteMediaSizes } from "@/lib/image-cache";
+ import { WeeklyLimitLine } from "./usage/WeeklyLimitLine";
+ import { ChatHeadRole, chiefOfStaffBadge } from "./BotRole";
+-import { ChatHeadPill } from "./ChatHeadPill"; import { useStoreRef } from "@/state/store-ref"; import { ParentThreadLink } from "./ChildThreads";
++import { ChatHeadPill } from "./ChatHeadPill"; import { useStoreRef } from "@/state/store-ref"; import { ParentThreadLink, SubagentReadOnly } from "./ChildThreads";
+ import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated";
+ import { ModelPicker } from "./ModelPicker";
+ import { ChatHeaderMenu, ChatMoreMenu } from "./ChatMoreMenu"; import { TeamOwnHelperHeader, TeamPrivateFirstLine, TeamPrivateHeader, TeamSharedHeader } from "./TeamPrivateChatsLine";
+@@ -1003,7 +1003,8 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
+   const { headRef, identityRef, narrowHead } = useSettledHead(phone);
+   const phoneMenu = phone && !remoteClient;
+   const simpleHead = !remoteClient;
+-  const canWrite = useCanWriteIn(bot.threadId, bot.yourAccess);
++  const subagent = bot.tasks?.find((task) => task.threadId === bot.threadId)?.subagent;
++  const writable = useCanWriteIn(bot.threadId, bot.yourAccess), canWrite = subagent ? false : writable;
+ 
+   const browserPart = browserPartFor(state.browserPart, bot.id);
+   const computerStarting = computerStartLine(state.computerStarts[bot.id], bot.name); useScreensWhile(Boolean(computerStarting));
+@@ -1497,7 +1498,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
+         <div className="pointer-events-auto">{!trailing?.failures.length && <ScreenAccessNotice bot={bot} />}</div>
+       </ComposerNoticeSlot>
+       {liveCallEnabled() && <LiveCallBar bot={bot} />}
+-      {canWrite === false ? (
++      {subagent ? <SubagentReadOnly subagent={subagent} /> : canWrite === false ? (
+         <NewConversationInstead bot={bot} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />
+       ) : (
+       <Composer
+diff --git a/src/components/ChildThreads.tsx b/src/components/ChildThreads.tsx
+index 2f4a9d375e85e26483dc764badec1a84985b6876..49a7da95e02b99defd5a4374140dc2493f883f7c 100644
+--- a/src/components/ChildThreads.tsx
++++ b/src/components/ChildThreads.tsx
+@@ -1,9 +1,9 @@
+-import { CornerDownRight, CornerUpLeft } from "../icons";
++import { CircleAlert, CornerDownRight, CornerUpLeft, Eye, Loader2 } from "../icons";
+ import { childThreads, threadName, threadParent } from "@/lib/child-threads";
+ import { cn } from "@/lib/cn";
+ import { t } from "@/lib/i18n";
+ import { localizedTaskTitle } from "@/lib/task-title";
+-import { openThread, useStore, type Bot } from "@/state/store";
++import { openThread, useStore, type Bot, type Task } from "@/state/store";
+ import { attentionRowStatus } from "./SidebarBotActivity";
+ import { Card } from "./bot-panel/rows";
+ 
+@@ -14,7 +14,7 @@ export function ChildThreads({ parentThreadId }: { parentThreadId: string }) {
+   return (
+     <div role="group" data-child-threads={parentThreadId} aria-label={t("threads.children")} className="ml-4 flex flex-col gap-px border-l-[0.5px] border-edge pl-1.5">
+       {children.map(({ bot, task }) => {
+-        const status = attentionRowStatus({ ...task, queued: Boolean(state.pendingQueued[task.threadId]?.length) });
++        const status = attentionRowStatus({ ...task, busy: task.busy || task.subagent?.status === "running", queued: Boolean(state.pendingQueued[task.threadId]?.length) });
+         const title = localizedTaskTitle(task.title);
+         return (
+           <button key={task.threadId} type="button" data-child-thread={task.threadId}
+@@ -38,6 +38,22 @@ export function StartedHereCard({ threadId }: { threadId: string }) {
+   return <Card label={t("threads.children")}><ChildThreads parentThreadId={threadId} /></Card>;
+ }
+ 
++const SUBAGENT_STATE = {
++  running: { Icon: Loader2, iconClass: "animate-spin text-success", key: "threads.subagent.running" },
++  done: { Icon: Eye, iconClass: "text-ink-secondary", key: "threads.subagent.done" },
++  failed: { Icon: CircleAlert, iconClass: "text-warning", key: "threads.subagent.failed" },
++} as const;
++
++export function SubagentReadOnly({ subagent }: { subagent: NonNullable<Task["subagent"]> }) {
++  const { Icon, iconClass, key } = SUBAGENT_STATE[subagent.status];
++  return (
++    <div role="status" data-subagent-footer={subagent.status} className="pointer-events-auto mx-5 mb-4 flex items-center justify-center gap-2 py-2">
++      <Icon size={16} aria-hidden="true" className={cn("shrink-0", iconClass)} />
++      <p className="min-w-0 text-[13px] text-ink-secondary">{t(key)}</p>
++    </div>
++  );
++}
++
+ export function ParentThreadLink({ bot }: { bot: Bot }) {
+   const { state, dispatch } = useStore();
+   const task = bot.tasks?.find((candidate) => candidate.threadId === bot.threadId);
+diff --git a/src/lib/peer-exchange.test.ts b/src/lib/peer-exchange.test.ts
+index a68dccb3443dd76db5948453e21ae9934db12fb4..7ebe787bacb74e2aead355eac3e91a52554c746d 100644
+--- a/src/lib/peer-exchange.test.ts
++++ b/src/lib/peer-exchange.test.ts
+@@ -73,6 +73,21 @@ describe("exchangeEntries", () => {
+       threadRef: { botId: "sg-helper", threadId: "count", title: "Count files", device: "linux-sg" } });
+     expect(exchangeEntries([started], "me").has("started")).toBe(false);
+   });
++
++  it("keeps each of the bot's own subagents as its own chip, not messages to the bot itself", () => {
++    const rows = ["alpha", "beta"].map((id) => msg(id, { kind: "activity", tool: { name: `Subagent #Check ${id}`, ok: true },
++      threadRef: { botId: "me", threadId: id, title: `Check ${id}`, subagent: true } }));
++    expect(exchangeEntries(rows, "me").size).toBe(0);
++  });
++
++  it("leaves a subagent's view unfolded: the ask came from the bot itself, not a teammate", () => {
++    const rows = [
++      msg("ask", { role: "user", text: "Run the API tests and report.", peerAsk: { botId: "me", name: "Me" } }),
++      msg("step", { kind: "activity", tool: { name: "Bash: npm test", ok: true } }),
++      msg("report", { text: "All 42 tests pass." }),
++    ];
++    expect(exchangeEntries(rows, "me").size).toBe(0);
++  });
+ });
+ 
+ describe("exchangeRuns", () => {
+diff --git a/src/lib/peer-exchange.ts b/src/lib/peer-exchange.ts
+index 43a77a279af874c065539d548538ecc2abf278bc..20f3d10da7ff586fb2051fcc049cf047b3948543 100644
+--- a/src/lib/peer-exchange.ts
++++ b/src/lib/peer-exchange.ts
+@@ -26,7 +26,7 @@ const peerKey = (peer: PeerRef) => peer.id ?? `name:${peer.name}`;
+ /** A row another bot sent here, or one this chat's bot sent to another bot. Rows that need the person stay out. */
+ function activityEntry(m: Message): PeerEntry | null {
+   const tool = m.tool;
+-  if (m.kind !== "activity" || !tool || m.relay || m.threadRef?.device || (!m.threadRef && !m.comm)) return null;
++  if (m.kind !== "activity" || !tool || m.relay || m.threadRef?.device || m.threadRef?.subagent || (!m.threadRef && !m.comm)) return null;
+   const target = m.threadRef?.botId ?? m.comm?.withBotId;
+   if (m.roomRequest?.phase === "result") {
+     const id = m.from?.botId ?? target;
+@@ -61,7 +61,7 @@ export function exchangeEntries(messages: readonly Message[], threadBotId?: stri
+     }
+     if (m.role === "user") {
+       const peer = peerLine(m);
+-      if (!peer) {
++      if (!peer || (threadBotId && peer.botId === threadBotId)) {
+         lastRequest = null;
+         continue;
+       }
+diff --git a/src/locales/de.json b/src/locales/de.json
+index c521409aefdb38d85e41bb4f655db19dbc24606b..60178b653ee10d607ca45705a3d7080438b8a93a 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -441,6 +441,10 @@
+   "threads.children": "Hier gestartete Threads",
+   "threads.parent": "Aus #{title}",
+   "threads.parentUnknown": "Aus einem anderen Thread",
++  "server.subagents.row": "Subagent #{title}",
++  "threads.subagent.running": "Der Subagent arbeitet. Du kannst zusehen, aber hier nicht schreiben.",
++  "threads.subagent.done": "Der Subagent ist fertig. Du kannst seine Arbeit lesen, aber hier nicht schreiben.",
++  "threads.subagent.failed": "Der Subagent hat vorzeitig aufgehört. Du kannst seine Arbeit lesen, aber hier nicht schreiben.",
+   "server.rooms.held": "{bot} ist angehalten (von dir gestoppt). Erwähne ihn mit @ oder schreib „resume“",
+   "server.rooms.finishedNoSummary": "{bot} ist ohne Zusammenfassung fertig geworden",
+   "server.rooms.finishedNoSummaryAsking": "{bot} ist ohne Zusammenfassung fertig geworden, ich frage nach einem kurzen Ergebnis",
+diff --git a/src/locales/en.json b/src/locales/en.json
+index d65c781b276051fb306f3a2b290486dab50bb466..da46992eaa141c98af3b28fee5a2db011436a916 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -445,6 +445,10 @@
+   "threads.children": "Threads started here",
+   "threads.parent": "From #{title}",
+   "threads.parentUnknown": "From another thread",
++  "server.subagents.row": "Subagent #{title}",
++  "threads.subagent.running": "The subagent is working. You can watch but not write here.",
++  "threads.subagent.done": "The subagent is done. You can read its work but not write here.",
++  "threads.subagent.failed": "The subagent stopped early. You can read its work but not write here.",
+   "server.rooms.held": "{bot} is held (stopped by you): @mention it or say resume",
+   "server.rooms.finishedNoSummary": "{bot} finished without a summary",
+   "server.rooms.finishedNoSummaryAsking": "{bot} finished without a summary, asking for a short result",
+diff --git a/src/locales/es.json b/src/locales/es.json
+index a401d92b8ef13ca0533af719c1486a34717f6624..87951daaa4c3a041a2b89180acba231302ab58ce 100644
+--- a/src/locales/es.json
++++ b/src/locales/es.json
+@@ -400,6 +400,10 @@
+   "threads.children": "Hilos iniciados aquí",
+   "threads.parent": "Desde #{title}",
+   "threads.parentUnknown": "Desde otro hilo",
++  "server.subagents.row": "Subagente #{title}",
++  "threads.subagent.running": "El subagente está trabajando. Puedes mirar, pero no escribir aquí.",
++  "threads.subagent.done": "El subagente terminó. Puedes leer su trabajo, pero no escribir aquí.",
++  "threads.subagent.failed": "El subagente se detuvo antes de terminar. Puedes leer su trabajo, pero no escribir aquí.",
+   "server.rooms.held": "{bot} está en pausa (lo detuviste tú). Menciónalo con @ o escribe «resume»",
+   "server.rooms.finishedNoSummary": "{bot} terminó sin un resumen",
+   "server.rooms.finishedNoSummaryAsking": "{bot} terminó sin un resumen; le pido un resultado breve",
+diff --git a/src/locales/fr.json b/src/locales/fr.json
+index 17fb15e37f9b10448a9a9952ebc334e98ca8a35d..34c47c8e5962ba714ef642023b09af15201cb896 100644
+--- a/src/locales/fr.json
++++ b/src/locales/fr.json
+@@ -205,6 +205,10 @@
+   "threads.children": "Fils lancés ici",
+   "threads.parent": "Depuis #{title}",
+   "threads.parentUnknown": "Depuis un autre fil",
++  "server.subagents.row": "Sous-agent #{title}",
++  "threads.subagent.running": "Le sous-agent travaille. Tu peux suivre, mais pas écrire ici.",
++  "threads.subagent.done": "Le sous-agent a terminé. Tu peux lire son travail, mais pas écrire ici.",
++  "threads.subagent.failed": "Le sous-agent s’est arrêté avant la fin. Tu peux lire son travail, mais pas écrire ici.",
+   "server.rooms.held": "{bot} est en pause (arrêté par vous). Mentionnez-le avec @ ou écrivez « resume »",
+   "server.rooms.finishedNoSummary": "{bot} a terminé sans résumé",
+   "server.rooms.finishedNoSummaryAsking": "{bot} a terminé sans résumé : je lui demande un bref résultat",
+diff --git a/src/locales/hi.json b/src/locales/hi.json
+index cf1bb3d9931c2457843fcfbe41bafb5ea3d73e2e..6b9b3623eab232c09f1fe41d3c2d2c0d73c408de 100644
+--- a/src/locales/hi.json
++++ b/src/locales/hi.json
+@@ -205,6 +205,10 @@
+   "threads.children": "यहाँ शुरू किए गए थ्रेड",
+   "threads.parent": "#{title} से",
+   "threads.parentUnknown": "किसी दूसरे थ्रेड से",
++  "server.subagents.row": "सबएजेंट #{title}",
++  "threads.subagent.running": "सबएजेंट काम कर रहा है। आप देख सकते हैं, पर यहाँ लिख नहीं सकते।",
++  "threads.subagent.done": "सबएजेंट का काम पूरा हो गया। आप उसका काम पढ़ सकते हैं, पर यहाँ लिख नहीं सकते।",
++  "threads.subagent.failed": "सबएजेंट बीच में रुक गया। आप उसका काम पढ़ सकते हैं, पर यहाँ लिख नहीं सकते।",
+   "server.rooms.held": "{bot} रोका गया है (आपने रोका)। @ से उसका ज़िक्र करें या “resume” लिखें",
+   "server.rooms.finishedNoSummary": "{bot} ने बिना सारांश के काम पूरा किया",
+   "server.rooms.finishedNoSummaryAsking": "{bot} ने बिना सारांश के काम पूरा किया; छोटा नतीजा माँगा जा रहा है",
+diff --git a/src/locales/it.json b/src/locales/it.json
+index 4f3efb87656c856a4ba1ef12b5d9bae6d093587a..fcbb98659297e06818338e061d2ca2d40dd11086 100644
+--- a/src/locales/it.json
++++ b/src/locales/it.json
+@@ -243,6 +243,10 @@
+   "threads.children": "Thread avviati qui",
+   "threads.parent": "Da #{title}",
+   "threads.parentUnknown": "Da un altro thread",
++  "server.subagents.row": "Subagente #{title}",
++  "threads.subagent.running": "Il subagente sta lavorando. Puoi guardare, ma non scrivere qui.",
++  "threads.subagent.done": "Il subagente ha finito. Puoi leggere il suo lavoro, ma non scrivere qui.",
++  "threads.subagent.failed": "Il subagente si è fermato prima di finire. Puoi leggere il suo lavoro, ma non scrivere qui.",
+   "server.rooms.held": "{bot} è in pausa (fermato da te). Menzionalo con @ o scrivi «resume»",
+   "server.rooms.finishedNoSummary": "{bot} ha finito senza un riepilogo",
+   "server.rooms.finishedNoSummaryAsking": "{bot} ha finito senza un riepilogo: gli chiedo un breve risultato",
+diff --git a/src/locales/ja.json b/src/locales/ja.json
+index ac963b8fe5e8bd4f67d0b13af3d4987df2817abe..76709266d2670cc8de42dff4e9f6e7f97c12b094 100644
+--- a/src/locales/ja.json
++++ b/src/locales/ja.json
+@@ -244,6 +244,10 @@
+   "threads.children": "ここで開始したスレッド",
+   "threads.parent": "#{title} から",
+   "threads.parentUnknown": "別のスレッドから",
++  "server.subagents.row": "サブエージェント #{title}",
++  "threads.subagent.running": "サブエージェントが作業中です。見ることはできますが、ここには書き込めません。",
++  "threads.subagent.done": "サブエージェントは完了しました。作業内容は読めますが、ここには書き込めません。",
++  "threads.subagent.failed": "サブエージェントは途中で止まりました。作業内容は読めますが、ここには書き込めません。",
+   "server.rooms.held": "{bot} は保留中です（あなたが停止しました）。@ でメンションするか「resume」と送ってください",
+   "server.rooms.finishedNoSummary": "{bot} は要約なしで終了しました",
+   "server.rooms.finishedNoSummaryAsking": "{bot} は要約なしで終了しました。短い結果を求めています",
+diff --git a/src/locales/ko.json b/src/locales/ko.json
+index f24e44a5757a04c18a840ad7dca40b8587e75557..3b248a9436e027b74d903711292c673e2d5820e1 100644
+--- a/src/locales/ko.json
++++ b/src/locales/ko.json
+@@ -271,6 +271,10 @@
+   "threads.children": "여기서 시작한 스레드",
+   "threads.parent": "#{title}에서",
+   "threads.parentUnknown": "다른 스레드에서",
++  "server.subagents.row": "서브에이전트 #{title}",
++  "threads.subagent.running": "서브에이전트가 작업 중이에요. 볼 수는 있지만 여기에 쓸 수는 없어요.",
++  "threads.subagent.done": "서브에이전트가 끝났어요. 작업 내용은 읽을 수 있지만 여기에 쓸 수는 없어요.",
++  "threads.subagent.failed": "서브에이전트가 도중에 멈췄어요. 작업 내용은 읽을 수 있지만 여기에 쓸 수는 없어요.",
+   "server.rooms.held": "{bot}은(는) 보류 중이에요(회원님이 멈췄어요). @로 멘션하거나 “resume”이라고 입력하세요",
+   "server.rooms.finishedNoSummary": "{bot}이(가) 요약 없이 끝냈어요",
+   "server.rooms.finishedNoSummaryAsking": "{bot}이(가) 요약 없이 끝냈어요. 짧은 결과를 요청하는 중이에요",
+diff --git a/src/locales/pl.json b/src/locales/pl.json
+index 1953765d6fc35bf28760c24a2954b06e0cb920c5..f05735a04dd38070fd0512f0ecb8786636d4016c 100644
+--- a/src/locales/pl.json
++++ b/src/locales/pl.json
+@@ -244,6 +244,10 @@
+   "threads.children": "Wątki uruchomione tutaj",
+   "threads.parent": "Z #{title}",
+   "threads.parentUnknown": "Z innego wątku",
++  "server.subagents.row": "Subagent #{title}",
++  "threads.subagent.running": "Subagent pracuje. Możesz patrzeć, ale nie możesz tu pisać.",
++  "threads.subagent.done": "Subagent skończył. Możesz przeczytać jego pracę, ale nie możesz tu pisać.",
++  "threads.subagent.failed": "Subagent zatrzymał się przed końcem. Możesz przeczytać jego pracę, ale nie możesz tu pisać.",
+   "server.rooms.held": "{bot} jest wstrzymany (zatrzymany przez ciebie). Wspomnij go przez @ albo napisz „resume”",
+   "server.rooms.finishedNoSummary": "{bot} skończył bez podsumowania",
+   "server.rooms.finishedNoSummaryAsking": "{bot} skończył bez podsumowania; proszę o krótki wynik",
+diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
+index 3dcf1921100cb6ab6502e2ed51551c84118c7e48..6104adbe5a42a395068c23c63fcd97178da24993 100644
+--- a/src/locales/pt-br.json
++++ b/src/locales/pt-br.json
+@@ -236,6 +236,10 @@
+   "threads.children": "Conversas iniciadas aqui",
+   "threads.parent": "De #{title}",
+   "threads.parentUnknown": "De outra conversa",
++  "server.subagents.row": "Subagente #{title}",
++  "threads.subagent.running": "O subagente está trabalhando. Você pode acompanhar, mas não escrever aqui.",
++  "threads.subagent.done": "O subagente terminou. Você pode ler o trabalho dele, mas não escrever aqui.",
++  "threads.subagent.failed": "O subagente parou antes de terminar. Você pode ler o trabalho dele, mas não escrever aqui.",
+   "server.rooms.held": "{bot} está em pausa (parado por você). Mencione-o com @ ou digite “resume”",
+   "server.rooms.finishedNoSummary": "{bot} terminou sem um resumo",
+   "server.rooms.finishedNoSummaryAsking": "{bot} terminou sem um resumo; pedindo um resultado curto",
+diff --git a/src/locales/ru.json b/src/locales/ru.json
+index d6902f1e6a84ab8654df796f39d71ff1b8c8c8a9..cc5dc1cfeeaf4a07ddb18aebbe721876ea69ae65 100644
+--- a/src/locales/ru.json
++++ b/src/locales/ru.json
+@@ -244,6 +244,10 @@
+   "threads.children": "Ветки, запущенные здесь",
+   "threads.parent": "Из #{title}",
+   "threads.parentUnknown": "Из другой ветки",
++  "server.subagents.row": "Субагент #{title}",
++  "threads.subagent.running": "Субагент работает. Можно смотреть, но писать здесь нельзя.",
++  "threads.subagent.done": "Субагент закончил. Его работу можно читать, но писать здесь нельзя.",
++  "threads.subagent.failed": "Субагент остановился раньше времени. Его работу можно читать, но писать здесь нельзя.",
+   "server.rooms.held": "{bot} приостановлен (вы его остановили). Упомяните его через @ или напишите «resume»",
+   "server.rooms.finishedNoSummary": "{bot} закончил без итога",
+   "server.rooms.finishedNoSummaryAsking": "{bot} закончил без итога, прошу краткий результат",
+diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
+index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b67eeb974 100644
+--- a/src/locales/source-hashes.json
++++ b/src/locales/source-hashes.json
+@@ -9907,7 +9907,11 @@
+       "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
+       "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
+       "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
+-      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d",
++      "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
++      "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
++      "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
++      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+     },
+     "es": {
+       "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
+@@ -19768,7 +19772,11 @@
+       "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
+       "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
+       "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
+-      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d",
++      "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
++      "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
++      "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
++      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+     },
+     "fr": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -23210,7 +23218,11 @@
+       "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
+       "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
+       "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
+-      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d",
++      "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
++      "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
++      "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
++      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+     },
+     "hi": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -26650,7 +26662,11 @@
+       "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
+       "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
+       "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
+-      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d",
++      "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
++      "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
++      "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
++      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+     },
+     "it": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -32761,7 +32777,11 @@
+       "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
+       "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
+       "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
+-      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d",
++      "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
++      "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
++      "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
++      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+     },
+     "ja": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -39058,7 +39078,11 @@
+       "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
+       "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
+       "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
+-      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d",
++      "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
++      "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
++      "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
++      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+     },
+     "ko": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -45740,7 +45764,11 @@
+       "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
+       "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
+       "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
+-      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d",
++      "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
++      "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
++      "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
++      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+     },
+     "pl": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -52011,7 +52039,11 @@
+       "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
+       "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
+       "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
+-      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d",
++      "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
++      "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
++      "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
++      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+     },
+     "pt-br": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -58159,7 +58191,11 @@
+       "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
+       "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
+       "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
+-      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d",
++      "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
++      "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
++      "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
++      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+     },
+     "ru": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -64437,7 +64473,11 @@
+       "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
+       "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
+       "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
+-      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d",
++      "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
++      "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
++      "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
++      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+     },
+     "tr": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -69700,7 +69740,11 @@
+       "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
+       "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
+       "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
+-      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d",
++      "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
++      "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
++      "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
++      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+     },
+     "uk": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -73441,7 +73485,11 @@
+       "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
+       "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
+       "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
+-      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d",
++      "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
++      "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
++      "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
++      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+     },
+     "vi": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -78704,7 +78752,11 @@
+       "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
+       "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
+       "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
+-      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d",
++      "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
++      "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
++      "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
++      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+     },
+     "zh": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -86493,7 +86545,11 @@
+       "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
+       "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
+       "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
+-      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d",
++      "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
++      "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
++      "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
++      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+     },
+     "zh-tw": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -92733,7 +92789,11 @@
+       "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
+       "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
+       "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
+-      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d"
++      "composer.context.remaining": "02161772e938e2e15bcd5d124e09e7cba9053dc71b00e1f43a2edaaf32169f8d",
++      "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
++      "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
++      "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
++      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+     }
+   }
+ }
+diff --git a/src/locales/tr.json b/src/locales/tr.json
+index 0d1f554a56820b5d17adfb8d6292f56ad4c6c90b..ee3c52c29de3c8866d9591fe981071c9d84c4b17 100644
+--- a/src/locales/tr.json
++++ b/src/locales/tr.json
+@@ -238,6 +238,10 @@
+   "threads.children": "Burada başlatılan konular",
+   "threads.parent": "#{title} konusundan",
+   "threads.parentUnknown": "Başka bir konudan",
++  "server.subagents.row": "Alt ajan #{title}",
++  "threads.subagent.running": "Alt ajan çalışıyor. İzleyebilirsin ama buraya yazamazsın.",
++  "threads.subagent.done": "Alt ajan bitirdi. Çalışmasını okuyabilirsin ama buraya yazamazsın.",
++  "threads.subagent.failed": "Alt ajan erken durdu. Çalışmasını okuyabilirsin ama buraya yazamazsın.",
+   "server.rooms.held": "{bot} beklemede (siz durdurdunuz). @ ile ondan bahsedin veya “resume” yazın",
+   "server.rooms.finishedNoSummary": "{bot} özet olmadan bitirdi",
+   "server.rooms.finishedNoSummaryAsking": "{bot} özet olmadan bitirdi; kısa bir sonuç isteniyor",
+diff --git a/src/locales/uk.json b/src/locales/uk.json
+index b5dcd38b01a704aed17986fcd54437f1d017447b..e123adb90829c64b70d466c0c7491e48b4f56a37 100644
+--- a/src/locales/uk.json
++++ b/src/locales/uk.json
+@@ -206,6 +206,10 @@
+   "threads.children": "Гілки, запущені тут",
+   "threads.parent": "З #{title}",
+   "threads.parentUnknown": "З іншої гілки",
++  "server.subagents.row": "Субагент #{title}",
++  "threads.subagent.running": "Субагент працює. Можна дивитися, але писати тут не можна.",
++  "threads.subagent.done": "Субагент закінчив. Його роботу можна читати, але писати тут не можна.",
++  "threads.subagent.failed": "Субагент зупинився раніше. Його роботу можна читати, але писати тут не можна.",
+   "server.rooms.held": "{bot} призупинений (ви його зупинили). Згадайте його через @ або напишіть «resume»",
+   "server.rooms.finishedNoSummary": "{bot} завершив без підсумку",
+   "server.rooms.finishedNoSummaryAsking": "{bot} завершив без підсумку, прошу короткий результат",
+diff --git a/src/locales/vi.json b/src/locales/vi.json
+index d31ca02081afd92d4b903dee9e6bc1876f2456fa..81ddbec195018c2b6d939ec28562140a3ef4674b 100644
+--- a/src/locales/vi.json
++++ b/src/locales/vi.json
+@@ -238,6 +238,10 @@
+   "threads.children": "Các luồng bắt đầu từ đây",
+   "threads.parent": "Từ #{title}",
+   "threads.parentUnknown": "Từ một luồng khác",
++  "server.subagents.row": "Tác tử phụ #{title}",
++  "threads.subagent.running": "Tác tử phụ đang làm việc. Bạn có thể xem nhưng không thể viết ở đây.",
++  "threads.subagent.done": "Tác tử phụ đã xong. Bạn có thể đọc công việc của nó nhưng không thể viết ở đây.",
++  "threads.subagent.failed": "Tác tử phụ đã dừng giữa chừng. Bạn có thể đọc công việc của nó nhưng không thể viết ở đây.",
+   "server.rooms.held": "{bot} đang tạm dừng (do bạn dừng). Hãy nhắc bằng @ hoặc gõ “resume”",
+   "server.rooms.finishedNoSummary": "{bot} đã xong mà không có tóm tắt",
+   "server.rooms.finishedNoSummaryAsking": "{bot} đã xong mà không có tóm tắt; đang xin một kết quả ngắn",
+diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
+index 746019367b6feda81df58466cef37475cc6ca023..9fac4c771e87eef9607cb60c3d3792d4dc63548a 100644
+--- a/src/locales/zh-tw.json
++++ b/src/locales/zh-tw.json
+@@ -270,6 +270,10 @@
+   "threads.children": "從這裡開啟的對話",
+   "threads.parent": "來自 #{title}",
+   "threads.parentUnknown": "來自另一個對話",
++  "server.subagents.row": "子代理 #{title}",
++  "threads.subagent.running": "子代理正在工作。你可以觀看，但不能在這裡輸入。",
++  "threads.subagent.done": "子代理已完成。你可以閱讀它的工作內容，但不能在這裡輸入。",
++  "threads.subagent.failed": "子代理提前停止了。你可以閱讀它的工作內容，但不能在這裡輸入。",
+   "server.rooms.held": "{bot} 已暫停（由你停止）。用 @ 提及它，或輸入「resume」",
+   "server.rooms.finishedNoSummary": "{bot} 結束了，但沒有摘要",
+   "server.rooms.finishedNoSummaryAsking": "{bot} 結束了，但沒有摘要；正在請它給出簡短結果",
+diff --git a/src/locales/zh.json b/src/locales/zh.json
+index 87c540afffce584ced82cdd962640beeceb8b60c..0957ca97b46548c9d389b32be3c1a35829c9e20f 100644
+--- a/src/locales/zh.json
++++ b/src/locales/zh.json
+@@ -294,6 +294,10 @@
+   "threads.children": "从这里开始的对话",
+   "threads.parent": "来自 #{title}",
+   "threads.parentUnknown": "来自另一个对话",
++  "server.subagents.row": "子代理 #{title}",
++  "threads.subagent.running": "子代理正在工作。你可以查看，但不能在这里输入。",
++  "threads.subagent.done": "子代理已完成。你可以阅读它的工作内容，但不能在这里输入。",
++  "threads.subagent.failed": "子代理提前停止了。你可以阅读它的工作内容，但不能在这里输入。",
+   "server.rooms.held": "{bot} 已暂停（由你停止）。用 @ 提及它，或输入「resume」",
+   "server.rooms.finishedNoSummary": "{bot} 结束了，但没有总结",
+   "server.rooms.finishedNoSummaryAsking": "{bot} 结束了，但没有总结；正在请它给出简短结果",
+diff --git a/src/state/store.tsx b/src/state/store.tsx
+index cdc463479ce2ae368285059d426d496ae6de0bf7..2fb83e3c6f3289f373e1169600122f7dcdbb0714 100644
+--- a/src/state/store.tsx
++++ b/src/state/store.tsx
+@@ -171,7 +171,7 @@ export interface Message extends Pick<import("../../shared/wire").WireMessage, "
+   reactions?: import("../../shared/wire").WireMessage["reactions"];
+   reaction?: string;
+   comm?: { groupId: string; threadId?: string; withBotId: string; withName: string; withColor: MausColor };
+-  threadRef?: { botId: string; threadId: string; title: string; device?: string };
++  threadRef?: import("../../shared/wire").WireMessage["threadRef"];
+   dataResult?: import("../../shared/wire").WireMessage["dataResult"];
+   queued?: boolean;
+   queueId?: string;
+@@ -236,7 +236,7 @@ export interface ModelSelection {
+   variant?: string;
+ }
+ 
+-export interface Task extends Pick<WireTask, "private" | "setupRequest" | "inbox" | "openAsks" | "backup" | "compacting" | "fallback" | "background" | "parent"> {
++export interface Task extends Pick<WireTask, "private" | "setupRequest" | "inbox" | "openAsks" | "backup" | "compacting" | "fallback" | "background" | "parent" | "subagent"> {
+   waitingForTeammates?: boolean; sharedChat?: true;
+   threadId: string;
+   routineRunId?: string;

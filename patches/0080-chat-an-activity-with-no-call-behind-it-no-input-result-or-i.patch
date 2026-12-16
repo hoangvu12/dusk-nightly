@@ -1,0 +1,169 @@
+From 56e5f107b4c2158aaa6b61033815fdf9f92cc81b Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 15:18:32 +0000
+Subject: [PATCH] Chat: an activity with no call behind it (no input, result or
+ item id) reads as a plain one-line notice, not an unfinished tool row
+
+---
+ src/components/GroupView.test.ts              |  2 +-
+ .../ToolActivity.notice.dom.test.ts           | 50 +++++++++++++++++++
+ src/components/ToolActivity.tsx               |  5 +-
+ src/components/advanced/AdvancedTurn.tsx      |  2 +-
+ src/lib/tool-call-view.ts                     | 19 +++++--
+ 5 files changed, 70 insertions(+), 8 deletions(-)
+ create mode 100644 src/components/ToolActivity.notice.dom.test.ts
+
+diff --git a/src/components/GroupView.test.ts b/src/components/GroupView.test.ts
+index 40c7563a681511cacf06b3cbbd2dc68fbbfe3c7c..eb6d620348612fc3e0316e616be93512f668bdac 100644
+--- a/src/components/GroupView.test.ts
++++ b/src/components/GroupView.test.ts
+@@ -45,7 +45,7 @@ describe("RoomToolChip", () => {
+   });
+ 
+   it("leaves an ordinary step as one folded tool row, not a link to a room", () => {
+-    const markup = render(chip());
++    const markup = render(chip({ tool: { name: "posted in Standup", ok: true, itemId: "call_1" } }));
+     expect(markup).toContain('data-testid="tool-activity"');
+     expect(markup).toContain('aria-expanded="false"');
+     expect(markup).toContain("posted in Standup");
+diff --git a/src/components/ToolActivity.notice.dom.test.ts b/src/components/ToolActivity.notice.dom.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..17fbcdf4e909a78ca6316f0ff33361d38a34f787
+--- /dev/null
++++ b/src/components/ToolActivity.notice.dom.test.ts
+@@ -0,0 +1,50 @@
++// @vitest-environment happy-dom
++import { act, createElement } from "react";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import type { Message } from "@/state/store";
++
++vi.stubGlobal("fetch", () => new Promise(() => {}));
++
++const { ToolActivity } = await import("./ToolActivity");
++const { AdvancedTurn } = await import("./advanced/AdvancedTurn");
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++
++const NOTICE = "context compacted: re-sent the last 2 digests";
++const notice: Message = { id: "m1", role: "bot", kind: "activity", at: 1, turnId: "t1", tool: { name: NOTICE, ok: true } };
++const call: Message = { id: "m2", role: "bot", kind: "activity", at: 2, turnId: "t1", tool: { name: "Bash", ok: true, itemId: "call_1", input: JSON.stringify({ command: "ls", description: "List files" }) } };
++
++let root: Root | null = null;
++const render = async (element: ReturnType<typeof createElement>) => {
++  document.body.innerHTML = "";
++  root = createRoot(document.body.appendChild(document.createElement("div")));
++  await act(async () => { root!.render(element); });
++  return document.body;
++};
++afterEach(async () => { await act(async () => root?.unmount()); root = null; });
++
++const rowFor = (body: HTMLElement, text: string) => [...body.querySelectorAll("*")].find((node) => node.children.length === 0 && node.textContent === text);
++
++describe("a server notice among tool calls", () => {
++  it("reads as one plain line on its own row, while a tool call keeps its tool row", async () => {
++    const body = await render(createElement("div", null,
++      createElement(ToolActivity, { tool: notice.tool! }),
++      createElement(ToolActivity, { tool: call.tool! })));
++    const line = rowFor(body, NOTICE)!;
++    expect(line.closest("[data-transcript-note]")).not.toBeNull();
++    expect(line.closest('[data-testid="tool-activity"]')).toBeNull();
++    expect(body.querySelectorAll('[data-testid="tool-activity"]')).toHaveLength(1);
++    expect(body.querySelectorAll("[aria-expanded]")).toHaveLength(1);
++    expect(body.textContent).not.toContain("No result");
++  });
++
++  it("reads as a plain line inside an opened turn, and is not counted as a step", async () => {
++    const body = await render(createElement(AdvancedTurn, { turnId: "t1", messages: [notice, call], label: "Worked", startedAt: 0, threadId: "th", forceOpen: true }));
++    const line = rowFor(body, NOTICE)!;
++    expect(line.closest('[data-testid="tool-activity"]')).toBeNull();
++    expect(line.closest("button")).toBeNull();
++    expect(body.querySelectorAll('[data-testid="tool-activity"]')).toHaveLength(1);
++    expect(body.querySelector(".adv-turn-head")!.textContent).toContain("1 step");
++  });
++});
+diff --git a/src/components/ToolActivity.tsx b/src/components/ToolActivity.tsx
+index 493a1f1b870ab5354d1cfa03375526edfae37733..400e90ab24316f91c5c1be8fafa3671c0c702a8b 100644
+--- a/src/components/ToolActivity.tsx
++++ b/src/components/ToolActivity.tsx
+@@ -1,10 +1,13 @@
+ import type { Message } from "@/state/store";
+ import type { Place } from "@/lib/place";
+-import { callView } from "@/lib/tool-call-view";
++import { callView, noticeLine } from "@/lib/tool-call-view";
+ import type { MessageAttachmentContext } from "./AttachmentPreview";
+ import { ToolCallRow } from "./advanced/ToolCallRow";
++import { TranscriptNote } from "./TranscriptNote";
+ 
+ /** One tool step on its own row (advanced mode only); `source` is the stored message a clipped step loads the rest from. */
+ export function ToolActivity({ tool, place = null, live = false, source, onCancel }: { tool: NonNullable<Message["tool"]>; place?: Place | null; live?: boolean; source?: MessageAttachmentContext; onCancel?: () => void }) {
++  const notice = noticeLine(tool);
++  if (notice) return <TranscriptNote text={notice} warning={tool.ok === false} />;
+   return <ToolCallRow view={callView(tool, live)} place={place} source={source} clipped={tool.clipped} onCancel={live ? onCancel : undefined} />;
+ }
+diff --git a/src/components/advanced/AdvancedTurn.tsx b/src/components/advanced/AdvancedTurn.tsx
+index 750befb84644efeccfff7ca5c89399a93050994f..dc292acef4999666415ec22036c0114beecd4a22 100644
+--- a/src/components/advanced/AdvancedTurn.tsx
++++ b/src/components/advanced/AdvancedTurn.tsx
+@@ -132,7 +132,7 @@ function useFoldOutOfSight(section: RefObject<HTMLElement | null>, live: boolean
+ }
+ 
+ function StepGroupRow({ group, threadId, liveTail, cancelTool }: { group: StepGroup; threadId: string; liveTail?: readonly string[]; cancelTool?: (itemId: string) => void }) {
+-  if (group.kind === "note") return <div data-mid={group.message.id} className="contents"><p dir="auto" className="adv-note">{group.message.text}</p></div>;
++  if (group.kind === "note") return <div data-mid={group.message.id} className="contents"><p dir="auto" className="adv-note">{group.text}</p></div>;
+   if (group.kind === "explore") return <ExploreGroup items={group.items} threadId={threadId} />;
+   const itemId = group.message.tool?.itemId;
+   return (
+diff --git a/src/lib/tool-call-view.ts b/src/lib/tool-call-view.ts
+index 73b8457f8cf5a95d8780a53a46b2afc6bc58a81e..21159a716492d729f50a2537b2e5de17a126d483 100644
+--- a/src/lib/tool-call-view.ts
++++ b/src/lib/tool-call-view.ts
+@@ -171,9 +171,17 @@ export function callState(tool: Pick<Tool, "ok" | "output">, live: boolean): Cal
+   return tool.ok === undefined ? (live ? "running" : "unknown") : tool.ok ? "done" : "failed";
+ }
+ 
++const RUN_TOOL = /^Run ([a-z][a-z0-9_]*)$/;
++
++export function noticeLine(tool: Tool): string | null {
++  if (tool.input !== undefined || tool.output !== undefined || tool.itemId !== undefined || tool.label !== undefined) return null;
++  const name = tool.name.trim();
++  return /\s/.test(name) && !RUN_TOOL.test(name) ? name : null;
++}
++
+ /** One tool call, as advanced mode draws it: a verb, what it worked on and what came of it. */
+ export function callView(tool: Tool, live = false): CallView {
+-  const bare = bareToolName(/^Run ([a-z][a-z0-9_]*)$/.exec(tool.name)?.[1] ?? tool.name);
++  const bare = bareToolName(RUN_TOOL.exec(tool.name)?.[1] ?? tool.name);
+   const { fields, text } = parsed(tool.input);
+   const kind = kindOf(tool, bare, fields);
+   const state = callState(tool, live);
+@@ -391,7 +399,7 @@ export function foldDiff(lines: readonly DiffLine[]): DiffLine[] {
+ export type StepGroup =
+   | { kind: "call"; message: Message; view: CallView }
+   | { kind: "explore"; id: string; items: Array<{ message: Message; view: CallView }> }
+-  | { kind: "note"; message: Message };
++  | { kind: "note"; message: Message; text: string };
+ 
+ /** A turn's calls in order, each run of two or more reads, searches and fetches folded into one "Explored" group unless
+  * `explore` is off. */
+@@ -404,8 +412,9 @@ export function groupCalls(messages: readonly Message[], live: ReadonlySet<strin
+     run = [];
+   };
+   for (const message of messages) {
+-    if (!message.tool) {
+-      if (message.text?.trim()) { flush(); groups.push({ kind: "note", message }); }
++    const note = message.tool ? noticeLine(message.tool) : message.text?.trim();
++    if (!message.tool || note) {
++      if (note) { flush(); groups.push({ kind: "note", message, text: note }); }
+       continue;
+     }
+     const view = callView(message.tool, live.has(message.id));
+@@ -446,7 +455,7 @@ export interface TurnTally { steps: number; failed: number; added: number; remov
+ export function tallyCalls(messages: readonly Message[], live: ReadonlySet<string>): TurnTally {
+   const tally: TurnTally = { steps: 0, failed: 0, added: 0, removed: 0, running: 0 };
+   for (const message of messages) {
+-    if (!message.tool) continue;
++    if (!message.tool || noticeLine(message.tool)) continue;
+     const view = callView(message.tool, live.has(message.id));
+     tally.steps++;
+     if (view.state === "failed") tally.failed++;
