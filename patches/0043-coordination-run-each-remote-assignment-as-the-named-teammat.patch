@@ -1,0 +1,151 @@
+From 4cba1ba7daa931b484fb420fa29b28c0286b8b71 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 05:12:48 +0000
+Subject: [PATCH] Coordination: run each remote assignment as the named
+ teammate
+
+---
+ server/drivers/agents-call.ts            |  8 ++------
+ server/drivers/agents-remote-threads.ts  | 15 ++++++++++++---
+ server/remote-thread-persona.e2e.test.ts | 18 +++++++++++++++---
+ server/remote-threads/remote-threads.ts  |  5 ++++-
+ 4 files changed, 33 insertions(+), 13 deletions(-)
+
+diff --git a/server/drivers/agents-call.ts b/server/drivers/agents-call.ts
+index ba322610a2ef127a087ed7f4966ca6152209247a..037a38a8bd0ba957dfc155b3021bc45f22aaed61 100644
+--- a/server/drivers/agents-call.ts
++++ b/server/drivers/agents-call.ts
+@@ -47,7 +47,7 @@ import { STATUS_TOOL } from "../../shared/turn-progress.ts";
+ import { callStatusTool } from "./agents-status-tool.ts";
+ import { callSendMessageTool, SEND_MESSAGE_TOOL } from "./agents-send-message-tool.ts";
+ import { recallLink } from "./recall-link.ts";
+-import { callRemoteThread, remoteThreadLines } from "./agents-remote-threads.ts"; import { callMessageThread, MESSAGE_THREAD_TOOL } from "./agents-thread-messages.ts";
++import { callRemoteThread, coordinateRemoteBots, remoteThreadLines } from "./agents-remote-threads.ts"; import { callMessageThread, MESSAGE_THREAD_TOOL } from "./agents-thread-messages.ts";
+ 
+ /** What a turn with no computer still does: most "use your computer" asks are reads a page fetch answers. */
+ export const NO_COMPUTER_NOTE = "\nNo computer is available here, but reading pages and searching the web need none: do every part of the task you can with those and your other tools, and say in one line only what setup would let you do the rest.";
+@@ -295,11 +295,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+         isError: true,
+       };
+     }
+-    if (typeof canonical.device === "string" && canonical.device.trim()) {
+-      const title = typeof canonical.title === "string" && canonical.title.trim() ? canonical.title.trim() : (canonical.message as string).trim().split("\n")[0]!.slice(0, 80);
+-      const results = await Promise.all((ids as string[]).map(() => callRemoteThread({ device: canonical.device as string, title, message: peerBrief(canonical.message as string, canonical), plain: canonical.plain === true }, context)));
+-      return { text: results.map((result) => result.text).join("\n"), ...(results.some((result) => result.isError) ? { isError: true } : {}) };
+-    }
++    if (typeof canonical.device === "string" && canonical.device.trim()) return coordinateRemoteBots(canonical.device, ids, canonical, context);
+     const r = await api("/api/internal/coordinate-bots", { method: "POST", body: JSON.stringify({
+       groupId: canonical.group_id, botIds: ids, message: canonical.answers === undefined ? peerBrief(canonical.message as string, canonical) : canonical.message,
+       reason: typeof canonical.reason === "string" && canonical.reason.trim() ? canonical.reason.trim() : undefined,
+diff --git a/server/drivers/agents-remote-threads.ts b/server/drivers/agents-remote-threads.ts
+index 641e22f48b5abd7a65064a6e2d23db5a6897aaa4..a1f4e221079a1f9102b453ab86c4ed6700d75fec 100644
+--- a/server/drivers/agents-remote-threads.ts
++++ b/server/drivers/agents-remote-threads.ts
+@@ -1,3 +1,4 @@
++import { peerBrief } from "../peer-brief.ts";
+ import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
+ import type { CatalogProfile } from "./agents-catalog-profile.ts";
+ 
+@@ -20,12 +21,20 @@ export function withDeviceOption<T extends CatalogTool>(profile: Pick<CatalogPro
+   return tools.map((tool) => tool.name !== "start_thread" && tool.name !== "coordinate_bots" ? tool : {
+     ...tool,
+     description: tool.name === "start_thread" ? `${tool.description}${START_THREAD_ON_A_DEVICE}` : tool.description,
+-    inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, device: DEVICE_PROPERTY, plain: PLAIN_PROPERTY } },
++    inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, device: tool.name === "coordinate_bots" ? { type: "string", description: "Run each named teammate's work on this other device, with its own instructions and memory." } : DEVICE_PROPERTY, plain: PLAIN_PROPERTY } },
+   });
+ }
+ 
++export async function coordinateRemoteBots(device: string, ids: string[], args: Record<string, unknown>, context: ToolCallContext): Promise<ToolCallResult> {
++  if (ids.length > 4 || new Set(ids).size !== ids.length) return { text: "Choose 1-4 distinct teammates.", isError: true };
++  const message = String(args.message);
++  const title = typeof args.title === "string" && args.title.trim() ? args.title.trim() : message.trim().split("\n")[0]!.slice(0, 80);
++  const results = await Promise.all(ids.map((teammate) => callRemoteThread({ device, teammate, title, message: peerBrief(message, args), plain: args.plain === true }, context)));
++  return { text: results.map((result, i) => `${ids[i]}: ${result.text}`).join("\n"), ...(results.some((result) => result.isError) ? { isError: true } : {}) };
++}
++
+ export async function callRemoteThread(
+-  request: { device: string; title: string; message: string; plain: boolean; modelSelection?: { instanceId: string; model: string } },
++  request: { device: string; teammate?: string; title: string; message: string; plain: boolean; modelSelection?: { instanceId: string; model: string } },
+   context: ToolCallContext,
+ ): Promise<ToolCallResult> {
+   const { ok, body } = await context.client.apiResponse(PATH, { method: "POST", body: JSON.stringify(request) });
+@@ -33,7 +42,7 @@ export async function callRemoteThread(
+   const opened = `Started thread #${String(body.title)} on ${String(body.device)} [thread id: ${String(body.threadId)}].`;
+   if (body.state === "failed") return { text: `${opened} It could not start there: ${String(body.error ?? "unknown reason")}.`, isError: true };
+   const timing = body.state === "queued"
+-    ? ` That device's helper is running all the threads it may at once, so this one waits in line (number ${Number(body.position) || 1}) and starts by itself when one ends.`
++    ? ` This bot is running all the threads it may at once on that device, so this one waits in line (number ${Number(body.position) || 1}) and starts by itself when one ends.`
+     : " It is running now.";
+   return { text: `${opened}${timing} Its result resumes you here automatically: end your turn, and do not wait for it or check on it in this turn.` };
+ }
+diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
+index d00ae48019ca5016c755d518f476e98bd5639634..e344f04bfaf2356f4dcac42163b5bb1d265f177a 100644
+--- a/server/remote-thread-persona.e2e.test.ts
++++ b/server/remote-thread-persona.e2e.test.ts
+@@ -36,9 +36,9 @@ const memoryText = async (server: LinkedServer, botId: string): Promise<string>
+   ((await (await fetch(`${server.url}/api/bots/${botId}/memory?notes`)).json()) as { notes: Array<{ text: string }> }).notes.map((note) => note.text).join("\n");
+ const json = (body: unknown) => ({ headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+ 
+-async function pcTurn(calls: Array<Record<string, unknown>>): Promise<string[]> {
++async function pcTurn(calls: Array<Record<string, unknown>>, name = "start_thread"): Promise<string[]> {
+   const { tools, results } = files();
+-  writeFileSync(tools, JSON.stringify(calls.map((input) => ({ server: "agents", name: "start_thread", input }))));
++  writeFileSync(tools, JSON.stringify(calls.map((input) => ({ server: "agents", name, input }))));
+   const count = () => existsSync(results) ? readFileSync(results, "utf8").split("\n").filter(Boolean).length : 0;
+   const before = count();
+   const main = (await bots(pc)).find((bot) => bot.id === nova)!.threadId;
+@@ -86,7 +86,7 @@ beforeAll(async () => {
+   const configs: Array<[LinkedServer, Record<string, unknown>]> = [
+     [pc, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results }) }],
+     [sg, {
+-      claude: fake({ FAKE_CLAUDE_TOOL_CALLS: "[]" }),
++      claude: onSg([]),
+       quiet: onSg([]),
+       writer: onSg([remember(WRITTEN)]),
+       writerA: onSg(writerNotes("A").map(remember)),
+@@ -153,6 +153,18 @@ describe("a bot's thread on another device", () => {
+     for (const carried of [INSTRUCTION, REMEMBERED, SKILL, "You are Nova"]) expect(dump).not.toContain(carried);
+   }, 180_000);
+ 
++  it("coordinates as each named teammate on the other device", async () => {
++    const ids = [];
++    for (const name of ["Luna", "Sol"]) {
++      const created = await fetch(`${pc.url}/api/bots`, { method: "POST", ...json({ name }) });
++      ids.push(((await created.json()) as { bot: Bot }).bot.id);
++    }
++    const [receipt] = await pcTurn([{ bot_ids: ids, device: "linux-sg", message: "Review the garden." }], "coordinate_bots");
++    expect(receipt?.match(/Started thread/g)).toHaveLength(2);
++    await expect.poll(() => readdirSync(files().sgDumps).map((name) => readFileSync(join(files().sgDumps, name), "utf8"))
++      .filter((dump) => dump.includes("Review the garden.")).map((dump) => /You are (Luna|Sol|Nova)/.exec(dump)?.[1]).sort(), { timeout: 15_000 }).toEqual(["Luna", "Sol"]);
++  }, 90_000);
++
+   it("with the bot's device offline, runs from its copy and reports its memory note as not saved", async () => {
+     await pcTurn([startOnSg("Tidy the shed", "away")]);
+     expect(await dumpOf("Tidy the shed")).toContain(INSTRUCTION);
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index f8ad08b57b83205c948989700d5f0ca508a704b5..5743819ea686ed40b524a33b0fb08cb4fee0fca7 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -7,6 +7,7 @@ import { viewersDefaultBot } from "../../shared/default-bot.ts";
+ import { writeFileAtomicIfChanged } from "../atomic.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
++import { canReach } from "../peer-roster.ts";
+ import { workOrigin, workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
+ import { ownerOrAdmin } from "../request-auth.ts";
+ import { conversationLanguage, serverLine } from "../server-lines.ts";
+@@ -223,11 +224,13 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     if (!device) return { status: 404, body: { error: `No device is named "${wanted.trim()}". ${others.length ? `Your other devices: ${others.join(", ")}.` : "This device sees no other devices."}` } };
+     if (device.self) return { status: 400, body: { error: `${device.name} is this device: leave device out to start a thread here.` } };
+     if (!device.online) return { status: 503, body: { error: `${device.name} is offline, so the thread was not started there.` } };
++    const worker = body.teammate === undefined ? from : store.bots.find((bot) => bot.id === body.teammate && canReach(from, bot));
++    if (!worker) return { status: 403, body: { error: "That teammate is not available to you." } };
+     const parent = { botId: from.id, botName: from.name, threadId: fromThreadId };
+     const sentOrigin: WorkOrigin = origin.kind === "user" ? { kind: "user", request: origin.request } : origin;
+     let opened: z.output<typeof startRemoteThread.output>;
+     try {
+-      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, ...(body.plain === true ? {} : { persona: personas.snapshot(from) }), ...(body.modelSelection ? { modelSelection: body.modelSelection as { instanceId: string; model: string } } : {}) });
++      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, ...(body.plain === true ? {} : { persona: personas.snapshot(worker) }), ...(body.modelSelection ? { modelSelection: body.modelSelection as { instanceId: string; model: string } } : {}) });
+     } catch (error) {
+       if (!(error instanceof DeviceLinkError)) throw error;
+       const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;

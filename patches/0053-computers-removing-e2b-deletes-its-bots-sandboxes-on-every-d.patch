@@ -1,0 +1,218 @@
+From cc7cc5f0f18942d3d26737ae7f656b9de062d77d Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 14:01:36 +0700
+Subject: [PATCH] Computers: removing E2B deletes its bots' sandboxes on every
+ Device, found through E2B's sandbox list
+
+---
+ server/computers/e2b-computers.ts |  3 +-
+ server/e2b-api.ts                 | 15 +++++-
+ server/e2b-removal.e2e.test.ts    | 79 +++++++++++++++++++++++++++++++
+ server/e2b-sandboxes.live.test.ts |  2 +-
+ server/e2b-sandboxes.ts           | 12 ++++-
+ 5 files changed, 105 insertions(+), 6 deletions(-)
+ create mode 100644 server/e2b-removal.e2e.test.ts
+
+diff --git a/server/computers/e2b-computers.ts b/server/computers/e2b-computers.ts
+index cf721601435379495ff9e1ad8774011c1348fcb3..46ac3cf61188809aa89d81a0fbdf1a6e5e5f5407 100644
+--- a/server/computers/e2b-computers.ts
++++ b/server/computers/e2b-computers.ts
+@@ -23,6 +23,7 @@ export function createE2bComputers(deps: E2bComputersDeps) {
+         dir: dirOf(computerId),
+         apiKey: () => deps.apiKey(computerId) ?? "",
+         hostFor: (botId) => e2bBotHost(`${E2B_COMPUTER_ALIAS_PREFIX}${computerId}`, botId),
++        tags: { duskComputer: computerId },
+         ...(fakeApi ? { endpoints: { apiUrl: fakeApi, sandboxUrl: fakeApi } } : {}),
+       });
+       found.start();
+@@ -44,7 +45,7 @@ export function createE2bComputers(deps: E2bComputersDeps) {
+     hostBlocks: (computerIds: string[]) => computerIds.map((id) => of(id).hostBlocks()).join(""),
+     async remove(computerId: string): Promise<void> {
+       const gone = of(computerId);
+-      await Promise.all(gone.bots().map((botId) => gone.remove(botId)));
++      await gone.removeEverywhere();
+       gone.stop();
+       sandboxes.delete(computerId);
+       rmSync(dirOf(computerId), { recursive: true, force: true });
+diff --git a/server/e2b-api.ts b/server/e2b-api.ts
+index 696cd8581568b999170610ab0042165ca294f63a..755ebb8f58ed195626f39758fb0726ecc5ce9311 100644
+--- a/server/e2b-api.ts
++++ b/server/e2b-api.ts
+@@ -51,7 +51,7 @@ export function sandboxAddress(endpoints: E2bEndpoints, sandbox: E2bSandbox, por
+ }
+ 
+ export function createE2bApi(endpoints: E2bEndpoints, apiKey: string) {
+-  const call = async <T>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T }> => {
++  const call = async <T>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T; nextToken: string | null }> => {
+     const response = await fetch(new URL(path, endpoints.apiUrl), {
+       method,
+       headers: { "X-API-Key": apiKey, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+@@ -63,7 +63,7 @@ export function createE2bApi(endpoints: E2bEndpoints, apiKey: string) {
+       const error = parseError(text);
+       throw new E2bApiError(response.status, error.message || `HTTP ${response.status}`, error.error_code);
+     }
+-    return { status: response.status, body: (text ? JSON.parse(text) : undefined) as T };
++    return { status: response.status, body: (text ? JSON.parse(text) : undefined) as T, nextToken: response.headers.get("x-next-token") };
+   };
+   return {
+     create: async (request: E2bCreate) => (await call<E2bSandbox>("POST", "/sandboxes", request)).body,
+@@ -74,6 +74,17 @@ export function createE2bApi(endpoints: E2bEndpoints, apiKey: string) {
+     },
+     pause: async (sandboxId: string) => { await call("POST", `/sandboxes/${encodeURIComponent(sandboxId)}/pause`, {}); },
+     kill: async (sandboxId: string) => { await call("DELETE", `/sandboxes/${encodeURIComponent(sandboxId)}`); },
++    async list(tags: Record<string, string>): Promise<string[]> {
++      const ids: string[] = [];
++      let nextToken: string | null = null;
++      do {
++        const query = new URLSearchParams({ metadata: new URLSearchParams(tags).toString(), state: "running,paused", limit: "100", ...(nextToken ? { nextToken } : {}) });
++        const page: { body: Array<{ sandboxID: string }>; nextToken: string | null } = await call("GET", `/v2/sandboxes?${query}`);
++        ids.push(...page.body.map((sandbox) => sandbox.sandboxID));
++        nextToken = page.nextToken;
++      } while (nextToken);
++      return ids;
++    },
+     uploadFile: async (sandbox: E2bSandbox, path: string, user: string, content: string) => {
+       const address = sandboxAddress(endpoints, sandbox, ENVD_PORT, "https");
+       const url = new URL("files", address.url);
+diff --git a/server/e2b-removal.e2e.test.ts b/server/e2b-removal.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..bdd80033f4f9a71d500473d9a74d7d03c221a3db
+--- /dev/null
++++ b/server/e2b-removal.e2e.test.ts
+@@ -0,0 +1,79 @@
++import { execFileSync } from "node:child_process";
++import { randomBytes } from "node:crypto";
++import { dirname } from "node:path";
++import { afterAll, beforeAll, describe, expect, it } from "vitest";
++
++import type { WireComputer } from "../shared/computers.ts";
++import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { startFakeE2b } from "./testing/fake-e2b.ts";
++
++const KEY = `e2b_${randomBytes(20).toString("hex")}`;
++const SETTLE_MS = 20_000;
++
++let fake: Awaited<ReturnType<typeof startFakeE2b>>;
++let linked: LinkedServers;
++let pc: LinkedServer;
++let laptop: LinkedServer;
++const ENV_KEYS = ["DUSK_E2B_API_URL", "DUSK_VERIFY_HOME_OUTSIDE"] as const;
++const envBefore = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
++
++async function api<T = any>(server: LinkedServer, path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; body: T }> {
++  const response = await fetch(`${server.url}${path}`, {
++    method: init.method ?? "GET",
++    headers: { "content-type": "application/json" },
++    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
++    signal: AbortSignal.timeout(60_000),
++  });
++  return { status: response.status, body: await response.json() as T };
++}
++
++async function within<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
++  const deadline = Date.now() + SETTLE_MS;
++  for (;;) {
++    const value = await read();
++    if (done(value) || Date.now() > deadline) return value;
++    await new Promise((resolve) => setTimeout(resolve, 250));
++  }
++}
++
++async function sandboxFor(server: LinkedServer, computer: WireComputer, name: string): Promise<void> {
++  const bot = (await api<{ bot: { id: string } }>(server, "/api/bots", { method: "POST", body: { name } })).body.bot;
++  expect((await api(server, `/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "cloud", vpsAlias: computer.alias, browser: false } })).status).toBe(200);
++  const before = fake.sandboxes.size;
++  await api(server, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
++  expect(fake.sandboxes.size).toBe(before + 1);
++}
++
++const sshDir = () => dirname(execFileSync(process.platform === "win32" ? "where" : "which", ["ssh-keygen"], { encoding: "utf8" }).split(/\r?\n/)[0]!);
++
++describe("removing E2B from Computers", () => {
++  beforeAll(async () => {
++    fake = await startFakeE2b({ apiKey: KEY });
++    Object.assign(process.env, { DUSK_E2B_API_URL: fake.endpoints.apiUrl, DUSK_VERIFY_HOME_OUTSIDE: "1" });
++    linked = await launchLinkedServers(["pc", "laptop"], { pathFirst: sshDir() });
++    [pc, laptop] = linked.servers as [LinkedServer, LinkedServer];
++    expect((await api(pc, "/api/home", { method: "PUT", body: { home: pc.id } })).status).toBe(200);
++  }, 120_000);
++
++  afterAll(async () => {
++    await linked?.close();
++    await fake?.close();
++    for (const key of ENV_KEYS) { if (envBefore[key] === undefined) delete process.env[key]; else process.env[key] = envBefore[key]; }
++  }, 60_000);
++
++  it("deletes the sandboxes its bots made on every Device, not only on the one it was removed from", async () => {
++    const added = await api<{ computer: WireComputer }>(pc, "/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B", address: "", secret: KEY } });
++    expect(added.status, JSON.stringify(added.body)).toBe(201);
++    const computer = added.body.computer;
++    expect(await within(() => api<{ computers: WireComputer[] }>(laptop, "/api/computers").then((answer) => answer.body.computers), (list) => list.length > 0)).toEqual([computer]);
++
++    await sandboxFor(pc, computer, "On PC");
++    await sandboxFor(laptop, computer, "On Laptop");
++    await sandboxFor(laptop, computer, "Also on Laptop");
++    expect(fake.sandboxes.size).toBe(3);
++
++    const removed = await api(pc, `/api/computers/${computer.id}`, { method: "DELETE" });
++    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
++    expect([...fake.sandboxes.values()].map((sandbox) => sandbox.state)).toEqual([]);
++  }, 180_000);
++});
+diff --git a/server/e2b-sandboxes.live.test.ts b/server/e2b-sandboxes.live.test.ts
+index 7e2b7cba1c3f3cc90a53316a94112f8d5eb52283..9880259068a2dcd293ef65a6352b7552b12d7190 100644
+--- a/server/e2b-sandboxes.live.test.ts
++++ b/server/e2b-sandboxes.live.test.ts
+@@ -60,7 +60,7 @@ describe.skipIf(!LIVE)("E2B sandboxes against the real E2B", () => {
+       hostFor: host,
+       template: process.env.DUSK_E2B_TEMPLATE || E2B_TEMPLATE,
+       now: () => clock,
+-      runTag: RUN,
++      tags: { duskRun: RUN },
+     });
+   });
+ 
+diff --git a/server/e2b-sandboxes.ts b/server/e2b-sandboxes.ts
+index 9bf58bae86e03043d050d2bd2df203f7071655da..c9975920a18eccd0610651d9535c87e68fa6da4c 100644
+--- a/server/e2b-sandboxes.ts
++++ b/server/e2b-sandboxes.ts
+@@ -11,6 +11,7 @@ import { sshConfigPath } from "./vps-ssh.ts";
+ export const E2B_TEMPLATE = "dusk-desktop";
+ export const SSH_BRIDGE_PORT = 8081;
+ const SANDBOX_USER = "user";
++const SANDBOX_TAG = { dusk: "bot-desktop" };
+ const IDLE_PAUSE_MS = 15 * 60_000;
+ // E2B Hobby ends a run after one hour and loses it unless paused first.
+ const RUN_PAUSE_MS = 55 * 60_000;
+@@ -36,7 +37,7 @@ export interface E2bSandboxesOptions {
+   template?: string;
+   endpoints?: E2bEndpoints;
+   now?: () => number;
+-  runTag?: string;
++  tags?: Record<string, string>;
+ }
+ 
+ export function createE2bSandboxes(options: E2bSandboxesOptions) {
+@@ -82,7 +83,7 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
+         timeout: E2B_TIMEOUT_SECONDS,
+         autoPause: true,
+         network: { allowPublicTraffic: false },
+-        metadata: { dusk: "bot-desktop", duskBot: botHash(botId), ...(options.runTag ? { duskRun: options.runTag } : {}) },
++        metadata: { ...SANDBOX_TAG, duskBot: botHash(botId), ...options.tags },
+       });
+     } catch (error) {
+       const message = createRefusal(error);
+@@ -156,6 +157,13 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
+       await Promise.all(due.map(([botId]) => pause(botId).catch(() => undefined)));
+     },
+     bots: (): string[] => Object.keys(readRecords()),
++    async removeEverywhere(): Promise<void> {
++      const { api: e2b } = await api();
++      const ids = new Set([...Object.values(readRecords()).map((record) => record.sandboxId), ...await e2b.list({ ...SANDBOX_TAG, ...options.tags })]);
++      for (const id of ids) await e2b.kill(id).catch((error: unknown) => { if (!(error instanceof E2bApiError && error.status === 404)) throw error; });
++      running.clear();
++      writeRecords({});
++    },
+     async remove(botId: string): Promise<void> {
+       const record = readRecords()[botId];
+       running.delete(botId);

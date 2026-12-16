@@ -1,4 +1,4 @@
-From 4114c82ca812ae98d6987729cd902386138e831a Mon Sep 17 00:00:00 2001
+From 33a9fb87fe2799798468192f6aabfda61aea8679 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 02:50:30 +0000
 Subject: [PATCH] CI: retry three upstream tests that flake under the nightly's

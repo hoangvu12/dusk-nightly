@@ -1,0 +1,50 @@
+From d95fcd385ae5d3c4099b4e9e11ef18dd7f77af24 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 05:43:00 +0000
+Subject: [PATCH] Thread and command tests: check queued work and process state
+ instead of elapsed time
+
+---
+ server/device-commands.test.ts     |  2 --
+ server/thread-messages.e2e.test.ts | 13 +++++++------
+ 2 files changed, 7 insertions(+), 8 deletions(-)
+
+diff --git a/server/device-commands.test.ts b/server/device-commands.test.ts
+index 6786784583ef6469b93fc0e7a80c83e36241f56d..4c135c414c6e260075ff54458922f56d3e8aa22f 100644
+--- a/server/device-commands.test.ts
++++ b/server/device-commands.test.ts
+@@ -48,10 +48,8 @@ describe(`run_command on this Device (${windows ? "PowerShell" : "the login shel
+     const command = windows
+       ? `$child = Start-Process -PassThru -WindowStyle Hidden -FilePath powershell.exe -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; Set-Content -LiteralPath '${pidFile}' $child.Id; Start-Sleep 300`
+       : `sleep 300 & echo $! > '${pidFile}'; wait`;
+-    const started = Date.now();
+     const ran = await run({ command, timeoutSeconds: 3 }) as { timedOut: boolean };
+     expect(ran.timedOut).toBe(true);
+-    expect(Date.now() - started).toBeLessThan(30_000);
+     const child = Number(readFileSync(pidFile, "utf8").trim());
+     await expect.poll(() => alive(child), { timeout: 10_000 }).toBe(false);
+   }, 60_000);
+diff --git a/server/thread-messages.e2e.test.ts b/server/thread-messages.e2e.test.ts
+index db176237fdd89767071ff99a9ac9e2c66f112f44..ada6acfc3b04e6e231eec4e17070790978000878 100644
+--- a/server/thread-messages.e2e.test.ts
++++ b/server/thread-messages.e2e.test.ts
+@@ -44,12 +44,13 @@ const startOn = (device: string, title: string): Call => ({ tool: "start_thread"
+ const threadIdIn = (text: string) => /thread id: ([\w-]+)/.exec(text)![1]!;
+ 
+ async function quiet(): Promise<void> {
+-  const busy = async () => (await Promise.all((["pc", "sg", "us"] as const).map(bots))).flat().some((bot) => bot.busy || bot.tasks.some((task) => task.busy));
+-  await vi.waitFor(async () => {
+-    expect(await busy()).toBe(false);
+-    await new Promise((resolve) => setTimeout(resolve, 750));
+-    expect(await busy()).toBe(false);
+-  }, { timeout: 60_000, interval: 250 });
++  await expect.poll(async () => {
++    const views = await Promise.all(Object.values(servers).map(async (server) => (await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as {
++      bots: Bot[]; groups: Array<{ busyBotId?: string }>; botQueuedMessages: Record<string, unknown>;
++    }));
++    return views.every((view) => !Object.keys(view.botQueuedMessages).length && !view.groups.some((room) => room.busyBotId)
++      && !view.bots.some((bot) => bot.busy || bot.tasks.some((task) => task.busy)));
++  }, { timeout: 60_000, interval: 250 }).toBe(true);
+ }
+ 
+ async function scripted(host: Host, calls: Call[], trigger: () => Promise<unknown>): Promise<string[]> {

@@ -1,0 +1,206 @@
+From fe9a27f8ca395d300b2e32ef9483f41da7e52d00 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 05:21:06 +0000
+Subject: [PATCH] Device link: use one lookup and offline response for threads
+ and commands
+
+---
+ server/device-link/link.ts               | 11 +++++++++++
+ server/device-picker.e2e.test.ts         |  2 +-
+ server/remote-threads.e2e.test.ts        |  2 +-
+ server/remote-threads/remote-threads.ts  | 17 ++++-------------
+ server/remote-threads/thread-messages.ts |  7 +++----
+ server/routes/run-command.ts             |  8 +++-----
+ server/run-command.e2e.test.ts           |  2 +-
+ 7 files changed, 24 insertions(+), 25 deletions(-)
+
+diff --git a/server/device-link/link.ts b/server/device-link/link.ts
+index 57ef979b24273c8306b31e5162cba0f94fc1ed6b..78073fbf39d6f22538898d78ebcd93531ea6e882 100644
+--- a/server/device-link/link.ts
++++ b/server/device-link/link.ts
+@@ -30,12 +30,22 @@ type Handler = (input: unknown, caller: LinkCaller) => Promise<unknown>;
+ 
+ export interface DeviceLink {
+   readonly id: string;
++  readonly name: string;
+   devices(): WireDevice[];
+   call<In extends z.ZodType, Out extends z.ZodType>(deviceId: string, route: LinkRoute<In, Out>, input: z.input<In>, options?: { timeoutMs?: number }): Promise<z.output<Out>>;
+   handle<In extends z.ZodType, Out extends z.ZodType>(route: LinkRoute<In, Out>, handler: (input: z.output<In>, caller: LinkCaller) => Promise<z.input<Out>>): void;
+   routes: RouteHandler;
+ }
+ 
++export function onlineDevice(link: Pick<DeviceLink, "devices">, wanted: string) {
++  const devices = link.devices();
++  const key = wanted.trim();
++  const device = devices.find((one) => one.id === key) ?? devices.find((one) => one.name.trim().toLowerCase() === key.toLowerCase());
++  if (!device) return new DeviceLinkError(404, `No device is named "${key}". Your devices: ${devices.map((one) => one.name).join(", ")}.`);
++  if (!device.online) return new DeviceLinkError(503, `${device.name} is offline.`);
++  return device;
++}
++
+ function linkPort(): number {
+   const port = Number(process.env.DUSK_LINK_PORT);
+   return Number.isInteger(port) && port > 0 && port < 65_536 ? port : DEFAULT_LINK_PORT;
+@@ -200,6 +210,7 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
+ 
+   const link: DeviceLink = {
+     id,
++    get name() { return selfIdentity().name; },
+     devices,
+     call,
+     handle(route, handler) {
+diff --git a/server/device-picker.e2e.test.ts b/server/device-picker.e2e.test.ts
+index 738f161ca887f49595d9adc76e1efa76235b4e26..85304c2344270e6ad7d1dd4ab73259a9460351d4 100644
+--- a/server/device-picker.e2e.test.ts
++++ b/server/device-picker.e2e.test.ts
+@@ -85,7 +85,7 @@ describe("choosing the Device for a new bot or thread", () => {
+     expect(refused).toMatchObject({ status: 502, error: "linux-sg did not answer." });
+     expect(await named(laptop, "Nowhere")).toBeUndefined();
+     expect(await api(laptop, "POST", `/api/bots/${stays.id}/device-threads`, { device: sg.id, threadId: stays.threadId, message: "Go" }))
+-      .toMatchObject({ status: 503, error: "linux-sg is offline, so the thread was not started there." });
++      .toMatchObject({ status: 503, error: "linux-sg is offline." });
+ 
+     await sg.start();
+     await expect.poll(async () => (await named(sg, "Nowhere")), { timeout: 5_000 }).toBeUndefined();
+diff --git a/server/remote-threads.e2e.test.ts b/server/remote-threads.e2e.test.ts
+index 26a570aae7ed81bd324c7477adb670532ef508c8..493afb7072e3879954b187c37cf1aa812da3a549 100644
+--- a/server/remote-threads.e2e.test.ts
++++ b/server/remote-threads.e2e.test.ts
+@@ -154,6 +154,6 @@ describe("threads on another device", () => {
+     await sg.stop();
+     await expect.poll(async () => ((await (await fetch(`${pc.url}/api/devices`)).json()) as DevicesView).devices.find((device) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
+     const [refused] = await pcTurn([startOnSg("While away")]);
+-    expect(refused).toBe("Couldn't start that thread: linux-sg is offline, so the thread was not started there.");
++    expect(refused).toBe("Couldn't start that thread: linux-sg is offline.");
+   }, 120_000);
+ });
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index 65a89d6682eb25b000e6c8639cee1028bd123983..c751e690c2573b45189c39b9d80ec980a896ecbd 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -2,11 +2,10 @@ import { readFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { z } from "zod";
+ 
+-import type { WireDevice } from "../../shared/device-link.ts";
+ import { viewersDefaultBot } from "../../shared/default-bot.ts";
+ import { writeFileAtomicIfChanged } from "../atomic.ts";
+ import { botMoveRefusal } from "../bot-moves.ts";
+-import type { DeviceLink } from "../device-link/link.ts";
++import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
+ import { canReach } from "../peer-roster.ts";
+ import { workOrigin, workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
+@@ -91,11 +90,6 @@ function lastOutcome(path: readonly Message[]): { messageId: string; ok: boolean
+   return { messageId: last.id, ok: false, result: failure ?? "The thread ended without a reply." };
+ }
+ 
+-function findDevice(devices: WireDevice[], wanted: string): WireDevice | undefined {
+-  const key = wanted.trim().toLowerCase();
+-  return devices.find((device) => device.id === wanted.trim()) ?? devices.find((device) => device.name.trim().toLowerCase() === key);
+-}
+-
+ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+   const { link, store } = deps;
+   const file = join(deps.dataDir, "remote-threads.json");
+@@ -173,7 +167,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+ 
+   link.handle(startRemoteThread, async (input, caller) => {
+     const helper = viewersDefaultBot(store.bots.filter((bot) => !bot.hidden));
+-    if (!helper) throw new DeviceLinkError(409, `${link.devices()[0]!.name} has no helper bot to run the thread.`);
++    if (!helper) throw new DeviceLinkError(409, `${link.name} has no helper bot to run the thread.`);
+     const picked = input.modelSelection ? deps.checkModel(input.modelSelection) : null;
+     if (picked && !picked.ok) throw new DeviceLinkError(400, picked.error);
+     const task = store.createTask(helper.id, input.title, false, undefined, undefined, undefined, picked?.ok ? picked.selection : undefined);
+@@ -234,12 +228,9 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     const message = typeof body.message === "string" ? body.message.trim() : "";
+     if (!wanted.trim() || !title || !message) return { status: 400, body: { error: "device, title and message are required" } };
+     if (title.length > 80 || /[\r\n]/.test(title)) return { status: 400, body: { error: "title must be one line of at most 80 characters" } };
+-    const devices = link.devices();
+-    const device = findDevice(devices, wanted);
+-    const others = devices.filter((one) => !one.self).map((one) => `${one.name}${one.online ? "" : " (offline)"}`);
+-    if (!device) return { status: 404, body: { error: `No device is named "${wanted.trim()}". ${others.length ? `Your other devices: ${others.join(", ")}.` : "This device sees no other devices."}` } };
++    const device = onlineDevice(link, wanted);
++    if (device instanceof DeviceLinkError) return { status: device.status, body: { error: device.message } };
+     if (device.self) return { status: 400, body: { error: `${device.name} is this device: leave device out to start a thread here.` } };
+-    if (!device.online) return { status: 503, body: { error: `${device.name} is offline, so the thread was not started there.` } };
+     const worker = body.teammate === undefined ? from : store.bots.find((bot) => bot.id === body.teammate && canReach(from, bot));
+     if (!worker) return { status: 403, body: { error: "That teammate is not available to you." } };
+     const parent = { botId: from.id, botName: from.name, threadId: fromThreadId };
+diff --git a/server/remote-threads/thread-messages.ts b/server/remote-threads/thread-messages.ts
+index 1a89e2dcde1141a760e594a8951b7d1013955c08..3cd541a3bd5d3c5e5db2e175fdbc956955c03131 100644
+--- a/server/remote-threads/thread-messages.ts
++++ b/server/remote-threads/thread-messages.ts
+@@ -42,7 +42,6 @@ export interface ThreadMessagesDeps {
+ }
+ 
+ export function createThreadMessages({ link, store, families, threadBusy, drainQueue, roomReply }: ThreadMessagesDeps) {
+-  const here = () => link.devices()[0]!.name;
+   const label = (botId: string, threadId: string) => {
+     const room = store.groupByThread(threadId);
+     if (room) return `#${room.name}`;
+@@ -56,7 +55,7 @@ export function createThreadMessages({ link, store, families, threadBusy, drainQ
+     if (!bot || (!room?.memberIds.includes(botId) && !store.taskByThread(botId, threadId) && bot.threadId !== threadId)) throw new DeviceLinkError(404, `Thread ${threadId} was deleted.`);
+     const { from } = input;
+     const text = `From ${FROM[relation]} ${from.label} on ${from.device} [thread id: ${from.threadId}]:\n\n${input.text}`;
+-    if (room) return { label: `#${room.name}`, device: here(), running: roomReply(room.id, threadId, botId, text) };
++    if (room) return { label: `#${room.name}`, device: link.name, running: roomReply(room.id, threadId, botId, text) };
+     const running = threadBusy(botId, threadId);
+     queueSteeredMessage(botId, threadId, text, {
+       peerAsk: { botId: from.botId, name: from.botName },
+@@ -64,7 +63,7 @@ export function createThreadMessages({ link, store, families, threadBusy, drainQ
+       prompt: `${text}\n\n(This comes from another thread of the same work, not the person's words. To answer it, call message_thread with thread id ${from.threadId}.)`,
+     });
+     drainQueue();
+-    return { label: label(botId, threadId), device: here(), running };
++    return { label: label(botId, threadId), device: link.name, running };
+   }
+ 
+   link.handle(threadMessage, async (input, caller) => {
+@@ -88,7 +87,7 @@ export function createThreadMessages({ link, store, families, threadBusy, drainQ
+     let sent: Sent;
+     try {
+       sent = await link.call(deviceId, threadMessage, {
+-        from: { botId: from.id, botName: from.name, threadId: fromThreadId, label: label(from.id, fromThreadId), device: here() },
++        from: { botId: from.id, botName: from.name, threadId: fromThreadId, label: label(from.id, fromThreadId), device: link.name },
+         toThreadId, text, origin: origin.kind === "user" ? { kind: "user", request: origin.request } : origin,
+       });
+     } catch (error) {
+diff --git a/server/routes/run-command.ts b/server/routes/run-command.ts
+index cecd324e23f91a94bedcf6580cf5c678e785142a..a1e9d04f53ce9e170cab685d24b07fc29b88c9a1 100644
+--- a/server/routes/run-command.ts
++++ b/server/routes/run-command.ts
+@@ -2,7 +2,7 @@ import { z } from "zod";
+ 
+ import type { RunCommandAnswer } from "../device-command-ask.ts";
+ import { runCommandRoute } from "../device-commands.ts";
+-import type { DeviceLink } from "../device-link/link.ts";
++import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
+ import { RUN_COMMAND_DEFAULT_SECONDS, RUN_COMMAND_MAX_SECONDS } from "../drivers/agents-device-tools.ts";
+ import { PASS, type RouteHandler } from "./table.ts";
+@@ -37,10 +37,8 @@ export function createRunCommandRoutes(deps: {
+     const parsed = body.safeParse(await readBody(req));
+     if (!parsed.success) return json(res, 400, { error: z.prettifyError(parsed.error) });
+     const { device: wanted, command, timeout_seconds: seconds } = parsed.data;
+-    const devices = deps.link.devices();
+-    const device = devices.find((one) => one.id === wanted) ?? devices.find((one) => one.name.toLowerCase() === wanted.toLowerCase());
+-    if (!device) return json(res, 404, { error: `There is no device called ${wanted}. Your devices: ${devices.map((one) => one.name).join(", ")}.` });
+-    if (!device.online) return json(res, 409, { error: `${device.name} is offline, so the command did not run there.` });
++    const device = onlineDevice(deps.link, wanted);
++    if (device instanceof DeviceLinkError) return json(res, device.status, { error: device.message });
+     if (deps.asksFirst()) {
+       const ended = new AbortController();
+       res.once("close", () => ended.abort());
+diff --git a/server/run-command.e2e.test.ts b/server/run-command.e2e.test.ts
+index c59776a290057b278c5c7eef3d6418ecba2107ec..d8ebf395fe94959eaa4b96f6522732bb6a71596c 100644
+--- a/server/run-command.e2e.test.ts
++++ b/server/run-command.e2e.test.ts
+@@ -128,6 +128,6 @@ describe("run_command on another Device", () => {
+     await sg.stop();
+     await expect.poll(async () => (await api<DevicesView>(pc, "GET", "/api/devices")).devices.find((device) => device.id === sg.id)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
+     expect(await runCommand(bot, { device: "linux-sg", command: "hostname" }))
+-      .toEqual({ ok: false, text: "linux-sg is offline, so the command did not run there." });
++      .toEqual({ ok: false, text: "linux-sg is offline." });
+   }, 120_000);
+ });

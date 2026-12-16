@@ -1,0 +1,88 @@
+From 7dfcfec8e7a96c4bfa0e9db683fa1f347b604d8a Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 12:14:20 +0700
+Subject: [PATCH] Updates: link the fork's releases page for what changed, not
+ upstream's changelog
+
+---
+ electron/menu.mjs         | 2 +-
+ electron/menu.test.mjs    | 2 +-
+ server/cli-update.test.ts | 4 ++--
+ server/cli-update.ts      | 2 +-
+ src/lib/app-links.ts      | 2 +-
+ 5 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/electron/menu.mjs b/electron/menu.mjs
+index 4577cb35269adaabe050f8b7c26bf7236fe4fcd2..0c87d77f6e9c428c333d59b2482434eb8c3774b0 100644
+--- a/electron/menu.mjs
++++ b/electron/menu.mjs
+@@ -96,7 +96,7 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
+     { role: "windowMenu" },
+     { role: "help", submenu: [
+       { label: "dusk bot help", click: () => void shell.openExternal("https://dusk.bot/docs") },
+-      { label: "What's new", click: () => void shell.openExternal("https://dusk.bot/changelog") },
++      { label: "What's new", click: () => void shell.openExternal("https://github.com/hoangvu12/dusk-nightly/releases") },
+       { type: "separator" },
+       { label: "Contact support", click: () => void shell.openExternal("mailto:hello@dusk.bot") },
+       ...(onExportUsageLog ? [{ label: "Export usage log…", click: () => onExportUsageLog() }] : []),
+diff --git a/electron/menu.test.mjs b/electron/menu.test.mjs
+index 53350accd7649e123c235c01fffdefc43d2e2cc9..5e24c609e957d106204f512f5cc522d83cf2af99 100644
+--- a/electron/menu.test.mjs
++++ b/electron/menu.test.mjs
+@@ -143,7 +143,7 @@ describe("buildApplicationMenu", () => {
+     const help = build(platform).find((entry) => entry.role === "help");
+     expect(help.submenu.filter((entry) => entry.label).map((entry) => entry.label)).toEqual(["dusk bot help", "What's new", "Contact support"]);
+     for (const entry of help.submenu) entry.click?.();
+-    expect(shell.openExternal.mock.calls.slice(-3).map(([url]) => url)).toEqual(["https://dusk.bot/docs", "https://dusk.bot/changelog", "mailto:hello@dusk.bot"]);
++    expect(shell.openExternal.mock.calls.slice(-3).map(([url]) => url)).toEqual(["https://dusk.bot/docs", "https://github.com/hoangvu12/dusk-nightly/releases", "mailto:hello@dusk.bot"]);
+   });
+ 
+   it.each(["darwin", "linux", "win32"])("makes text bigger with ⌘= or Ctrl+= as well as ⌘+, and smaller and back on %s", platform => {
+diff --git a/server/cli-update.test.ts b/server/cli-update.test.ts
+index 401f85e8001849206509850a5cd490539654a56c..221d9ae4f4649bfb7fef4fd92dfb45de971a4b84 100644
+--- a/server/cli-update.test.ts
++++ b/server/cli-update.test.ts
+@@ -144,7 +144,7 @@ describe("duskbot update for each install", () => {
+       "  - zip files attach [31m in chat  https://github.com/DuskBotAI/duskbot/pull/400",
+       "  0.2.32",
+       "  - faster startup",
+-      "Full changelog: https://dusk.bot/changelog",
++      "Full changelog: https://github.com/hoangvu12/dusk-nightly/releases",
+       "",
+       `duskbot update downloads 0.2.33, checks it against the signed release and installs it into ${root.prefix}.`,
+     ].join("\n"));
+@@ -269,7 +269,7 @@ describe("duskbot update for each install", () => {
+     expect(await runUpdate(args({ check: true, json: true }), p.value)).toBe(EXIT_UPDATE_AVAILABLE);
+     expect(p.out).toHaveLength(1);
+     expect(JSON.parse(p.out[0]!)).toEqual({
+-      current: "0.2.31", latest: "0.2.33", available: true, install: "docker", changes: [], changelog: "https://dusk.bot/changelog",
++      current: "0.2.31", latest: "0.2.33", available: true, install: "docker", changes: [], changelog: "https://github.com/hoangvu12/dusk-nightly/releases",
+       action: { kind: "command", command: "docker compose pull dusk && docker compose up -d", message: expect.stringContaining("docker compose pull dusk") },
+     });
+   });
+diff --git a/server/cli-update.ts b/server/cli-update.ts
+index 82f4b4365e2efe3a3db9a1f2f16973c3442375a2..abd2ad2cc59267af2f26d0078559baf0171e2c21 100644
+--- a/server/cli-update.ts
++++ b/server/cli-update.ts
+@@ -16,7 +16,7 @@ import { LAUNCHD_LABEL, SYSTEMD_UNIT_NAME } from "./service-unit.ts";
+ import { DESKTOP_RELEASE_KEYS, installKind, LINKED_MARKER, newerVersion, OFFICIAL_SERVER_IMAGE, RELEASES_PAGE, tracksOfficialLatest, verifiedDesktopRelease } from "./update-check.ts";
+ 
+ export const RELEASE_FEED = `${RELEASES_PAGE}/download`;
+-export const CHANGELOG_PAGE = "https://dusk.bot/changelog";
++export const CHANGELOG_PAGE = "https://github.com/hoangvu12/dusk-nightly/releases";
+ export const SERVER_DOCS = "https://dusk.bot/docs/your-own-server";
+ const ISSUES = "https://github.com/DuskBotAI/duskbot";
+ /** exit code of `update --check` (and of an `update` that did not install) when a newer release is out */
+diff --git a/src/lib/app-links.ts b/src/lib/app-links.ts
+index d4fd373d067e4c77a1fee6e313a735dde33745fe..acca5ccaf66190e1bd113134c6d8f45cf2fc1c89 100644
+--- a/src/lib/app-links.ts
++++ b/src/lib/app-links.ts
+@@ -5,7 +5,7 @@ export const HELP_CENTER_URL = DOCS_URL;
+ export const APPROVAL_LEVELS_URL = `${DOCS_URL}/computer#asking-first`;
+ export const PASSKEY_HELP_URL = "https://dusk.bot/docs/troubleshooting";
+ export const FEEDBACK_URL = "https://discord.gg/9Wb8MEpXRs";
+-export const RELEASES_URL = `${SITE_URL}/changelog`;
++export const RELEASES_URL = "https://github.com/hoangvu12/dusk-nightly/releases";
+ export const CLOUD_PLAN_URL = "https://dusk.bot/dashboard/cloud";
+ export const LICENSE_URL = `${SITE_URL}/license`;
+ export const PRIVACY_SUMMARY_URL = `${SITE_URL}/privacy#what-we-collect-in-short`;

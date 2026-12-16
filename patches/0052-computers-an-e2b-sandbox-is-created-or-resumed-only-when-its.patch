@@ -1,0 +1,126 @@
+From 4c6d5eb5dc63aade008b90daac65b677c2d8f4f0 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 14:00:52 +0700
+Subject: [PATCH] Computers: an E2B sandbox is created or resumed only when its
+ bot needs its screen, not by status checks or background upkeep
+
+---
+ server/e2b-computers.e2e.test.ts | 23 +++++++++++++++++++++++
+ server/e2b-hosts.ts              |  8 ++++++--
+ server/index.ts                  |  4 ++--
+ server/vps-computer.ts           | 10 +++++-----
+ 4 files changed, 36 insertions(+), 9 deletions(-)
+
+diff --git a/server/e2b-computers.e2e.test.ts b/server/e2b-computers.e2e.test.ts
+index 19f433917097c9537e7b7313fbc8629121779f96..ed4832d78c2595f51988af958e0589b25cf2bdd4 100644
+--- a/server/e2b-computers.e2e.test.ts
++++ b/server/e2b-computers.e2e.test.ts
+@@ -83,6 +83,29 @@ describe("E2B added once in Computers", () => {
+     expect(fake.sandboxes.size, "a bot's next screen action reuses its sandbox").toBe(2);
+   }, 120_000);
+ 
++  it("checks a bot's computer the way the background upkeep does without creating or resuming its sandbox", async () => {
++    const bot = await botOnE2b("Upkeep");
++    const existing = new Set(fake.sandboxes.keys());
++    await api(`/api/bots/${bot.id}/computer`);
++    expect(fake.sandboxes.size, "a status check creates no sandbox").toBe(existing.size);
++
++    await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
++    const created = [...fake.sandboxes.values()].filter((one) => !existing.has(one.id));
++    expect(created).toHaveLength(1);
++    const sandbox = created[0]!;
++    await server.stop();
++    sandbox.state = "paused";
++    await server.start();
++    const connects = fake.requests.filter((request) => request.path.endsWith("/connect")).length;
++    await api(`/api/bots/${bot.id}/computer`);
++    await api(`/api/bots/${bot.id}/computer`);
++    expect(sandbox.state, "a status check leaves a paused sandbox paused").toBe("paused");
++    expect(fake.requests.filter((request) => request.path.endsWith("/connect")).length).toBe(connects);
++
++    await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
++    expect(sandbox.state, "the bot's next screen action resumes it").toBe("running");
++  }, 120_000);
++
+   it("deletes the bots' sandboxes when E2B is removed, and puts its bots back on choosing for themselves", async () => {
+     const removed = await api<{ computers: WireComputer[] }>(`/api/computers/${computer.id}`, { method: "DELETE" });
+     expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+diff --git a/server/e2b-hosts.ts b/server/e2b-hosts.ts
+index f4c51e367af8d1c028c08f4baa613120e817eac5..645ffab33ae019473a612d784aac4dfa74a0963a 100644
+--- a/server/e2b-hosts.ts
++++ b/server/e2b-hosts.ts
+@@ -24,11 +24,15 @@ export function e2bBotHost(computerAlias: string, botId: string): string {
+   return host;
+ }
+ 
+-export function wakeE2bHost(host: string | undefined): Promise<void> | null {
+-  const bot = host === undefined ? undefined : botsByHost.get(host);
++export function prepareHostForDesktop(host: string): Promise<void> | null {
++  const bot = botsByHost.get(host);
+   return bot && hosts ? hosts.wake(bot.computerId, bot.botId) : null;
+ }
+ 
++export function createdOnDesktopStart(host: string | null): boolean {
++  return Boolean(host && botsByHost.has(host));
++}
++
+ export function e2bHostActivity(host: string): void {
+   const bot = botsByHost.get(host);
+   if (bot) hosts?.activity(bot.computerId, bot.botId);
+diff --git a/server/index.ts b/server/index.ts
+index cd79474637c355de7e493e46d5e38540ef56a1aa..e027d1f1bf47738ea005c1c4f7aec607a4fc3eb0 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -220,7 +220,7 @@ import {
+   newId,
+ } from "./contracts.ts";
+ import { retryLine } from "./retry-line.ts";
+-import { automaticBackups, recoveryCapabilityError, startupBackups } from "./automatic-recovery.ts"; import { backupsWithout, createTurnModels } from "./own-models.ts"; import { createGoneModel } from "./host/gone-model.ts"; import { chatBackups } from "./chat-backups.ts";
++import { automaticBackups, recoveryCapabilityError, startupBackups } from "./automatic-recovery.ts"; import { backupsWithout, createTurnModels } from "./own-models.ts"; import { createdOnDesktopStart } from "./e2b-hosts.ts"; import { createGoneModel } from "./host/gone-model.ts"; import { chatBackups } from "./chat-backups.ts";
+ import { createQuotaSwitchHost } from "./host/quota-switch.ts"; import { quotaSwitchEnabled } from "./quota-switch.ts";
+ import { decodeGeneratedImage } from "./generated-image.ts";
+ import { isDiskFull } from "./sqlite-rollback.ts"; import { configureDiskRoom, guardDiskFullRejections, reserveBytesFromEnv } from "./disk-room.ts"; import { createStorageHost } from "./host/storage-host.ts"; import { createMcpServersHost } from "./host/mcp-servers-host.ts"; import { createLimitTakeover, signedOutStop } from "./host/limit-takeover.ts"; import { createRateLimitWaits } from "./rate-limit-wait.ts";
+@@ -6694,7 +6694,7 @@ async function selectableComputers(bot: BotRecord) {
+           ready = status?.ready === true;
+           canStart = vpsDefaults().autoStart && (vpsDesktopSelfUpdates(status) || Boolean(status?.daemonUp && status.managed && status.container === "stopped" &&
+             status.image && status.imageMatches && status.network === "private" && status.mounts === "none" && status.security === "hardened"));
+-          canCreate = vpsDefaults().autoStart && Boolean(status?.configured && status.daemonUp && status.container === "missing");
++          canCreate = vpsDefaults().autoStart && (Boolean(status?.configured && status.daemonUp && status.container === "missing") || (!status?.daemonUp && createdOnDesktopStart(vpsSshAlias(remoteTarget.config))));
+           ownDesktopAwaitsUpdate ||= vpsDesktopOutdated(status);
+           reason = status?.problem ? `${status.problem}${vpsDesktopOutdated(status) && !vpsDesktopSelfUpdates(status) ? `. ${VPS_OUTDATED_HINT}` : ""}` : reason;
+         } else {
+diff --git a/server/vps-computer.ts b/server/vps-computer.ts
+index dfa8a2f6a08d0e6e39f629d1825a30d1f5a5a769..c736bbadcb13d5e50c14c61e68b8241c0e12a9be 100644
+--- a/server/vps-computer.ts
++++ b/server/vps-computer.ts
+@@ -38,7 +38,7 @@ import {
+ import { DATA_DIR, isValidSshAlias, vpsSshAlias, type AppConfig } from "./config.ts";
+ import { augmentedPath } from "./env-path.ts";
+ import { killCliTree, spawnCli } from "./procs.ts";
+-import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts"; import { wakeE2bHost } from "./e2b-hosts.ts";
++import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts"; import { prepareHostForDesktop } from "./e2b-hosts.ts";
+ import { boxChromeExecArgs, boxChromeRelay, forwardViewer, isThisServerVps } from "./vps-local.ts";
+ import { sshViewer } from "./vps-viewer.ts";
+ import { dockerUnreachableProblem, gateDockerHost, retryTransient } from "./vps-docker-transport.ts";
+@@ -293,9 +293,9 @@ function tailCollector() {
+   };
+ }
+ 
+-export const defaultRunner = (args: string[], options: VpsCommandOptions = {}) => wakeE2bHost(args[0] === "-H" ? args[1]?.replace(/^ssh:\/\//, "") : undefined)?.then(() => runDocker(args, options)) ?? runDocker(args, options);
+-function runDocker(args: string[], options: VpsCommandOptions): Promise<{ stdout: string; stderr: string }> {
+-  const cancelled = () => Object.assign(new Error("Docker-over-SSH command cancelled"), { name: "AbortError", status: 499 }); if (options.signal?.aborted) return Promise.reject(cancelled());
++export function defaultRunner(args: string[], options: VpsCommandOptions = {}): Promise<{ stdout: string; stderr: string }> {
++  const cancelled = () => Object.assign(new Error("Docker-over-SSH command cancelled"), { name: "AbortError", status: 499 });
++  if (options.signal?.aborted) return Promise.reject(cancelled());
+   return new Promise((resolve, reject) => {
+     const docker = vpsDockerCommand(args, prepareVpsSsh(DATA_DIR));
+     const child = spawnCli(docker.command, docker.args, {
+@@ -1055,7 +1055,7 @@ export async function vpsComputerAction(
+ ): Promise<VpsComputerStatus> {
+   cfg = snapshotVpsConfig(cfg);
+   const alias = vpsSshAlias(cfg);
+-  if (!alias) throw Object.assign(new Error("VPS is not configured: add an SSH config alias in Settings → API keys"), { status: 409 });
++  if (!alias) throw Object.assign(new Error("VPS is not configured: add an SSH config alias in Settings → API keys"), { status: 409 }); const preparing = action === "provision" || action === "start" ? prepareHostForDesktop(alias) : null; if (preparing) await preparing;
+   const key = `${alias}:${vpsContainerName(botId)}`;
+   const pending = action === "provision" ? pendingProvisions.get(key) : undefined;
+   if (pending) return pending;

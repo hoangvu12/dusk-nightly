@@ -1,0 +1,46 @@
+From a5c22253dffb30263b42cd2061d53dd6fc1935f4 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 06:00:37 +0000
+Subject: [PATCH] Memory: distinguish offline and moved refusals and end each
+ sentence once
+
+---
+ server/remote-thread-persona.e2e.test.ts | 4 ++--
+ server/remote-threads/persona.ts         | 2 +-
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
+index 309a977e4caf51391cfb050c7e89f46dc25fdd44..3691cd65e0e0985f477fa57ac251fe189caf5fa0 100644
+--- a/server/remote-thread-persona.e2e.test.ts
++++ b/server/remote-thread-persona.e2e.test.ts
+@@ -197,7 +197,7 @@ describe("a bot's thread on another device", () => {
+     expect((await fetch(route, { method: "POST", ...json({ deviceId: sg.id }) })).status).toBe(202);
+     await expect.poll(async () => ((await (await fetch(route)).json()) as { move: { state: string } }).move.state, { timeout: 60_000 }).toBe("moved");
+     writeFileSync(files().release, "");
+-    expect.soft(await sgResult("Late garden note")).toContain("Travelling lives in linux-sg now");
++    expect(await sgResult("Late garden note")).toContain("Not saved: pc refused it: Travelling lives in linux-sg now. Put this in your result instead.");
+     await expect.poll(async () => (await rows(threadId)).map((line) => line.tool), { timeout: 15_000 }).toContainEqual({ name: expect.stringContaining("Travelling lives in linux-sg now"), ok: false });
+     rmSync(files().release, { force: true });
+   }, 120_000);
+@@ -208,7 +208,7 @@ describe("a bot's thread on another device", () => {
+     await pc.stop();
+     await otherOffline(sg);
+     writeFileSync(files().release, "");
+-    expect(await sgResult("Not saved")).toContain("Not saved: pc, where your memory lives, is offline. Put this in your result instead.");
++    expect(await sgResult(WHILE_AWAY)).toContain("Not saved: pc, where your memory lives, is offline. Put this in your result instead.");
+     await pc.start();
+     const main = (await bots(pc)).find((bot) => bot.id === nova)!.threadId;
+     await expect.poll(async () => (await messages(pc, nova, main)).some((message) => message.role === "user" && message.text?.includes("#Tidy the shed on linux-sg finished")), { timeout: 60_000 }).toBe(true);
+diff --git a/server/remote-threads/persona.ts b/server/remote-threads/persona.ts
+index c725d827ef108298678736602e9c74732d32b608..c9e9808b010b85e11f307de54a507160ea2f0216 100644
+--- a/server/remote-threads/persona.ts
++++ b/server/remote-threads/persona.ts
+@@ -112,7 +112,7 @@ export function createPersonas({ dataDir, link, store, skills }: PersonasDeps) {
+       } catch (error) {
+         if (!(error instanceof DeviceLinkError)) throw error;
+         const why = error.status === 504 || error.status === 503 ? `${owner}, where your memory lives, is offline` : `${owner} refused it: ${error.message}`;
+-        return json(res, 502, { error: `Not saved: ${why}. Put this in your result instead.` });
++        return json(res, 502, { error: `Not saved: ${why.replace(/\.$/, "")}. Put this in your result instead.` });
+       }
+     };
+ 

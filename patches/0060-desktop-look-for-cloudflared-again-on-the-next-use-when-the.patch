@@ -1,0 +1,105 @@
+From bad6de68c42a4a64dcf5d26d3c4e337c23fe72ae Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 12:15:43 +0700
+Subject: [PATCH] Desktop: look for cloudflared again on the next use when the
+ first download got none
+
+---
+ electron/cloudflared-on-demand.mjs           | 12 +++++++++++
+ electron/cloudflared-on-demand.node-test.mjs | 22 ++++++++++++++++++++
+ electron/main.mjs                            | 16 +++++++-------
+ 3 files changed, 43 insertions(+), 7 deletions(-)
+ create mode 100644 electron/cloudflared-on-demand.node-test.mjs
+
+diff --git a/electron/cloudflared-on-demand.mjs b/electron/cloudflared-on-demand.mjs
+index 3cff273171abe4f8f0206cb8133a1381c865b948..d2b6a56a80c2a3c860416366e403ada70f66a9ef 100644
+--- a/electron/cloudflared-on-demand.mjs
++++ b/electron/cloudflared-on-demand.mjs
+@@ -5,6 +5,18 @@ import { resolveCloudflaredBinary } from "./managed-companion-tunnel.mjs";
+ 
+ let download = null;
+ 
++export function connectorOnceFound(find, create) {
++  let kept = null;
++  return async () => {
++    if (kept) return kept;
++    const binaryPath = await find();
++    if (kept) return kept;
++    const connector = create(binaryPath);
++    if (binaryPath) kept = connector;
++    return connector;
++  };
++}
++
+ export function bundledOrDownloadedCloudflared({ isPackaged, resourcesPath, appPath, userData, log }) {
+   const found = resolveCloudflaredBinary({ isPackaged, resourcesPath, appPath });
+   if (found || !isPackaged) return Promise.resolve(found);
+diff --git a/electron/cloudflared-on-demand.node-test.mjs b/electron/cloudflared-on-demand.node-test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..de6b4006dce9364d73d698c9e9a1f45e1efe6e06
+--- /dev/null
++++ b/electron/cloudflared-on-demand.node-test.mjs
+@@ -0,0 +1,22 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++
++import { connectorOnceFound } from "./cloudflared-on-demand.mjs";
++
++test("a connector made without cloudflared is made again on the next use, and one with it is kept", async () => {
++  const answers = [null, "/data/cloudflared"], made = [];
++  const connector = connectorOnceFound(async () => answers.shift(), (binaryPath) => { made.push(binaryPath); return { binaryPath }; });
++  assert.deepEqual(await connector(), { binaryPath: null });
++  const found = await connector();
++  assert.deepEqual(found, { binaryPath: "/data/cloudflared" });
++  assert.equal(await connector(), found);
++  assert.deepEqual(made, [null, "/data/cloudflared"]);
++});
++
++test("two uses at once while cloudflared is found make one connector", async () => {
++  const made = [];
++  const connector = connectorOnceFound(async () => "/data/cloudflared", (binaryPath) => { made.push(binaryPath); return { binaryPath }; });
++  const [a, b] = await Promise.all([connector(), connector()]);
++  assert.equal(a, b);
++  assert.equal(made.length, 1);
++});
+diff --git a/electron/main.mjs b/electron/main.mjs
+index 8932adbfe483838c5e4669f9e9ebe8a96714ad0f..136b8302c5a5af775c94244d2c675bee95f311f6 100644
+--- a/electron/main.mjs
++++ b/electron/main.mjs
+@@ -66,7 +66,7 @@ import {
+   managedCompanionTunnelAccess,
+   resolveManagedCompanionGuardian,
+ } from "./managed-companion-tunnel.mjs";
+-import { bundledOrDownloadedCloudflared } from "./cloudflared-on-demand.mjs";
++import { bundledOrDownloadedCloudflared, connectorOnceFound } from "./cloudflared-on-demand.mjs";
+ import { createSecureCredentialState } from "./secure-credential-state.mjs";
+ import {
+   createPhoneSecretSaveCoordinator,
+@@ -693,9 +693,12 @@ function companionLaunchOptions(hostedUrl = null) {
+ }
+ 
+ async function ensureManagedCompanionConnector() {
+-  if (managedCompanionConnector) return managedCompanionConnector;
+-  const binaryPath = await bundledOrDownloadedCloudflared({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath(), userData: app.getPath("userData"), log: slog });
+-  managedCompanionConnector ??= createManagedCompanionTunnel({
++  managedCompanionConnector = await companionConnector();
++  return managedCompanionConnector;
++}
++const companionConnector = connectorOnceFound(
++  () => bundledOrDownloadedCloudflared({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath(), userData: app.getPath("userData"), log: slog }),
++  (binaryPath) => createManagedCompanionTunnel({
+     binaryPath,
+     guardianEntry: resolveManagedCompanionGuardian({ appPath: app.getAppPath() }),
+     runtimeExecutable: process.execPath,
+@@ -706,9 +709,8 @@ async function ensureManagedCompanionConnector() {
+       void reconcileCompanionAdvertisement(status.ready ? status.endpoint : null);
+     },
+     log: slog,
+-  });
+-  return managedCompanionConnector;
+-}
++  }),
++);
+ 
+ function reconcileCompanionAdvertisement(
+   endpoint,

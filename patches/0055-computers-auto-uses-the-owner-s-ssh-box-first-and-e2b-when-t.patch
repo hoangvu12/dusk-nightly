@@ -1,0 +1,1800 @@
+From 083ea171f4b3dfc7d60c6966a837aaff8a9d8345 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 14:02:22 +0700
+Subject: [PATCH] Computers: Auto uses the owner's SSH box first and E2B when
+ the box can't take it, and select_computer picks a computer by name for the
+ thread
+
+A bot on Auto gets its own host. The first time it starts a Desktop, the owner's SSH box is tried; when the box can't be reached, is in a cooldown or has no room, the bot's E2B sandbox is used instead and its chat says which and why. select_computer with no arguments lists the owner's computers by name; with a name, that thread's next screen action uses that computer. Messages about a computer name it rather than its internal host.
+---
+ server/computer-auto-box.e2e.test.ts          |  90 ++++++++++++
+ server/computer-choice.e2e.test.ts            | 130 ++++++++++++++++++
+ ...b-hosts.test.ts => computer-hosts.test.ts} |   0
+ server/computer-hosts.ts                      |  71 ++++++++++
+ server/computers.e2e.test.ts                  |   3 +-
+ server/computers/auto-computer.test.ts        |  43 ++++++
+ server/computers/auto-computer.ts             |  80 +++++++++++
+ server/computers/computer-choice.ts           |  59 ++++++++
+ server/computers/computers.ts                 |  80 ++++++++---
+ server/computers/e2b-computers.ts             |  13 +-
+ server/drivers/agents-bridge-wire.test.ts     |   4 +-
+ server/drivers/agents-call.ts                 |   7 +-
+ .../bridged.profiles.json                     |  56 ++++----
+ .../bridged.tools-list.json                   |   4 +
+ .../full.tools-list.json                      |   4 +
+ .../agents-catalog-goldens/profiles.json      |  56 ++++----
+ server/drivers/agents-catalog-wire.test.ts    |   4 +-
+ server/drivers/agents-catalog.ts              |   2 +-
+ server/drivers/agents-proxy.test.ts           |   8 +-
+ server/e2b-hosts.ts                           |  39 ------
+ server/e2b-sandboxes.ts                       |  33 ++---
+ server/index.ts                               |   6 +-
+ server/vps-computer.ts                        |   2 +-
+ server/vps-docker-transport.ts                |   3 +-
+ server/vps-hosts.ts                           |  10 +-
+ server/vps-lifecycle-host.ts                  |   4 +-
+ src/locales/de.json                           |   3 +
+ src/locales/en.json                           |   3 +
+ src/locales/es.json                           |   3 +
+ src/locales/fr.json                           |   3 +
+ src/locales/hi.json                           |   3 +
+ src/locales/it.json                           |   3 +
+ src/locales/ja.json                           |   3 +
+ src/locales/ko.json                           |   3 +
+ src/locales/pl.json                           |   3 +
+ src/locales/pt-br.json                        |   3 +
+ src/locales/ru.json                           |   3 +
+ src/locales/source-hashes.json                |  75 ++++++++--
+ src/locales/tr.json                           |   3 +
+ src/locales/uk.json                           |   3 +
+ src/locales/vi.json                           |   3 +
+ src/locales/zh-tw.json                        |   3 +
+ src/locales/zh.json                           |   3 +
+ 43 files changed, 760 insertions(+), 174 deletions(-)
+ create mode 100644 server/computer-auto-box.e2e.test.ts
+ create mode 100644 server/computer-choice.e2e.test.ts
+ rename server/{e2b-hosts.test.ts => computer-hosts.test.ts} (100%)
+ create mode 100644 server/computer-hosts.ts
+ create mode 100644 server/computers/auto-computer.test.ts
+ create mode 100644 server/computers/auto-computer.ts
+ create mode 100644 server/computers/computer-choice.ts
+ delete mode 100644 server/e2b-hosts.ts
+
+diff --git a/server/computer-auto-box.e2e.test.ts b/server/computer-auto-box.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..54c5ed3a1380991e359d14439863a6fa093d84cf
+--- /dev/null
++++ b/server/computer-auto-box.e2e.test.ts
+@@ -0,0 +1,90 @@
++import { randomBytes } from "node:crypto";
++import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterAll, beforeAll, describe, expect, it } from "vitest";
++
++import { createTeamVpsFixture } from "../scripts/testing/team-vps-fixture.ts";
++import type { WireComputer } from "../shared/computers.ts";
++import { launchRestartableServer, type RestartableServer } from "./testing/restartable-server.ts";
++import { startFakeE2b } from "./testing/fake-e2b.ts";
++import { vpsContainerName } from "./vps-computer.ts";
++
++const BOX_KEY = `-----BEGIN OPENSSH PRIVATE KEY-----\n${randomBytes(48).toString("base64")}\n-----END OPENSSH PRIVATE KEY-----`;
++const E2B_KEY = `e2b_${randomBytes(20).toString("hex")}`;
++
++let box: Awaited<ReturnType<typeof createTeamVpsFixture>>;
++let fake: Awaited<ReturnType<typeof startFakeE2b>>;
++let server: RestartableServer;
++let directory: string;
++let sshLog: string;
++const ENV_KEYS = ["DUSK_E2B_API_URL", "DUSK_VERIFY_HOME_OUTSIDE", "DUSK_VPS_DESKTOP"] as const;
++const envBefore = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
++
++async function api<T = any>(path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; body: T }> {
++  const response = await fetch(`${server.url}${path}`, {
++    method: init.method ?? "GET",
++    headers: { "content-type": "application/json" },
++    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
++    signal: AbortSignal.timeout(60_000),
++  });
++  return { status: response.status, body: await response.json() as T };
++}
++
++const container = (botId: string) => readdirSync(box.records).filter((file) => file.endsWith(".json"))
++  .map((file) => JSON.parse(readFileSync(join(box.records, file), "utf8")) as { Name: string; State: { Running: boolean } })
++  .find((row) => row.Name === `/${vpsContainerName(botId)}`) ?? null;
++const sshCalls = () => readFileSync(sshLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { args: string[]; block: string[] });
++
++describe.skipIf(process.platform === "win32")("Auto uses the owner's SSH box first", () => {
++  beforeAll(async () => {
++    box = await createTeamVpsFixture({ missingInitially: true });
++    fake = await startFakeE2b({ apiKey: E2B_KEY });
++    directory = mkdtempSync(join(tmpdir(), "dusk-auto-box-"));
++    const here = join(directory, "bin");
++    mkdirSync(here);
++    sshLog = join(directory, "ssh.jsonl");
++    writeFileSync(sshLog, "");
++    writeFileSync(join(here, "ssh"), `#!${process.execPath}
++  const { spawnSync } = require('node:child_process');
++  const fs = require('node:fs');
++  const args = process.argv.slice(2);
++  const config = args.includes('-F') ? args[args.indexOf('-F') + 1] : null;
++  const host = args.at(-2);
++  const lines = config ? fs.readFileSync(config, 'utf8').split('\\n') : [];
++  const start = lines.indexOf('Host ' + host);
++  const block = start < 0 ? [] : lines.slice(start + 1, lines.findIndex((line, index) => index > start && line.startsWith('Host '))).map((line) => line.trim()).filter(Boolean);
++  fs.appendFileSync(${JSON.stringify(sshLog)}, JSON.stringify({ args, block }) + '\\n');
++  if (start < 0) { process.stderr.write('ssh: Could not resolve hostname ' + host); process.exit(255); }
++  const env = { ...process.env, PATH: ${JSON.stringify(box.localVm.binDir)} + ':' + process.env.PATH };
++  process.exit(spawnSync('/bin/sh', ['-c', args.at(-1)], { stdio: 'inherit', env }).status ?? 1);
++  `, { mode: 0o700 });
++    Object.assign(process.env, { DUSK_E2B_API_URL: fake.endpoints.apiUrl, DUSK_VERIFY_HOME_OUTSIDE: "1", DUSK_VPS_DESKTOP: "cua" });
++    server = await launchRestartableServer({ pathFirst: here });
++    expect((await api<{ computer: WireComputer }>("/api/computers", { method: "POST", body: { name: "Studio box", address: "dusk@box.example.test", secret: BOX_KEY } })).status).toBe(201);
++    expect((await api<{ computer: WireComputer }>("/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B", address: "", secret: E2B_KEY } })).status).toBe(201);
++  }, 120_000);
++
++  afterAll(async () => {
++    await server?.close();
++    await fake?.close();
++    await box?.close();
++    if (directory) rmSync(directory, { recursive: true, force: true });
++    for (const key of ENV_KEYS) { if (envBefore[key] === undefined) delete process.env[key]; else process.env[key] = envBefore[key]; }
++  }, 60_000);
++
++  it("creates an Auto bot's Desktop on the reachable SSH box, and starts no E2B sandbox", async () => {
++    const bot = (await api<{ bot: { id: string; threadId: string } }>("/api/bots", { method: "POST", body: { name: "Box first" } })).body.bot;
++    expect((await api(`/api/bots/${bot.id}`, { method: "PATCH", body: { computer: null, browser: false } })).status).toBe(200);
++    expect(container(bot.id)).toBeNull();
++
++    const provisioned = await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
++    expect(provisioned.status, JSON.stringify(provisioned.body)).toBe(200);
++    expect(container(bot.id)).toMatchObject({ State: { Running: true } });
++    expect(fake.sandboxes.size).toBe(0);
++    const toBox = sshCalls().filter((call) => call.block.includes("HostName box.example.test") && call.args.at(-2)?.startsWith("dusk-auto-"));
++    expect(toBox.length, "the Desktop's Docker commands went to the box under the bot's own host").toBeGreaterThan(0);
++    const messages = (await api<{ messages: Array<{ kind?: string; tool?: { name: string } }> }>(`/api/threads/${bot.threadId}/messages`)).body.messages;
++    expect(messages.filter((line) => line.kind === "activity" && line.tool?.name.includes("runs on E2B"))).toEqual([]);
++  }, 120_000);
++});
+diff --git a/server/computer-choice.e2e.test.ts b/server/computer-choice.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ef41ee7e1b97ed85c798adc84a435040374c7d49
+--- /dev/null
++++ b/server/computer-choice.e2e.test.ts
+@@ -0,0 +1,130 @@
++import { execFileSync } from "node:child_process";
++import { createHash, randomBytes } from "node:crypto";
++import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { dirname, join } from "node:path";
++import { afterAll, beforeAll, describe, expect, it } from "vitest";
++
++import { runControlDusk } from "../scripts/control-dusk.ts";
++import type { WireComputer } from "../shared/computers.ts";
++import { launchRestartableServer, type RestartableServer } from "./testing/restartable-server.ts";
++import { startFakeE2b } from "./testing/fake-e2b.ts";
++
++const E2B_KEY = `e2b_${randomBytes(20).toString("hex")}`;
++const BOX_KEY = `-----BEGIN OPENSSH PRIVATE KEY-----\n${randomBytes(48).toString("base64")}\n-----END OPENSSH PRIVATE KEY-----`;
++
++type Bot = { id: string; threadId: string; computer?: string };
++
++let fake: Awaited<ReturnType<typeof startFakeE2b>>;
++let server: RestartableServer;
++let scratch: string;
++let toolsFile: string;
++const ENV_KEYS = ["DUSK_E2B_API_URL", "DUSK_VERIFY_HOME_OUTSIDE", "FAKE_CLAUDE_MCP_TOOLS_FILE", "FAKE_CLAUDE_REPLIES"] as const;
++const envBefore = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
++
++async function api<T = any>(path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; body: T }> {
++  const response = await fetch(`${server.url}${path}`, {
++    method: init.method ?? "GET",
++    headers: { "content-type": "application/json" },
++    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
++    signal: AbortSignal.timeout(60_000),
++  });
++  return { status: response.status, body: await response.json() as T };
++}
++
++async function autoBot(name: string): Promise<Bot> {
++  const bot = (await api<{ bot: Bot }>("/api/bots", { method: "POST", body: { name } })).body.bot;
++  const patched = await api<{ bot: Bot }>(`/api/bots/${bot.id}`, { method: "PATCH", body: { computer: null, browser: false } });
++  expect(patched.status, JSON.stringify(patched.body)).toBe(200);
++  expect(patched.body.bot.computer).toBeUndefined();
++  return bot;
++}
++
++const sandboxesOf = (botId: string) => [...fake.sandboxes.values()]
++  .filter((sandbox) => (sandbox.create.metadata as Record<string, string>).duskBot === createHash("sha256").update(botId).digest("hex").slice(0, 16));
++type Activity = { kind?: string; tool?: { name: string; output?: string } };
++const activities = async (threadId: string) => ((await api<{ messages: Activity[] }>(`/api/threads/${threadId}/messages`)).body.messages).filter((line) => line.kind === "activity");
++const notes = async (threadId: string) => (await activities(threadId)).map((line) => line.tool?.name);
++const resultJson = (text: string | undefined) => JSON.parse((text ?? "").replace(/\n[\s\S]*$/, "")) as Record<string, unknown>;
++
++async function selectComputerAnswer(bot: Bot, threadId: string, text: string, tools: unknown[]): Promise<string | undefined> {
++  writeFileSync(toolsFile, JSON.stringify(tools));
++  const before = (await activities(threadId)).length;
++  await runControlDusk(["send", "--bot", bot.id, "--task", threadId, "--text", text, "--url", server.url]);
++  await runControlDusk(["wait", "--bot", bot.id, "--task", threadId, "--timeout", "60", "--for", "job", "--url", server.url]);
++  const call = (await activities(threadId)).slice(before).find((line) => line.tool?.name === "mcp__agents__select_computer");
++  if (call?.tool?.output === undefined) return undefined;
++  return (JSON.parse(call.tool.output) as Array<{ text: unknown }>).map((part) => typeof part.text === "string" ? part.text : JSON.stringify(part.text)).join("");
++}
++
++const sshDir = () => dirname(execFileSync(process.platform === "win32" ? "where" : "which", ["ssh-keygen"], { encoding: "utf8" }).split(/\r?\n/)[0]!);
++
++describe("Auto picks the owner's SSH box first and E2B when it can't, and select_computer picks by name", () => {
++  beforeAll(async () => {
++    fake = await startFakeE2b({ apiKey: E2B_KEY });
++    scratch = mkdtempSync(join(tmpdir(), "dusk-computer-choice-"));
++    toolsFile = join(scratch, "tools.json");
++    writeFileSync(toolsFile, "[]");
++    Object.assign(process.env, {
++      DUSK_E2B_API_URL: fake.endpoints.apiUrl, DUSK_VERIFY_HOME_OUTSIDE: "1",
++      FAKE_CLAUDE_MCP_TOOLS_FILE: toolsFile, FAKE_CLAUDE_REPLIES: JSON.stringify(["Done."]),
++    });
++    server = await launchRestartableServer({ pathFirst: sshDir() });
++    const box = await api<{ computer: WireComputer }>("/api/computers", { method: "POST", body: { name: "Studio box", address: "dusk@127.0.0.1:1", secret: BOX_KEY } });
++    expect(box.status, JSON.stringify(box.body)).toBe(201);
++    const e2b = await api<{ computer: WireComputer }>("/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B", address: "", secret: E2B_KEY } });
++    expect(e2b.status, JSON.stringify(e2b.body)).toBe(201);
++  }, 90_000);
++
++  afterAll(async () => {
++    await server?.close();
++    await fake?.close();
++    if (scratch) rmSync(scratch, { recursive: true, force: true });
++    for (const key of ENV_KEYS) { if (envBefore[key] === undefined) delete process.env[key]; else process.env[key] = envBefore[key]; }
++  }, 60_000);
++
++  it("gives an Auto bot an E2B sandbox when the SSH box can't be reached, and says so in its chat", async () => {
++    const bot = await autoBot("Fallback");
++    const listed = resultJson(await selectComputerAnswer(bot, bot.threadId, "Hello", [{ server: "agents", tool: "select_computer", arguments: {} }]));
++    expect(listed.options).toEqual([expect.objectContaining({ surface: "cloud", available: true, ready: false })]);
++    expect(sandboxesOf(bot.id), "a turn that needs no screen creates no sandbox").toHaveLength(0);
++
++    const before = fake.sshdConnections();
++    const picked = resultJson(await selectComputerAnswer(bot, bot.threadId, "Open the booking site on your own screen", [{ server: "agents", tool: "select_computer", arguments: { surface: "cloud" } }]));
++    expect(picked).toMatchObject({ status: "pending", surface: "cloud" });
++    await expect.poll(() => sandboxesOf(bot.id).length, { timeout: 60_000 }).toBe(1);
++    await expect.poll(() => notes(bot.threadId), { timeout: 30_000 }).toContain("Studio box can't be reached, so this bot's desktop runs on E2B instead.");
++    await expect.poll(() => fake.sshdConnections(), { timeout: 30_000, message: "the Desktop's Docker commands went to the sandbox" }).toBeGreaterThan(before);
++
++    await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
++    expect(sandboxesOf(bot.id), "its next screen action stays on the same sandbox").toHaveLength(1);
++    expect((await notes(bot.threadId)).filter((line) => line?.includes("can't be reached, so")), "the note is said once").toHaveLength(1);
++  }, 180_000);
++
++  it("lists the owner's computers by name, and a named choice holds for that thread only", async () => {
++    const bot = await autoBot("Chooser");
++    const listed = await selectComputerAnswer(bot, bot.threadId, "Which computers can you use?", [{ server: "agents", tool: "select_computer", arguments: {} }]);
++    expect(resultJson(listed)).toMatchObject({ computers: [{ name: "Studio box", kind: "ssh" }, { name: "E2B", kind: "e2b" }], chosenComputer: null });
++
++    const unknown = await selectComputerAnswer(bot, bot.threadId, "Use the attic box", [{ server: "agents", tool: "select_computer", arguments: { computer: "Attic" } }]);
++    expect(unknown).toContain("No computer has that name. The owner's computers: Studio box, E2B.");
++
++    const onBox = await selectComputerAnswer(bot, bot.threadId, "Use the studio box for this", [{ server: "agents", tool: "select_computer", arguments: { computer: "Studio box" } }]);
++    expect(resultJson(onBox)).toMatchObject({ status: "pending", computer: "Studio box" });
++    await expect.poll(async () => (await notes(bot.threadId)).some((line) => line?.includes("Docker on Studio box can't be reached")), { timeout: 60_000 }).toBe(true);
++    expect(sandboxesOf(bot.id), "the next screen action went to the chosen box, not to E2B").toHaveLength(0);
++
++    const chosen = await selectComputerAnswer(bot, bot.threadId, "Use E2B for this", [{ server: "agents", tool: "select_computer", arguments: { computer: "e2b" } }]);
++    expect(resultJson(chosen)).toMatchObject({ status: "pending", computer: "E2B" });
++    await expect.poll(() => sandboxesOf(bot.id).length, { timeout: 60_000, message: "the next screen action uses E2B" }).toBe(1);
++    expect((await notes(bot.threadId)).some((line) => line?.includes("runs on E2B instead")), "a chosen computer is no fallback").toBe(false);
++    const again = await selectComputerAnswer(bot, bot.threadId, "Which computer now?", [{ server: "agents", tool: "select_computer", arguments: {} }]);
++    expect(resultJson(again)).toMatchObject({ chosenComputer: "E2B" });
++
++    const other = (await api<{ task?: { threadId: string }; threadId?: string }>(`/api/bots/${bot.id}/tasks`, { method: "POST", body: { title: "Other chat" } })).body;
++    const otherThread = other.task?.threadId ?? other.threadId!;
++    const elsewhere = await selectComputerAnswer(bot, otherThread, "Which computer here?", [{ server: "agents", tool: "select_computer", arguments: {} }]);
++    expect(resultJson(elsewhere)).toMatchObject({ chosenComputer: null });
++  }, 240_000);
++
++});
+diff --git a/server/e2b-hosts.test.ts b/server/computer-hosts.test.ts
+similarity index 100%
+rename from server/e2b-hosts.test.ts
+rename to server/computer-hosts.test.ts
+diff --git a/server/computer-hosts.ts b/server/computer-hosts.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a8035ae39cd6d9b797ef741443579d38348b743e
+--- /dev/null
++++ b/server/computer-hosts.ts
+@@ -0,0 +1,71 @@
++import { createHash } from "node:crypto";
++
++import { E2B_COMPUTER_ALIAS_PREFIX } from "../shared/computers.ts";
++import type { BotRecord } from "./store.ts";
++
++export const AUTO_HOST_PREFIX = "dusk-auto-";
++
++export interface ComputerHosts {
++  wake(computerId: string, botId: string): Promise<void>;
++  activity(computerId: string, botId: string): void;
++  ownerHasComputers(): boolean;
++  settleAuto(botId: string): Promise<void>;
++  autoActivity(botId: string): void;
++  threadComputerAlias(botId: string, threadId: string): string | null;
++  label(host: string, owner: HostOwner | undefined): string | null;
++}
++
++export type HostOwner = { kind: "e2b"; computerId: string; botId: string } | { kind: "auto"; botId: string };
++
++const ownersByHost = new Map<string, HostOwner>();
++let hosts: ComputerHosts | null = null;
++
++export function serveComputerHosts(next: ComputerHosts | null): void {
++  hosts = next;
++}
++
++const botKey = (botId: string) => createHash("sha256").update(botId).digest("hex").slice(0, 12);
++
++export function isSandboxPerBotAlias(alias: string): boolean {
++  return alias.startsWith(E2B_COMPUTER_ALIAS_PREFIX);
++}
++
++export function e2bBotHost(computerAlias: string, botId: string): string {
++  const host = `${computerAlias}-${botKey(botId)}`;
++  ownersByHost.set(host, { kind: "e2b", computerId: computerAlias.slice(E2B_COMPUTER_ALIAS_PREFIX.length), botId });
++  return host;
++}
++
++export const autoHostName = (botId: string) => `${AUTO_HOST_PREFIX}${botKey(botId)}`;
++
++export function autoBotHost(botId: string): string | null {
++  if (!hosts?.ownerHasComputers()) return null;
++  const host = autoHostName(botId);
++  ownersByHost.set(host, { kind: "auto", botId });
++  return host;
++}
++
++export function withThreadComputer<T extends Pick<BotRecord, "id" | "threadId" | "vpsAlias">>(bot: T | null): T | null {
++  const alias = bot && hosts?.threadComputerAlias(bot.id, bot.threadId);
++  return bot && alias ? { ...bot, vpsAlias: alias } : bot;
++}
++
++export function prepareHostForDesktop(host: string): Promise<void> | null {
++  const owner = ownersByHost.get(host);
++  if (!owner || !hosts) return null;
++  return owner.kind === "auto" ? hosts.settleAuto(owner.botId) : hosts.wake(owner.computerId, owner.botId);
++}
++
++export function createdOnDesktopStart(host: string | null): boolean {
++  return Boolean(host && ownersByHost.has(host));
++}
++
++export function hostLabel(host: string): string | null {
++  return hosts?.label(host, ownersByHost.get(host)) ?? null;
++}
++
++export function hostActivity(host: string): void {
++  const owner = ownersByHost.get(host);
++  if (owner?.kind === "e2b") hosts?.activity(owner.computerId, owner.botId);
++  else if (owner?.kind === "auto") hosts?.autoActivity(owner.botId);
++}
+diff --git a/server/computers.e2e.test.ts b/server/computers.e2e.test.ts
+index e69b4c39edbd99d4dd7e1bc23623856e118a4cf0..c42769e9394598392e6b7860957bac00a053c25d 100644
+--- a/server/computers.e2e.test.ts
++++ b/server/computers.e2e.test.ts
+@@ -120,10 +120,9 @@ describe.skipIf(process.platform === "win32")("Computers added once", () => {
+     expect(provisioned.status, JSON.stringify(provisioned.body)).toBe(200);
+     expect(container(bot.id)).toMatchObject({ State: { Running: true } });
+ 
+-    const fromLaptop = sshCalls().filter((call) => call.config?.startsWith(dirname(laptop.dataDir)));
++    const fromLaptop = sshCalls().filter((call) => call.config?.startsWith(dirname(laptop.dataDir)) && call.args.at(-2) === computer.alias);
+     expect(fromLaptop.length).toBeGreaterThan(0);
+     for (const call of fromLaptop) {
+-      expect(call.args.at(-2)).toBe(computer.alias);
+       expect(call.block).toEqual(expect.arrayContaining(["HostName box.example.test", "User ubuntu", "Port 2222", "IdentitiesOnly yes"]));
+       expect(call.identity).toBe(`${KEY}\n`);
+     }
+diff --git a/server/computers/auto-computer.test.ts b/server/computers/auto-computer.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d3a10ff5f4bcd72aa5e14e2597ab40937bd0ebaf
+--- /dev/null
++++ b/server/computers/auto-computer.test.ts
+@@ -0,0 +1,43 @@
++import { describe, expect, it } from "vitest";
++
++import { vpsContainerName } from "../vps-computer.ts";
++import { probeBox } from "./auto-computer.ts";
++
++const GIB = 1024 ** 3;
++const OURS = "environment-ours";
++
++function docker(answers: { info: string | Error; awake?: Array<[name: string, environment: string]> }) {
++  return async (args: string[]) => {
++    const command = args.slice(2);
++    if (command[0] === "info") {
++      if (answers.info instanceof Error) throw answers.info;
++      return { stdout: answers.info, stderr: "" };
++    }
++    if (command[0] === "ps") return { stdout: (answers.awake ?? []).map((row) => row.join("\t")).join("\n"), stderr: "" };
++    throw new Error(`unexpected docker ${command.join(" ")}`);
++  };
++}
++
++const others = (count: number, environment = "environment-elsewhere"): Array<[string, string]> =>
++  Array.from({ length: count }, (_, index) => [`dusk-vps-other${index}-000000000000`, environment]);
++
++describe("whether the owner's SSH box can take a bot's Desktop", () => {
++  it("says the box is in a cooldown when it refuses connections for one", async () => {
++    expect(await probeBox("box", "bot", OURS, docker({ info: new Error("Connection closed: box is in a cooldown for 40 more minutes") }))).toBe("cooldown");
++  });
++
++  it("says the box can't be reached when ssh or Docker fails", async () => {
++    expect(await probeBox("box", "bot", OURS, docker({ info: new Error("ssh: connect to host box port 22: Connection refused") }))).toBe("unreachable");
++  });
++
++  it("says the box is full when its room is taken by desktops this server can't put to sleep", async () => {
++    expect(await probeBox("box", "bot", OURS, docker({ info: String(8 * GIB), awake: others(3) }))).toBe("full");
++  });
++
++  it("finds room when a desktop is free, one of ours can sleep, or this bot's is already awake", async () => {
++    expect(await probeBox("box", "bot", OURS, docker({ info: String(8 * GIB), awake: others(2) }))).toBeNull();
++    expect(await probeBox("box", "bot", OURS, docker({ info: String(8 * GIB), awake: [...others(2), ["dusk-vps-mine-000000000000", OURS]] }))).toBeNull();
++    expect(await probeBox("box", "bot", OURS, docker({ info: String(8 * GIB), awake: [...others(3), [vpsContainerName("bot"), "environment-elsewhere"]] }))).toBeNull();
++    expect(await probeBox("box", "bot", OURS, docker({ info: "unknown", awake: others(9) })), "a box whose memory can't be read is left to decide").toBeNull();
++  });
++});
+diff --git a/server/computers/auto-computer.ts b/server/computers/auto-computer.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..9167459a15612846e161139bae774eff9be7b22f
+--- /dev/null
++++ b/server/computers/auto-computer.ts
+@@ -0,0 +1,80 @@
++import type { WireComputer } from "../../shared/computers.ts";
++import { desktopCapacity } from "../vps-capacity.ts";
++import { defaultRunner, VPS_ENVIRONMENT_LABEL, vpsContainerName, vpsDockerArgs } from "../vps-computer.ts";
++import { VPS_MANAGED_LABEL } from "../vps-managed-names.ts";
++
++export type BoxTrouble = "unreachable" | "cooldown" | "full";
++export interface AutoChoice { computerId: string; kind: "ssh" | "e2b"; usedAt: number }
++
++const STAYS_MS = 15 * 60_000;
++
++export interface AutoComputerDeps {
++  computers(): WireComputer[];
++  probe(boxAlias: string, botId: string): Promise<BoxTrouble | null>;
++  wakeE2b(computerId: string, botId: string): Promise<void>;
++  e2bActivity(computerId: string, botId: string): void;
++  fellBack(botId: string, box: WireComputer, trouble: BoxTrouble, e2b: WireComputer): void;
++  hostsChanged(): void;
++  now?(): number;
++}
++
++export function createAutoComputer(deps: AutoComputerDeps) {
++  const now = deps.now ?? Date.now;
++  const choices = new Map<string, AutoChoice>();
++
++  const choose = (botId: string, computer: WireComputer) => {
++    choices.set(botId, { computerId: computer.id, kind: computer.kind, usedAt: now() });
++    deps.hostsChanged();
++  };
++
++  return {
++    choices: (): ReadonlyMap<string, AutoChoice> => choices,
++    async settle(botId: string): Promise<void> {
++      const computers = deps.computers();
++      const kept = choices.get(botId);
++      if (kept && now() - kept.usedAt < STAYS_MS && computers.some((computer) => computer.id === kept.computerId)) {
++        kept.usedAt = now();
++        if (kept.kind === "e2b") await deps.wakeE2b(kept.computerId, botId);
++        return;
++      }
++      let first: { box: WireComputer; trouble: BoxTrouble } | undefined;
++      for (const box of computers.filter((computer) => computer.kind === "ssh")) {
++        const trouble = await deps.probe(box.alias, botId);
++        if (!trouble) return choose(botId, box);
++        first ??= { box, trouble };
++      }
++      const e2b = computers.find((computer) => computer.kind === "e2b");
++      if (!e2b) {
++        if (first) choose(botId, first.box);
++        return;
++      }
++      await deps.wakeE2b(e2b.id, botId);
++      const before = choices.get(botId);
++      choose(botId, e2b);
++      if (first && before?.computerId !== e2b.id) deps.fellBack(botId, first.box, first.trouble, e2b);
++    },
++    activity(botId: string): void {
++      const choice = choices.get(botId);
++      if (!choice) return;
++      choice.usedAt = now();
++      if (choice.kind === "e2b") deps.e2bActivity(choice.computerId, botId);
++    },
++  };
++}
++
++export async function probeBox(boxAlias: string, botId: string, environmentId: string, docker = defaultRunner): Promise<BoxTrouble | null> {
++  let memory: number;
++  try {
++    memory = Number((await docker(vpsDockerArgs(boxAlias, ["info", "--format", "{{.MemTotal}}"]), { timeoutMs: 30_000 })).stdout.trim());
++  } catch (error) {
++    return /cooldown/i.test(error instanceof Error ? error.message : String(error)) ? "cooldown" : "unreachable";
++  }
++  const listed = await docker(vpsDockerArgs(boxAlias, ["ps", "--filter", `label=${VPS_MANAGED_LABEL}=1`, "--format", `{{.Names}}\t{{.Label "${VPS_ENVIRONMENT_LABEL}"}}`]), { timeoutMs: 30_000 })
++    .then(({ stdout }) => stdout, () => null);
++  if (listed === null) return "unreachable";
++  const awake = listed.split("\n").filter(Boolean).map((line) => line.split("\t"));
++  const mine = vpsContainerName(botId);
++  if (awake.some(([name]) => name === mine)) return null;
++  if (!(memory > 0) || awake.length < desktopCapacity(memory) || awake.some(([, environment]) => environment === environmentId)) return null;
++  return "full";
++}
+diff --git a/server/computers/computer-choice.ts b/server/computers/computer-choice.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..832dce067633c9abf3a542fc713bc3eff6d834d5
+--- /dev/null
++++ b/server/computers/computer-choice.ts
+@@ -0,0 +1,59 @@
++import { readFileSync } from "node:fs";
++import type { ServerResponse } from "node:http";
++import { join } from "node:path";
++
++import type { WireComputer } from "../../shared/computers.ts";
++import { writeFileAtomicIfChanged } from "../atomic.ts";
++import type { json as sendJson } from "../harness/http.ts";
++import { PASS } from "../routes/table.ts";
++
++const CHOICE = "/api/internal/computer/choice";
++
++export interface ComputerChoiceContext {
++  method: string;
++  path: string;
++  res: ServerResponse;
++  json: typeof sendJson;
++  botId: string;
++  threadId: string;
++  readBody: () => Promise<unknown>;
++  restartsOnOwnComputer(): boolean;
++}
++
++export function createComputerChoice(deps: { dataDir: string; computers(): WireComputer[] }) {
++  const file = join(deps.dataDir, "thread-computers.json");
++  const key = (botId: string, threadId: string) => `${botId} ${threadId}`;
++  const load = (): Record<string, string> => {
++    try { return JSON.parse(readFileSync(file, "utf8")) as Record<string, string>; }
++    catch { return {}; }
++  };
++  const chosen = (botId: string, threadId: string) => {
++    const id = load()[key(botId, threadId)];
++    return id === undefined ? undefined : deps.computers().find((computer) => computer.id === id);
++  };
++
++  return {
++    alias: (botId: string, threadId: string): string | null => chosen(botId, threadId)?.alias ?? null,
++    async route(ctx: ComputerChoiceContext): Promise<typeof PASS | void> {
++      if (ctx.path !== CHOICE) return PASS;
++      const computers = deps.computers();
++      const names = computers.map((computer) => computer.name);
++      if (ctx.method === "GET") {
++        return void ctx.json(ctx.res, 200, { computers: computers.map(({ name, kind }) => ({ name, kind })), chosen: chosen(ctx.botId, ctx.threadId)?.name ?? null });
++      }
++      if (ctx.method !== "POST") return void ctx.json(ctx.res, 405, { error: "method not allowed" });
++      const body = await ctx.readBody().catch(() => null) as { name?: unknown } | null;
++      const name = typeof body?.name === "string" ? body.name.trim().toLowerCase() : "";
++      const computer = computers.find((one) => one.name.toLowerCase() === name);
++      if (!computer) {
++        return void ctx.json(ctx.res, 404, { error: names.length ? `No computer has that name. The owner's computers: ${names.join(", ")}.` : "The owner has added no computers." });
++      }
++      writeFileAtomicIfChanged(file, `${JSON.stringify({ ...load(), [key(ctx.botId, ctx.threadId)]: computer.id }, null, 2)}\n`);
++      if (ctx.restartsOnOwnComputer()) {
++        return void ctx.json(ctx.res, 200, { status: "pending", computer: computer.name,
++          message: `End this turn now without using the previous computer tools. dusk bot will continue the original request on ${computer.name} with a fresh tool connection.` });
++      }
++      return void ctx.json(ctx.res, 200, { status: "chosen", computer: computer.name, message: `${computer.name} is chosen for this conversation. Its next screen action uses it.` });
++    },
++  };
++}
+diff --git a/server/computers/computers.ts b/server/computers/computers.ts
+index ce72ba39d14a68553fec90d72897f78b3ec92ce6..e885c7e1e678890c09633b4161da8ae3582dcbe3 100644
+--- a/server/computers/computers.ts
++++ b/server/computers/computers.ts
+@@ -4,13 +4,16 @@ import { join } from "node:path";
+ import { z } from "zod";
+ 
+ import { COMPUTER_ALIAS_PREFIX, E2B_COMPUTER_ALIAS_PREFIX, type WireComputer } from "../../shared/computers.ts";
+-import { serveE2bHosts } from "../e2b-hosts.ts";
++import { autoHostName, serveComputerHosts } from "../computer-hosts.ts";
++import { loadEnvironmentId } from "../environment.ts";
++import { createAutoComputer, probeBox, type BoxTrouble } from "./auto-computer.ts";
+ import { createE2bComputers } from "./e2b-computers.ts";
++import { createComputerChoice } from "./computer-choice.ts";
+ import { writeFileAtomicIfChanged } from "../atomic.ts";
+ import type { SharedDoc } from "../home/docs.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+ import { SavedSecretsUnavailable, type SavedSecretStore } from "../saved-secrets.ts";
+-import { serverLine } from "../server-lines.ts";
++import { serverLine, type ServerLineKey } from "../server-lines.ts";
+ import type { BotRecord, Store } from "../store.ts";
+ import { VPS_COMPUTERS_CONFIG, VPS_SSH_DIR, sshConfigPath } from "../vps-ssh.ts";
+ 
+@@ -68,12 +71,14 @@ function e2bComputer(body: NewBody): Made {
+ export interface ComputersDeps {
+   dataDir: string;
+   vault: Pick<SavedSecretStore, "adopt" | "find" | "list" | "remove">;
+-  store: Pick<Store, "bots" | "tasks" | "patchBot" | "patchTask" | "appendMessage">;
++  store: Pick<Store, "bots" | "bot" | "tasks" | "patchBot" | "patchTask" | "appendMessage">;
+   language(): string | undefined;
+   botChanged(bot: BotRecord): void;
+ }
+ 
+-export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: RouteHandler } {
++const FELL_BACK: Record<BoxTrouble, ServerLineKey> = { unreachable: "server.computers.autoUnreachable", cooldown: "server.computers.autoCooldown", full: "server.computers.autoFull" };
++
++export function startComputers(deps: ComputersDeps) {
+   const file = join(deps.dataDir, "computers.json");
+   const sshDir = join(deps.dataDir, VPS_SSH_DIR);
+   const keysDir = join(sshDir, "keys");
+@@ -112,25 +117,31 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
+       throw error;
+     }
+     mkdirSync(keysDir, { recursive: true, mode: 0o700 });
++    const sshBlock = (computer: SshComputer, host: string) => [
++      `Host ${host}`,
++      `  HostName ${computer.host}`,
++      ...(computer.user ? [`  User ${computer.user}`] : []),
++      ...(computer.port ? [`  Port ${computer.port}`] : []),
++      `  IdentityFile ${sshConfigPath(join(keysDir, computer.id))}`,
++      "  IdentitiesOnly yes",
++      `  HostKeyAlias ${aliasOf(computer)}`,
++      `  UserKnownHostsFile ${sshConfigPath(join(sshDir, "known_hosts"))}`,
++      "  StrictHostKeyChecking accept-new",
++      "",
++    ].join("\n");
+     const blocks = keys.map(({ computer, key }) => {
+-      const keyFile = join(keysDir, computer.id);
+-      writeFileAtomicIfChanged(keyFile, `${key.replace(/\r\n/g, "\n").trim()}\n`, { mode: 0o600 });
+-      return [
+-        `Host ${aliasOf(computer)}`,
+-        `  HostName ${computer.host}`,
+-        ...(computer.user ? [`  User ${computer.user}`] : []),
+-        ...(computer.port ? [`  Port ${computer.port}`] : []),
+-        `  IdentityFile ${sshConfigPath(keyFile)}`,
+-        "  IdentitiesOnly yes",
+-        `  UserKnownHostsFile ${sshConfigPath(join(sshDir, "known_hosts"))}`,
+-        "  StrictHostKeyChecking accept-new",
+-        "",
+-      ].join("\n");
++      writeFileAtomicIfChanged(join(keysDir, computer.id), `${key.replace(/\r\n/g, "\n").trim()}\n`, { mode: 0o600 });
++      return sshBlock(computer, aliasOf(computer));
++    });
++    const autoBlocks = [...auto.choices()].map(([botId, choice]) => {
++      const box = keys.find(({ computer }) => computer.id === choice.computerId)?.computer;
++      if (box) return sshBlock(box, autoHostName(botId));
++      return list.computers.some((computer) => computer.id === choice.computerId) ? e2b.hostBlock(choice.computerId, botId, autoHostName(botId)) : "";
+     });
+     const kept = new Set(keys.map(({ computer }) => computer.id));
+     for (const name of readdirSync(keysDir)) if (!kept.has(name)) rmSync(join(keysDir, name), { force: true });
+     const config = join(sshDir, VPS_COMPUTERS_CONFIG);
+-    const text = blocks.join("") + e2b.hostBlocks(e2bIds(list));
++    const text = blocks.join("") + e2b.hostBlocks(e2bIds(list)) + autoBlocks.join("");
+     if (text) writeFileAtomicIfChanged(config, text, { mode: 0o600 });
+     else if (existsSync(config)) rmSync(config);
+   }
+@@ -144,7 +155,36 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
+     },
+     hostsChanged: () => writeSshHosts(load()),
+   });
+-  serveE2bHosts(e2b.hosts);
++  const environmentId = loadEnvironmentId(deps.dataDir);
++  const auto = createAutoComputer({
++    computers: () => load().computers.map(wire),
++    probe: (boxAlias, botId) => probeBox(boxAlias, botId, environmentId),
++    wakeE2b: (computerId, botId) => e2b.wake(computerId, botId),
++    e2bActivity: (computerId, botId) => e2b.activity(computerId, botId),
++    fellBack(botId, box, trouble, sandbox) {
++      const bot = deps.store.bot(botId);
++      if (!bot) return;
++      const busy = deps.store.tasks(botId).filter((task) => task.busy).map((task) => task.threadId);
++      const line = serverLine(deps.language(), FELL_BACK[trouble], { box: box.name, e2b: sandbox.name });
++      for (const threadId of busy.length ? busy : [bot.threadId]) deps.store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } });
++    },
++    hostsChanged: () => writeSshHosts(load()),
++  });
++  const choice = createComputerChoice({ dataDir: deps.dataDir, computers: () => load().computers.map(wire) });
++  serveComputerHosts({
++    wake: (computerId, botId) => e2b.wake(computerId, botId),
++    activity: (computerId, botId) => e2b.activity(computerId, botId),
++    ownerHasComputers: () => load().computers.length > 0,
++    settleAuto: (botId) => auto.settle(botId),
++    autoActivity: (botId) => auto.activity(botId),
++    threadComputerAlias: (botId, threadId) => choice.alias(botId, threadId),
++    label(host, owner) {
++      const computers = load().computers;
++      const decided = owner?.kind === "auto" ? auto.choices().get(owner.botId)?.computerId : owner?.computerId;
++      const named = computers.find((computer) => computer.id === decided || aliasOf(computer) === host);
++      return named?.name ?? (owner?.kind === "auto" ? computers.find((computer) => computer.kind === "ssh")?.name ?? null : null);
++    },
++  });
+ 
+   function apply(): void {
+     const list = load();
+@@ -218,5 +258,5 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
+     return json(res, 200, { computers: load().computers.map(wire) });
+   };
+ 
+-  return { doc, routes };
++  return { doc, routes, choice: choice.route };
+ }
+diff --git a/server/computers/e2b-computers.ts b/server/computers/e2b-computers.ts
+index 46ac3cf61188809aa89d81a0fbdf1a6e5e5f5407..8970c31ea59d7f36c794c060fd5913a5abb2ca8e 100644
+--- a/server/computers/e2b-computers.ts
++++ b/server/computers/e2b-computers.ts
+@@ -3,7 +3,7 @@ import { join } from "node:path";
+ 
+ import { E2B_COMPUTER_ALIAS_PREFIX } from "../../shared/computers.ts";
+ import { createE2bSandboxes, type E2bSandboxes } from "../e2b-sandboxes.ts";
+-import { e2bBotHost, type E2bHosts } from "../e2b-hosts.ts";
++import { e2bBotHost } from "../computer-hosts.ts";
+ 
+ export interface E2bComputersDeps {
+   dataDir: string;
+@@ -32,17 +32,14 @@ export function createE2bComputers(deps: E2bComputersDeps) {
+     return found;
+   };
+ 
+-  const hosts: E2bHosts = {
+-    async wake(computerId, botId) {
++  return {
++    async wake(computerId: string, botId: string): Promise<void> {
+       await of(computerId).wake(botId);
+       deps.hostsChanged();
+     },
+-    activity: (computerId, botId) => sandboxes.get(computerId)?.activity(botId),
+-  };
+-
+-  return {
+-    hosts,
++    activity: (computerId: string, botId: string) => sandboxes.get(computerId)?.activity(botId),
+     hostBlocks: (computerIds: string[]) => computerIds.map((id) => of(id).hostBlocks()).join(""),
++    hostBlock: (computerId: string, botId: string, host: string) => of(computerId).hostBlock(botId, host),
+     async remove(computerId: string): Promise<void> {
+       const gone = of(computerId);
+       await gone.removeEverywhere();
+diff --git a/server/drivers/agents-bridge-wire.test.ts b/server/drivers/agents-bridge-wire.test.ts
+index 3b22dc6b3cc3442818fb3f3ebacb3457913a7f5a..f1c1c56b33885b8c51bdef5caff43b7ead910560 100644
+--- a/server/drivers/agents-bridge-wire.test.ts
++++ b/server/drivers/agents-bridge-wire.test.ts
+@@ -88,8 +88,8 @@ const BUDGET_BASELINE: Record<string, number> = {
+   "skills+voice+non-chief": 28978,
+   "skills+voice+cloud-home": 29081,
+   "skills+voice+non-chief+cloud-home": 28995,
+-  "skills+voice+x": 29192,
+-  "skills+voice+x+team": 29608,
++  "skills+voice+x": 29827,
++  "skills+voice+x+team": 30243,
+   "skills+skill-reader": 28702,
+   "default+legacy-switches": 28259,
+   "default+dusk": 28311,
+diff --git a/server/drivers/agents-call.ts b/server/drivers/agents-call.ts
+index 037a38a8bd0ba957dfc155b3021bc45f22aaed61..e2dd53a0f85a068dba642320da6cddba760cd2c3 100644
+--- a/server/drivers/agents-call.ts
++++ b/server/drivers/agents-call.ts
+@@ -387,6 +387,10 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+     };
+   }
+   if (name === "select_computer") {
++    if (args.computer !== undefined) {
++      const chosen = typeof args.computer === "string" && args.computer.trim() ? await api("/api/internal/computer/choice", { method: "POST", body: JSON.stringify({ name: args.computer }) }) : { error: "Name one of the owner's computers; omit computer to list them." };
++      return chosen.error ? { text: String(chosen.error), isError: true } : { text: JSON.stringify(chosen) };
++    }
+     if (args.surface !== undefined && (typeof args.surface !== "string" || !["auto", "cloud", "vm", "local", "browser"].includes(args.surface))) {
+       return { text: "Choose auto, cloud, vm, local or browser; omit surface to inspect connected choices.", isError: true };
+     }
+@@ -395,7 +399,8 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+     });
+     const options = Array.isArray(result.options) ? result.options.filter(jsonRecord) : [];
+     const none = Boolean(result.error) || (options.length > 0 && !options.some((option) => option.available === true));
+-    return { text: JSON.stringify(result) + (none ? NO_COMPUTER_NOTE : "") };
++    const owned = args.surface === undefined ? await api("/api/internal/computer/choice") : {};
++    return { text: JSON.stringify(Array.isArray(owned.computers) && owned.computers.length ? { ...result, computers: owned.computers, chosenComputer: owned.chosen } : result) + (none ? NO_COMPUTER_NOTE : "") };
+   }
+   if (name === "list_threads") {
+     const query = new URLSearchParams({ fromBotId: BOT_ID, fromThreadId: THREAD_ID });
+diff --git a/server/drivers/agents-catalog-goldens/bridged.profiles.json b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+index 051d1eb222420b775970aa8174fba7a4ec3d2b5a..8b3d0beb66cebdd5b602ff6a0d185404874ed869 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.profiles.json
++++ b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 28687,
+-    "sha256": "60b8056d5618a38bd38ec77f86a3e4259f7f864729587745ffe0d8b9e55426f5",
++    "bytes": 28800,
++    "sha256": "4a0ce8d3b7fdb1f485012af51b6d8c13a2e0ce8de22df12c16ecbcff3469376e",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -29,8 +29,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 29465,
+-    "sha256": "d2ae2cfb5748e24977e808870d2ec4a0915c85bae2f1715fe8bbaec953f304d5",
++    "bytes": 29578,
++    "sha256": "ea8e34c77a18a9ffc4f6e13d4434cbd4376d378577f95b45256a69459a390364",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -59,8 +59,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 28714,
+-    "sha256": "7c117e7c79419584be01f20a188fecb3d92e98745ec56cdddbcd0b582c5ff9e7",
++    "bytes": 28827,
++    "sha256": "90724be11553c6ad2cdee51004dbe15188fbbd3a30b172ee960b35042a735f5f",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -88,8 +88,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 29492,
+-    "sha256": "711cdd5b1ef2f2a63dbf40cf85c72c6bca4735b8659a1d9e56756608b69f2216",
++    "bytes": 29605,
++    "sha256": "c6195a87806a9cfd5e9e8a15157e387b4dd7de355196005d3486e278b3d4a677",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -118,8 +118,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 28601,
+-    "sha256": "833845ff14b924b5d4ac20c82abdf3b87c9be3f69eec1ede472104763def2f32",
++    "bytes": 28714,
++    "sha256": "6b7a51aa7c59549f4bbaeb1df986e9849f2414ab34537de95555fa19902e0e13",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -147,8 +147,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 29379,
+-    "sha256": "eeec5a248707d9414151631be8094406851e6db620695c268be0f83baf484b6e",
++    "bytes": 29492,
++    "sha256": "fca69785faeb1fc2ec8852116610fb0852e5a32b8add7e487fd93a08fe7b348d",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -177,8 +177,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 28628,
+-    "sha256": "38cb3bd98b625e06f6338720f84e64489523dbfaef19b622968178a09602cbac",
++    "bytes": 28741,
++    "sha256": "dd08bed0285ae760d4073384809b09e3510e4cf83eb43604f054995a7363ee56",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -206,8 +206,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 29406,
+-    "sha256": "e893c113a0fd2a302fc2c2a02710932f56cb2e36ac1684f114462d39fb3b28b9",
++    "bytes": 29519,
++    "sha256": "4144f76a96d3aa44064a5af01466dbe9534ad46f376d6fdf9292d5e591a3dad0",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -296,8 +296,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 29714,
+-    "sha256": "453446bcc396a35e550d911906f90cecfaf6f142f403aa87c1d325543038a4c2",
++    "bytes": 29827,
++    "sha256": "dc418e1ac418b69e91370d8b82800c3f4593d8f5435d281cbd2ff07c0ecb2a0e",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -326,8 +326,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 30130,
+-    "sha256": "eeac7311894cedceb3c6edc5032639273a5f714c216bf4628ab7722888e10ec1",
++    "bytes": 30243,
++    "sha256": "c14e79f32bb7d52bc3fdab0a8f455a262d5f72db0fa924fe0665e3c63c2d4d50",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -357,8 +357,8 @@
+     ]
+   },
+   "skills+skill-reader": {
+-    "bytes": 29130,
+-    "sha256": "44a74afddba1ccbbe4960d7273246173c7529522aaa615b9985e3e62ebdd46c5",
++    "bytes": 29243,
++    "sha256": "461d7e0a309c6dc9c00e96aa28805e3f44f9fe419dc1399b4ac94b2a3889db35",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -387,8 +387,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 28687,
+-    "sha256": "60b8056d5618a38bd38ec77f86a3e4259f7f864729587745ffe0d8b9e55426f5",
++    "bytes": 28800,
++    "sha256": "4a0ce8d3b7fdb1f485012af51b6d8c13a2e0ce8de22df12c16ecbcff3469376e",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -416,8 +416,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 28739,
+-    "sha256": "f852b074c8de6710a456d4e583684a8de6c2f60cb688541f6860886cfdd831f7",
++    "bytes": 28852,
++    "sha256": "df766883eda546afe5095fe6987962eed9d0239df61188fb2fd4c22cfc2e9501",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -445,8 +445,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 29544,
+-    "sha256": "9121c576b301f5740632361bba747c3a8ee36bd9f4394bd363dff81d247dd750",
++    "bytes": 29657,
++    "sha256": "c512aed531ed3bf23e91c501e130d314af22e26711d5dc10d1e676c78dcda82e",
+     "tools": [
+       "set_status",
+       "send_message",
+diff --git a/server/drivers/agents-catalog-goldens/bridged.tools-list.json b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+index 6fc9d591ebe7bf56da81b2294ae1c664abf80d0b..968da7ee10e7f0d8bccc41cf16c2b8ed65fe51b0 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+@@ -248,6 +248,10 @@
+               "browser"
+             ],
+             "description": "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, local = user's own desktop, browser = built-in browser. Omit to list."
++          },
++          "computer": {
++            "type": "string",
++            "description": "One of the owner's computers, by name. Lasts for this conversation."
+           }
+         }
+       }
+diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
+index d1c331201cdb224c91d2f303a6a777fd88e6b36a..63dbfc1cdc2f27afee4f8dd045ed18166c9ebd31 100644
+--- a/server/drivers/agents-catalog-goldens/full.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
+@@ -523,6 +523,10 @@
+               "browser"
+             ],
+             "description": "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, local = user's own desktop, browser = built-in browser. Omit to list."
++          },
++          "computer": {
++            "type": "string",
++            "description": "One of the owner's computers, by name. Lasts for this conversation."
+           }
+         }
+       }
+diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
+index e0bb87d528f17f740923c3eb6b089dcc24dfc33b..97c30dc366f6f81f17fc0d2fef531cb4b2adc92b 100644
+--- a/server/drivers/agents-catalog-goldens/profiles.json
++++ b/server/drivers/agents-catalog-goldens/profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 79700,
+-    "sha256": "4aee252546109854d27cd73bc8b434277d27a72fccc0f9005cf69f1351a80a65",
++    "bytes": 79813,
++    "sha256": "f4edc0e31669522f0e77082c36af9730892fdfdbea1ee4d7b38f69ade0d126b1",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -65,8 +65,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 80478,
+-    "sha256": "2e2790dbdfb23d4352ac16e2874beb49bcfaae282014f5519dd5e3abbed90205",
++    "bytes": 80591,
++    "sha256": "daf3ff6b8e385b18f22acfbd6a02119bd0a711eb5fbe87e59e43713c4e870bfc",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -131,8 +131,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 82936,
+-    "sha256": "ca565a07a3631f5a3abd4327a997b4826bdaa579cb0f643886281b52cbbc0916",
++    "bytes": 83049,
++    "sha256": "546461b98213d6334b235d709b1f6630e1373f8bfe38bfb3c0addaa8d9e8816b",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -198,8 +198,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 83714,
+-    "sha256": "fff7ec294a3300f393e120e4ed922e8070b2d29261617f4d682535c7944c0db7",
++    "bytes": 83827,
++    "sha256": "25f3c0e4b9ef8e005d75624d4adc187a5a48cf5c234ab03b9c67db35762ed423",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -266,8 +266,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 71419,
+-    "sha256": "d163aabea1525d93df0ad12cb5f281b07366ac4d3343e71e01cb0c7eb8a063ad",
++    "bytes": 71532,
++    "sha256": "0dd18d3cc7b9082586658d2405257f1cf7131bc916e98aaadd42d4e4861930d5",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -326,8 +326,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 72197,
+-    "sha256": "8f65f813f7ede212e87ea0901eacfe2daa90f6b963511e65642d5858a6e4d702",
++    "bytes": 72310,
++    "sha256": "8f5e80898524af6ab525423604a7395da612363599bc9ad4221d9fd152c71526",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -387,8 +387,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 74655,
+-    "sha256": "ee55a3bb752714ca893e3f02c68b05132d4beec02a5adaad50492ec2e09aa30a",
++    "bytes": 74768,
++    "sha256": "aa9bb0199a84dfb49be7a46c815372d7dedab55dd31bcc52536737ec8317004e",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -449,8 +449,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 75433,
+-    "sha256": "4643bc52e98cc5b02c9845c818d0b424d452d6a031f72c4b7cdb535bb25c6810",
++    "bytes": 75546,
++    "sha256": "40c9c9d5b10d0255a7b770739fabc23827dcbf756bee296c42488daf8db2d99e",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -641,8 +641,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 92086,
+-    "sha256": "47965df55f2649c4c8635b4d68e7ecdf0764646e6214076a65181e5e1e94721c",
++    "bytes": 92199,
++    "sha256": "2226958d35a40196fb02d6942719ef19b18eaaed8e61c6ee1ec11b191c62b926",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -717,8 +717,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 92502,
+-    "sha256": "b1ff6193d83d4fc5006cee0b8c743bd765cec5450b0566bc7a0f70999d0a8237",
++    "bytes": 92615,
++    "sha256": "01edaeddc272a59ebaf8529fbbefaa1fe9e08cc2e63baa07d6544ab0db502c8a",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -794,8 +794,8 @@
+     ]
+   },
+   "skills+skill-reader": {
+-    "bytes": 83352,
+-    "sha256": "a5673115eeb9d29abbaa92d5f48e1fc7b8f8f1de3f5eb811f1cbdbda50bc4171",
++    "bytes": 83465,
++    "sha256": "69901e643832542336da8f5c77eb9318d5355e032ab8d6c45b15b547edce1e77",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -862,8 +862,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 79700,
+-    "sha256": "4aee252546109854d27cd73bc8b434277d27a72fccc0f9005cf69f1351a80a65",
++    "bytes": 79813,
++    "sha256": "f4edc0e31669522f0e77082c36af9730892fdfdbea1ee4d7b38f69ade0d126b1",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -927,8 +927,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 80351,
+-    "sha256": "c39080a58fbd4b2655cbd7b63fe2ed4ec2867b2bc011d89b009d98d815ca1516",
++    "bytes": 80464,
++    "sha256": "525a883a483bfeba2f0cc617c3ce57c957a386890ce0b7ccd958a9a820aa9131",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -994,8 +994,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 84365,
+-    "sha256": "ca4c6074a7a188d8729279f565710d4798e1c51bf1c9cd4c73112a6d2ee144ea",
++    "bytes": 84478,
++    "sha256": "846377d4db5b033c9fa2ee386ca0faf62d4827baf9ccd7cd897e119b0a03ad19",
+     "tools": [
+       "set_status",
+       "send_message",
+diff --git a/server/drivers/agents-catalog-wire.test.ts b/server/drivers/agents-catalog-wire.test.ts
+index 6901cea4a49d024dee2fa10555210a736542d7a6..b416b8f3903eff747c874d5df83bfd7847f2db37 100644
+--- a/server/drivers/agents-catalog-wire.test.ts
++++ b/server/drivers/agents-catalog-wire.test.ts
+@@ -90,8 +90,8 @@ const BUDGET_BASELINE: Record<string, number> = {
+   "skills+voice+non-chief": 75383,
+   "skills+voice+cloud-home": 82640,
+   "skills+voice+non-chief+cloud-home": 74359,
+-  "skills+voice+x": 90322,
+-  "skills+voice+x+team": 90738,
++  "skills+voice+x": 92199,
++  "skills+voice+x+team": 92615,
+   "skills+skill-reader": 83302,
+   "default+legacy-switches": 79650,
+   "default+dusk": 80301,
+diff --git a/server/drivers/agents-catalog.ts b/server/drivers/agents-catalog.ts
+index 2e2809de2a8fb318684bace58a04372115ec2690..de229c7cfd3ca6b1fb448a6b719803a1999a82ef 100644
+--- a/server/drivers/agents-catalog.ts
++++ b/server/drivers/agents-catalog.ts
+@@ -299,7 +299,7 @@ const TOOL_DEFINITIONS = [
+       "Choose where this conversation does computer work. Call with no arguments to inspect actual available choices and the current place. A computer comes last: when one of your MCP servers, connected apps or skills covers the site or job, use it and start no computer; auto points you to such a tool instead of starting one. For a task needing computer interaction, select the requested place, or auto to choose a suitable configured computer without asking the user to use menus. dusk bot reuses an existing computer first; with a configured provider it can start or provision one when needed. Do not provision for ordinary chat or just to inspect availability. A pending result means end this turn immediately: dusk bot updates the conversation selector and resumes the original request with that computer's real tools. Do not use the old tools after requesting a switch, repeat the task, or claim the action is done. This cannot change permissions, override Off, or switch a teammate/routine/channel.",
+     inputSchema: { type: "object", additionalProperties: false, properties: {
+       surface: { type: "string", enum: ["auto", "cloud", "local", "browser"],
+-        description: "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, local = user's own desktop, browser = built-in browser. Omit to list." },
++        description: "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, local = user's own desktop, browser = built-in browser. Omit to list." }, computer: { type: "string", description: "One of the owner's computers, by name. Lasts for this conversation." },
+     } },
+   },
+   {
+diff --git a/server/drivers/agents-proxy.test.ts b/server/drivers/agents-proxy.test.ts
+index 817edd9d47142fa668a00d26bb44fd51d2df310a..b711574dcb3b3cdf7c0539a7a44824516c1a1b53 100644
+--- a/server/drivers/agents-proxy.test.ts
++++ b/server/drivers/agents-proxy.test.ts
+@@ -290,6 +290,12 @@ beforeAll(async () => {
+       });
+       return;
+     }
++    if (req.url === "/api/internal/computer/choice") {
++      computerRequests.push({ method: req.method!, url: req.url!, body: null });
++      res.writeHead(200, { "content-type": "application/json" });
++      res.end(JSON.stringify({ computers: [], chosen: null }));
++      return;
++    }
+     if (req.url === "/api/internal/computer/select") {
+       let data = "";
+       req.on("data", (chunk) => (data += chunk));
+@@ -758,7 +764,7 @@ describe("agents-proxy MCP surface", () => {
+     const response = await callTool("select_computer", {});
+     expect(response.result.isError).toBeFalsy();
+     expect(JSON.parse(response.result.content[0].text)).toEqual(computerResponse);
+-    expect(computerRequests).toEqual([{ method: "GET", url: "/api/internal/computer/select", body: null }]);
++    expect(computerRequests).toEqual([{ method: "GET", url: "/api/internal/computer/select", body: null }, { method: "GET", url: "/api/internal/computer/choice", body: null }]);
+     expect(lastAuth).toBe(`Bearer ${TOKEN}`);
+     const list = await rpc("tools/list");
+     const tool = list.result.tools.find((entry: { name: string }) => entry.name === "select_computer");
+diff --git a/server/e2b-hosts.ts b/server/e2b-hosts.ts
+deleted file mode 100644
+index 645ffab33ae019473a612d784aac4dfa74a0963a..0000000000000000000000000000000000000000
+--- a/server/e2b-hosts.ts
++++ /dev/null
+@@ -1,39 +0,0 @@
+-import { createHash } from "node:crypto";
+-
+-import { E2B_COMPUTER_ALIAS_PREFIX } from "../shared/computers.ts";
+-
+-export interface E2bHosts {
+-  wake(computerId: string, botId: string): Promise<void>;
+-  activity(computerId: string, botId: string): void;
+-}
+-
+-const botsByHost = new Map<string, { computerId: string; botId: string }>();
+-let hosts: E2bHosts | null = null;
+-
+-export function serveE2bHosts(next: E2bHosts | null): void {
+-  hosts = next;
+-}
+-
+-export function isSandboxPerBotAlias(alias: string): boolean {
+-  return alias.startsWith(E2B_COMPUTER_ALIAS_PREFIX);
+-}
+-
+-export function e2bBotHost(computerAlias: string, botId: string): string {
+-  const host = `${computerAlias}-${createHash("sha256").update(botId).digest("hex").slice(0, 12)}`;
+-  botsByHost.set(host, { computerId: computerAlias.slice(E2B_COMPUTER_ALIAS_PREFIX.length), botId });
+-  return host;
+-}
+-
+-export function prepareHostForDesktop(host: string): Promise<void> | null {
+-  const bot = botsByHost.get(host);
+-  return bot && hosts ? hosts.wake(bot.computerId, bot.botId) : null;
+-}
+-
+-export function createdOnDesktopStart(host: string | null): boolean {
+-  return Boolean(host && botsByHost.has(host));
+-}
+-
+-export function e2bHostActivity(host: string): void {
+-  const bot = botsByHost.get(host);
+-  if (bot) hosts?.activity(bot.computerId, bot.botId);
+-}
+diff --git a/server/e2b-sandboxes.ts b/server/e2b-sandboxes.ts
+index c9975920a18eccd0610651d9535c87e68fa6da4c..b58ffb85430d7ab432571075a5bc1931f86b77ac 100644
+--- a/server/e2b-sandboxes.ts
++++ b/server/e2b-sandboxes.ts
+@@ -175,22 +175,23 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
+       rmSync(botDir(botId), { recursive: true, force: true });
+     },
+     hostBlocks(): string {
+-      const proxy = ensureProxyCommand(dir);
+-      return Object.entries(readRecords()).map(([botId, record]) => {
+-        const host = options.hostFor(botId);
+-        return [
+-          `Host ${host}`,
+-          `  HostName ${record.sandboxId}`,
+-          `  User ${SANDBOX_USER}`,
+-          `  IdentityFile ${sshConfigPath(join(botDir(botId), "id_ed25519"))}`,
+-          "  IdentitiesOnly yes",
+-          `  ProxyCommand ${sshConfigPath(proxy)} ${sshConfigPath(join(botDir(botId), "bridge.json"))}`,
+-          `  HostKeyAlias ${host}`,
+-          `  UserKnownHostsFile ${sshConfigPath(join(botDir(botId), "known_hosts"))}`,
+-          "  StrictHostKeyChecking accept-new",
+-          "",
+-        ].join("\n");
+-      }).join("");
++      return Object.keys(readRecords()).map((botId) => this.hostBlock(botId, options.hostFor(botId))).join("");
++    },
++    hostBlock(botId: string, host: string): string {
++      const record = readRecords()[botId];
++      if (!record) return "";
++      return [
++        `Host ${host}`,
++        `  HostName ${record.sandboxId}`,
++        `  User ${SANDBOX_USER}`,
++        `  IdentityFile ${sshConfigPath(join(botDir(botId), "id_ed25519"))}`,
++        "  IdentitiesOnly yes",
++        `  ProxyCommand ${sshConfigPath(ensureProxyCommand(dir))} ${sshConfigPath(join(botDir(botId), "bridge.json"))}`,
++        `  HostKeyAlias ${options.hostFor(botId)}`,
++        `  UserKnownHostsFile ${sshConfigPath(join(botDir(botId), "known_hosts"))}`,
++        "  StrictHostKeyChecking accept-new",
++        "",
++      ].join("\n");
+     },
+     start(): void {
+       sweeper ??= setInterval(() => { void this.sweep(); }, SWEEP_EVERY_MS);
+diff --git a/server/index.ts b/server/index.ts
+index e027d1f1bf47738ea005c1c4f7aec607a4fc3eb0..56cb5cea71a1d17002568605c7b5d31625fdf396 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -220,7 +220,7 @@ import {
+   newId,
+ } from "./contracts.ts";
+ import { retryLine } from "./retry-line.ts";
+-import { automaticBackups, recoveryCapabilityError, startupBackups } from "./automatic-recovery.ts"; import { backupsWithout, createTurnModels } from "./own-models.ts"; import { createdOnDesktopStart } from "./e2b-hosts.ts"; import { createGoneModel } from "./host/gone-model.ts"; import { chatBackups } from "./chat-backups.ts";
++import { automaticBackups, recoveryCapabilityError, startupBackups } from "./automatic-recovery.ts"; import { backupsWithout, createTurnModels } from "./own-models.ts"; import { createdOnDesktopStart, withThreadComputer } from "./computer-hosts.ts"; import { createGoneModel } from "./host/gone-model.ts"; import { chatBackups } from "./chat-backups.ts";
+ import { createQuotaSwitchHost } from "./host/quota-switch.ts"; import { quotaSwitchEnabled } from "./quota-switch.ts";
+ import { decodeGeneratedImage } from "./generated-image.ts";
+ import { isDiskFull } from "./sqlite-rollback.ts"; import { configureDiskRoom, guardDiskFullRejections, reserveBytesFromEnv } from "./disk-room.ts"; import { createStorageHost } from "./host/storage-host.ts"; import { createMcpServersHost } from "./host/mcp-servers-host.ts"; import { createLimitTakeover, signedOutStop } from "./host/limit-takeover.ts"; import { createRateLimitWaits } from "./rate-limit-wait.ts";
+@@ -2212,7 +2212,7 @@ function botForThread(botId: string, threadId: string): BotRecord | null {
+   return directTurnBots.get(threadId) ?? store.projectBotForTask(botId, threadId) ?? store.bot(botId);
+ }
+ 
+-const { turnBot, backupsHolder } = createTurnModels<BotRecord>({ thread: (botId, threadId) => store.projectBotForTask(botId, threadId), bot: (botId) => store.bot(botId),
++const { turnBot, backupsHolder } = createTurnModels<BotRecord>({ thread: (botId, threadId) => withThreadComputer(store.projectBotForTask(botId, threadId)), bot: (botId) => store.bot(botId),
+   routineRun: (threadId) => activeRoutineRunForThread(threadId), routine: (id) => routines?.listRoutines().find((routine) => routine.id === id), here: (instanceId) => Boolean(registry.get(instanceId)) });
+ 
+ function threadBusy(botId: string, threadId: string): boolean {
+@@ -14251,7 +14251,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         catch (error) { if ((error as { code?: string }).code === "outside_workspace") return null; throw error; }
+         try { requireActiveInternalCapability(); return opened; }
+         catch (error) { await opened.handle.close(); throw error; }
+-      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal }) !== PASS) return;
++      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await computers.choice({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, restartsOnOwnComputer: () => selectTurnPlace(internalCapability, "cloud") }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal }) !== PASS) return;
+       const delegatedThisTurn = (taskId: string) => {
+         (internalCapability.delegatedThisTurn ??= new Set()).add(taskId);
+       };
+diff --git a/server/vps-computer.ts b/server/vps-computer.ts
+index c736bbadcb13d5e50c14c61e68b8241c0e12a9be..dd0e224f7fe729a8773e6235d9b316b51ee43d42 100644
+--- a/server/vps-computer.ts
++++ b/server/vps-computer.ts
+@@ -38,7 +38,7 @@ import {
+ import { DATA_DIR, isValidSshAlias, vpsSshAlias, type AppConfig } from "./config.ts";
+ import { augmentedPath } from "./env-path.ts";
+ import { killCliTree, spawnCli } from "./procs.ts";
+-import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts"; import { prepareHostForDesktop } from "./e2b-hosts.ts";
++import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts"; import { prepareHostForDesktop } from "./computer-hosts.ts";
+ import { boxChromeExecArgs, boxChromeRelay, forwardViewer, isThisServerVps } from "./vps-local.ts";
+ import { sshViewer } from "./vps-viewer.ts";
+ import { dockerUnreachableProblem, gateDockerHost, retryTransient } from "./vps-docker-transport.ts";
+diff --git a/server/vps-docker-transport.ts b/server/vps-docker-transport.ts
+index 52a9afbbb186ffd8a49694de076ec111dd5b1d0c..02173d4530822f12ff054d2604d5797c337fabf9 100644
+--- a/server/vps-docker-transport.ts
++++ b/server/vps-docker-transport.ts
+@@ -1,4 +1,5 @@
+ import { existsSync } from "node:fs";
++import { hostLabel } from "./computer-hosts.ts";
+ import { COMPUTER_UNREACHABLE } from "../shared/computer-unreachable.ts";
+ 
+ /** Root's copy of the installer on a server the link service set up; `--repair` brings its units and docker gate back. */
+@@ -35,7 +36,7 @@ export function dockerUnreachableProblem(
+   if (where.thisServer) {
+     return repairable() ? `${COMPUTER_UNREACHABLE} If it keeps happening, run ${SERVER_REPAIR_COMMAND} on the server.` : COMPUTER_UNREACHABLE;
+   }
+-  const box = where.alias ?? "The VPS";
++  const box = (where.alias && hostLabel(where.alias)) ?? where.alias ?? "The VPS";
+   if (/cooldown/i.test(message)) {
+     return `${box} is in a cooldown and refuses connections for now, so the bot has no computer until it ends. Try again later.`;
+   }
+diff --git a/server/vps-hosts.ts b/server/vps-hosts.ts
+index 67264696ae95aae6881310895add3fe87e411283..bf404850758fa09b6464b8faf96d75a827a08636 100644
+--- a/server/vps-hosts.ts
++++ b/server/vps-hosts.ts
+@@ -1,15 +1,17 @@
+ // Which VPS host a bot's computer lives on: the app-wide SSH alias, or the bot's own.
+ import { isValidSshAlias, vpsSshAlias, type AppConfig } from "./config.ts";
+-import { e2bBotHost, isSandboxPerBotAlias } from "./e2b-hosts.ts";
++import { autoBotHost, e2bBotHost, isSandboxPerBotAlias } from "./computer-hosts.ts";
++
++type HostedBot = { id?: string; vpsAlias?: string; computer?: string } | null | undefined;
+ 
+ /** A bot's own SSH alias wins over the default; both are validated the same way. */
+-export function vpsSshAliasForBot(cfg: AppConfig, bot: { id?: string; vpsAlias?: string } | null | undefined): string | null {
+-  if (!isValidSshAlias(bot?.vpsAlias)) return vpsSshAlias(cfg);
++export function vpsSshAliasForBot(cfg: AppConfig, bot: HostedBot): string | null {
++  if (!isValidSshAlias(bot?.vpsAlias)) return vpsSshAlias(cfg) ?? (bot?.id && (bot.computer === undefined || bot.computer === "cloud") ? autoBotHost(bot.id) : null);
+   return bot.id && isSandboxPerBotAlias(bot.vpsAlias) ? e2bBotHost(bot.vpsAlias, bot.id) : bot.vpsAlias;
+ }
+ 
+ /** A config scoped to one bot's VPS alias, shaped for the vps-computer calls. */
+-export function vpsConfigForBot(cfg: AppConfig, bot: { id?: string; vpsAlias?: string } | null | undefined): AppConfig {
++export function vpsConfigForBot(cfg: AppConfig, bot: HostedBot): AppConfig {
+   const sshAlias = vpsSshAliasForBot(cfg, bot);
+   return sshAlias ? { vps: { sshAlias } } : {};
+ }
+diff --git a/server/vps-lifecycle-host.ts b/server/vps-lifecycle-host.ts
+index dca578804e98f2dea789513f91ebe292a4fbb610..b2508b61a018f1c6620e857e5e211a73a54e68e9 100644
+--- a/server/vps-lifecycle-host.ts
++++ b/server/vps-lifecycle-host.ts
+@@ -1,4 +1,4 @@
+-import { e2bHostActivity } from "./e2b-hosts.ts";
++import { hostActivity } from "./computer-hosts.ts";
+ import { compareVpsContainerStarts } from "./vps-container-start.ts";
+ import { createVpsLifecycleManager, type VpsLifecycleResource, type VpsLifecycleScreen, type VpsLifecycleStage, type VpsLifecycleTarget } from "./vps-lifecycle.ts";
+ import { createVpsLifecycleStore } from "./vps-lifecycle-store.ts";
+@@ -108,7 +108,7 @@ export function createVpsLifecycleHost(deps: VpsLifecycleHostDeps) {
+     ready: manager.ready,
+     observe: (target: VpsLifecycleResource) => manager.observe(target),
+     observeScreen: (target: VpsLifecycleResource, screen: VpsLifecycleScreen) => manager.observeScreen(target, screen),
+-    activity: (target: VpsLifecycleResource, screen?: VpsLifecycleScreen) => { e2bHostActivity(target.sshAlias); manager.activity(target, screen); },
++    activity: (target: VpsLifecycleResource, screen?: VpsLifecycleScreen) => { hostActivity(target.sshAlias); manager.activity(target, screen); },
+     cancel: manager.cancel,
+     forgetScreen: manager.forgetScreen,
+     configure: manager.configure,
+diff --git a/src/locales/de.json b/src/locales/de.json
+index 7277a156b5add023c8d8548c0653f9fcc8829d59..91e2f82b420b3fcdbab8377a16e29444dd942217 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -8027,6 +8027,9 @@
+   "server.botDesktop.building": "Der Computer wird eingerichtet. Das dauert ein paar Minuten.",
+   "server.botDesktop.strict": "Diese Box hat weder gVisor noch User-Namespace-Remapping, daher läuft der Computer im strengen Modus: kein sudo, und nur sein Home-Ordner kann sich ändern.",
+   "server.computers.removed": "{name} wurde aus den Computern entfernt, daher steht dieser Bot wieder auf „Automatisch“.",
++  "server.computers.autoUnreachable": "{box} ist nicht erreichbar, daher läuft der Desktop dieses Bots stattdessen auf {e2b}.",
++  "server.computers.autoCooldown": "{box} ist in einer Abkühlphase, daher läuft der Desktop dieses Bots stattdessen auf {e2b}.",
++  "server.computers.autoFull": "{box} hat keinen Platz für einen weiteren Desktop, daher läuft der Desktop dieses Bots stattdessen auf {e2b}.",
+   "server.removedPlaces.vm": "Dieser Bot arbeitete auf „Privater Desktop“, den diese Version von dusk bot nicht enthält, deshalb steht er jetzt auf „Automatisch“.",
+   "server.removedPlaces.browser": "Dieser Bot arbeitete im „Browser“, den diese Version von dusk bot nicht enthält, deshalb steht er jetzt auf „Automatisch“.",
+   "server.intro.hello": "Hallo, ich bin {name}. Sag mir, womit du anfangen möchtest, und ich kümmere mich darum.",
+diff --git a/src/locales/en.json b/src/locales/en.json
+index dc225e9e042dd58dfeb5c5b18e7f884ccf2ff790..abc5892df9c6524205338ad64c1c3594902e03d8 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -8437,6 +8437,9 @@
+   "server.removedPlaces.vm": "This bot worked on the private desktop, which this version of dusk bot doesn't include, so it's now set to auto.",
+   "server.removedPlaces.browser": "This bot worked in the built-in browser, which this version of dusk bot doesn't include, so it's now set to auto.",
+   "server.computers.removed": "{name} was removed from your computers, so this bot is back on auto.",
++  "server.computers.autoUnreachable": "{box} can't be reached, so this bot's desktop runs on {e2b} instead.",
++  "server.computers.autoCooldown": "{box} is in a cooldown, so this bot's desktop runs on {e2b} instead.",
++  "server.computers.autoFull": "{box} has no room for another desktop, so this bot's desktop runs on {e2b} instead.",
+   "server.intro.hello": "Hi, I'm {name}. Tell me what you'd like to start with and I'll take it from there.",
+   "server.importNote.lead": "I brought in what you had in {apps}:",
+   "server.importNote.start": "Got it. Setting up your bots, memories and routines now…",
+diff --git a/src/locales/es.json b/src/locales/es.json
+index cbefec45b5ff8b09184942d014bdc110b6e7ba37..d65fb15e05537956c37a4d6241f86b376703782a 100644
+--- a/src/locales/es.json
++++ b/src/locales/es.json
+@@ -7986,6 +7986,9 @@
+   "server.botDesktop.building": "Configurando el equipo. Esto tarda unos minutos.",
+   "server.botDesktop.strict": "Esta máquina no tiene gVisor ni reasignación de espacios de nombres de usuario, así que el ordenador funciona en modo estricto: sin sudo, y solo puede cambiar su carpeta personal.",
+   "server.computers.removed": "{name} se quitó de los ordenadores, así que este bot vuelve a «Automático».",
++  "server.computers.autoUnreachable": "No se puede acceder a {box}, así que el escritorio de este bot funciona en {e2b}.",
++  "server.computers.autoCooldown": "{box} está en un periodo de espera, así que el escritorio de este bot funciona en {e2b}.",
++  "server.computers.autoFull": "{box} no tiene espacio para otro escritorio, así que el escritorio de este bot funciona en {e2b}.",
+   "server.removedPlaces.vm": "Este bot trabajaba en «Escritorio privado», que esta versión de dusk bot no incluye, así que ahora está en «Automático».",
+   "server.removedPlaces.browser": "Este bot trabajaba en «Navegador», que esta versión de dusk bot no incluye, así que ahora está en «Automático».",
+   "server.intro.hello": "Hola, soy {name}. Dime por dónde quieres empezar y yo me encargo del resto.",
+diff --git a/src/locales/fr.json b/src/locales/fr.json
+index aedf5c21632be6716c4a9546808503675b07a008..34d38eed8354996b9d7bc19876f2e683828c5c7d 100644
+--- a/src/locales/fr.json
++++ b/src/locales/fr.json
+@@ -2734,6 +2734,9 @@
+   "server.botDesktop.building": "Configuration de l’ordinateur. Cela prend quelques minutes.",
+   "server.botDesktop.strict": "Cette machine n'a ni gVisor ni remappage des espaces de noms utilisateur, donc l'ordinateur fonctionne en mode strict : pas de sudo, et seul son dossier personnel peut changer.",
+   "server.computers.removed": "{name} a été retiré des ordinateurs, ce bot est donc revenu sur « Auto ».",
++  "server.computers.autoUnreachable": "{box} est injoignable, le bureau de ce bot tourne donc sur {e2b}.",
++  "server.computers.autoCooldown": "{box} est en période de repos, le bureau de ce bot tourne donc sur {e2b}.",
++  "server.computers.autoFull": "{box} n'a plus de place pour un autre bureau, le bureau de ce bot tourne donc sur {e2b}.",
+   "server.removedPlaces.vm": "Ce bot travaillait sur « Bureau privé », que cette version de dusk bot n'inclut pas, il est donc maintenant sur « Auto ».",
+   "server.removedPlaces.browser": "Ce bot travaillait sur « Navigateur », que cette version de dusk bot n'inclut pas, il est donc maintenant sur « Auto ».",
+   "computer.botWaking": "{name} se réveille",
+diff --git a/src/locales/hi.json b/src/locales/hi.json
+index bc9204189da5fd813870843864530be89de6defe..0557e8c5f9e310946d24155fd353280f540c585d 100644
+--- a/src/locales/hi.json
++++ b/src/locales/hi.json
+@@ -2732,6 +2732,9 @@
+   "server.botDesktop.building": "कंप्यूटर सेट अप हो रहा है। इसमें कुछ मिनट लगते हैं।",
+   "server.botDesktop.strict": "इस मशीन में न gVisor है और न ही यूज़र नेमस्पेस रीमैपिंग, इसलिए कंप्यूटर सख़्त मोड में चलता है: sudo नहीं, और सिर्फ़ उसका होम फ़ोल्डर बदल सकता है।",
+   "server.computers.removed": "{name} को कंप्यूटर सूची से हटा दिया गया, इसलिए यह बॉट फिर से “ऑटो” पर है।",
++  "server.computers.autoUnreachable": "{box} तक पहुँचा नहीं जा सका, इसलिए इस बॉट का डेस्कटॉप {e2b} पर चल रहा है।",
++  "server.computers.autoCooldown": "{box} अभी कूलडाउन में है, इसलिए इस बॉट का डेस्कटॉप {e2b} पर चल रहा है।",
++  "server.computers.autoFull": "{box} में एक और डेस्कटॉप के लिए जगह नहीं है, इसलिए इस बॉट का डेस्कटॉप {e2b} पर चल रहा है।",
+   "server.removedPlaces.vm": "यह बॉट “निजी डेस्कटॉप” पर काम करता था, जो dusk bot के इस संस्करण में शामिल नहीं है, इसलिए अब यह “ऑटो” पर है।",
+   "server.removedPlaces.browser": "यह बॉट “ब्राउज़र” में काम करता था, जो dusk bot के इस संस्करण में शामिल नहीं है, इसलिए अब यह “ऑटो” पर है।",
+   "computer.botWaking": "{name} जाग रहा है",
+diff --git a/src/locales/it.json b/src/locales/it.json
+index baf0f424ee7bbe43a27131173a7d478fc791ec97..581229f532dd7aa43eb91ad4a2af1f756fc542c1 100644
+--- a/src/locales/it.json
++++ b/src/locales/it.json
+@@ -5477,6 +5477,9 @@
+   "server.botDesktop.building": "Configurazione del computer in corso. Ci vorrà qualche minuto.",
+   "server.botDesktop.strict": "Questa macchina non ha gVisor né il remapping dei namespace utente, quindi il computer funziona in modalità rigida: niente sudo, e può cambiare solo la sua cartella home.",
+   "server.computers.removed": "{name} è stato rimosso dai computer, quindi questo bot torna su «Automatico».",
++  "server.computers.autoUnreachable": "{box} non è raggiungibile, quindi il desktop di questo bot gira su {e2b}.",
++  "server.computers.autoCooldown": "{box} è in una pausa di raffreddamento, quindi il desktop di questo bot gira su {e2b}.",
++  "server.computers.autoFull": "{box} non ha spazio per un altro desktop, quindi il desktop di questo bot gira su {e2b}.",
+   "server.removedPlaces.vm": "Questo bot lavorava su «Desktop privato», che questa versione di dusk bot non include, quindi ora è su «Automatico».",
+   "server.removedPlaces.browser": "Questo bot lavorava su «Browser», che questa versione di dusk bot non include, quindi ora è su «Automatico».",
+   "computer.botWaking": "{name} si sta svegliando",
+diff --git a/src/locales/ja.json b/src/locales/ja.json
+index 416a5ae06056532e5d897649292aff6f5b91ddf2..41147763829b8d7c22d4a224c94c622a3d32ee29 100644
+--- a/src/locales/ja.json
++++ b/src/locales/ja.json
+@@ -5665,6 +5665,9 @@
+   "server.botDesktop.building": "コンピューターを準備しています。数分かかります。",
+   "server.botDesktop.strict": "このマシンには gVisor もユーザー名前空間のリマップもないため、コンピューターは厳格モードで動作します。sudo は使えず、変更できるのはホームフォルダーだけです。",
+   "server.computers.removed": "{name} がコンピューターから削除されたため、このボットは「自動」に戻りました。",
++  "server.computers.autoUnreachable": "{box} に接続できないため、このボットのデスクトップは {e2b} で動いています。",
++  "server.computers.autoCooldown": "{box} はクールダウン中のため、このボットのデスクトップは {e2b} で動いています。",
++  "server.computers.autoFull": "{box} にはもうデスクトップを置く余裕がないため、このボットのデスクトップは {e2b} で動いています。",
+   "server.removedPlaces.vm": "このボットの作業先は「専用デスクトップ」でしたが、このバージョンの dusk bot には含まれていないため、「自動」になりました。",
+   "server.removedPlaces.browser": "このボットの作業先は「ブラウザー」でしたが、このバージョンの dusk bot には含まれていないため、「自動」になりました。",
+   "computer.botWaking": "{name}が起きています",
+diff --git a/src/locales/ko.json b/src/locales/ko.json
+index 56b44a4aa2711cbd7f1b94d867598a4c9e5436b1..62c7dd32e04c19b29f0d410ec56b09cb63fe0a0b 100644
+--- a/src/locales/ko.json
++++ b/src/locales/ko.json
+@@ -6055,6 +6055,9 @@
+   "server.botDesktop.building": "컴퓨터를 설정하고 있어요. 몇 분 정도 걸려요.",
+   "server.botDesktop.strict": "이 서버에는 gVisor나 사용자 네임스페이스 리매핑이 없어서 컴퓨터가 엄격 모드로 실행됩니다. sudo를 쓸 수 없고 홈 폴더만 바꿀 수 있습니다.",
+   "server.computers.removed": "{name}이(가) 컴퓨터 목록에서 삭제되어 이 봇은 다시 '자동'으로 설정되었습니다.",
++  "server.computers.autoUnreachable": "{box}에 연결할 수 없어 이 봇의 데스크톱은 {e2b}에서 실행됩니다.",
++  "server.computers.autoCooldown": "{box}이(가) 대기 시간 중이라 이 봇의 데스크톱은 {e2b}에서 실행됩니다.",
++  "server.computers.autoFull": "{box}에 데스크톱을 하나 더 둘 공간이 없어 이 봇의 데스크톱은 {e2b}에서 실행됩니다.",
+   "server.removedPlaces.vm": "이 봇의 작업 위치는 '비공개 데스크톱'이었지만 이 버전의 dusk bot에는 포함되어 있지 않아 이제 '자동'입니다.",
+   "server.removedPlaces.browser": "이 봇의 작업 위치는 '브라우저'였지만 이 버전의 dusk bot에는 포함되어 있지 않아 이제 '자동'입니다.",
+   "computer.botWaking": "{name}이(가) 깨어나는 중이에요",
+diff --git a/src/locales/pl.json b/src/locales/pl.json
+index 30d851a38c7fed63777e680da287a763ca97b07e..a91c4887f3801178a335aa38ad0d393db3ed4a00 100644
+--- a/src/locales/pl.json
++++ b/src/locales/pl.json
+@@ -5639,6 +5639,9 @@
+   "server.botDesktop.building": "Trwa konfigurowanie komputera. Zajmie to kilka minut.",
+   "server.botDesktop.strict": "Ta maszyna nie ma gVisor ani remapowania przestrzeni nazw użytkownika, więc komputer działa w trybie ścisłym: bez sudo, a zmieniać może się tylko jego folder domowy.",
+   "server.computers.removed": "{name} usunięto z listy komputerów, więc ten bot wraca do ustawienia „Automatycznie”.",
++  "server.computers.autoUnreachable": "Nie można połączyć się z {box}, więc pulpit tego bota działa na {e2b}.",
++  "server.computers.autoCooldown": "{box} jest w okresie przerwy, więc pulpit tego bota działa na {e2b}.",
++  "server.computers.autoFull": "{box} nie ma miejsca na kolejny pulpit, więc pulpit tego bota działa na {e2b}.",
+   "server.removedPlaces.vm": "Ten bot działał na „Prywatny pulpit”, którego ta wersja dusk bot nie zawiera, więc teraz ma ustawione „Automatycznie”.",
+   "server.removedPlaces.browser": "Ten bot działał w „Przeglądarka”, której ta wersja dusk bot nie zawiera, więc teraz ma ustawione „Automatycznie”.",
+   "computer.botWaking": "{name} się budzi",
+diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
+index db96c775cdd628cd736e12395c76662636c91c81..d2e1d9a844c4d71af799ed7beb076b75db1e0622 100644
+--- a/src/locales/pt-br.json
++++ b/src/locales/pt-br.json
+@@ -5515,6 +5515,9 @@
+   "server.botDesktop.building": "Configurando o computador. Isso leva alguns minutos.",
+   "server.botDesktop.strict": "Esta máquina não tem gVisor nem remapeamento de namespaces de usuário, então o computador roda no modo estrito: sem sudo, e só a pasta pessoal dele pode mudar.",
+   "server.computers.removed": "{name} foi removido dos computadores, então este bot voltou para “Automático”.",
++  "server.computers.autoUnreachable": "Não foi possível acessar {box}, então a área de trabalho deste bot roda em {e2b}.",
++  "server.computers.autoCooldown": "{box} está em um período de espera, então a área de trabalho deste bot roda em {e2b}.",
++  "server.computers.autoFull": "{box} não tem espaço para outra área de trabalho, então a área de trabalho deste bot roda em {e2b}.",
+   "server.removedPlaces.vm": "Este bot trabalhava em “Desktop privado”, que esta versão do dusk bot não inclui, então agora está em “Automático”.",
+   "server.removedPlaces.browser": "Este bot trabalhava em “Navegador”, que esta versão do dusk bot não inclui, então agora está em “Automático”.",
+   "computer.botWaking": "{name} está acordando",
+diff --git a/src/locales/ru.json b/src/locales/ru.json
+index cd1fc576d01bf46edf49dcf68d07079319435d81..88e3cbe83493a3379bf9d7637f488e3a72173612 100644
+--- a/src/locales/ru.json
++++ b/src/locales/ru.json
+@@ -5646,6 +5646,9 @@
+   "server.botDesktop.building": "Настраиваем компьютер. Это займёт несколько минут.",
+   "server.botDesktop.strict": "На этом сервере нет ни gVisor, ни переназначения пользовательских пространств имён, поэтому компьютер работает в строгом режиме: без sudo, и меняться может только его домашняя папка.",
+   "server.computers.removed": "{name} удалён из списка компьютеров, поэтому этот бот снова на «Авто».",
++  "server.computers.autoUnreachable": "{box} недоступен, поэтому рабочий стол этого бота работает на {e2b}.",
++  "server.computers.autoCooldown": "{box} на перерыве, поэтому рабочий стол этого бота работает на {e2b}.",
++  "server.computers.autoFull": "На {box} нет места для ещё одного рабочего стола, поэтому рабочий стол этого бота работает на {e2b}.",
+   "server.removedPlaces.vm": "Этот бот работал на «Личный рабочий стол», которого нет в этой версии dusk bot, поэтому теперь выбрано «Авто».",
+   "server.removedPlaces.browser": "Этот бот работал в «Браузер», которого нет в этой версии dusk bot, поэтому теперь выбрано «Авто».",
+   "computer.botWaking": "{name} просыпается",
+diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
+index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909d5689934 100644
+--- a/src/locales/source-hashes.json
++++ b/src/locales/source-hashes.json
+@@ -9898,7 +9898,10 @@
+       "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+       "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+       "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
+-      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc"
++      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
++      "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
++      "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
+     },
+     "es": {
+       "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
+@@ -19750,7 +19753,10 @@
+       "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+       "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+       "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
+-      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc"
++      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
++      "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
++      "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
+     },
+     "fr": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -23183,7 +23189,10 @@
+       "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+       "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+       "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
+-      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc"
++      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
++      "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
++      "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
+     },
+     "hi": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -26614,7 +26623,10 @@
+       "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+       "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+       "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
+-      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc"
++      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
++      "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
++      "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
+     },
+     "it": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -32716,7 +32728,10 @@
+       "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+       "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+       "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
+-      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc"
++      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
++      "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
++      "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
+     },
+     "ja": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -39004,7 +39019,10 @@
+       "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+       "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+       "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
+-      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc"
++      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
++      "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
++      "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
+     },
+     "ko": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -45677,7 +45695,10 @@
+       "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+       "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+       "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
+-      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc"
++      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
++      "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
++      "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
+     },
+     "pl": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -51939,7 +51960,10 @@
+       "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+       "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+       "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
+-      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc"
++      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
++      "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
++      "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
+     },
+     "pt-br": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -58078,7 +58102,10 @@
+       "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+       "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+       "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
+-      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc"
++      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
++      "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
++      "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
+     },
+     "ru": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -64347,7 +64374,10 @@
+       "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+       "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+       "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
+-      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc"
++      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
++      "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
++      "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
+     },
+     "tr": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -69601,7 +69631,10 @@
+       "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+       "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+       "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
+-      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc"
++      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
++      "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
++      "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
+     },
+     "uk": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -73333,7 +73366,10 @@
+       "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+       "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+       "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
+-      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc"
++      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
++      "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
++      "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
+     },
+     "vi": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -78587,7 +78623,10 @@
+       "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+       "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+       "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
+-      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc"
++      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
++      "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
++      "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
+     },
+     "zh": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -86367,7 +86406,10 @@
+       "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+       "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+       "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
+-      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc"
++      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
++      "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
++      "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
+     },
+     "zh-tw": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -92598,7 +92640,10 @@
+       "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
+       "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
+       "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
+-      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc"
++      "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
++      "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
++      "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
++      "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93"
+     }
+   }
+ }
+diff --git a/src/locales/tr.json b/src/locales/tr.json
+index 5849cd66cc878e4f48c66c33a230839a00d4aa48..92d0e299cd9c70b415cbf16b9ab6f467bd4cb2aa 100644
+--- a/src/locales/tr.json
++++ b/src/locales/tr.json
+@@ -4628,6 +4628,9 @@
+   "server.botDesktop.building": "Bilgisayar hazırlanıyor. Bu işlem birkaç dakika sürer.",
+   "server.botDesktop.strict": "Bu sunucuda gVisor veya kullanıcı ad alanı yeniden eşlemesi yok, bu yüzden bilgisayar katı modda çalışır: sudo yok ve yalnızca ana klasörü değişebilir.",
+   "server.computers.removed": "{name} bilgisayarlardan kaldırıldı, bu yüzden bu bot yeniden “Otomatik” ayarında.",
++  "server.computers.autoUnreachable": "{box} erişilemiyor, bu yüzden bu botun masaüstü {e2b} üzerinde çalışıyor.",
++  "server.computers.autoCooldown": "{box} bekleme süresinde, bu yüzden bu botun masaüstü {e2b} üzerinde çalışıyor.",
++  "server.computers.autoFull": "{box} üzerinde başka bir masaüstü için yer yok, bu yüzden bu botun masaüstü {e2b} üzerinde çalışıyor.",
+   "server.removedPlaces.vm": "Bu bot “Özel masaüstü” üzerinde çalışıyordu; dusk bot'un bu sürümünde bulunmadığı için artık “Otomatik” seçili.",
+   "server.removedPlaces.browser": "Bu bot “Tarayıcı” üzerinde çalışıyordu; dusk bot'un bu sürümünde bulunmadığı için artık “Otomatik” seçili.",
+   "computer.botWaking": "{name} uyanıyor",
+diff --git a/src/locales/uk.json b/src/locales/uk.json
+index 2e8cc34ce8827ec9539fb097c5ee832f73ca3d84..68014b402be193eea599a2907ba2801480317ce7 100644
+--- a/src/locales/uk.json
++++ b/src/locales/uk.json
+@@ -3033,6 +3033,9 @@
+   "server.botDesktop.building": "Налаштовуємо комп’ютер. Це займе кілька хвилин.",
+   "server.botDesktop.strict": "На цьому сервері немає ні gVisor, ні перепризначення просторів імен користувачів, тому комп'ютер працює в суворому режимі: без sudo, і змінюватися може лише його домашня тека.",
+   "server.computers.removed": "{name} вилучено зі списку комп'ютерів, тому цей бот знову на «Авто».",
++  "server.computers.autoUnreachable": "{box} недоступний, тому робочий стіл цього бота працює на {e2b}.",
++  "server.computers.autoCooldown": "{box} на перерві, тому робочий стіл цього бота працює на {e2b}.",
++  "server.computers.autoFull": "На {box} немає місця для ще одного робочого столу, тому робочий стіл цього бота працює на {e2b}.",
+   "server.removedPlaces.vm": "Цей бот працював на «Приватний робочий стіл», якого немає в цій версії dusk bot, тому тепер вибрано «Авто».",
+   "server.removedPlaces.browser": "Цей бот працював у «Браузер», якого немає в цій версії dusk bot, тому тепер вибрано «Авто».",
+   "computer.botWaking": "{name} прокидається",
+diff --git a/src/locales/vi.json b/src/locales/vi.json
+index 704f465f753fa997f3ddc7db3e1710a8ff5b5518..14ac8e69a4adaae32c479bc31144966888f6124b 100644
+--- a/src/locales/vi.json
++++ b/src/locales/vi.json
+@@ -4628,6 +4628,9 @@
+   "server.botDesktop.building": "Đang thiết lập máy tính. Việc này mất vài phút.",
+   "server.botDesktop.strict": "Máy này không có gVisor hay ánh xạ lại không gian tên người dùng, nên máy tính chạy ở chế độ nghiêm ngặt: không có sudo, và chỉ thư mục chính của nó có thể thay đổi.",
+   "server.computers.removed": "{name} đã bị xóa khỏi danh sách máy tính, nên bot này quay lại “Tự động”.",
++  "server.computers.autoUnreachable": "Không kết nối được tới {box}, nên màn hình của bot này chạy trên {e2b}.",
++  "server.computers.autoCooldown": "{box} đang trong thời gian chờ, nên màn hình của bot này chạy trên {e2b}.",
++  "server.computers.autoFull": "{box} không còn chỗ cho thêm màn hình, nên màn hình của bot này chạy trên {e2b}.",
+   "server.removedPlaces.vm": "Bot này từng chạy trên “Desktop riêng”, phiên bản dusk bot này không có nó, nên giờ được đặt là “Tự động”.",
+   "server.removedPlaces.browser": "Bot này từng chạy trên “Trình duyệt”, phiên bản dusk bot này không có nó, nên giờ được đặt là “Tự động”.",
+   "computer.botWaking": "{name} đang thức dậy",
+diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
+index 4b7f1db061d32be7da2d2d1e091d5e38986184c8..d0b156f97c2ec7bf80496cc3ef8b1265abace479 100644
+--- a/src/locales/zh-tw.json
++++ b/src/locales/zh-tw.json
+@@ -5237,6 +5237,9 @@
+   "server.botDesktop.building": "正在設定電腦。這需要幾分鐘。",
+   "server.botDesktop.strict": "這台機器沒有 gVisor 或使用者命名空間重新對應，因此電腦以嚴格模式執行：不能使用 sudo，只有它的主資料夾可以變更。",
+   "server.computers.removed": "{name} 已從電腦清單中移除，因此這個機器人已改回「自動」。",
++  "server.computers.autoUnreachable": "無法連線到 {box}，因此這個機器人的桌面改在 {e2b} 上執行。",
++  "server.computers.autoCooldown": "{box} 正在冷卻期，因此這個機器人的桌面改在 {e2b} 上執行。",
++  "server.computers.autoFull": "{box} 已沒有空間再放一個桌面，因此這個機器人的桌面改在 {e2b} 上執行。",
+   "server.removedPlaces.vm": "這個機器人原本在「私人桌面」上執行，此版本的 dusk bot 不包含它，因此現在設為「自動」。",
+   "server.removedPlaces.browser": "這個機器人原本在「瀏覽器」中執行，此版本的 dusk bot 不包含它，因此現在設為「自動」。",
+   "seal.untrusted": "這台伺服器無法證明它就是此 App 連結的那台，所以沒有傳送任何內容。如果你重新安裝了它，請再連結一次。",
+diff --git a/src/locales/zh.json b/src/locales/zh.json
+index b50edf7d0f8defe5549c684d5fe602262d2e4574..4896e0cfe6848994f2eb76bc445211169620e31c 100644
+--- a/src/locales/zh.json
++++ b/src/locales/zh.json
+@@ -6786,6 +6786,9 @@
+   "server.botDesktop.building": "正在设置电脑，需要几分钟。",
+   "server.botDesktop.strict": "这台机器没有 gVisor 或用户命名空间重映射，因此电脑以严格模式运行：不能使用 sudo，只有它的主文件夹可以更改。",
+   "server.computers.removed": "{name} 已从电脑列表中移除，因此这个机器人已改回“自动”。",
++  "server.computers.autoUnreachable": "无法连接到 {box}，因此这个机器人的桌面改在 {e2b} 上运行。",
++  "server.computers.autoCooldown": "{box} 正在冷却期，因此这个机器人的桌面改在 {e2b} 上运行。",
++  "server.computers.autoFull": "{box} 已没有空间再放一个桌面，因此这个机器人的桌面改在 {e2b} 上运行。",
+   "server.removedPlaces.vm": "这个机器人原本在“私有桌面”上工作，此版本的 dusk bot 不包含它，因此现在设为“自动”。",
+   "server.removedPlaces.browser": "这个机器人原本在“浏览器”中工作，此版本的 dusk bot 不包含它，因此现在设为“自动”。",
+   "seal.untrusted": "此服务器无法证明它就是此应用关联的那台，所以没有发送任何内容。如果你重新安装了它，请重新关联。",

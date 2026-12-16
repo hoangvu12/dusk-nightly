@@ -1,0 +1,23 @@
+From bf7cb7624d430cefc1ea1416cf083599025e698e Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 05:57:04 +0000
+Subject: [PATCH] Thread results: use the translated send failure status after
+ a move
+
+---
+ server/remote-threads/remote-threads.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index c751e690c2573b45189c39b9d80ec980a896ecbd..1344af4aa44be8d62d824da1401ebbd3dee72be7 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -125,7 +125,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     } catch (error) {
+       if (!(error instanceof DeviceLinkError) || error.status >= 500) return;
+       if (error.status === 409 && record.reported === reported && !reported.delivered) {
+-        const line = store.appendMessage(record.threadId, { role: "bot", kind: "activity", tool: { name: `Result not sent: ${error.message}`, ok: false } });
++        const line = store.appendMessage(record.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(conversationLanguage(record.threadId), "server.teammates.sendFailed", { detail: error.message }), ok: false } });
+         reported.messageId = line.id;
+       }
+     }

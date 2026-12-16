@@ -1,0 +1,220 @@
+From 5c27cb00438d38a6020d1f0b9d41065d98ff8764 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 14:00:08 +0700
+Subject: [PATCH] Tests: the fake E2B runs its own stand-in sshd, lists
+ sandboxes, and closes every connection when it stops
+
+---
+ server/e2b-computers.e2e.test.ts | 15 ++-------
+ server/e2b-sandboxes.test.ts     |  8 +----
+ server/testing/fake-e2b.ts       | 57 ++++++++++++++++++++++++++------
+ 3 files changed, 51 insertions(+), 29 deletions(-)
+
+diff --git a/server/e2b-computers.e2e.test.ts b/server/e2b-computers.e2e.test.ts
+index 9cb4a3c35cc74aff10b6a953b5bc1d6c7c1d7ff4..19f433917097c9537e7b7313fbc8629121779f96 100644
+--- a/server/e2b-computers.e2e.test.ts
++++ b/server/e2b-computers.e2e.test.ts
+@@ -1,6 +1,5 @@
+ import { execFileSync } from "node:child_process";
+ import { randomBytes } from "node:crypto";
+-import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
+ import { dirname } from "node:path";
+ import { afterAll, beforeAll, describe, expect, it } from "vitest";
+ 
+@@ -9,12 +8,8 @@ import { launchRestartableServer, type RestartableServer } from "./testing/resta
+ import { startFakeE2b } from "./testing/fake-e2b.ts";
+ 
+ const KEY = `e2b_${randomBytes(20).toString("hex")}`;
+-const SSHD_BANNER = "SSH-2.0-FakeSandboxSshd";
+ 
+ let fake: Awaited<ReturnType<typeof startFakeE2b>>;
+-let sshd: Server;
+-let sshdConnections = 0;
+-const sshdSockets = new Set<Socket>();
+ let server: RestartableServer;
+ let computer: WireComputer;
+ const envBefore = { DUSK_E2B_API_URL: process.env.DUSK_E2B_API_URL, DUSK_VERIFY_HOME_OUTSIDE: process.env.DUSK_VERIFY_HOME_OUTSIDE };
+@@ -41,9 +36,7 @@ const sshDir = () => dirname(execFileSync(process.platform === "win32" ? "where"
+ 
+ describe("E2B added once in Computers", () => {
+   beforeAll(async () => {
+-    sshd = createServer((socket) => { sshdConnections++; sshdSockets.add(socket); socket.on("error", () => socket.destroy()).end(`${SSHD_BANNER}\r\n`); });
+-    await new Promise<void>((resolve) => sshd.listen(0, "127.0.0.1", resolve));
+-    fake = await startFakeE2b({ apiKey: KEY, sshd: { host: "127.0.0.1", port: (sshd.address() as AddressInfo).port } });
++    fake = await startFakeE2b({ apiKey: KEY });
+     Object.assign(process.env, { DUSK_E2B_API_URL: fake.endpoints.apiUrl, DUSK_VERIFY_HOME_OUTSIDE: "1" });
+     server = await launchRestartableServer({ pathFirst: sshDir() });
+   }, 60_000);
+@@ -51,8 +44,6 @@ describe("E2B added once in Computers", () => {
+   afterAll(async () => {
+     await server?.close();
+     await fake?.close();
+-    for (const socket of sshdSockets) socket.destroy();
+-    await new Promise((resolve) => sshd?.close(resolve));
+     for (const [key, value] of Object.entries(envBefore)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+   }, 60_000);
+ 
+@@ -77,9 +68,9 @@ describe("E2B added once in Computers", () => {
+     expect(fake.sandboxes.size, "no sandbox before first use").toBe(0);
+ 
+     for (const bot of [first, second]) {
+-      const before = sshdConnections;
++      const before = fake.sshdConnections();
+       await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
+-      expect(sshdConnections, "the Desktop's Docker commands reached the sandbox's sshd").toBeGreaterThan(before);
++      expect(fake.sshdConnections(), "the Desktop's Docker commands reached the sandbox's sshd").toBeGreaterThan(before);
+     }
+     expect(fake.sandboxes.size).toBe(2);
+     for (const sandbox of fake.sandboxes.values()) {
+diff --git a/server/e2b-sandboxes.test.ts b/server/e2b-sandboxes.test.ts
+index 5b4d33b3608e987135449270343dd1a07afdaac3..784ea293bd39efe4225699fdb5550117fd638362 100644
+--- a/server/e2b-sandboxes.test.ts
++++ b/server/e2b-sandboxes.test.ts
+@@ -1,6 +1,5 @@
+ import { execFile, spawnSync } from "node:child_process";
+ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+-import { createServer, type AddressInfo, type Server } from "node:net";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { afterEach, beforeEach, describe, expect, it } from "vitest";
+@@ -10,11 +9,9 @@ import { startFakeE2b } from "./testing/fake-e2b.ts";
+ 
+ const MINUTE = 60_000;
+ const API_KEY = "e2b_test_key";
+-const SSHD_BANNER = "SSH-2.0-FakeSandboxSshd";
+ 
+ let dataDir: string;
+ let fake: Awaited<ReturnType<typeof startFakeE2b>>;
+-let sshd: Server;
+ let clock: number;
+ 
+ const host = (botId: string) => `dusk-e2b-test-${botId}`;
+@@ -44,14 +41,11 @@ function sshConnect(e2b: E2bSandboxes, botId: string): Promise<string> {
+ beforeEach(async () => {
+   dataDir = mkdtempSync(join(tmpdir(), "dusk-e2b-"));
+   clock = Date.parse("2026-12-16T09:00:00Z");
+-  sshd = createServer((socket) => socket.on("error", () => socket.destroy()).end(`${SSHD_BANNER}\r\n`));
+-  await new Promise<void>((resolve) => sshd.listen(0, "127.0.0.1", resolve));
+-  fake = await startFakeE2b({ apiKey: API_KEY, sshd: { host: "127.0.0.1", port: (sshd.address() as AddressInfo).port } });
++  fake = await startFakeE2b({ apiKey: API_KEY });
+ });
+ 
+ afterEach(async () => {
+   await fake.close();
+-  await new Promise((resolve) => sshd.close(resolve));
+   rmSync(dataDir, { recursive: true, force: true });
+ });
+ 
+diff --git a/server/testing/fake-e2b.ts b/server/testing/fake-e2b.ts
+index 324f5de34e8ebc29e003ff6940ac750b06b454e7..37e96bd4d2cef31228b865cb295bc344bef369cb 100644
+--- a/server/testing/fake-e2b.ts
++++ b/server/testing/fake-e2b.ts
+@@ -1,8 +1,8 @@
+ // Modelled on E2B's spec/openapi.yml and spec/envd/envd.yaml (github.com/e2b-dev/E2B).
+ import { randomUUID } from "node:crypto";
+ import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+-import { connect, type Socket } from "node:net";
+-import type { AddressInfo } from "node:net";
++import { connect, createServer as createNetServer } from "node:net";
++import type { AddressInfo, Socket } from "node:net";
+ import { createWebSocketStream, WebSocketServer } from "ws";
+ 
+ export interface FakeSandbox {
+@@ -16,7 +16,6 @@ export interface FakeSandbox {
+ 
+ export interface FakeE2bOptions {
+   apiKey: string;
+-  sshd?: { host: string; port: number };
+ }
+ 
+ export async function startFakeE2b(options: FakeE2bOptions) {
+@@ -57,12 +56,26 @@ export async function startFakeE2b(options: FakeE2bOptions) {
+     send(response, 200, [{ path, name: path.split("/").pop(), type: "file" }]);
+   }
+ 
++  const PAGE = 2;
++  function list(response: ServerResponse, query: URLSearchParams) {
++    const wanted = [...new URLSearchParams(query.get("metadata") ?? "")];
++    const states = (query.get("state") ?? "running").split(",");
++    const matching = [...sandboxes.values()].filter((sandbox) => states.includes(sandbox.state)
++      && wanted.every(([key, value]) => (sandbox.create.metadata as Record<string, string> | undefined)?.[key] === value));
++    const from = Number(query.get("nextToken") ?? 0);
++    const page = matching.slice(from, from + Math.min(PAGE, Number(query.get("limit") ?? PAGE)));
++    response.writeHead(200, { "Content-Type": "application/json", ...(from + page.length < matching.length ? { "X-Next-Token": String(from + page.length) } : {}) });
++    response.end(JSON.stringify(page.map((sandbox) => ({ sandboxID: sandbox.id, state: sandbox.state, metadata: sandbox.create.metadata }))));
++  }
++
+   async function api(request: IncomingMessage, response: ServerResponse) {
+-    const path = new URL(request.url ?? "/", "http://api").pathname;
++    const url = new URL(request.url ?? "/", "http://api");
++    const path = url.pathname;
+     requests.push({ method: request.method ?? "", path });
+     if (request.headers["x-api-key"] !== options.apiKey) return error(response, 401, "Invalid API key");
+     const body = await readBody(request);
+     const json = body.length ? JSON.parse(body.toString("utf8")) as Record<string, unknown> : {};
++    if (request.method === "GET" && path === "/v2/sandboxes") return list(response, url.searchParams);
+     if (request.method === "POST" && path === "/sandboxes") {
+       if (refuseCreate) return send(response, refuseCreate.status, refuseCreate.body);
+       const sandbox: FakeSandbox = {
+@@ -101,24 +114,38 @@ export async function startFakeE2b(options: FakeE2bOptions) {
+       : Promise.resolve(error(response, 502, "sandbox not running"));
+     handled.catch((failure: unknown) => error(response, 500, String(failure)));
+   });
+-  const sockets = new Set<Socket>();
+-  server.on("connection", (socket) => { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
++  const sshdSockets = new Set<Socket>();
++  let sshdConnections = 0;
++  const sshd = createNetServer((socket) => {
++    sshdConnections++;
++    sshdSockets.add(socket);
++    socket.on("close", () => sshdSockets.delete(socket)).on("error", () => socket.destroy()).end("SSH-2.0-FakeSandboxSshd\r\n");
++  });
++  await new Promise<void>((resolve) => sshd.listen(0, "127.0.0.1", resolve));
++  const sshdPort = (sshd.address() as AddressInfo).port;
++  const connections = new Set<Socket>();
++  server.on("connection", (socket) => { connections.add(socket); socket.on("close", () => connections.delete(socket)); });
+   const bridge = new WebSocketServer({ noServer: true });
++  const toSshd = new Set<Socket>();
++  let closed = false;
+   server.on("upgrade", (request, socket, head) => {
+     socket.on("error", () => socket.destroy());
+     const sandbox = sandboxFor(request);
+     const status = !sandbox || sandbox.state !== "running" || request.headers["e2b-sandbox-port"] !== "8081" ? 502
+       : request.headers["e2b-traffic-access-token"] !== sandbox.trafficAccessToken ? 403 : 0;
+-    if (status || !options.sshd) {
++    if (closed || status) {
+       socket.end(`HTTP/1.1 ${status || 502} Refused\r\nConnection: close\r\n\r\n`);
+       return;
+     }
+-    const { host, port } = options.sshd;
+     bridge.handleUpgrade(request, socket, head, (ws) => {
+-      const tcp = connect(port, host);
++      if (closed) return ws.terminate();
++      const tcp = connect(sshdPort, "127.0.0.1");
++      toSshd.add(tcp);
+       const stream = createWebSocketStream(ws);
+       stream.pipe(tcp).pipe(stream);
+       tcp.on("error", () => ws.terminate());
++      tcp.on("close", () => toSshd.delete(tcp));
++      ws.on("close", () => tcp.destroy());
+       stream.on("error", () => tcp.destroy());
+     });
+   });
+@@ -129,6 +156,16 @@ export async function startFakeE2b(options: FakeE2bOptions) {
+     sandboxes,
+     requests,
+     refuseCreates(status: number, body: Record<string, unknown>) { refuseCreate = { status, body }; },
+-    close: () => new Promise<void>((resolve) => { bridge.close(); for (const socket of sockets) socket.destroy(); server.close(() => resolve()); }),
++    sshdConnections: () => sshdConnections,
++    close: () => new Promise<void>((resolve) => {
++      closed = true;
++      for (const client of bridge.clients) client.terminate();
++      for (const tcp of toSshd) tcp.destroy();
++      for (const socket of sshdSockets) socket.destroy();
++      bridge.close();
++      sshd.close();
++      for (const socket of connections) socket.destroy();
++      server.close(() => resolve());
++    }),
+   };
+ }

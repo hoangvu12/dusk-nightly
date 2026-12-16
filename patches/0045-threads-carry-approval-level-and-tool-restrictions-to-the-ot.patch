@@ -1,0 +1,195 @@
+From d9a7bdb80e9a72e81eb224121575dac0af3721a5 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 05:17:17 +0000
+Subject: [PATCH] Threads: carry approval level and tool restrictions to the
+ other device
+
+---
+ server/index.ts                          |  6 ++---
+ server/remote-thread-persona.e2e.test.ts | 28 +++++++++++++++++++++++-
+ server/remote-threads/link-routes.ts     |  4 ++++
+ server/remote-threads/remote-threads.ts  | 21 +++++++++++-------
+ 4 files changed, 47 insertions(+), 12 deletions(-)
+
+diff --git a/server/index.ts b/server/index.ts
+index 119f65c62968dc2eb964d3e6654c77f0bf6c0675..cd79474637c355de7e493e46d5e38540ef56a1aa 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -8697,7 +8697,7 @@ async function beginTurn(
+   }
+   const policyRefusal = policyModelRefusal(instance);
+   if (policyRefusal) throw Object.assign(new Error(policyRefusal), { status: 409, code: "managed_policy" });
+-  const toolScope = toolScopeForTurn(bot.id);
++  const toolScope = remoteThreads.toolScope(threadId) ?? toolScopeForTurn(bot.id);
+   guestDrivenTurns.delete(threadId);
+   const guestConfined = cloudGuestDriven(threadId) || cloudGuestDrivenHandoff(opts?.coordination?.id) || botApiThread(threadId);
+   if (guestConfined && instance.adapter.capabilities.guestTurns !== "confined") {
+@@ -9007,7 +9007,7 @@ async function beginTurn(
+         const custom = await mcpServersHost.prepare(bot).then(() => teamConnections.turnMcp(bot, threadId, dispatchClaimId));
+         attachCustomMcp(integrations, custom, cfg, { botId: bot.id, threadId });
+         if (integrations.custom && routineGuard.dryRun(routines?.runForThread(threadId) ?? null)) integrations.custom = testRunMounts(integrations.custom);
+-        if (Object.keys(custom).length) Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope));
++        if (Object.keys(custom).length) Object.assign(integrations, chatAppsMcp.turnMounts(custom, toolScope));
+       }
+       const worksInWorkspace = supportsWorkspaceFiles(instance.driverKind);
+       if (worksInWorkspace) {
+@@ -13293,7 +13293,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+ ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
+ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
+-const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes, createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR })); startDeviceBots({ link: deviceLink, routes: ROUTES, dataDir: DATA_DIR, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id) }); const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, skills: skillsHost, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends }); ROUTES.push(remoteThreads.routes);
++const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes, createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR })); startDeviceBots({ link: deviceLink, routes: ROUTES, dataDir: DATA_DIR, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id) }); const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, skills: skillsHost, sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends }); ROUTES.push(remoteThreads.routes);
+ // `routines` is assigned at boot, so it is read per request.
+ serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
+   store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
+diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
+index e344f04bfaf2356f4dcac42163b5bb1d265f177a..22cb62df4dabe6d2c5fd0ee43f756d01c63ba574 100644
+--- a/server/remote-thread-persona.e2e.test.ts
++++ b/server/remote-thread-persona.e2e.test.ts
+@@ -76,6 +76,7 @@ beforeAll(async () => {
+   scratch = mkdtempSync(join(tmpdir(), "dusk-remote-persona-"));
+   const { tools, results, sgDumps, sgResults, release } = files();
+   writeFileSync(tools, "[]");
++  writeFileSync(join(scratch, "sg-tools.json"), "[]");
+   mkdirSync(sgDumps);
+   linked = await launchLinkedServers(["pc", "linux-sg"]);
+   [pc, sg] = linked.servers as [LinkedServer, LinkedServer];
+@@ -86,7 +87,7 @@ beforeAll(async () => {
+   const configs: Array<[LinkedServer, Record<string, unknown>]> = [
+     [pc, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results }) }],
+     [sg, {
+-      claude: onSg([]),
++      claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: join(scratch, "sg-tools.json"), FAKE_CLAUDE_DUMP_DIR: sgDumps, FAKE_CLAUDE_TOOL_RESULTS: sgResults, FAKE_CLAUDE_RELEASE: release }),
+       quiet: onSg([]),
+       writer: onSg([remember(WRITTEN)]),
+       writerA: onSg(writerNotes("A").map(remember)),
+@@ -165,6 +166,31 @@ describe("a bot's thread on another device", () => {
+       .filter((dump) => dump.includes("Review the garden.")).map((dump) => /You are (Luna|Sol|Nova)/.exec(dump)?.[1]).sort(), { timeout: 15_000 }).toEqual(["Luna", "Sol"]);
+   }, 90_000);
+ 
++  async function startAs(name: string, settings: Record<string, unknown>, calls: unknown[]) {
++    const created = await fetch(`${pc.url}/api/bots`, { method: "POST", ...json({ name, settings }) });
++    const { bot } = await created.json() as { bot: Bot };
++    writeFileSync(join(scratch, "sg-tools.json"), JSON.stringify(calls));
++    const started = await fetch(`${pc.url}/api/bots/${bot.id}/device-threads`, { method: "POST", ...json({ device: sg.id, threadId: bot.threadId, message: `Do ${name}.` }) });
++    const { threadId } = await started.json() as { threadId: string };
++    await dumpOf(name);
++    return { bot, threadId };
++  }
++
++  const rows = async (id: string) => ((await (await fetch(`${sg.url}/api/threads/${id}/messages`)).json()) as { messages: Array<{ card?: { tool: string; requestId: string }; tool?: { name: string; ok: boolean } }> }).messages;
++
++  it("asks before running a command for an Ask bot on a full-access helper", async () => {
++    const { threadId } = await startAs("Careful", { approvalMode: "ask" }, [{ server: "agents", name: "run_command", input: { device: "pc", command: "echo careful" } }]);
++    const card = async () => (await rows(threadId)).find((line) => line.card?.tool === "run_command")?.card;
++    await expect.poll(card, { timeout: 15_000 }).toBeDefined();
++    await fetch(`${sg.url}/api/threads/${threadId}/respond`, { method: "POST", ...json({ requestId: (await card())!.requestId, behavior: "deny" }) });
++    expect(await sgResult("did not allow")).toContain("pc");
++  }, 90_000);
++
++  it("keeps a denied tool unavailable on the helper", async () => {
++    await startAs("Limited", { toolScope: { deny: ["mcp:agents:memory_update"] } }, [{ server: "agents", name: "memory_update", input: { action: "append", text: "Forbidden note" } }]);
++    expect(await sgResult("Forbidden note")).toContain('"ok":false');
++  }, 90_000);
++
+   it("with the bot's device offline, runs from its copy and reports its memory note as not saved", async () => {
+     await pcTurn([startOnSg("Tidy the shed", "away")]);
+     expect(await dumpOf("Tidy the shed")).toContain(INSTRUCTION);
+diff --git a/server/remote-threads/link-routes.ts b/server/remote-threads/link-routes.ts
+index a64fb23e633b1da5a6bd1f113e4123137b36f67a..d103ff8a6b97f635b498790d1edd5265c3790c76 100644
+--- a/server/remote-threads/link-routes.ts
++++ b/server/remote-threads/link-routes.ts
+@@ -1,9 +1,11 @@
+ import { z } from "zod";
+ 
++import { APPROVAL_MODES } from "../../shared/approval-mode.ts";
+ import { workOriginSchema } from "../peer-provenance.ts";
+ import { linkRoute } from "../device-link/route.ts";
+ import { carriedPersona } from "./persona.ts";
+ 
++export const remoteScope = z.object({ allow: z.array(z.string()).optional(), deny: z.array(z.string()).optional() });
+ const modelSelection = z.object({ instanceId: z.string().min(1), model: z.string().min(1) });
+ 
+ export const remoteThreadState = z.enum(["running", "queued", "waiting-on-you", "done", "failed"]);
+@@ -19,6 +21,8 @@ export const startRemoteThread = linkRoute("remote-thread-start",
+     modelSelection: modelSelection.optional(),
+     origin: workOriginSchema,
+     persona: carriedPersona.optional(),
++    approvalMode: z.enum(APPROVAL_MODES),
++    toolScope: remoteScope.optional(),
+   }),
+   z.object({ threadId: z.string(), botId: z.string(), title: z.string(), state: remoteThreadState, position: z.number().int().optional(), error: z.string().optional() }));
+ 
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index a4877452ae1577ceadf533dd11649ed24b40bef7..5bed3e8ade568b4ca471189ac35f79a22a52502b 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -14,7 +14,7 @@ import { conversationLanguage, serverLine } from "../server-lines.ts";
+ import { hasQueuedSteeredMessages, queuedThreadPosition, queueSteeredMessage } from "../steer-queue.ts";
+ import type { BotRecord, Message, Store } from "../store.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+-import { remoteParent, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
++import { remoteParent, remoteScope, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
+ import { createPersonas, type PersonasDeps } from "./persona.ts";
+ import { createThreadMessages } from "./thread-messages.ts";
+ 
+@@ -36,6 +36,7 @@ const hostedSchema = z.object({
+   botId: z.string(),
+   title: z.string(),
+   parentDeviceId: z.string(),
++  toolScope: remoteScope.optional(),
+   parent: remoteParent,
+   startedAt: z.number(),
+   reported: z.object({ messageId: z.string(), ok: z.boolean(), result: z.string(), delivered: z.boolean() }).optional(),
+@@ -62,6 +63,7 @@ export interface RemoteThreadsDeps {
+   store: Pick<Store, "bots" | "bot" | "botByThread" | "groupByThread" | "createTask" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
+   skills: PersonasDeps["skills"];
+   openThread(botId: string, threadId: string, text: string, origin: WorkOrigin): Promise<Opened>;
++  sourceApprovalMode(botId: string, threadId: string): z.infer<typeof startRemoteThread.input>["approvalMode"];
+   checkModel(raw: unknown): { ok: true; selection: { instanceId: string; model: string } } | { ok: false; error: string };
+   threadBusy(botId: string, threadId: string): boolean;
+   awaitingAnswer(threadId: string): boolean;
+@@ -100,8 +102,9 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+   const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);
+   const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
+   const personas = createPersonas(deps);
+-  const slotOwners = new Map(saved.hosted.map((record) => [record.threadId, record.parent.botId]));
+-  const slotOwner = (threadId?: string) => threadId ? slotOwners.get(threadId) : undefined;
++  const hosted = new Map(saved.hosted.map((record) => [record.threadId, record]));
++  const slotOwner = (threadId?: string) => threadId ? hosted.get(threadId)?.parent.botId : undefined;
++  const toolScope = (threadId: string) => hosted.get(threadId)?.toolScope;
+ 
+   function liveState({ botId, threadId }: HostedRemoteThread): "running" | "queued" | "waiting-on-you" | null {
+     const task = store.taskByThread(botId, threadId);
+@@ -170,10 +173,10 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     if (picked && !picked.ok) throw new DeviceLinkError(400, picked.error);
+     const task = store.createTask(helper.id, input.title, false, undefined, undefined, undefined, picked?.ok ? picked.selection : undefined);
+     if (!task) throw new DeviceLinkError(500, "Could not create the thread.");
+-    store.patchTask(helper.id, task.threadId, { parent: { botId: input.parent.botId, threadId: input.parent.threadId } });
+-    const record: HostedRemoteThread = { threadId: task.threadId, botId: helper.id, title: task.title, parentDeviceId: caller.id, parent: input.parent, startedAt: Date.now() };
++    store.patchTask(helper.id, task.threadId, { approvalMode: input.approvalMode, autoApprove: input.approvalMode === "auto", alwaysAllow: [], parent: { botId: input.parent.botId, threadId: input.parent.threadId } });
++    const record: HostedRemoteThread = { threadId: task.threadId, botId: helper.id, title: task.title, parentDeviceId: caller.id, toolScope: input.toolScope, parent: input.parent, startedAt: Date.now() };
+     saved.hosted.push(record);
+-    slotOwners.set(task.threadId, input.parent.botId);
++    hosted.set(task.threadId, record);
+     unsettled.add(task.threadId);
+     save();
+     if (input.persona) personas.adopt(task.threadId, caller.id, input.persona);
+@@ -236,7 +239,9 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     const sentOrigin: WorkOrigin = origin.kind === "user" ? { kind: "user", request: origin.request } : origin;
+     let opened: z.output<typeof startRemoteThread.output>;
+     try {
+-      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, ...(body.plain === true ? {} : { persona: personas.snapshot(worker) }), ...(body.modelSelection ? { modelSelection: body.modelSelection as { instanceId: string; model: string } } : {}) });
++      const threadId = worker === from ? fromThreadId : worker.threadId;
++      const approvalMode = deps.sourceApprovalMode(worker.id, threadId);
++      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, ...(body.plain === true ? {} : { persona: personas.snapshot(worker) }), ...(body.modelSelection ? { modelSelection: body.modelSelection as { instanceId: string; model: string } } : {}) });
+     } catch (error) {
+       if (!(error instanceof DeviceLinkError)) throw error;
+       const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;
+@@ -308,5 +313,5 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     return json(res, started.status, started.body);
+   };
+ 
+-  return { internalRoutes, personas, routes, slotOwner };
++  return { internalRoutes, personas, routes, slotOwner, toolScope };
+ }

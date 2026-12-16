@@ -1,0 +1,92 @@
+From 390b3036862994358bd5b9496ec1c24806faad57 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 05:18:42 +0000
+Subject: [PATCH] Threads: show when a move prevents result delivery or a
+ memory save
+
+---
+ server/remote-thread-persona.e2e.test.ts | 11 +++++++++++
+ server/remote-threads/persona.ts         |  3 +++
+ server/remote-threads/remote-threads.ts  | 11 +++++++++--
+ 3 files changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
+index 22cb62df4dabe6d2c5fd0ee43f756d01c63ba574..309a977e4caf51391cfb050c7e89f46dc25fdd44 100644
+--- a/server/remote-thread-persona.e2e.test.ts
++++ b/server/remote-thread-persona.e2e.test.ts
+@@ -191,6 +191,17 @@ describe("a bot's thread on another device", () => {
+     expect(await sgResult("Forbidden note")).toContain('"ok":false');
+   }, 90_000);
+ 
++  it("shows a refusal for late memory and results when the bot moved", async () => {
++    const { bot, threadId } = await startAs("Travelling", {}, [{ name: "Bash", input: { command: "true" }, hold: true }, { server: "agents", name: "memory_update", input: { action: "append", text: "Late garden note" } }]);
++    const route = `${pc.url}/api/device-moves/${bot.id}`;
++    expect((await fetch(route, { method: "POST", ...json({ deviceId: sg.id }) })).status).toBe(202);
++    await expect.poll(async () => ((await (await fetch(route)).json()) as { move: { state: string } }).move.state, { timeout: 60_000 }).toBe("moved");
++    writeFileSync(files().release, "");
++    expect.soft(await sgResult("Late garden note")).toContain("Travelling lives in linux-sg now");
++    await expect.poll(async () => (await rows(threadId)).map((line) => line.tool), { timeout: 15_000 }).toContainEqual({ name: expect.stringContaining("Travelling lives in linux-sg now"), ok: false });
++    rmSync(files().release, { force: true });
++  }, 120_000);
++
+   it("with the bot's device offline, runs from its copy and reports its memory note as not saved", async () => {
+     await pcTurn([startOnSg("Tidy the shed", "away")]);
+     expect(await dumpOf("Tidy the shed")).toContain(INSTRUCTION);
+diff --git a/server/remote-threads/persona.ts b/server/remote-threads/persona.ts
+index c557762932a66e96dca5174a2da76d57cd9d7878..c725d827ef108298678736602e9c74732d32b608 100644
+--- a/server/remote-threads/persona.ts
++++ b/server/remote-threads/persona.ts
+@@ -3,6 +3,7 @@ import { join } from "node:path";
+ import { z } from "zod";
+ 
+ import { writeFileAtomicIfChanged } from "../atomic.ts";
++import { botMoveRefusal } from "../bot-moves.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
+ import { botMemoryUpdate, type WriteTrust } from "../memory-forget.ts";
+@@ -60,6 +61,8 @@ export function createPersonas({ dataDir, link, store, skills }: PersonasDeps) {
+   link.handle(saveForPersona, async ({ botId, log, body, trust, source }, caller) => {
+     const bot = store.bot(botId);
+     if (!bot) throw new DeviceLinkError(404, "That bot is no longer on its device.");
++    const moved = botMoveRefusal(bot);
++    if (moved) throw new DeviceLinkError(409, moved);
+     if (bot.memoryEnabled === false) throw new DeviceLinkError(403, "Memory is turned off for this bot.");
+     const from = `${source} on ${deviceName(caller.id)}`;
+     return log ? appendMemoryLog(bot.id, String(body.text ?? ""), { source: from }) : botMemoryUpdate(bot.id, body, { source: from, aboutMe: null, trust });
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index 5bed3e8ade568b4ca471189ac35f79a22a52502b..65a89d6682eb25b000e6c8639cee1028bd123983 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -5,6 +5,7 @@ import { z } from "zod";
+ import type { WireDevice } from "../../shared/device-link.ts";
+ import { viewersDefaultBot } from "../../shared/default-bot.ts";
+ import { writeFileAtomicIfChanged } from "../atomic.ts";
++import { botMoveRefusal } from "../bot-moves.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
+ import { canReach } from "../peer-roster.ts";
+@@ -129,6 +130,10 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+       await link.call(record.parentDeviceId, reportRemoteThread, { threadId: record.threadId, parentThreadId: record.parent.threadId, ok: reported.ok, result: reported.result });
+     } catch (error) {
+       if (!(error instanceof DeviceLinkError) || error.status >= 500) return;
++      if (error.status === 409 && record.reported === reported && !reported.delivered) {
++        const line = store.appendMessage(record.threadId, { role: "bot", kind: "activity", tool: { name: `Result not sent: ${error.message}`, ok: false } });
++        reported.messageId = line.id;
++      }
+     }
+     if (record.reported !== reported) return;
+     reported.delivered = true;
+@@ -193,9 +198,11 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+   link.handle(reportRemoteThread, async (input, caller) => {
+     const record = saved.started.find((started) => started.threadId === input.threadId && started.deviceId === caller.id && started.parent.threadId === input.parentThreadId);
+     if (!record) throw new DeviceLinkError(404, "No thread was started from here with that id.");
+-    record.state = input.ok ? "done" : "failed";
+-    save();
+     const parent = store.bot(record.parent.botId);
++    const moved = botMoveRefusal(parent);
++    record.state = input.ok && !moved ? "done" : "failed";
++    save();
++    if (moved) throw new DeviceLinkError(409, moved);
+     const room = store.groupByThread(record.parent.threadId);
+     if (!parent || (!room?.memberIds.includes(parent.id) && !store.taskByThread(parent.id, record.parent.threadId) && parent.threadId !== record.parent.threadId)) return { delivered: true };
+     const where = `#${record.title} on ${deviceName(record.deviceId)}`;

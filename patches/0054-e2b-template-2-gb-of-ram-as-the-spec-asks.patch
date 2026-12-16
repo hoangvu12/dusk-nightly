@@ -1,0 +1,34 @@
+From e2f07f6fd3f3b5d4cd883d0fe464becd23668482 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 14:01:36 +0700
+Subject: [PATCH] E2B template: 2 GB of RAM, as the spec asks
+
+---
+ deploy/e2b-desktop/README.md    | 2 +-
+ deploy/e2b-desktop/template.mjs | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/deploy/e2b-desktop/README.md b/deploy/e2b-desktop/README.md
+index 1179549570e86c4f5ad9b014d806f5806fcc1cbb..be49dc0b07888e1264f3b9b761420c38a6f76a5f 100644
+--- a/deploy/e2b-desktop/README.md
++++ b/deploy/e2b-desktop/README.md
+@@ -1,7 +1,7 @@
+ # E2B desktop template
+ 
+ The E2B template a bot's sandbox starts from when its computer is E2B: Ubuntu 24.04 with Docker, sshd and websocat,
+-2 vCPU and 4 GB of RAM (Chromium crashed in E2B's 0.5 GB `base` template). E2B snapshots the template's running start
++2 vCPU and 2 GB of RAM (Chromium crashed in E2B's 0.5 GB `base` template). E2B snapshots the template's running start
+ command, so each sandbox starts with Docker, sshd and the WebSocket bridge (port 8081 to sshd) already up. dusk bot then
+ reaches the sandbox over SSH through that bridge, with the traffic access token from E2B's connect call, and runs the
+ bot's Desktop in Docker there, as on an SSH box.
+diff --git a/deploy/e2b-desktop/template.mjs b/deploy/e2b-desktop/template.mjs
+index 939744caeef2299109eb1f90efbdd189a649f317..ba3aec7b3b7970455bcb10a905f3291924f2608d 100644
+--- a/deploy/e2b-desktop/template.mjs
++++ b/deploy/e2b-desktop/template.mjs
+@@ -36,5 +36,5 @@ const template = Template()
+   ], { user: "root" })
+   .setStartCmd("sudo /usr/local/bin/dusk-e2b-start", waitForPort(8081));
+ 
+-const built = await Template.build(template, name, { cpuCount: 2, memoryMB: 4096, onBuildLogs: defaultBuildLogger() });
++const built = await Template.build(template, name, { cpuCount: 2, memoryMB: 2048, onBuildLogs: defaultBuildLogger() });
+ console.log(`built E2B template ${built.name} (${built.templateId})`);

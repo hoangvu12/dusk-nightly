@@ -1,0 +1,182 @@
+From 5c7b87fde6fe63ca21f64482afed00c0982c5987 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 12:36:26 +0700
+Subject: [PATCH] Bot list: keep an offline Device's group chats listed and
+ marked offline, like its bots
+
+---
+ server/device-bots.e2e.test.ts           | 12 +++++++++--
+ server/device-bots/routes.ts             |  5 ++++-
+ src/components/Sidebar.tsx               |  4 ++--
+ src/components/SidebarOfflineBot.test.ts | 27 ++++++++++++++++++++++--
+ src/state/store.tsx                      |  1 +
+ 5 files changed, 42 insertions(+), 7 deletions(-)
+
+diff --git a/server/device-bots.e2e.test.ts b/server/device-bots.e2e.test.ts
+index e29573a319b915d654a4290d2d09e4223d6c2ac7..5c7dcccbe8d39b25a68c31c67d7886d5ca0e6ca9 100644
+--- a/server/device-bots.e2e.test.ts
++++ b/server/device-bots.e2e.test.ts
+@@ -19,14 +19,17 @@ let gates: string;
+ let release: string;
+ let writer: { id: string };
+ let scout: { id: string; threadId: string };
++let scouts: string;
+ 
+ type ListedBot = { id: string; threadId: string; name: string; approvalMode?: string; section?: string; deviceOffline?: boolean; unread?: boolean; defaultBot?: unknown; sidebarHidden?: boolean; tasks?: Array<{ threadId: string; activity?: string; unread?: boolean }> };
++type ListedGroup = { id: string; name: string; deviceOffline?: boolean };
+ 
+ async function api(server: RestartableServer, method: string, path: string, body?: unknown): Promise<any> {
+   const res = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+   return { status: res.status, ...(await res.json().catch(() => ({})) as object) };
+ }
+-const listed = async (server: RestartableServer): Promise<{ bots: ListedBot[]; sections: string[] }> => api(server, "GET", "/api/bots?messages=0");
++const listed = async (server: RestartableServer): Promise<{ bots: ListedBot[]; groups: ListedGroup[]; sections: string[] }> => api(server, "GET", "/api/bots?messages=0");
++const group = async (server: RestartableServer, id: string) => (await listed(server)).groups.find((one) => one.id === id);
+ const bot = async (server: RestartableServer, id: string) => (await listed(server)).bots.find((one) => one.id === id);
+ const messages = async (server: RestartableServer, threadId: string): Promise<any[]> => (await api(server, "GET", `/api/threads/${threadId}/messages?limit=200`)).messages ?? [];
+ async function newBot(server: RestartableServer, name: string, section?: string): Promise<{ id: string; threadId: string }> {
+@@ -50,8 +53,9 @@ beforeAll(async () => {
+   writer = await newBot(pc, "Writer", "Team");
+   scout = await newBot(sg, "Scout", "Team");
+   await newBot(sg, "Loner");
++  scouts = (await api(sg, "POST", "/api/groups", { name: "Scouts", memberIds: [scout.id] })).group.id;
+   await vi.waitFor(async () => {
+-    if (!await bot(pc, scout.id) || !await bot(sg, writer.id)) throw new Error("the two Devices do not list each other's bots yet");
++    if (!await bot(pc, scout.id) || !await bot(sg, writer.id) || !await group(pc, scouts)) throw new Error("the two Devices do not list each other's bots yet");
+   }, POLL);
+ }, 120_000);
+ 
+@@ -105,6 +109,7 @@ describe("one bot list across Devices", () => {
+     }
+   }, 90_000);
+ 
++
+   it("keeps a stopped Device's bots listed as offline, across a restart of pc, and brings them back", async () => {
+     const live = await openSse(`${pc.url}/api/events`);
+     await sg.stop();
+@@ -114,14 +119,17 @@ describe("one bot list across Devices", () => {
+       live.close();
+     }
+     expect(await bot(pc, scout.id)).toMatchObject({ name: "Scout", section: "Team", deviceOffline: true });
++    expect(await group(pc, scouts)).toMatchObject({ name: "Scouts", deviceOffline: true });
+     expect((await api(pc, "GET", `/api/threads/${scout.threadId}/messages`)).status).toBe(502);
+ 
+     await pc.stop();
+     await pc.start();
+     expect(await bot(pc, scout.id)).toMatchObject({ name: "Scout", deviceOffline: true });
++    expect(await group(pc, scouts)).toMatchObject({ name: "Scouts", deviceOffline: true });
+ 
+     await sg.start();
+     await expect.poll(async () => (await bot(pc, scout.id))?.deviceOffline, POLL).toBe(false);
++    await expect.poll(async () => (await group(pc, scouts))?.deviceOffline, POLL).toBe(false);
+     expect((await messages(pc, scout.threadId)).some((message) => message.text === "Check the repos")).toBe(true);
+   }, 120_000);
+ });
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+index d762dc1d2a147f28b062c8387f144fc3f361f698..378d69d473fc210209b35a413c489acbef155ce3 100644
+--- a/server/device-bots/routes.ts
++++ b/server/device-bots/routes.ts
+@@ -92,6 +92,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
+ 
+   const announce = (deviceId: string) => {
+     for (const bot of (held.get(deviceId)?.bots ?? []).filter((one) => !here(one.id))) broadcast({ kind: "bot", bot: shown(bot, deviceId), [RELAYED_FIELD]: deviceId });
++    for (const group of held.get(deviceId)?.groups ?? []) broadcast({ kind: "group", group: shown(group, deviceId), [RELAYED_FIELD]: deviceId });
+   };
+   const wentOffline = (deviceId: string) => {
+     if (online.delete(deviceId)) announce(deviceId);
+@@ -188,12 +189,14 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
+         if (!answer) return holding.bots.map((bot) => ({ ...shown(bot, deviceId), messages: [], hasMore: false, activeLeafId: null }));
+         return (answer.bots ?? []).map((bot) => ({ ...elsewhere(bot), chiefOfStaff: undefined, deviceOffline: false }));
+       }).filter((bot) => !here(bot.id));
++      const groups = [...held].flatMap(([deviceId, holding]): Wire[] => answers.get(deviceId)?.groups?.map((group) => ({ ...group, deviceOffline: false }))
++        ?? holding.groups.map((group) => ({ ...shown(group, deviceId), messages: [], hasMore: false })));
+       const fromAnswers = [...answers.values()];
+       const runElsewhere = new Set(bots.map((bot) => bot.id));
+       return {
+         ...chat,
+         bots: [...chat.bots.filter((bot) => !runElsewhere.has(bot.id)), ...bots],
+-        groups: [...(chat.groups ?? []), ...fromAnswers.flatMap((answer) => answer.groups ?? [])],
++        groups: [...(chat.groups ?? []), ...groups],
+         sections: [...new Set([...(chat.sections ?? []), ...fromAnswers.flatMap((answer) => answer.sections ?? [])])],
+         botQueuedMessages: Object.assign({}, chat.botQueuedMessages, ...fromAnswers.map((answer) => answer.botQueuedMessages)),
+         computerControl: Object.assign({}, chat.computerControl, ...fromAnswers.map((answer) => answer.computerControl)),
+diff --git a/src/components/Sidebar.tsx b/src/components/Sidebar.tsx
+index 93759969460b13a02f67532418d148266540b0e3..b38498845e831a2ad4c0debd813b06529072a0f2 100644
+--- a/src/components/Sidebar.tsx
++++ b/src/components/Sidebar.tsx
+@@ -165,14 +165,14 @@ export function GroupListItem({
+       title={density === "icons" ? group.name : undefined}
+       aria-label={density === "icons" ? group.name : undefined}
+     >
+-      <span data-morph={`group:${group.id}`} className="flex shrink-0"><GroupAvatar members={members} you={you} size={railTile ? 36 : 40} /></span>
++      <span data-morph={`group:${group.id}`} className="relative flex shrink-0"><GroupAvatar members={members} you={you} size={railTile ? 36 : 40} />{group.deviceOffline && <OfflineAvatarMark />}</span>
+       <div data-row-words className={cn("min-w-0 flex-1", density === "icons" && "hidden")}>
+         <div className={cn("flex items-baseline justify-between gap-2", simpleRow && (slot ? "pr-11" : "pr-7"))}>
+           <span className={cn("truncate text-[14px] text-ink", simpleRow ? `${group.unread ? "font-semibold" : "font-medium"} leading-5` : "font-semibold")}>{group.name}</span>
+           {simpleRow && (slot ? <ShortcutBadge n={slot} /> : group.unread && <RowDot />)}
+         </div>
+         <div className={cn("flex items-center justify-between gap-2", slot && "pr-11")}>
+-          <span className={cn("truncate", simpleRow && group.unread ? "text-ink" : "text-ink-secondary", simpleRow ? "text-[13px] leading-[18px]" : "text-[11px]")}>{group.description || groupPreview(group, state.bots, state.instances)}</span>
++          <span className={cn("truncate", simpleRow && group.unread ? "text-ink" : "text-ink-secondary", simpleRow ? "text-[13px] leading-[18px]" : "text-[11px]")}>{group.deviceOffline ? t("sidebar.bot.offline") : group.description || groupPreview(group, state.bots, state.instances)}</span>
+           {!simpleRow && group.unread && <span className="size-2 shrink-0 rounded-full bg-accent" />}
+         </div>
+         {simpleRow && <RowStatusText unread={group.unread} />}
+diff --git a/src/components/SidebarOfflineBot.test.ts b/src/components/SidebarOfflineBot.test.ts
+index 668f1d43cef22eadeb5fc217968793c76c475072..f449ee153213544648a0a3c144d19b9e6fe3b96c 100644
+--- a/src/components/SidebarOfflineBot.test.ts
++++ b/src/components/SidebarOfflineBot.test.ts
+@@ -2,13 +2,17 @@ import { createElement } from "react";
+ import { renderToStaticMarkup } from "react-dom/server";
+ import { describe, expect, it, vi } from "vitest";
+ 
+-import { initialState, reducer, type AppState, type Bot } from "@/state/store";
++import { initialState, reducer, type AppState, type Bot, type Group } from "@/state/store";
+ 
+ vi.mock("./DesktopCapabilities", () => ({
+   useDesktopCapabilities: () => ({}),
+ }));
++vi.mock("@/state/store", async (importOriginal) => {
++  const original = await importOriginal<typeof import("@/state/store")>();
++  return { ...original, useStore: () => ({ state: { ...original.initialState, bots: [scout] }, dispatch: vi.fn() }) };
++});
+ 
+-import { BotListItem, botRowProps } from "./Sidebar";
++import { BotListItem, botRowProps, GroupListItem } from "./Sidebar";
+ 
+ const scout: Bot = {
+   id: "scout", threadId: "thread-scout", name: "Scout", title: "", description: "", notifications: true, color: "green", unread: false,
+@@ -38,3 +42,22 @@ describe("a bot on another Device", () => {
+     expect(row).not.toContain("offline-mark");
+   });
+ });
++
++describe("a group chat on another Device", () => {
++  const scouts: Group = { id: "scouts", threadId: "thread-scouts", name: "Scouts", memberIds: [scout.id], messages: [], defaultResponder: { kind: "mentions" }, bulletin: "", unread: false, createdAt: 1, description: "Field notes" };
++  const groupRow = (deviceOffline: boolean) => renderToStaticMarkup(createElement(GroupListItem, { group: { ...scouts, deviceOffline }, density: "comfortable", onMenu: vi.fn() }));
++
++  it("stays listed, marked offline, while its Device does not answer", () => {
++    const row = groupRow(true);
++    expect(row).toContain("Scouts");
++    expect(row).toContain('data-testid="offline-mark"');
++    expect(row).toMatch(/>Offline</);
++    expect(row).not.toContain("Field notes");
++  });
++
++  it("shows its description again once its Device is back", () => {
++    const row = groupRow(false);
++    expect(row).toContain("Field notes");
++    expect(row).not.toContain("offline-mark");
++  });
++});
+diff --git a/src/state/store.tsx b/src/state/store.tsx
+index a4a2e9b912091637ccaa02be51a607bfa1c8b91c..cdc463479ce2ae368285059d426d496ae6de0bf7 100644
+--- a/src/state/store.tsx
++++ b/src/state/store.tsx
+@@ -193,6 +193,7 @@ export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "spea
+   bulletin: string;
+   description?: string;
+   unread: boolean;
++  deviceOffline?: boolean;
+   lastReadMessageId?: string;
+   createdAt: number;
+   dm?: boolean;

@@ -171,3 +171,127 @@ file = "patches/0039-computer-tab-say-when-a-bot-has-no-computer-here-and-offer-
 [[patch]]
 name = "surface-gallery-the-place-add-shot-opens-add-a-place-by-its"
 file = "patches/0040-surface-gallery-the-place-add-shot-opens-add-a-place-by-its.patch"
+
+[[patch]]
+name = "thread-tools-type-the-model-choice-passed-to-another-device"
+file = "patches/0041-thread-tools-type-the-model-choice-passed-to-another-device.patch"
+
+[[patch]]
+name = "threads-give-each-calling-bot-its-own-running-slots-on-a-dev"
+file = "patches/0042-threads-give-each-calling-bot-its-own-running-slots-on-a-dev.patch"
+
+[[patch]]
+name = "coordination-run-each-remote-assignment-as-the-named-teammat"
+file = "patches/0043-coordination-run-each-remote-assignment-as-the-named-teammat.patch"
+
+[[patch]]
+name = "room-threads-return-child-messages-and-results-to-the-member"
+file = "patches/0044-room-threads-return-child-messages-and-results-to-the-member.patch"
+
+[[patch]]
+name = "threads-carry-approval-level-and-tool-restrictions-to-the-ot"
+file = "patches/0045-threads-carry-approval-level-and-tool-restrictions-to-the-ot.patch"
+
+[[patch]]
+name = "threads-show-when-a-move-prevents-result-delivery-or-a-memor"
+file = "patches/0046-threads-show-when-a-move-prevents-result-delivery-or-a-memor.patch"
+
+[[patch]]
+name = "device-link-use-one-lookup-and-offline-response-for-threads"
+file = "patches/0047-device-link-use-one-lookup-and-offline-response-for-threads.patch"
+
+[[patch]]
+name = "thread-and-command-tests-check-queued-work-and-process-state"
+file = "patches/0048-thread-and-command-tests-check-queued-work-and-process-state.patch"
+
+[[patch]]
+name = "thread-results-use-the-translated-send-failure-status-after"
+file = "patches/0049-thread-results-use-the-translated-send-failure-status-after.patch"
+
+[[patch]]
+name = "memory-distinguish-offline-and-moved-refusals-and-end-each-s"
+file = "patches/0050-memory-distinguish-offline-and-moved-refusals-and-end-each-s.patch"
+
+[[patch]]
+name = "tests-the-fake-e2b-runs-its-own-stand-in-sshd-lists-sandboxe"
+file = "patches/0051-tests-the-fake-e2b-runs-its-own-stand-in-sshd-lists-sandboxe.patch"
+
+[[patch]]
+name = "computers-an-e2b-sandbox-is-created-or-resumed-only-when-its"
+file = "patches/0052-computers-an-e2b-sandbox-is-created-or-resumed-only-when-its.patch"
+
+[[patch]]
+name = "computers-removing-e2b-deletes-its-bots-sandboxes-on-every-d"
+file = "patches/0053-computers-removing-e2b-deletes-its-bots-sandboxes-on-every-d.patch"
+
+[[patch]]
+name = "e2b-template-2-gb-of-ram-as-the-spec-asks"
+file = "patches/0054-e2b-template-2-gb-of-ram-as-the-spec-asks.patch"
+
+[[patch]]
+name = "computers-auto-uses-the-owner-s-ssh-box-first-and-e2b-when-t"
+file = "patches/0055-computers-auto-uses-the-owner-s-ssh-box-first-and-e2b-when-t.patch"
+
+[[patch]]
+name = "computers-a-bot-s-e2b-sandbox-is-deleted-when-the-bot-is-del"
+file = "patches/0056-computers-a-bot-s-e2b-sandbox-is-deleted-when-the-bot-is-del.patch"
+
+[[patch]]
+name = "updates-take-installers-only-from-the-fork-s-own-release-fil"
+file = "patches/0057-updates-take-installers-only-from-the-fork-s-own-release-fil.patch"
+
+[[patch]]
+name = "updates-stop-asking-for-an-update-policy-the-nightly-never-p"
+file = "patches/0058-updates-stop-asking-for-an-update-policy-the-nightly-never-p.patch"
+
+[[patch]]
+name = "updates-link-the-fork-s-releases-page-for-what-changed-not-u"
+file = "patches/0059-updates-link-the-fork-s-releases-page-for-what-changed-not-u.patch"
+
+[[patch]]
+name = "desktop-look-for-cloudflared-again-on-the-next-use-when-the"
+file = "patches/0060-desktop-look-for-cloudflared-again-on-the-next-use-when-the.patch"
+
+[[patch]]
+name = "computers-delete-the-local-vm-start-up-recovery-which-nothin"
+file = "patches/0061-computers-delete-the-local-vm-start-up-recovery-which-nothin.patch"
+
+[[patch]]
+name = "where-it-works-select-computer-offers-the-built-in-browser-o"
+file = "patches/0062-where-it-works-select-computer-offers-the-built-in-browser-o.patch"
+
+[[patch]]
+name = "threads-outside-group-chats-start-thread-is-offered-only-to"
+file = "patches/0063-threads-outside-group-chats-start-thread-is-offered-only-to.patch"
+
+[[patch]]
+name = "cloud-desktop-give-the-no-gvisor-note-to-every-bot-that-star"
+file = "patches/0064-cloud-desktop-give-the-no-gvisor-note-to-every-bot-that-star.patch"
+
+[[patch]]
+name = "home-tests-wait-for-a-later-shared-change-to-arrive-instead"
+file = "patches/0065-home-tests-wait-for-a-later-shared-change-to-arrive-instead.patch"
+
+[[patch]]
+name = "home-merge-each-device-s-changes-record-by-record-so-changes"
+file = "patches/0066-home-merge-each-device-s-changes-record-by-record-so-changes.patch"
+
+[[patch]]
+name = "bot-list-keep-an-offline-device-s-group-chats-listed-and-mar"
+file = "patches/0067-bot-list-keep-an-offline-device-s-group-chats-listed-and-mar.patch"
+
+[[patch]]
+name = "inbox-list-the-cards-and-lines-of-bots-on-the-owner-s-other"
+file = "patches/0068-inbox-list-the-cards-and-lines-of-bots-on-the-owner-s-other.patch"
+
+[[patch]]
+name = "bot-list-copy-pictures-and-files-attached-to-a-message-for-a"
+file = "patches/0069-bot-list-copy-pictures-and-files-attached-to-a-message-for-a.patch"
+
+[[patch]]
+name = "home-a-composio-key-saved-on-one-device-is-used-on-every-dev"
+file = "patches/0070-home-a-composio-key-saved-on-one-device-is-used-on-every-dev.patch"
+
+[[patch]]
+name = "home-apps-connected-with-a-pasted-token-on-one-device-work-o"
+file = "patches/0071-home-apps-connected-with-a-pasted-token-on-one-device-work-o.patch"

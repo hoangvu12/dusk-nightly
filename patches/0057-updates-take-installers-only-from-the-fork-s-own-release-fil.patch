@@ -1,0 +1,288 @@
+From b87432e1b56c82faecc12ce40fd55c30b05109fd Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 12:10:02 +0700
+Subject: [PATCH] Updates: take installers only from the fork's own release
+ files, and say so in the updater's notes
+
+---
+ electron/app-update-linux.mjs             |  5 ++---
+ electron/app-update-linux.node-test.mjs   | 18 +++++-------------
+ electron/app-update-windows.node-test.mjs | 10 +++++-----
+ electron/app-update.d.mts                 |  1 -
+ electron/app-update.mjs                   | 20 ++++++--------------
+ electron/app-update.node-test.mjs         |  9 ++++-----
+ electron/fork-release-feed.node-test.mjs  |  5 +++++
+ 7 files changed, 27 insertions(+), 41 deletions(-)
+
+diff --git a/electron/app-update-linux.mjs b/electron/app-update-linux.mjs
+index ec7621e17b24153170a53f2e4c2c6df954b72663..d04a38e9ed8dbca464a8994b1d7c3baafc7cdbc2 100644
+--- a/electron/app-update-linux.mjs
++++ b/electron/app-update-linux.mjs
+@@ -6,7 +6,7 @@
+ import { accessSync, chmodSync, closeSync, constants, copyFileSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+ import { basename, dirname, join } from "node:path";
+ 
+-import { assetIn, mirrorUrl, newer, zipUrl } from "./app-update.mjs";
++import { assetIn, newer, zipUrl } from "./app-update.mjs";
+ import { hashOf } from "./app-update-download.mjs";
+ 
+ /** what the updater left in its folder after a swap: `{ version }` */
+@@ -19,8 +19,7 @@ export function swappedVersion(dir) {
+ 
+ /** the release's AppImage in a SHA256SUMS text: `{ name, sha256 }`, or null (only x64 AppImages are built) */
+ export const appImageIn = (sums, version) => assetIn(sums, `DuskBot-${version}-x86_64.AppImage`);
+-/** dusk.bot's copy, then the downloads repo's stable name (the same bytes, checked against the same sha256) */
+-export const appImageSources = (version, name) => [mirrorUrl(version, name), zipUrl(version, "DuskBot.AppImage")];
++export const appImageSources = (version, name) => [zipUrl(version, name)];
+ 
+ const writableDir = (dir) => { try { accessSync(dir, constants.W_OK); return true; } catch { return false; } };
+ const isFile = (file) => { try { return statSync(file).isFile(); } catch { return false; } };
+diff --git a/electron/app-update-linux.node-test.mjs b/electron/app-update-linux.node-test.mjs
+index 7a477fd2ac09ad755704db7f63b399db29a6861c..5bf9d390ea189d5d1c8f0eba4e793473d8db950a 100644
+--- a/electron/app-update-linux.node-test.mjs
++++ b/electron/app-update-linux.node-test.mjs
+@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import test from "node:test";
+ 
+-import { createAppUpdater, DESKTOP_MANIFEST_URL, mirrorUrl, sumsUrl, zipUrl } from "./app-update.mjs";
++import { createAppUpdater, DESKTOP_MANIFEST_URL, sumsUrl, zipUrl } from "./app-update.mjs";
+ import { appImageIn, appImageInstaller, appImagePlace, appImageSources, appImageUpdates, relaunchArgs, SWAPPED, swappedMode, swappedVersion } from "./app-update-linux.mjs";
+ 
+ const { privateKey } = generateKeyPairSync("ed25519");
+@@ -27,7 +27,7 @@ function world({ served = Buffer.from(NEW), routes: extra = {}, blocked, current
+   const routes = new Map([
+     [DESKTOP_MANIFEST_URL, JSON.stringify(manifest("1.1.0", sums))],
+     [sumsUrl("1.1.0"), sums],
+-    ...(served ? [[mirrorUrl("1.1.0", IMAGE), served]] : []),
++    ...(served ? [[zipUrl("1.1.0", IMAGE), served]] : []),
+     ...Object.entries(extra),
+   ]);
+   const root = mkdtempSync(join(tmpdir(), "dusk-appimage-update-"));
+@@ -62,7 +62,7 @@ test("an AppImage downloads its release, checked against the signed sums, and re
+   assert.deepEqual(readdirSync(join(w.root, "Applications")), ["Dusk Bot.AppImage"]);
+   assert.equal(existsSync(join(w.dir, IMAGE)), false);
+   assert.equal(swappedVersion(w.dir), "1.1.0");
+-  assert.equal(w.fetched.at(-1), mirrorUrl("1.1.0", IMAGE));
++  assert.equal(w.fetched.at(-1), zipUrl("1.1.0", IMAGE));
+   assert.equal(w.updater.state().ready, "1.1.0");
+   assert.equal(w.updater.restart(), true);
+   assert.deepEqual(w.relaunched, [w.target]);
+@@ -70,14 +70,6 @@ test("an AppImage downloads its release, checked against the signed sums, and re
+   done(w);
+ });
+ 
+-test("without dusk.bot's copy it takes the downloads repo's stable AppImage", LINUX_SWAP, async () => {
+-  assert.deepEqual(appImageSources("1.1.0", IMAGE), [mirrorUrl("1.1.0", IMAGE), zipUrl("1.1.0", "DuskBot.AppImage")]);
+-  const w = world({ served: undefined, routes: { [zipUrl("1.1.0", "DuskBot.AppImage")]: Buffer.from(NEW) } });
+-  assert.equal(await w.updater.check(), "1.1.0");
+-  assert.equal(readFileSync(w.target, "utf8"), NEW);
+-  done(w);
+-});
+-
+ test("an AppImage whose bytes do not match the signed sums is never put in place", LINUX_SWAP, async () => {
+   const w = world({ served: Buffer.from("tampered bytes") });
+   assert.equal(await w.updater.check(), null);
+@@ -91,7 +83,7 @@ test("an AppImage whose bytes do not match the signed sums is never put in place
+ test("an AppImage in a folder it can't write gets a link to the new AppImage instead", async () => {
+   const w = world({ blocked: "readonly" });
+   assert.equal(await w.updater.check(), null);
+-  assert.deepEqual(w.updater.state().manual, { version: "1.1.0", url: mirrorUrl("1.1.0", IMAGE) });
++  assert.deepEqual(w.updater.state().manual, { version: "1.1.0", url: zipUrl("1.1.0", IMAGE) });
+   assert.equal(w.failures[0].reason, "read_only");
+   assert.equal(readFileSync(w.target, "utf8"), "old appimage bytes");
+   done(w);
+@@ -120,7 +112,7 @@ test("a version that was swapped in while this app stays older is offered by han
+   mkdirSync(w.dir, { recursive: true });
+   writeFileSync(join(w.dir, SWAPPED), JSON.stringify({ version: "1.1.0" }));
+   assert.equal(await w.updater.check(), null);
+-  assert.equal(w.updater.state().manual?.url, mirrorUrl("1.1.0", IMAGE));
++  assert.equal(w.updater.state().manual?.url, zipUrl("1.1.0", IMAGE));
+   assert.equal(await w.updater.check({ again: true }), "1.1.0");
+   done(w);
+ });
+diff --git a/electron/app-update-windows.node-test.mjs b/electron/app-update-windows.node-test.mjs
+index 9b2025861d487f0f5c8a0cb9867aacf9138ba0a5..f137da149fabb5fac0e9fadebaaffb6be255b180 100644
+--- a/electron/app-update-windows.node-test.mjs
++++ b/electron/app-update-windows.node-test.mjs
+@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import test from "node:test";
+ 
+-import { createAppUpdater, DESKTOP_MANIFEST_URL, mirrorUrl, setupIn, setupSources, sumsUrl } from "./app-update.mjs";
++import { createAppUpdater, DESKTOP_MANIFEST_URL, setupIn, setupSources, sumsUrl, zipUrl } from "./app-update.mjs";
+ import { isPidAlive, nsisInstaller, packagedResourcesReady, setupArgs, startAfterWindowsInstall, TRIED, waitForWindowsInstall, windowsPlace } from "./app-update-windows.mjs";
+ 
+ const { privateKey } = generateKeyPairSync("ed25519");
+@@ -23,7 +23,7 @@ function world({ exe = Buffer.from("setup bytes"), routes: extra = {}, installer
+   const routes = new Map([
+     [DESKTOP_MANIFEST_URL, JSON.stringify(manifest("1.1.0", sums))],
+     [sumsUrl("1.1.0"), sums],
+-    ...(exe ? [[mirrorUrl("1.1.0", SETUP), exe]] : []),
++    ...(exe ? [[zipUrl("1.1.0", SETUP), exe]] : []),
+     ...Object.entries(extra),
+   ]);
+   const w = { fetched: [], prepared: [], installed: 0, failures: [], told: 0, dir: mkdtempSync(join(tmpdir(), "dusk-win-update-")) };
+@@ -49,7 +49,7 @@ test("windows downloads the release's installer from the fork's releases, checke
+   assert.equal(w.prepared.length, 1);
+   assert.equal(w.prepared[0].bytes, "setup bytes");
+   assert.equal(w.prepared[0].file, join(w.dir, SETUP));
+-  assert.equal(w.fetched.at(-1), mirrorUrl("1.1.0", SETUP));
++  assert.equal(w.fetched.at(-1), zipUrl("1.1.0", SETUP));
+   assert.equal(w.updater.state().ready, "1.1.0");
+   done(w);
+ });
+@@ -121,7 +121,7 @@ test("a version whose installer ran but did not install is offered by hand, unti
+   } });
+   assert.equal(await w.updater.check(), null);
+   assert.equal(w.prepared.length, 0);
+-  assert.deepEqual(w.updater.state().manual, { version: "1.1.0", url: mirrorUrl("1.1.0", SETUP) });
++  assert.deepEqual(w.updater.state().manual, { version: "1.1.0", url: zipUrl("1.1.0", SETUP) });
+   assert.equal(w.failures.at(-1).reason, "did_not_install");
+   assert.equal(await w.updater.check({ again: true }), "1.1.0");
+   assert.equal(w.prepared.length, 1);
+@@ -145,7 +145,7 @@ test("only an NSIS install it can write updates itself; the portable zip is poin
+   const w = world({ blocked: "portable" });
+   assert.equal(await w.updater.check(), null);
+   assert.equal(w.prepared.length, 0);
+-  assert.deepEqual(w.updater.state().manual, { version: "1.1.0", url: mirrorUrl("1.1.0", SETUP) });
++  assert.deepEqual(w.updater.state().manual, { version: "1.1.0", url: zipUrl("1.1.0", SETUP) });
+   assert.equal(w.failures.at(-1).reason, "portable");
+   done(w);
+ });
+diff --git a/electron/app-update.d.mts b/electron/app-update.d.mts
+index 4b81a7eb14118a211468b0208cdf722f242a6e19..ddc401a5613444391bceab6ecf4f579a041828d0 100644
+--- a/electron/app-update.d.mts
++++ b/electron/app-update.d.mts
+@@ -39,7 +39,6 @@ export declare function createPolicyGuard(options: { fetchImpl?: typeof fetch; k
+ export declare function sumsUrl(version: string): string;
+ export declare function zipUrl(version: string, name: string): string;
+ export declare const DOWNLOAD_PAGE: string;
+-export declare function mirrorUrl(version: string, name: string): string;
+ export declare function zipSources(version: string, name: string): string[];
+ export declare function installerIn(sums: string, version: string, platform: string, options?: { appImage?: boolean }): string | null;
+ export declare function installerUrl(version: string, name: string | null, fetchImpl?: typeof fetch): Promise<string>;
+diff --git a/electron/app-update.mjs b/electron/app-update.mjs
+index 3c5d29541760b4c9b978d7604b4f089289c01daf..62d0c3bf7af110d6195d3305f4ca0758db254071 100644
+--- a/electron/app-update.mjs
++++ b/electron/app-update.mjs
+@@ -1,6 +1,6 @@
+ // the mac app installs its own updates. a signed latest.json names the version and the sha256 of that
+-// release's SHA256SUMS; the zip for this mac's arch is downloaded from the public downloads repo (or dusk.bot's copy,
+-// app-update-download.mjs), checked against those sums, and handed to Electron's autoUpdater (Squirrel.Mac) through a
++// release's SHA256SUMS; the zip for this mac's arch is downloaded from the release (app-update-download.mjs), checked
++// against those sums, and handed to Electron's autoUpdater (Squirrel.Mac) through a
+ // feed on 127.0.0.1 that only this process knows.
+ // Squirrel.Mac installs only an app signed with the same Developer ID as the running one (its designated requirement),
+ // and only one it can replace where it runs, so an unsigned build, or one run from a disk image or a translocated copy,
+@@ -41,7 +41,6 @@ const slowUnpack = (error) => error instanceof UpdateError && error.stage === "i
+ /** CI's release keys (apps/cloud-service/src/release-signing.ts pins the same ones; a test keeps them equal) */
+ export const RELEASE_KEYS = Object.freeze([{ kid: "nightly-2026-12", x: "YoWj-lmUhEIsImxR8izZQK3mQ2mMr6HvuloIYwmMprQ" }]);
+ const CHECK_EVERY_MS = 30 * 60_000;
+-/** each check lands somewhere in this much more, so every app does not ask dusk.bot in the same minute */
+ const JITTER_MS = 10 * 60_000;
+ export const POLICY_SOURCES = Object.freeze([`${RELEASES}/download/feed/update-policy.json`]);
+ const SEMVER = /^\d+\.\d+\.\d+$/;
+@@ -298,8 +297,6 @@ export function justUpdated(memory, current, installedHere = () => false) {
+ }
+ 
+ export const DOWNLOAD_PAGE = RELEASES;
+-export const mirrorUrl = zipUrl;
+-/** where a release's update zip can come from, in the order they are tried */
+ export const zipSources = (version, name) => [zipUrl(version, name)];
+ export const blocksSources = (version, name) => [zipUrl(version, name)];
+ 
+@@ -326,9 +323,6 @@ const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+ 
+ export const setupSources = (version, name) => [zipUrl(version, name)];
+ 
+-// the downloads repo keeps the installers under the stable names dusk.bot/download links to
+-const STABLE = { "setup.exe": "DuskBot-setup.exe", "x86_64.AppImage": "DuskBot.AppImage", "amd64.deb": "DuskBot-amd64.deb" };
+-
+ /** the installer someone on `platform` runs by hand, named as SHA256SUMS names it, or null */
+ export function installerIn(sums, version, platform, { appImage = false } = {}) {
+   const end = platform === "win32" ? "setup.exe" : platform === "linux" ? (appImage ? "x86_64.AppImage" : "amd64.deb") : null;
+@@ -337,15 +331,13 @@ export function installerIn(sums, version, platform, { appImage = false } = {})
+   return String(sums).split("\n").some((line) => /^[0-9a-f]{64} {2}/.test(line.trim()) && line.trim().slice(66) === name) ? name : null;
+ }
+ 
+-/** a link that downloads `name` itself: dusk.bot's copy when it has one, else the downloads repo's, else the download page */
+ export async function installerUrl(version, name, fetchImpl = fetch) {
+   if (!name) return DOWNLOAD_PAGE;
+   try {
+-    const answer = await fetchImpl(mirrorUrl(version, name), { method: "HEAD", signal: AbortSignal.timeout(15_000) });
+-    if (answer.ok) return mirrorUrl(version, name);
+-  } catch { /* the downloads repo then */ }
+-  const stable = STABLE[name.slice(`DuskBot-${version}-`.length)];
+-  return stable ? zipUrl(version, stable) : DOWNLOAD_PAGE;
++    const answer = await fetchImpl(zipUrl(version, name), { method: "HEAD", signal: AbortSignal.timeout(15_000) });
++    if (answer.ok) return zipUrl(version, name);
++  } catch {}
++  return DOWNLOAD_PAGE;
+ }
+ 
+ /**
+diff --git a/electron/app-update.node-test.mjs b/electron/app-update.node-test.mjs
+index 101574454f9170597d494b8970d2e6dffbde2e77..cb792b03a288fe9ce408543cf2b3beba0d70974d 100644
+--- a/electron/app-update.node-test.mjs
++++ b/electron/app-update.node-test.mjs
+@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import test from "node:test";
+ 
+-import { blocksSources, createAppUpdater, DESKTOP_MANIFEST_URL, DOWNLOAD_PAGE, installerIn, installerUrl, justUpdated, LOOKUP_BACKOFF_MS, mirrorUrl, OFFLINE_CHECKS_BEFORE_FAILED, POLICY_SOURCES, SLOW_UNPACKS_BEFORE_FAILED, quietNow, RELEASE_KEYS, SKEWED_IDLE_MS, storedBucket, sumsUrl, updatePlace, verifiedRelease, zipIn, zipUrl } from "./app-update.mjs";
++import { blocksSources, createAppUpdater, DESKTOP_MANIFEST_URL, DOWNLOAD_PAGE, installerIn, installerUrl, justUpdated, LOOKUP_BACKOFF_MS, OFFLINE_CHECKS_BEFORE_FAILED, POLICY_SOURCES, SLOW_UNPACKS_BEFORE_FAILED, quietNow, RELEASE_KEYS, SKEWED_IDLE_MS, storedBucket, sumsUrl, updatePlace, verifiedRelease, zipIn, zipUrl } from "./app-update.mjs";
+ import { blockMap } from "./app-update-blocks.mjs";
+ import { failReason, resumableDownload, UpdateError } from "./app-update-download.mjs";
+ import { updateFailStage } from "./experience-relay.mjs";
+@@ -329,7 +329,6 @@ test("a mac that wakes mid-download goes on at once from where it got", async ()
+   const url = zipUrl("1.1.0", "DuskBot-1.1.0-arm64.zip");
+   let tries = 0;
+   const w = world({ zip, download: { stallMs: 60_000, wait: async (ms) => { assert.equal(ms, 0, "a wake waits for nothing"); } }, extra: { [url]: (init) => (++tries === 1 ? breaks(zip.subarray(0, 1000), "stall", zip.length) : served(zip, init)) } });
+-  w.routes.set(mirrorUrl("1.1.0", "DuskBot-1.1.0-arm64.zip"), (init) => served(zip, init));
+   const checking = w.updater.check();
+   await new Promise((resolve) => setTimeout(resolve, 30));
+   w.updater.soon();
+@@ -393,8 +392,8 @@ test("a translocated or disk-image copy is asked to move, an unwritable folder d
+   done(readonly);
+ });
+ 
+-test("Windows and Linux are given their own installer: dusk.bot's copy, or the downloads repo's", async () => {
+-  const exe = mirrorUrl("1.1.0", "DuskBot-1.1.0-setup.exe");
++test("Windows and Linux are given their own installer, or the releases page", async () => {
++  const exe = zipUrl("1.1.0", "DuskBot-1.1.0-setup.exe");
+   const win = world({ installs: false, platform: "win32", extra: { [exe]: "exe" } });
+   assert.equal(await win.updater.check(), null);
+   assert.deepEqual(win.updater.state(), { ...IDLE, available: "1.1.0", manual: { version: "1.1.0", url: exe } });
+@@ -403,7 +402,7 @@ test("Windows and Linux are given their own installer: dusk.bot's copy, or the d
+   done(win);
+   const linux = world({ installs: false, platform: "linux" });
+   await linux.updater.check();
+-  assert.equal(linux.updater.state().manual.url, zipUrl("1.1.0", "DuskBot-amd64.deb"), "no copy on dusk.bot: the downloads repo's stable name");
++  assert.equal(linux.updater.state().manual.url, DOWNLOAD_PAGE);
+   done(linux);
+   assert.equal(installerIn(`${"a".repeat(64)}  DuskBot-1.1.0-x86_64.AppImage\n`, "1.1.0", "linux", { appImage: true }), "DuskBot-1.1.0-x86_64.AppImage");
+   assert.equal(installerIn(`${"a".repeat(64)}  DuskBot-1.1.0-amd64.deb\n`, "1.1.0", "linux", { appImage: true }), null);
+diff --git a/electron/fork-release-feed.node-test.mjs b/electron/fork-release-feed.node-test.mjs
+index baa7cb201eba737107e27504aa2612acc6bbec57..33ab729e90f888b56d00624a88ee9cbb4bc06e68 100644
+--- a/electron/fork-release-feed.node-test.mjs
++++ b/electron/fork-release-feed.node-test.mjs
+@@ -6,6 +6,7 @@ import { join } from "node:path";
+ import test from "node:test";
+ 
+ import { createAppUpdater, newer, setupIn, setupSources } from "./app-update.mjs";
++import { appImageSources } from "./app-update-linux.mjs";
+ 
+ const FORK = "https://github.com/hoangvu12/dusk-nightly/releases";
+ const RUNNING = "0.2.47-nightly.202612150300", NEXT = "0.2.47-nightly.202612160300";
+@@ -59,6 +60,10 @@ test("a windows install takes the next nightly's installer from the fork's relea
+   rmSync(w.dir, { recursive: true, force: true });
+ });
+ 
++test("an AppImage downloads only its own release file", () => {
++  const image = `DuskBot-${NEXT}-x86_64.AppImage`;
++  assert.deepEqual(appImageSources(NEXT, image), [`${FORK}/download/v${NEXT}/${image}`]);
++});
+ test("a manifest another key signed installs nothing", async () => {
+   const w = windowsInstall({ manifestKey: generateKeyPairSync("ed25519").privateKey });
+   assert.equal(await w.updater.check(), null);

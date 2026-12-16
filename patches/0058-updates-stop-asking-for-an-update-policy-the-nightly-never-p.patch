@@ -1,0 +1,178 @@
+From d37dbf4102b14c1faa1158d65b4c0102c50d47c3 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 12:12:19 +0700
+Subject: [PATCH] Updates: stop asking for an update policy the nightly never
+ publishes
+
+---
+ electron/app-update.mjs                  |  4 +---
+ electron/app-update.node-test.mjs        | 19 ++++++++++---------
+ electron/fork-release-feed.node-test.mjs |  2 +-
+ electron/update-notice.node-test.mjs     | 16 +++++++++-------
+ 4 files changed, 21 insertions(+), 20 deletions(-)
+
+diff --git a/electron/app-update.mjs b/electron/app-update.mjs
+index 62d0c3bf7af110d6195d3305f4ca0758db254071..f3c4a2cef5f99fe3c2ad6d8c8ad61e5d27fc57ff 100644
+--- a/electron/app-update.mjs
++++ b/electron/app-update.mjs
+@@ -8,8 +8,6 @@
+ // and an AppImage by replacing its own file (app-update-linux.mjs); a .deb is shown a link to its own installer.
+ // a downloaded update installs when the app quits, or at a quiet moment (locked, or no window focused and nobody touched
+ // the mac for QUIET_IDLE_MS, with no turn, call or dictation running), and the app shows "restart to update" while it waits.
+-// the signed update policy (POLICY_SOURCES) may hold a version back: paused, blocked, below the floor, or outside its staged
+-// rollout share for this install's fixed bucket; a version held back is neither downloaded nor restarted into.
+ import { execFile } from "node:child_process";
+ import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
+ import { accessSync, constants, createReadStream, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+@@ -42,7 +40,7 @@ const slowUnpack = (error) => error instanceof UpdateError && error.stage === "i
+ export const RELEASE_KEYS = Object.freeze([{ kid: "nightly-2026-12", x: "YoWj-lmUhEIsImxR8izZQK3mQ2mMr6HvuloIYwmMprQ" }]);
+ const CHECK_EVERY_MS = 30 * 60_000;
+ const JITTER_MS = 10 * 60_000;
+-export const POLICY_SOURCES = Object.freeze([`${RELEASES}/download/feed/update-policy.json`]);
++export const POLICY_SOURCES = Object.freeze([]);
+ const SEMVER = /^\d+\.\d+\.\d+$/;
+ const RELEASE_VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-nightly\.(\d+))?$/;
+ const AFTER_EVERY_NIGHTLY = Infinity;
+diff --git a/electron/app-update.node-test.mjs b/electron/app-update.node-test.mjs
+index cb792b03a288fe9ce408543cf2b3beba0d70974d..788a4d1a383f67a44d62f6f0fdd853df2734ac60 100644
+--- a/electron/app-update.node-test.mjs
++++ b/electron/app-update.node-test.mjs
+@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import test from "node:test";
+ 
+-import { blocksSources, createAppUpdater, DESKTOP_MANIFEST_URL, DOWNLOAD_PAGE, installerIn, installerUrl, justUpdated, LOOKUP_BACKOFF_MS, OFFLINE_CHECKS_BEFORE_FAILED, POLICY_SOURCES, SLOW_UNPACKS_BEFORE_FAILED, quietNow, RELEASE_KEYS, SKEWED_IDLE_MS, storedBucket, sumsUrl, updatePlace, verifiedRelease, zipIn, zipUrl } from "./app-update.mjs";
++import { blocksSources, createAppUpdater, DESKTOP_MANIFEST_URL, DOWNLOAD_PAGE, installerIn, installerUrl, justUpdated, LOOKUP_BACKOFF_MS, OFFLINE_CHECKS_BEFORE_FAILED, SLOW_UNPACKS_BEFORE_FAILED, quietNow, RELEASE_KEYS, SKEWED_IDLE_MS, storedBucket, sumsUrl, updatePlace, verifiedRelease, zipIn, zipUrl } from "./app-update.mjs";
+ import { blockMap } from "./app-update-blocks.mjs";
+ import { failReason, resumableDownload, UpdateError } from "./app-update-download.mjs";
+ import { updateFailStage } from "./experience-relay.mjs";
+@@ -19,6 +19,7 @@ function manifest(version, sums, kid = "test-desk", key = privateKey) {
+ }
+ const IDLE = { ready: null, available: null, progress: null, checking: false, failed: false, retrying: false, blocked: null, manual: null };
+ const noWait = { wait: async () => {} };
++const POLICY = "https://policy.test/update-policy.json";
+ 
+ /** a Response for `body`, honouring a Range header like GitHub and dusk.bot do */
+ function served(body, init = {}) {
+@@ -58,7 +59,7 @@ function world({ version = "1.1.0", current = "1.0.0", signed = true, zip = Buff
+     },
+     installer: { prepare: async (file, v) => { w.prepared.push({ file, v, bytes: readFileSync(file) }); await prepare(); }, install: () => { w.installed += 1; } },
+     quiet: async () => w.quiet, fallback: { check: async () => { w.told += 1; return null; } }, onState: (s) => w.states.push(s), onFailed: (m, info) => w.failures.push({ m, ...info }),
+-    timers: { setTimeout: (fn) => { w.timers.push(fn); return w.timers.length; }, clearTimeout: () => {} }, ...options,
++    timers: { setTimeout: (fn) => { w.timers.push(fn); return w.timers.length; }, clearTimeout: () => {} }, policySources: [POLICY], ...options,
+   });
+   return w;
+ }
+@@ -91,32 +92,32 @@ function policyDoc(policy, key = privateKey) {
+ }
+ 
+ test("the signed update policy holds a paused, blocked or staged version back, and a newer policy lets it in", async () => {
+-  const paused = world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }) } });
++  const paused = world({ extra: { [POLICY]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }) } });
+   assert.equal(await paused.updater.check(), null);
+   assert.equal(paused.prepared.length, 0);
+   assert.equal(paused.told, 0);
+-  paused.routes.set(POLICY_SOURCES[0], policyDoc({ serial: 3, floor: null, blocked: [] }));
++  paused.routes.set(POLICY, policyDoc({ serial: 3, floor: null, blocked: [] }));
+   assert.equal(await paused.updater.check(), "1.1.0");
+   done(paused);
+ 
+-  const forged = world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }, generateKeyPairSync("ed25519").privateKey) } });
++  const forged = world({ extra: { [POLICY]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }, generateKeyPairSync("ed25519").privateKey) } });
+   assert.equal(await forged.updater.check(), "1.1.0", "a policy no pinned key signed holds nothing back");
+   done(forged);
+ 
+-  const staged = (bucket) => world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => bucket } });
++  const staged = (bucket) => world({ extra: { [POLICY]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => bucket } });
+   const inside = staged(19), outside = staged(20);
+   assert.equal(await inside.updater.check(), "1.1.0");
+   assert.equal(await outside.updater.check(), null);
+   done(inside); done(outside);
+ 
+-  const linked = (server) => world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => 80, serverRuns: () => server } });
++  const linked = (server) => world({ extra: { [POLICY]: policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "1.1.0": 20 } }) }, options: { bucket: () => 80, serverRuns: () => server } });
+   const runsIt = linked("1.1.0"), runsNewer = linked("1.2.0"), runsOlder = linked("1.0.0"), none = linked(null);
+   assert.equal(await runsIt.updater.check(), "1.1.0", "the own server already runs it");
+   assert.equal(await runsNewer.updater.check(), "1.1.0");
+   assert.equal(await runsOlder.updater.check(), null);
+   assert.equal(await none.updater.check(), null);
+   done(runsIt); done(runsNewer); done(runsOlder); done(none);
+-  const pausedLinked = world({ extra: { [POLICY_SOURCES[0]]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }) }, options: { serverRuns: () => "1.1.0" } });
++  const pausedLinked = world({ extra: { [POLICY]: policyDoc({ serial: 2, floor: null, blocked: [], paused: true }) }, options: { serverRuns: () => "1.1.0" } });
+   assert.equal(await pausedLinked.updater.check(), null, "a pause still holds");
+   done(pausedLinked);
+ });
+@@ -124,7 +125,7 @@ test("the signed update policy holds a paused, blocked or staged version back, a
+ test("a policy that pauses after the download keeps the quiet restart from happening", async () => {
+   const w = world();
+   await w.updater.check();
+-  w.routes.set(POLICY_SOURCES[0], policyDoc({ serial: 5, floor: null, blocked: [], paused: true }));
++  w.routes.set(POLICY, policyDoc({ serial: 5, floor: null, blocked: [], paused: true }));
+   await w.updater.check();
+   w.quiet = true;
+   await w.timers.shift()();
+diff --git a/electron/fork-release-feed.node-test.mjs b/electron/fork-release-feed.node-test.mjs
+index 33ab729e90f888b56d00624a88ee9cbb4bc06e68..96593401ff668f9eba0885fbdc0498498a184ecd 100644
+--- a/electron/fork-release-feed.node-test.mjs
++++ b/electron/fork-release-feed.node-test.mjs
+@@ -56,7 +56,7 @@ test("a windows install takes the next nightly's installer from the fork's relea
+   assert.equal(await w.updater.check(), NEXT);
+   assert.deepEqual(w.prepared, [{ version: NEXT, bytes: "next setup bytes" }]);
+   assert.deepEqual(w.fetched.filter((url) => !url.startsWith(FORK)), []);
+-  assert.deepEqual(w.fetched.slice(0, 2), [`${FORK}/download/feed/latest.json`, `${FORK}/download/v${NEXT}/SHA256SUMS`]);
++  assert.deepEqual(w.fetched, [`${FORK}/download/feed/latest.json`, `${FORK}/download/v${NEXT}/SHA256SUMS`, `${FORK}/download/v${NEXT}/${SETUP}`]);
+   rmSync(w.dir, { recursive: true, force: true });
+ });
+ 
+diff --git a/electron/update-notice.node-test.mjs b/electron/update-notice.node-test.mjs
+index bc5169fde44db222b5beb05a5634abd41fa95c06..94bf848ebc26742541b0506681aaca895068bc61 100644
+--- a/electron/update-notice.node-test.mjs
++++ b/electron/update-notice.node-test.mjs
+@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
+ import { createHash, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
+ import test from "node:test";
+ 
+-import { createPolicyGuard, POLICY_SOURCES } from "./app-update.mjs";
++import { createPolicyGuard } from "./app-update.mjs";
+ import { createUpdateNotice } from "./update-notice.mjs";
+ 
++const POLICY = "https://policy.test/update-policy.json";
++
+ function setup(answer, extra = {}) {
+   const notes = [], opened = [];
+   let saved = null;
+@@ -56,19 +58,19 @@ test("a failing server is logged, never thrown", async () => {
+ });
+ 
+ test("a release the signed policy holds back from this install is not told, and is told once the rollout reaches it", async () => {
+-  const routes = new Map([[POLICY_SOURCES[0], policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "0.1.150": 20 } })]]);
++  const routes = new Map([[POLICY, policyDoc({ serial: 1, floor: null, blocked: [], rollout: { "0.1.150": 20 } })]]);
+   const fetchImpl = async url => routes.has(url) ? new Response(routes.get(url), { status: 200 }) : new Response("no", { status: 404 });
+   const answer = { current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://github.com/hoangvu12/dusk-nightly/releases" };
+   const lines = [];
+-  const outside = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, bucket: () => 80 }).held, log: line => lines.push(line) });
++  const outside = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, sources: [POLICY], bucket: () => 80 }).held, log: line => lines.push(line) });
+   assert.equal(await outside.notice.check(), null);
+   assert.equal(await outside.notice.check(), null);
+   assert.equal(outside.notes.length, 0);
+   assert.equal(outside.opened.length, 0);
+   assert.deepEqual(lines, ["update notice: 0.1.150 is held back (rollout)"]);
+-  const inside = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, bucket: () => 5 }).held });
++  const inside = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, sources: [POLICY], bucket: () => 5 }).held });
+   assert.equal(await inside.notice.check(), "0.1.150");
+-  routes.set(POLICY_SOURCES[0], policyDoc({ serial: 2, floor: null, blocked: [] }));
++  routes.set(POLICY, policyDoc({ serial: 2, floor: null, blocked: [] }));
+   assert.equal(await outside.notice.check(), "0.1.150");
+   assert.equal(outside.notes.length, 1);
+ });
+@@ -76,8 +78,8 @@ test("a release the signed policy holds back from this install is not told, and
+ test("a paused or blocked release is not told, and a policy no source gives holds nothing back", async () => {
+   const answer = { current: "0.1.141", install: "desktop", available: true, latest: "0.1.150", releaseUrl: "https://github.com/hoangvu12/dusk-nightly/releases" };
+   for (const policy of [{ serial: 3, floor: null, blocked: [], paused: true }, { serial: 3, floor: null, blocked: ["0.1.150"] }]) {
+-    const fetchImpl = async url => url === POLICY_SOURCES[0] ? new Response(policyDoc(policy), { status: 200 }) : new Response("no", { status: 404 });
+-    const { notice, notes } = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, bucket: () => 0 }).held });
++    const fetchImpl = async url => url === POLICY ? new Response(policyDoc(policy), { status: 200 }) : new Response("no", { status: 404 });
++    const { notice, notes } = setup(answer, { held: createPolicyGuard({ fetchImpl, keys, sources: [POLICY], bucket: () => 0 }).held });
+     assert.equal(await notice.check(), null);
+     assert.equal(notes.length, 0);
+   }

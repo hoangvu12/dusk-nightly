@@ -1,0 +1,115 @@
+From 8e731a69ed48bf24315c8e6b59150be6c0b3211e Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 14:03:06 +0700
+Subject: [PATCH] Computers: a bot's E2B sandbox is deleted when the bot is
+ deleted, moves to another Device or works on another computer
+
+---
+ server/computer-choice.e2e.test.ts  | 22 ++++++++++++++++++++++
+ server/computers/computer-choice.ts |  1 +
+ server/computers/computers.ts       | 11 +++++++++++
+ server/computers/e2b-computers.ts   |  6 ++++++
+ 4 files changed, 40 insertions(+)
+
+diff --git a/server/computer-choice.e2e.test.ts b/server/computer-choice.e2e.test.ts
+index ef41ee7e1b97ed85c798adc84a435040374c7d49..d6cb35e8175fced72f19025cd41b238594120a83 100644
+--- a/server/computer-choice.e2e.test.ts
++++ b/server/computer-choice.e2e.test.ts
+@@ -19,6 +19,8 @@ let fake: Awaited<ReturnType<typeof startFakeE2b>>;
+ let server: RestartableServer;
+ let scratch: string;
+ let toolsFile: string;
++let boxComputer: WireComputer;
++let e2bComputer: WireComputer;
+ const ENV_KEYS = ["DUSK_E2B_API_URL", "DUSK_VERIFY_HOME_OUTSIDE", "FAKE_CLAUDE_MCP_TOOLS_FILE", "FAKE_CLAUDE_REPLIES"] as const;
+ const envBefore = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
+ 
+@@ -72,8 +74,10 @@ describe("Auto picks the owner's SSH box first and E2B when it can't, and select
+     server = await launchRestartableServer({ pathFirst: sshDir() });
+     const box = await api<{ computer: WireComputer }>("/api/computers", { method: "POST", body: { name: "Studio box", address: "dusk@127.0.0.1:1", secret: BOX_KEY } });
+     expect(box.status, JSON.stringify(box.body)).toBe(201);
++    boxComputer = box.body.computer;
+     const e2b = await api<{ computer: WireComputer }>("/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B", address: "", secret: E2B_KEY } });
+     expect(e2b.status, JSON.stringify(e2b.body)).toBe(201);
++    e2bComputer = e2b.body.computer;
+   }, 90_000);
+ 
+   afterAll(async () => {
+@@ -127,4 +131,22 @@ describe("Auto picks the owner's SSH box first and E2B when it can't, and select
+     expect(resultJson(elsewhere)).toMatchObject({ chosenComputer: null });
+   }, 240_000);
+ 
++  it("deletes a bot's sandbox once the bot is set to another computer or deleted", async () => {
++    const onE2b = async (name: string) => {
++      const bot = (await api<{ bot: Bot }>("/api/bots", { method: "POST", body: { name } })).body.bot;
++      expect((await api(`/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "cloud", vpsAlias: e2bComputer.alias, browser: false } })).status).toBe(200);
++      await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
++      expect(sandboxesOf(bot.id)).toHaveLength(1);
++      return bot;
++    };
++    const moving = await onE2b("Moves to the box");
++    expect((await api(`/api/bots/${moving.id}`, { method: "PATCH", body: { vpsAlias: boxComputer.alias } })).status).toBe(200);
++    await expect.poll(() => sandboxesOf(moving.id).length, { timeout: 20_000 }).toBe(0);
++
++    const leaving = await onE2b("Leaves");
++    const staying = await onE2b("Stays");
++    expect((await api(`/api/bots/${leaving.id}`, { method: "DELETE" })).status).toBe(200);
++    await expect.poll(() => sandboxesOf(leaving.id).length, { timeout: 20_000 }).toBe(0);
++    expect(sandboxesOf(staying.id), "a bot still set to E2B keeps its sandbox").toHaveLength(1);
++  }, 180_000);
+ });
+diff --git a/server/computers/computer-choice.ts b/server/computers/computer-choice.ts
+index 832dce067633c9abf3a542fc713bc3eff6d834d5..c810c6a3274267f25bdbe4d41abb6a2cfe0b34f5 100644
+--- a/server/computers/computer-choice.ts
++++ b/server/computers/computer-choice.ts
+@@ -34,6 +34,7 @@ export function createComputerChoice(deps: { dataDir: string; computers(): WireC
+ 
+   return {
+     alias: (botId: string, threadId: string): string | null => chosen(botId, threadId)?.alias ?? null,
++    chosenByThreadsOf: (botId: string): Set<string> => new Set(Object.entries(load()).filter(([pinned]) => pinned.startsWith(`${botId} `)).map(([, id]) => id)),
+     async route(ctx: ComputerChoiceContext): Promise<typeof PASS | void> {
+       if (ctx.path !== CHOICE) return PASS;
+       const computers = deps.computers();
+diff --git a/server/computers/computers.ts b/server/computers/computers.ts
+index e885c7e1e678890c09633b4161da8ae3582dcbe3..11d095c988464bcd388b17fc3accd96febf400be 100644
+--- a/server/computers/computers.ts
++++ b/server/computers/computers.ts
+@@ -186,10 +186,21 @@ export function startComputers(deps: ComputersDeps) {
+     },
+   });
+ 
++  let forgetting: Promise<void> | null = null;
++  const usesSandboxOf = (computerId: string, botId: string) => {
++    const bot = deps.store.bots.find((one) => one.id === botId);
++    if (!bot) return false;
++    const onAuto = !bot.vpsAlias && (bot.computer === undefined || bot.computer === "cloud");
++    return onAuto || bot.vpsAlias === aliasOf({ id: computerId, kind: "e2b" }) || choice.chosenByThreadsOf(botId).has(computerId);
++  };
++
+   function apply(): void {
+     const list = load();
+     moveBotsOffRemoved(list);
+     writeSshHosts(list);
++    forgetting ??= e2b.forgetBots(usesSandboxOf, e2bIds(list))
++      .catch((error: unknown) => console.warn(`computers: ${(error as Error).message}`))
++      .finally(() => { forgetting = null; });
+   }
+ 
+   const timer = setInterval(() => {
+diff --git a/server/computers/e2b-computers.ts b/server/computers/e2b-computers.ts
+index 8970c31ea59d7f36c794c060fd5913a5abb2ca8e..3acfebb9286e7d1696fd4e8333cc98f07838ecf2 100644
+--- a/server/computers/e2b-computers.ts
++++ b/server/computers/e2b-computers.ts
+@@ -40,6 +40,12 @@ export function createE2bComputers(deps: E2bComputersDeps) {
+     activity: (computerId: string, botId: string) => sandboxes.get(computerId)?.activity(botId),
+     hostBlocks: (computerIds: string[]) => computerIds.map((id) => of(id).hostBlocks()).join(""),
+     hostBlock: (computerId: string, botId: string, host: string) => of(computerId).hostBlock(botId, host),
++    async forgetBots(keep: (computerId: string, botId: string) => boolean, computerIds: string[]): Promise<void> {
++      for (const computerId of computerIds) {
++        const sandboxesHere = of(computerId);
++        for (const botId of sandboxesHere.bots()) if (!keep(computerId, botId)) await sandboxesHere.remove(botId);
++      }
++    },
+     async remove(computerId: string): Promise<void> {
+       const gone = of(computerId);
+       await gone.removeEverywhere();

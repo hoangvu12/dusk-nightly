@@ -1,0 +1,94 @@
+From 8839796d9982a473293382be91bdb6316fc68362 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 12:32:01 +0700
+Subject: [PATCH] Cloud desktop: give the no-gVisor note to every bot that
+ starts on such a box, and only when that is why it is strict
+
+---
+ docs/byo-vps.md            |  2 +-
+ server/bot-desktop.test.ts | 24 ++++++++++++++++++++++++
+ server/bot-desktop.ts      |  6 ++++--
+ 3 files changed, 29 insertions(+), 3 deletions(-)
+
+diff --git a/docs/byo-vps.md b/docs/byo-vps.md
+index cccfdb21d1075bfb630b88e1529f7bb96f9bd405..cef2f9abcfcf87eeed055b1fb49ec3b1ae0eca3e 100644
+--- a/docs/byo-vps.md
++++ b/docs/byo-vps.md
+@@ -27,7 +27,7 @@ passphrase, and never runs an agent remotely.
+ - **On the VPS:** a running Docker daemon (`dockerd`) on arm64 or x86_64 Linux. For a box the bot can fully use
+   (sudo, installs, servers), also gVisor or user-namespace remapping and the network fence: see
+   [the bot desktop's host setup](../deploy/bot-desktop/README.md#host-setup-the-box-expects-for-the-installer).
+-  Without them the box still works, in its strict mode (read-only, no sudo, fenced from inside), picked automatically; the bot's chat says so once when its computer is created.
++  Without them the box still works, in its strict mode (read-only, no sudo, fenced from inside), picked automatically; when the box has neither gVisor nor user-namespace remapping, the bot's chat says so once when its computer is created.
+ - **The SSH user** must be in the `docker` group on the VPS, so `docker info` works without sudo.
+ 
+ Be clear-eyed about that last point: membership in the `docker` group is root-equivalent on that machine.
+diff --git a/server/bot-desktop.test.ts b/server/bot-desktop.test.ts
+index 80267979b678ddf757e0ef168bdce2291c851b97..9fc797e82fda3ac231e72c2f04f887c7c50d83ad 100644
+--- a/server/bot-desktop.test.ts
++++ b/server/bot-desktop.test.ts
+@@ -289,6 +289,30 @@ describe("bot desktop provisioning", () => {
+     expect(progress).toEqual(["pulling", "strict"]);
+   });
+ 
++  it("says nothing about gVisor when the box has it and is strict for another reason", async () => {
++    const unfenced: string[] = [], forced: string[] = [];
++    expect(await provisionBotDesktop(host({ runsc: true, network: true }).run, { ...input, onProgress: step => unfenced.push(step) })).toBe("strict");
++    vi.stubEnv("DUSK_VPS_BOX", "strict");
++    try {
++      expect(await provisionBotDesktop(host({ runsc: true, network: true, fenced: true }).run, { ...input, onProgress: step => forced.push(step) })).toBe("strict");
++    } finally { vi.unstubAllEnvs(); }
++    expect([unfenced, forced]).toEqual([["pulling"], ["pulling"]]);
++  });
++
++  it("tells every bot that starts on a box without gVisor at the same time", async () => {
++    const fake = host({ network: true, fenced: true });
++    let release!: () => void;
++    const gate = new Promise<void>((resolve) => { release = resolve; });
++    const run = async (args: string[]) => { if (args[0] === "pull") await gate; return fake.run(args); };
++    const told: Record<string, string[]> = { first: [], second: [] };
++    const first = provisionBotDesktop(run, { ...input, hostKey: "plain-vps", onProgress: step => told.first!.push(step) });
++    const second = provisionBotDesktop(run, { ...input, containerName: `${NAME}-other`, hostKey: "plain-vps", onProgress: step => told.second!.push(step) });
++    release();
++    expect(await Promise.all([first, second])).toEqual(["strict", "strict"]);
++    expect(told.first!.filter(step => step === "strict")).toHaveLength(1);
++    expect(told.second!.filter(step => step === "strict")).toHaveLength(1);
++  });
++
+   it("builds the image on the docker host from the shipped kit when the registry refuses it, and reports the build", async () => {
+     const fake = host({ pull: false, network: true });
+     const progress: string[] = [];
+diff --git a/server/bot-desktop.ts b/server/bot-desktop.ts
+index 75d5ffcbb72ad352256644dee89e088ba2eaafab..9117e921c0c6fb0b8296bc1092b56d838dbf5d6a 100644
+--- a/server/bot-desktop.ts
++++ b/server/bot-desktop.ts
+@@ -238,6 +238,7 @@ interface BotDesktopPreparation {
+   mode: BotDesktopMode;
+   runtime: HostIsolation["runtime"];
+   hostAddresses: string[];
++  noKernelIsolation: boolean;
+ }
+ 
+ const pendingPreparations = new Map<string, Promise<BotDesktopPreparation>>();
+@@ -373,11 +374,11 @@ async function prepareBotDesktop(run: DockerRun, imageId: string | null, onProgr
+   ]);
+   const isolation = hostIsolation(info.stdout);
+   const mode = botDesktopMode(fenced, isolation);
+-  if (mode === "strict") onProgress?.("strict");
++  const box = hostIsolation(info.stdout, {});
+   const hostAddresses = mode === "strict"
+     ? parseHostAddresses((await run(hostAddressProbeArgs(imageId), 30_000).catch(() => ({ stdout: "" }))).stdout)
+     : [];
+-  return { imageId, mode, runtime: isolation.runtime, hostAddresses };
++  return { imageId, mode, runtime: isolation.runtime, hostAddresses, noKernelIsolation: Boolean(info.stdout) && !box.runtime && !box.userns };
+ }
+ 
+ // Security: later starts recheck the host fence and isolation; sharing lasts only while preparation is in flight.
+@@ -405,6 +406,7 @@ export async function provisionBotDesktop(run: DockerRun, input: {
+   } finally {
+     if (key && pendingPreparations.get(key) === preparation) pendingPreparations.delete(key);
+   }
++  if (prepared.noKernelIsolation) input.onProgress?.("strict");
+   const create = async (limits: VpsDesktopLimits) => {
+     await input.beforeCreate?.();
+     return run(botDesktopRunArgs({ ...input, limits, imageRef: prepared.imageId, mode: prepared.mode, runtime: prepared.runtime, blockedHostAddresses: prepared.hostAddresses }), 2 * 60_000);

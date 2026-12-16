@@ -1,0 +1,613 @@
+From cde1f961c09ff4010abc9d5c91f3bc2168f90c3e Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 12:29:18 +0700
+Subject: [PATCH] Where it works: select_computer offers the built-in browser
+ only when the server has it on
+
+---
+ server/agents-turn.ts                         |  4 +-
+ .../bridged.profiles.json                     | 64 +++++++++----------
+ .../bridged.tools-list.json                   |  5 +-
+ .../full.tools-list.json                      |  5 +-
+ .../agents-catalog-goldens/profiles.json      | 64 +++++++++----------
+ server/drivers/agents-catalog-profile.ts      |  3 +-
+ server/drivers/agents-catalog-wire.test.ts    |  4 +-
+ server/drivers/agents-catalog.ts              |  4 +-
+ server/drivers/agents-mcp-env.ts              |  2 +-
+ server/drivers/agents-offered-places.test.ts  | 26 ++++++++
+ server/drivers/agents-offered-places.ts       | 19 ++++++
+ server/drivers/agents-proxy.test.ts           |  2 +-
+ server/index.ts                               |  2 +-
+ server/removed-places.e2e.test.ts             |  3 +
+ 14 files changed, 127 insertions(+), 80 deletions(-)
+ create mode 100644 server/drivers/agents-offered-places.test.ts
+ create mode 100644 server/drivers/agents-offered-places.ts
+
+diff --git a/server/agents-turn.ts b/server/agents-turn.ts
+index 72d4c459b9053ce29cf1109c60b2c99e405f556a..374f624ff267d94e9b4f8f2722e52f91947110e6 100644
+--- a/server/agents-turn.ts
++++ b/server/agents-turn.ts
+@@ -15,7 +15,7 @@ export interface AgentsConversation {
+   /** The bot works on its team's cloud computer, so it has no computer of its own to pick. */
+   teamComputer: boolean;
+   /** `x`: a research credential is held (a treg key or a plan's); `research`: research works for it too. */
+-  host: { skillAuthoring: boolean; cloudHome: boolean; team: boolean; voiceNotes: boolean; x: boolean; research: boolean; slack?: boolean; artifacts?: boolean; devices?: boolean };
++  host: { skillAuthoring: boolean; cloudHome: boolean; team: boolean; voiceNotes: boolean; x: boolean; research: boolean; slack?: boolean; artifacts?: boolean; devices?: boolean; browser?: boolean };
+   /** The engine's driver kind: it decides whether the engine searches and reads the web on its own. */
+   engine?: string;
+   /** The bot works on this Mac and macOS has not let dusk bot control its screen: request_screen_access is mounted. */
+@@ -54,7 +54,7 @@ export function agentsServerEnv(conversation: AgentsConversation, turn: AgentsTu
+     DUSK_CLOUD_HOME: flag(host.cloudHome), DUSK_TEAM_PEOPLE: flag(host.team), DUSK_ROOM: flag(conversation.room),
+     DUSK_VOICE_NOTES: flag(host.voiceNotes),
+     DUSK_SLACK: flag(host.slack === true),
+-    DUSK_ARTIFACTS: flag(host.artifacts === true), ...(host.devices ? { DUSK_DEVICES: "1" } : {}),
++    DUSK_ARTIFACTS: flag(host.artifacts === true), ...(host.devices ? { DUSK_DEVICES: "1" } : {}), ...(host.browser ? { DUSK_BUILT_IN_BROWSER: "1" } : {}),
+     DUSK_X_RESEARCH: flag(host.x && bot.xResearch !== false),
+     DUSK_RESEARCH: flag(host.x && host.research && bot.xResearch !== false),
+     DUSK_NATIVE_WEB: flag(engineHasNativeWeb(conversation.engine)),
+diff --git a/server/drivers/agents-catalog-goldens/bridged.profiles.json b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+index 8b3d0beb66cebdd5b602ff6a0d185404874ed869..024072d1b14214fdada1128c9fbe67c42c17c6a1 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.profiles.json
++++ b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 28800,
+-    "sha256": "4a0ce8d3b7fdb1f485012af51b6d8c13a2e0ce8de22df12c16ecbcff3469376e",
++    "bytes": 28762,
++    "sha256": "9ab3e7ae83d759f02483afb6beb305f90c19d9fb368c58a2e3864da594477931",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -29,8 +29,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 29578,
+-    "sha256": "ea8e34c77a18a9ffc4f6e13d4434cbd4376d378577f95b45256a69459a390364",
++    "bytes": 29540,
++    "sha256": "9c4c874a56de057b0e6706581d8b3c1b906d957b52a85ecdb500ef0f77aed180",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -59,8 +59,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 28827,
+-    "sha256": "90724be11553c6ad2cdee51004dbe15188fbbd3a30b172ee960b35042a735f5f",
++    "bytes": 28789,
++    "sha256": "c4c8735a53b11b06d0cc05448f57969da640a3f1ebd0df96e12003d3343047a1",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -88,8 +88,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 29605,
+-    "sha256": "c6195a87806a9cfd5e9e8a15157e387b4dd7de355196005d3486e278b3d4a677",
++    "bytes": 29567,
++    "sha256": "5d14ff832ae168624d649cc275aeb58a9e6d68ea44cf17ca3d279777ccba6a47",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -118,8 +118,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 28714,
+-    "sha256": "6b7a51aa7c59549f4bbaeb1df986e9849f2414ab34537de95555fa19902e0e13",
++    "bytes": 28676,
++    "sha256": "ccee7010d3025bd34aaa0a1b2099bed3de60b408bd22171c3f542cb4b68beede",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -147,8 +147,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 29492,
+-    "sha256": "fca69785faeb1fc2ec8852116610fb0852e5a32b8add7e487fd93a08fe7b348d",
++    "bytes": 29454,
++    "sha256": "00db30a3eacbd9f9a2c55a983edccd3c1aa76999d90f8549c18970edcd15e719",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -177,8 +177,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 28741,
+-    "sha256": "dd08bed0285ae760d4073384809b09e3510e4cf83eb43604f054995a7363ee56",
++    "bytes": 28703,
++    "sha256": "5334f3947e8be544f55dd850edebe20420c42e9688bf9093f2ecf7e77f9c566d",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -206,8 +206,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 29519,
+-    "sha256": "4144f76a96d3aa44064a5af01466dbe9534ad46f376d6fdf9292d5e591a3dad0",
++    "bytes": 29481,
++    "sha256": "f358d1a9dda0c259ae11df85bf7477102356cad78ff1e9b5cdfd096e92fa567a",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -236,8 +236,8 @@
+     ]
+   },
+   "skills+voice+cloud-home": {
+-    "bytes": 29538,
+-    "sha256": "62c2cb3ff0645070291e56fd17d04abd8f9ca58d47b2c61348a70645cb111aa0",
++    "bytes": 29500,
++    "sha256": "00057d9b0bad1dd8cbb88f96bbac87891d3df6bac6dc799998648fd8a0a40337",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -266,8 +266,8 @@
+     ]
+   },
+   "skills+voice+non-chief+cloud-home": {
+-    "bytes": 29452,
+-    "sha256": "12e9445bcaf48dc8d7bc531c6a439c28fc292541813a53b550a7920d1f9bcc4c",
++    "bytes": 29414,
++    "sha256": "f620c28c8aeb02f3f9aaa2e3aacf9ea86e94702e133cfc2ee7c238d276eb1954",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -296,8 +296,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 29827,
+-    "sha256": "dc418e1ac418b69e91370d8b82800c3f4593d8f5435d281cbd2ff07c0ecb2a0e",
++    "bytes": 29789,
++    "sha256": "34ad414f738f67bb69b44f1a119760f11771f50e15d9ad0f0ce9dbf37dd4616e",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -326,8 +326,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 30243,
+-    "sha256": "c14e79f32bb7d52bc3fdab0a8f455a262d5f72db0fa924fe0665e3c63c2d4d50",
++    "bytes": 30205,
++    "sha256": "9dc632eb5bf9c97fa32883e42bd2acb04e9f083b4a1c680333e9a031ad61ffe6",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -357,8 +357,8 @@
+     ]
+   },
+   "skills+skill-reader": {
+-    "bytes": 29243,
+-    "sha256": "461d7e0a309c6dc9c00e96aa28805e3f44f9fe419dc1399b4ac94b2a3889db35",
++    "bytes": 29205,
++    "sha256": "e0703b6bcd1e2be35f93c5e2d16d39998370bbcf6089c17ab6b34f2ca52307fd",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -387,8 +387,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 28800,
+-    "sha256": "4a0ce8d3b7fdb1f485012af51b6d8c13a2e0ce8de22df12c16ecbcff3469376e",
++    "bytes": 28762,
++    "sha256": "9ab3e7ae83d759f02483afb6beb305f90c19d9fb368c58a2e3864da594477931",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -416,8 +416,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 28852,
+-    "sha256": "df766883eda546afe5095fe6987962eed9d0239df61188fb2fd4c22cfc2e9501",
++    "bytes": 28814,
++    "sha256": "50d89c280ec1e8a1f4f9beb8ddef16a0a232750e10b3ef88f4479e7ba235b4e6",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -445,8 +445,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 29657,
+-    "sha256": "c512aed531ed3bf23e91c501e130d314af22e26711d5dc10d1e676c78dcda82e",
++    "bytes": 29619,
++    "sha256": "f23a91f21b4248c7b9d8befb84dc946ef814387f4849f31ee1a996f0085c5e5e",
+     "tools": [
+       "set_status",
+       "send_message",
+diff --git a/server/drivers/agents-catalog-goldens/bridged.tools-list.json b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+index 968da7ee10e7f0d8bccc41cf16c2b8ed65fe51b0..176ec0ed653167107e6461c33b854e9bd865b8be 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+@@ -244,10 +244,9 @@
+             "enum": [
+               "auto",
+               "cloud",
+-              "local",
+-              "browser"
++              "local"
+             ],
+-            "description": "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, local = user's own desktop, browser = built-in browser. Omit to list."
++            "description": "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, local = user's own desktop. Omit to list."
+           },
+           "computer": {
+             "type": "string",
+diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
+index 63dbfc1cdc2f27afee4f8dd045ed18166c9ebd31..8b3cd507e6fdf4cb509c89c1b79b57b69506ed4f 100644
+--- a/server/drivers/agents-catalog-goldens/full.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
+@@ -519,10 +519,9 @@
+             "enum": [
+               "auto",
+               "cloud",
+-              "local",
+-              "browser"
++              "local"
+             ],
+-            "description": "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, local = user's own desktop, browser = built-in browser. Omit to list."
++            "description": "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, local = user's own desktop. Omit to list."
+           },
+           "computer": {
+             "type": "string",
+diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
+index 97c30dc366f6f81f17fc0d2fef531cb4b2adc92b..49852b29bf502520fba8062ba390cd734f069f06 100644
+--- a/server/drivers/agents-catalog-goldens/profiles.json
++++ b/server/drivers/agents-catalog-goldens/profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 79813,
+-    "sha256": "f4edc0e31669522f0e77082c36af9730892fdfdbea1ee4d7b38f69ade0d126b1",
++    "bytes": 79775,
++    "sha256": "e53a776a567d576f5c03c89f4a006e04016a454a0952297ac87a74e3dd48f4f9",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -65,8 +65,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 80591,
+-    "sha256": "daf3ff6b8e385b18f22acfbd6a02119bd0a711eb5fbe87e59e43713c4e870bfc",
++    "bytes": 80553,
++    "sha256": "f6d511016db035d2791a1a6873a9264a5a87f384f58955ba71d439faca3e8842",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -131,8 +131,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 83049,
+-    "sha256": "546461b98213d6334b235d709b1f6630e1373f8bfe38bfb3c0addaa8d9e8816b",
++    "bytes": 83011,
++    "sha256": "7192d1df95a642d5665ff60a4b67b8619c8cf160fcfd2f4419f19e8fd0e4e3d9",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -198,8 +198,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 83827,
+-    "sha256": "25f3c0e4b9ef8e005d75624d4adc187a5a48cf5c234ab03b9c67db35762ed423",
++    "bytes": 83789,
++    "sha256": "c3c981ec199d063a37abcfe76d925374dc4159ea2cac7a034bd72d1ee56fa77f",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -266,8 +266,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 71532,
+-    "sha256": "0dd18d3cc7b9082586658d2405257f1cf7131bc916e98aaadd42d4e4861930d5",
++    "bytes": 71494,
++    "sha256": "088779cafea335af3c74e600e711dd5b0f0362b4d7b506ea1447c9447093f064",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -326,8 +326,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 72310,
+-    "sha256": "8f5e80898524af6ab525423604a7395da612363599bc9ad4221d9fd152c71526",
++    "bytes": 72272,
++    "sha256": "a0237ca43471258f343650fe713224023c1e9fedae420616a8fad3ceaba2e2a1",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -387,8 +387,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 74768,
+-    "sha256": "aa9bb0199a84dfb49be7a46c815372d7dedab55dd31bcc52536737ec8317004e",
++    "bytes": 74730,
++    "sha256": "2fd0c1ac95fe87d8aef5e59415b0e62b8e1b943369d775f3f60929473938532e",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -449,8 +449,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 75546,
+-    "sha256": "40c9c9d5b10d0255a7b770739fabc23827dcbf756bee296c42488daf8db2d99e",
++    "bytes": 75508,
++    "sha256": "87c0a6fc62b41b84ecd1d86aefed39d1dcaae09f1510ea8bff53217aa79f1dd6",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -512,8 +512,8 @@
+     ]
+   },
+   "skills+voice+cloud-home": {
+-    "bytes": 82719,
+-    "sha256": "08ec660b19d4c34191500b080adb99d200c52d4b255b91acf499b68e27977299",
++    "bytes": 82681,
++    "sha256": "90869c1e2de359085b0caa943541932c49a35af22b8177bd04b340189f241ba2",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -579,8 +579,8 @@
+     ]
+   },
+   "skills+voice+non-chief+cloud-home": {
+-    "bytes": 74438,
+-    "sha256": "e5b354fb5f3ee2b9650b35215bca9ae75ae925337ca66cd3753fa97fef9df231",
++    "bytes": 74400,
++    "sha256": "2be0024ab9bcc37618748e0cd4207a27cffacdfc1fe68233e3fa61cb3878ecd0",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -641,8 +641,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 92199,
+-    "sha256": "2226958d35a40196fb02d6942719ef19b18eaaed8e61c6ee1ec11b191c62b926",
++    "bytes": 92161,
++    "sha256": "aa97acf8b21e4fef8dc1fb1a50e8d5862363cc87e374e398d6c53133259219a5",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -717,8 +717,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 92615,
+-    "sha256": "01edaeddc272a59ebaf8529fbbefaa1fe9e08cc2e63baa07d6544ab0db502c8a",
++    "bytes": 92577,
++    "sha256": "7b8692c61000bb21451c5f1b59cfc9a7ce20a0106a4b9a0da726afaafb11b4c4",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -794,8 +794,8 @@
+     ]
+   },
+   "skills+skill-reader": {
+-    "bytes": 83465,
+-    "sha256": "69901e643832542336da8f5c77eb9318d5355e032ab8d6c45b15b547edce1e77",
++    "bytes": 83427,
++    "sha256": "3377b065cacacfc56e82dd6296fd6da09676736ca25386cf926ae208934e0dae",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -862,8 +862,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 79813,
+-    "sha256": "f4edc0e31669522f0e77082c36af9730892fdfdbea1ee4d7b38f69ade0d126b1",
++    "bytes": 79775,
++    "sha256": "e53a776a567d576f5c03c89f4a006e04016a454a0952297ac87a74e3dd48f4f9",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -927,8 +927,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 80464,
+-    "sha256": "525a883a483bfeba2f0cc617c3ce57c957a386890ce0b7ccd958a9a820aa9131",
++    "bytes": 80426,
++    "sha256": "905fa521faa9124c18baa1ee588ac6b1840dafd0e6c4d4390484a4e97e285ce1",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -994,8 +994,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 84478,
+-    "sha256": "846377d4db5b033c9fa2ee386ca0faf62d4827baf9ccd7cd897e119b0a03ad19",
++    "bytes": 84440,
++    "sha256": "5e68046af994620809afe6ece3d573d1ec181607f905f238c2cc1ba2bb5d7e8c",
+     "tools": [
+       "set_status",
+       "send_message",
+diff --git a/server/drivers/agents-catalog-profile.ts b/server/drivers/agents-catalog-profile.ts
+index 40f96d777fbbd133a4f3bbfc65a0210ad3c7cbee..6fd98732a32bb6e34cdcebbec35187983a7df215 100644
+--- a/server/drivers/agents-catalog-profile.ts
++++ b/server/drivers/agents-catalog-profile.ts
+@@ -45,6 +45,7 @@ export interface CatalogProfile {
+   artifacts?: boolean;
+   /** This server knows other devices of the owner's: start_thread and coordinate_bots take a device. Absent means off. */
+   devices?: boolean;
++  builtInBrowser?: boolean;
+ }
+ 
+ /** Everything is off unless the harness says "1". */
+@@ -69,6 +70,6 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
+     pageReader: env.DUSK_PAGE_READER === "1",
+     skillReader: env.DUSK_SKILL_READER === "1",
+     artifacts: env.DUSK_ARTIFACTS === "1",
+-    ...(env.DUSK_DEVICES === "1" ? { devices: true } : {}),
++    ...(env.DUSK_DEVICES === "1" ? { devices: true } : {}), ...(env.DUSK_BUILT_IN_BROWSER === "1" ? { builtInBrowser: true } : {}),
+   };
+ }
+diff --git a/server/drivers/agents-catalog-wire.test.ts b/server/drivers/agents-catalog-wire.test.ts
+index b416b8f3903eff747c874d5df83bfd7847f2db37..98e0b836f5174810b20374b37ba610436f9571d5 100644
+--- a/server/drivers/agents-catalog-wire.test.ts
++++ b/server/drivers/agents-catalog-wire.test.ts
+@@ -272,11 +272,11 @@ describe("agents proxy tools/list golden", () => {
+       const desktop = wires[name.slice(0, -"+cloud-home".length)]!;
+       const names = toolsOf(wires[name]!).map((tool) => tool.name);
+       expect(names).toEqual(toolsOf(desktop).map((tool) => tool.name).filter((tool) => tool !== "vm_exec"));
+-      expect(select(desktop).inputSchema.properties.surface.enum).toEqual(["auto", "cloud", "local", "browser"]);
++      expect(select(desktop).inputSchema.properties.surface.enum).toEqual(["auto", "cloud", "local"]);
+       expect(select(desktop).inputSchema.properties.surface.description).not.toMatch(/\bvm =/);
+       expect(toolsOf(desktop).map((tool) => tool.name)).toContain("vm_exec");
+       const surface = select(wires[name]!).inputSchema.properties.surface;
+-      expect(surface.enum).toEqual(["auto", "cloud", "browser"]);
++      expect(surface.enum).toEqual(["auto", "cloud"]);
+       expect(surface.description).not.toMatch(/\b(?:vm|local) =/);
+     }
+   });
+diff --git a/server/drivers/agents-catalog.ts b/server/drivers/agents-catalog.ts
+index de229c7cfd3ca6b1fb448a6b719803a1999a82ef..c367e9c0a88206ad0cbed44555207c602bfca786 100644
+--- a/server/drivers/agents-catalog.ts
++++ b/server/drivers/agents-catalog.ts
+@@ -26,7 +26,7 @@ import { SLACK_TOOL_DEFINITIONS, SLACK_TOOL_NAMES } from "./agents-slack-tools.t
+ import { STATUS_TOOL_DEFINITION } from "./agents-status-tool.ts";
+ import { SEND_MESSAGE_TOOL_DEFINITION } from "./agents-send-message-tool.ts";
+ import type { CatalogProfile } from "./agents-catalog-profile.ts";
+-import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption } from "./agents-remote-threads.ts"; import { withThreadMessages } from "./agents-thread-messages.ts";
++import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption } from "./agents-remote-threads.ts"; import { withOfferedPlaces } from "./agents-offered-places.ts"; import { withThreadMessages } from "./agents-thread-messages.ts";
+ import { OTHER_CHATS, withoutOtherChats } from "./other-chats-catalog.ts"; import { CHAIN_FIELDS_SCHEMA, SCRIPT_SAVE_SCHEMA } from "./trigger-chain-schema.ts";
+ export { catalogProfileFromEnv, type CatalogProfile } from "./agents-catalog-profile.ts";
+ 
+@@ -959,7 +959,7 @@ export function availableTools(profile: CatalogProfile) {
+       ? { ...tool, inputSchema: { ...tool.inputSchema, properties: { surface: CLOUD_HOME_SURFACE } } }
+       : tool)
+     : tools;
+-  return placed.map((tool) => ({ ...tool, inputSchema: advertisedSchema(tool.inputSchema, tool.description) }));
++  return withOfferedPlaces(profile, placed).map((tool) => ({ ...tool, inputSchema: advertisedSchema(tool.inputSchema, tool.description) }));
+ }
+ 
+ const FULL_INPUT_SCHEMAS = new Map<string, unknown>([...TOOL_DEFINITIONS, ...DUSK_TOOL_DEFINITIONS].map((tool) => [tool.name, tool.inputSchema]));
+diff --git a/server/drivers/agents-mcp-env.ts b/server/drivers/agents-mcp-env.ts
+index ccbc905ee0cb05a9b3032980ce60969e2b94b5ba..c58eecb639a197501dbad6e1dcf8a0ff3c3e2f76 100644
+--- a/server/drivers/agents-mcp-env.ts
++++ b/server/drivers/agents-mcp-env.ts
+@@ -8,4 +8,4 @@ export const AGENTS_DEFER_ENV = "DUSK_AGENTS_DEFER";
+ /** The settings the harness gives the agents MCP server, and the only ones a request may carry over HTTP. */
+ export const AGENTS_MCP_ENV = ["DUSK_BOT_ID", "DUSK_THREAD_ID", "DUSK_TURN_DEPTH", "DUSK_EXTERNAL_RUNTIME", "DUSK_CHIEF_OF_STAFF",
+   "DUSK_SKILL_AUTHORING_ENABLED", "DUSK_MEMORY_ENABLED", "DUSK_CLOUD_HOME", "DUSK_VOICE_NOTES",
+-  "DUSK_X_RESEARCH", "DUSK_RESEARCH", "DUSK_SLACK", "DUSK_TEAM_PEOPLE", "DUSK_DEFAULT_BOT", "DUSK_COMPUTER_SELECTION", "DUSK_SCREEN_ACCESS", "DUSK_ROOM", "DUSK_NATIVE_WEB", "DUSK_PAGE_READER", "DUSK_SKILL_READER", "DUSK_READS_OTHER_CHATS", "DUSK_ARTIFACTS", "DUSK_DEVICES", AGENTS_DEFER_ENV, TOOL_BRIDGE_ENV, TOOL_LIMIT_ENV, TOOL_SCHEMA_PROFILE_ENV] as const;
++  "DUSK_X_RESEARCH", "DUSK_RESEARCH", "DUSK_SLACK", "DUSK_TEAM_PEOPLE", "DUSK_DEFAULT_BOT", "DUSK_COMPUTER_SELECTION", "DUSK_SCREEN_ACCESS", "DUSK_ROOM", "DUSK_NATIVE_WEB", "DUSK_PAGE_READER", "DUSK_SKILL_READER", "DUSK_READS_OTHER_CHATS", "DUSK_ARTIFACTS", "DUSK_DEVICES", "DUSK_BUILT_IN_BROWSER", AGENTS_DEFER_ENV, TOOL_BRIDGE_ENV, TOOL_LIMIT_ENV, TOOL_SCHEMA_PROFILE_ENV] as const;
+diff --git a/server/drivers/agents-offered-places.test.ts b/server/drivers/agents-offered-places.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..af67a20cae3035dfef8bd2af05697c2ce8ef1aa0
+--- /dev/null
++++ b/server/drivers/agents-offered-places.test.ts
+@@ -0,0 +1,26 @@
++import { describe, expect, it } from "vitest";
++import { agentsServerEnv, type AgentsConversation } from "../agents-turn.ts";
++import { availableTools, catalogProfileFromEnv } from "./agents-catalog.ts";
++import { AGENTS_MCP_ENV } from "./agents-mcp-env.ts";
++
++const conversation: AgentsConversation = {
++  threadId: "thread", bot: { id: "bot" }, room: false, teamComputer: false,
++  host: { skillAuthoring: false, cloudHome: false, team: false, voiceNotes: false, x: false, research: false },
++};
++
++function places(browser: boolean) {
++  const env = agentsServerEnv({ ...conversation, host: { ...conversation.host, browser } },
++    { generation: "turn", depth: 0, skillAuthoring: false }, () => "fixture-capability", "http://127.0.0.1:9");
++  const picker = availableTools(catalogProfileFromEnv(env)).find((tool) => tool.name === "select_computer")!;
++  return (picker.inputSchema as { properties: { surface: { enum: string[]; description: string } } }).properties.surface;
++}
++
++describe("select_computer's places", () => {
++  it("offers the built-in browser only when the server has it on", () => {
++    expect(places(true).enum).toEqual(["auto", "cloud", "local", "browser"]);
++    expect(places(true).description).toContain("browser = built-in browser");
++    expect(places(false).enum).toEqual(["auto", "cloud", "local"]);
++    expect(places(false).description).not.toContain("browser");
++    expect(AGENTS_MCP_ENV).toContain("DUSK_BUILT_IN_BROWSER");
++  });
++});
+diff --git a/server/drivers/agents-offered-places.ts b/server/drivers/agents-offered-places.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2717ee3fced205ab7d35053b2c67d9160c88cf8a
+--- /dev/null
++++ b/server/drivers/agents-offered-places.ts
+@@ -0,0 +1,19 @@
++import { buildOffersPlace } from "../../shared/removed-places.ts";
++import type { Surface } from "../../shared/wire.ts";
++import type { CatalogProfile } from "./agents-catalog-profile.ts";
++
++type PlaceChoice = { enum: string[]; description: string };
++type CatalogTool = { name: string; inputSchema: { properties: Record<string, unknown> } };
++
++export function withOfferedPlaces<T extends CatalogTool>(profile: Pick<CatalogProfile, "builtInBrowser">, tools: readonly T[]): T[] {
++  if (profile.builtInBrowser === true) return [...tools];
++  return tools.map((tool) => {
++    if (tool.name !== "select_computer") return tool;
++    const surface = tool.inputSchema.properties.surface as PlaceChoice;
++    return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, surface: {
++      ...surface,
++      enum: surface.enum.filter((place) => place === "auto" || buildOffersPlace(place as Surface, false)),
++      description: surface.description.replace(", browser = built-in browser", ""),
++    } } } };
++  });
++}
+diff --git a/server/drivers/agents-proxy.test.ts b/server/drivers/agents-proxy.test.ts
+index b711574dcb3b3cdf7c0539a7a44824516c1a1b53..27d4bd3d6f7ef2b6a2e9db218d9136ffb07be6ed 100644
+--- a/server/drivers/agents-proxy.test.ts
++++ b/server/drivers/agents-proxy.test.ts
+@@ -769,7 +769,7 @@ describe("agents-proxy MCP surface", () => {
+     const list = await rpc("tools/list");
+     const tool = list.result.tools.find((entry: { name: string }) => entry.name === "select_computer");
+     expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false,
+-      properties: { surface: { type: "string", enum: ["auto", "cloud", "local", "browser"] } } });
++      properties: { surface: { type: "string", enum: ["auto", "cloud", "local"] } } });
+     expect(tool.inputSchema.required ?? []).not.toContain("surface");
+     expect(tool.description).toContain("end this turn immediately");
+     expect(tool.description).toContain("with a configured provider it can start or provision one when needed");
+diff --git a/server/index.ts b/server/index.ts
+index 56cb5cea71a1d17002568605c7b5d31625fdf396..39ce099b3b3e6031e7b88877fec8aba85df9b963 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -1840,7 +1840,7 @@ function agentsIntegration(
+   const bot = store.bot(botId), speaking = botForThread(botId, threadId) ?? bot;
+   // Only advertises the tools; the routes behind them refuse regardless.
+   const host = { skillAuthoring: skillAuthoringEnabled(cfg), cloudHome: Boolean(CLOUD_HOME), team: Boolean(CLOUD_TEAM),
+-    voiceNotes: tts.voiceReady(cfg, speaking?.voice) && speaking?.voiceNotes !== false, x: true, research: researchAvailability.available(), slack: slackHost.linked(botId), artifacts: artifactsAvailable(CLOUD_HOME), devices: deviceLink.devices().length > 1 };
++    voiceNotes: tts.voiceReady(cfg, speaking?.voice) && speaking?.voiceNotes !== false, x: true, research: researchAvailability.available(), slack: slackHost.linked(botId), artifacts: artifactsAvailable(CLOUD_HOME), devices: deviceLink.devices().length > 1, browser: builtInBrowserEnabled(cfg) };
+   const screenAccessMissing = Boolean(bot) && screenWaitsOnGrant(bot!, threadId);
+   return { ...agentsProxyLaunch(), env: agentsServerEnv({ threadId, bot: bot ?? { id: botId }, room: Boolean(store.groupByThread(threadId)), teamComputer: Boolean(bot && inheritedTeamComputer(bot)?.scope !== "workspace" && inheritedTeamComputer(bot)), host, engine, screenAccessMissing },
+     { generation, depth, skillAuthoring, roomHandoffId, ...(hostFiles && !CLOUD_HOME ? { deliversSavedFiles: true } : {}) },
+diff --git a/server/removed-places.e2e.test.ts b/server/removed-places.e2e.test.ts
+index 5b3843911426dfab54f130af43987385e6f9cf45..f83466c94ea780f191df748bc782e7af1e4ea168 100644
+--- a/server/removed-places.e2e.test.ts
++++ b/server/removed-places.e2e.test.ts
+@@ -1,6 +1,7 @@
+ import { existsSync, readFileSync } from "node:fs";
+ import { expect, it } from "vitest";
+ import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
++import { availableTools, catalogProfileFromEnv } from "./drivers/agents-catalog.ts";
+ import { launchRestartableServer } from "./testing/restartable-server.ts";
+ 
+ type Bot = { id: string; threadId: string; computer?: string; tasks: Array<{ threadId: string; surface?: string }> };
+@@ -66,6 +67,8 @@ it("mounts no browser for a bot's turn and offers it no Private desktop or brows
+     expect(surfaces).toContain("cloud");
+     expect(surfaces).not.toContain("vm");
+     expect(surfaces).not.toContain("browser");
++    const picker = availableTools(catalogProfileFromEnv(mcpConfig.mcpServers.agents!.env)).find((tool) => tool.name === "select_computer");
++    expect(JSON.stringify(picker?.inputSchema)).not.toContain("browser");
+   } finally {
+     await fixture.close();
+   }

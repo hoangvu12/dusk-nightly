@@ -1,0 +1,147 @@
+From fb42db81885341c8b15528ce83f3c226952558ff Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hoangvu12@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 12:52:17 +0700
+Subject: [PATCH] Home: apps connected with a pasted token on one Device work
+ on every Device
+
+---
+ server/app-tokens/service.ts |  8 +++++++-
+ server/home.e2e.test.ts      | 20 +++++++++++++++++++-
+ server/home/docs.ts          | 20 +++++++++++++++++++-
+ server/index.ts              |  2 +-
+ 4 files changed, 46 insertions(+), 4 deletions(-)
+
+diff --git a/server/app-tokens/service.ts b/server/app-tokens/service.ts
+index b2e3ebfd92158972827557428ff1f8056ab0f597..1b2f788815fa5d49c62f826ed5d56f101dc232d6 100644
+--- a/server/app-tokens/service.ts
++++ b/server/app-tokens/service.ts
+@@ -162,6 +162,12 @@ export function createTokenApps(deps: TokenAppsDeps) {
+     return () => clearInterval(timer);
+   }
+ 
++  function keep(account: TokenAccount): void {
++    store.put(account);
++    if (deps.servers.names().includes(account.server)) deps.servers.replace(account.server, serverFor(account));
++    else deps.servers.add(account.server, serverFor(account));
++  }
++
+   function remove(id: string): boolean {
+     const gone = store.remove(id);
+     if (gone) deps.servers.remove(gone.server);
+@@ -338,7 +344,7 @@ fetch(location.pathname + location.search, { method: "POST", headers: { "content
+     return true;
+   }
+ 
+-  return { store, status, connect, remove, beginDevice, checkDevice, callback, refreshDue, startAutoRefresh, routes, mcp, publicRoute, scrub, repointServers };
++  return { store, status, connect, keep, remove, beginDevice, checkDevice, callback, refreshDue, startAutoRefresh, routes, mcp, publicRoute, scrub, repointServers };
+ }
+ 
+ export type TokenApps = ReturnType<typeof createTokenApps>;
+diff --git a/server/home.e2e.test.ts b/server/home.e2e.test.ts
+index 8850af13408f3c06549a3410c289be2f7e6fe636..e957de683ba18dbba7d322224cc0c50bb9b1452b 100644
+--- a/server/home.e2e.test.ts
++++ b/server/home.e2e.test.ts
+@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
+ import { afterAll, beforeAll, describe, expect, it } from "vitest";
+ 
+ import type { HomeView } from "../shared/home.ts";
++import { TokenStore } from "./app-tokens/store.ts";
+ import { createSealer } from "./home/seal.ts";
+ import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ 
+@@ -13,6 +14,7 @@ const LAPTOP_PASSWORD = "on-the-laptop-meanwhile-5c8a";
+ const LATER_PASSWORD = "after-the-move-3d0e";
+ const SECRET = "vault-secret-value-9b2d";
+ const COMPOSIO_KEY = "ak_composio-test-6e1f";
++const APP_TOKEN = "ntn_pasted-token-2c7d";
+ const SECRETS = [PASSWORD, NEW_PASSWORD, LAPTOP_PASSWORD, LATER_PASSWORD, SECRET];
+ const SETTLE_MS = 20_000;
+ 
+@@ -47,7 +49,8 @@ const vaultLabels = (server: LinkedServer) => api<{ secrets: Array<{ label: stri
+ const sections = (server: LinkedServer) => api<{ sections: string[] }>(server, "/api/sidebar-sections").then((answer) => answer.body.sections);
+ const mcpServers = (server: LinkedServer) => api<{ servers: Array<{ name: string }> }>(server, "/api/mcp/servers").then((answer) => answer.body.servers.map((one) => one.name));
+ const sidebarOrder = (server: LinkedServer) => api<{ prefs: Record<string, { value: string | null }> }>(server, "/api/settings-sync/ui").then((answer) => answer.body.prefs["duskbot.sidebarSectionOrder.v1"]?.value);
+-const composioMode = (server: LinkedServer) => api(server, "/api/config").then((answer) => answer.body.composio?.mode);
++const appLabels = (server: LinkedServer) => api<{ accounts: Array<{ label: string }> }>(server, "/api/app-tokens").then((answer) => answer.body.accounts.map((account) => account.label));
++const composioMode =(server: LinkedServer) => api(server, "/api/config").then((answer) => answer.body.composio?.mode);
+ const threadLimit =(server: LinkedServer) => api(server, "/api/config").then((answer) => answer.body.threads?.maxConcurrentPerBot);
+ const addLogin = (server: LinkedServer, username: string, password: string) =>
+   api(server, "/api/logins", { method: "POST", body: { site: "example.com", username, password, bots: "all" } });
+@@ -139,6 +142,21 @@ describe("Home and shared settings", () => {
+     for (const server of [laptop, sg]) expect(await within(() => composioMode(server), (mode) => mode !== "self-hosted"), server.host).not.toBe("self-hosted");
+   }, 90_000);
+ 
++  it("uses an app connected with a pasted token on one Device on every other, never in plain text there, until removed", async () => {
++    await pc.stop();
++    new TokenStore(pc.dataDir).put({ id: "a1b2c3d4e5f60718", app: "notion", label: "Owner's notes", server: "notion", fields: { token: APP_TOKEN },
++      mcpKey: "f".repeat(64), via: "token", connectedAt: Date.now() });
++    await pc.start();
++    expect(await within(() => appLabels(laptop), (labels) => labels.length > 0)).toEqual(["Owner's notes"]);
++    expect(await mcpServers(laptop)).toContain("notion");
++    for (const path of [laptop, sg].flatMap((server) => [...filesUnder(dirname(server.dataDir)), server.logPath])) {
++      expect(readFileSync(path).toString("latin1").includes(APP_TOKEN), path).toBe(false);
++    }
++
++    expect((await api(laptop, "/api/app-tokens/accounts/a1b2c3d4e5f60718", { method: "DELETE" })).status).toBe(200);
++    expect(await within(() => appLabels(pc), (labels) => !labels.length)).toEqual([]);
++  }, 90_000);
++
+   it("keeps a per-Device setting on its own Device", async () => {
+     const before = await threadLimit(laptop);
+     expect((await api(pc, "/api/config", { method: "PATCH", body: { threads: { maxConcurrentPerBot: 3 } } })).status).toBe(200);
+diff --git a/server/home/docs.ts b/server/home/docs.ts
+index 0b1eee4a32eca15083b09b01e8eb3bba25ab71ec..6d02ff0cda94931d9b23482b4c56d74859489cba 100644
+--- a/server/home/docs.ts
++++ b/server/home/docs.ts
+@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { z } from "zod";
+ 
++import type { TokenApps } from "../app-tokens/service.ts";
++import type { TokenAccount } from "../app-tokens/store.ts";
+ import type { ConnectorSync } from "../connector-sync.ts";
+ import { LOGINS_FILE, type LoginStore } from "../login-store.ts";
+ import { SAVED_SECRETS_FILE, type SavedSecretStore } from "../saved-secrets.ts";
+@@ -85,6 +87,7 @@ export interface SharedDocsDeps {
+   store: Pick<Store, "sections" | "changeEmptySection">;
+   connectors: Pick<ConnectorSync, "list" | "definition" | "put" | "remove">;
+   settings: Pick<SettingsSync, "ui" | "setUi">;
++  tokenApps: Pick<TokenApps, "store" | "keep" | "remove">;
+   now?(): number;
+ }
+ 
+@@ -167,5 +170,20 @@ export function sharedDocs(deps: SharedDocsDeps): SharedDoc[] {
+       (_, kept) => Object.fromEntries(SIDEBAR_PREFS.map((name) => [name, kept.find(([key]) => key === name)?.[1] ?? null])), byValue),
+   });
+ 
+-  return [vault, logins, sections, connectors, sidebar];
++  const pasted = () => deps.tokenApps.store.list().filter((account) => account.via === "token");
++  const tokenAccounts = z.object({ accounts: z.array(z.object({ id: z.string(), connectedAt: z.number() }).passthrough()) });
++  const appTokens: SharedDoc = {
++    name: "appTokens",
++    stamp: () => digest(JSON.stringify(pasted().map(({ id, connectedAt }) => [id, connectedAt]))),
++    read: () => ({ accounts: pasted() }),
++    write(value) {
++      const wanted = tokenAccounts.parse(value).accounts as TokenAccount[];
++      const here = pasted();
++      for (const account of wanted) if (!here.some((one) => one.id === account.id && one.connectedAt === account.connectedAt)) deps.tokenApps.keep(account);
++      for (const account of here) if (!wanted.some((one) => one.id === account.id)) deps.tokenApps.remove(account.id);
++    },
++    ...keyed(tokenAccounts.parse, (file) => file.accounts.map((account) => [account.id, account] as [string, typeof account]), (_, kept) => ({ accounts: kept.map(([, account]) => account) }), byConnect),
++  };
++
++  return [vault, logins, sections, connectors, sidebar, appTokens];
+ }
+diff --git a/server/index.ts b/server/index.ts
+index e0c4cdd88db0159aaed065cf600473e17520dd5c..385b8c07ae2c6733b463e817b2d8c07176a42dc9 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -13629,7 +13629,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+   place: { id: ENVIRONMENT_ID, label: (process.env.DUSK_ENVIRONMENT_LABEL?.trim() || hostname()).slice(0, 120).trim() || "dusk bot" },
+   // the desktop brings the person's other places level at once
+   changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });
+-settingsSyncRef = settingsSync; const computers = startComputers({ dataDir: DATA_DIR, vault: savedSecrets, store, language: appLanguage, botChanged: (bot) => broadcast({ kind: "bot", bot: wireBot(bot) }) }); ROUTES.push(computers.routes, startHome({ dataDir: DATA_DIR, link: deviceLink, docs: [...sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, store, connectors: connectorSync, settings: settingsSync }), computers.doc] }).routes); shareComposioKey({ vault: savedSecrets, cfg });
++settingsSyncRef = settingsSync; const computers = startComputers({ dataDir: DATA_DIR, vault: savedSecrets, store, language: appLanguage, botChanged: (bot) => broadcast({ kind: "bot", bot: wireBot(bot) }) }); ROUTES.push(computers.routes, startHome({ dataDir: DATA_DIR, link: deviceLink, docs: [...sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, store, connectors: connectorSync, settings: settingsSync, tokenApps }), computers.doc] }).routes); shareComposioKey({ vault: savedSecrets, cfg });
+ const appSettings = createAppSettings({ sync: () => (CLOUD_TEAM ? null : settingsSync), changed: () => broadcast({ kind: "ui-prefs" }),
+   refusal: ownerControl }); const duskManage = createDuskManage({ bot: (id) => store.bot(id) ?? undefined, bots: () => store.bots, refusal: ownerControl, frozen: () => moveFreeze.frozen(), route: ownerRoute, config: () => cfg as unknown as Record<string, unknown>,
+     engines: async () => selectableInstances(await registry.describe()), decided: (row) => appendDecision(DATA_DIR, { ...row, decision: "auto-approved", source: "level" }) }); const botSkillManage = createBotSkillManage({ bots: () => store.bots, refusal: ownerControl });
