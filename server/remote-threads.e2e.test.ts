@@ -23,7 +23,7 @@ const files = () => ({
   release: join(scratch, "server-a-release"), serverADumps: join(scratch, "server-a-dumps"),
 });
 
-type Bot = { id: string; threadId: string; tasks: Array<{ threadId: string; title: string; busy?: boolean; modelSelection?: { instanceId: string; model: string } }> };
+type Bot = { id: string; name: string; threadId: string; tasks: Array<{ threadId: string; title: string; busy?: boolean; modelSelection?: { instanceId: string; model: string } }> };
 
 const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
 const serverATasks = async () => (await bots(serverA)).find((bot) => bot.id === serverABot)!.tasks;
@@ -69,7 +69,7 @@ beforeAll(async () => {
   [desktopD, serverA] = linked.servers as [LinkedServer, LinkedServer];
   const fake = (environment: Record<string, string>) => ({ driver: "claudeAgent", displayName: "Fixture", config: { cli: FAKE_CLI }, environment });
   await engines(desktopD, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results, FAKE_CLAUDE_DUMP_DIR: desktopDDumps }) });
-  await engines(serverA, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS: "[]" }), reviewer: fake({ FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: release, FAKE_CLAUDE_DUMP_DIR: serverADumps }) });
+  await engines(serverA, { claude: fake({ FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: release }), reviewer: fake({ FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: release, FAKE_CLAUDE_DUMP_DIR: serverADumps }) });
   await bothOnline();
   const patched = await fetch(`${serverA.url}/api/config`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ threads: { maxConcurrentPerBot: 16 } }) });
   expect(patched.status).toBe(200);
@@ -127,6 +127,27 @@ describe("threads on another device", () => {
       expect((await messages(serverA, serverABot, task.threadId)).some((message) => message.role === "bot" && message.text === "released")).toBe(true);
     }
     await expect.poll(async () => ((await desktopDTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device server-a, done\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
+  }, 300_000);
+
+  it("gives each of two bots 16 slots on the same device", async () => {
+    for (const name of ["First", "Second"]) await runControlDusk(["new-bot", "--name", name, "--url", desktopD.url]);
+    const pair = (await bots(desktopD)).filter((bot) => ["First", "Second"].includes(bot.name));
+    expect(pair).toHaveLength(2);
+    rmSync(files().release, { force: true });
+    try {
+      for (const { id, threadId } of pair) {
+        for (let i = 0; i < 17; i++) {
+          const response = await fetch(`${desktopD.url}/api/bots/${id}/device-threads`, {
+            method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ device: serverA.id, threadId, message: `Work ${i}` }),
+          });
+          expect(await response.json()).toMatchObject({ state: i < 16 ? "running" : "queued" });
+        }
+      }
+      expect((await serverATasks()).filter((task) => task.busy)).toHaveLength(32);
+    } finally {
+      writeFileSync(files().release, "");
+    }
+    await expect.poll(async () => (await serverATasks()).some((task) => task.busy), { timeout: 60_000 }).toBe(false);
   }, 300_000);
 
   it("refuses to start a thread on an offline Device, naming it", async () => {

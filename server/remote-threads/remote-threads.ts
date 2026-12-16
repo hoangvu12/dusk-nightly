@@ -98,6 +98,8 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
   const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);
   const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
   const personas = createPersonas(deps);
+  const slotOwners = new Map(saved.hosted.map((record) => [record.threadId, record.parent.botId]));
+  const slotOwner = (threadId?: string) => threadId ? slotOwners.get(threadId) : undefined;
 
   function liveState({ botId, threadId }: HostedRemoteThread): "running" | "queued" | "waiting-on-you" | null {
     const task = store.taskByThread(botId, threadId);
@@ -169,6 +171,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     store.patchTask(helper.id, task.threadId, { parent: { botId: input.parent.botId, threadId: input.parent.threadId } });
     const record: HostedRemoteThread = { threadId: task.threadId, botId: helper.id, title: task.title, parentDeviceId: caller.id, parent: input.parent, startedAt: Date.now() };
     saved.hosted.push(record);
+    slotOwners.set(task.threadId, input.parent.botId);
     unsettled.add(task.threadId);
     save();
     if (input.persona) personas.adopt(task.threadId, caller.id, input.persona);
@@ -296,5 +299,5 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     return json(res, started.status, started.body);
   };
 
-  return { internalRoutes, personas, routes };
+  return { internalRoutes, personas, routes, slotOwner };
 }
