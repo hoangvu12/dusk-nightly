@@ -220,7 +220,7 @@ import {
   newId,
 } from "./contracts.ts";
 import { retryLine } from "./retry-line.ts";
-import { automaticBackups, recoveryCapabilityError, startupBackups } from "./automatic-recovery.ts"; import { backupsWithout, createTurnModels } from "./own-models.ts"; import { createGoneModel } from "./host/gone-model.ts"; import { chatBackups } from "./chat-backups.ts";
+import { automaticBackups, recoveryCapabilityError, startupBackups } from "./automatic-recovery.ts"; import { backupsWithout, createTurnModels } from "./own-models.ts"; import { createdOnDesktopStart } from "./e2b-hosts.ts"; import { createGoneModel } from "./host/gone-model.ts"; import { chatBackups } from "./chat-backups.ts";
 import { createQuotaSwitchHost } from "./host/quota-switch.ts"; import { quotaSwitchEnabled } from "./quota-switch.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
 import { isDiskFull } from "./sqlite-rollback.ts"; import { configureDiskRoom, guardDiskFullRejections, reserveBytesFromEnv } from "./disk-room.ts"; import { createStorageHost } from "./host/storage-host.ts"; import { createMcpServersHost } from "./host/mcp-servers-host.ts"; import { createLimitTakeover, signedOutStop } from "./host/limit-takeover.ts"; import { createRateLimitWaits } from "./rate-limit-wait.ts";
@@ -6694,7 +6694,7 @@ async function selectableComputers(bot: BotRecord) {
           ready = status?.ready === true;
           canStart = vpsDefaults().autoStart && (vpsDesktopSelfUpdates(status) || Boolean(status?.daemonUp && status.managed && status.container === "stopped" &&
             status.image && status.imageMatches && status.network === "private" && status.mounts === "none" && status.security === "hardened"));
-          canCreate = vpsDefaults().autoStart && Boolean(status?.configured && status.daemonUp && status.container === "missing");
+          canCreate = vpsDefaults().autoStart && (Boolean(status?.configured && status.daemonUp && status.container === "missing") || (!status?.daemonUp && createdOnDesktopStart(vpsSshAlias(remoteTarget.config))));
           ownDesktopAwaitsUpdate ||= vpsDesktopOutdated(status);
           reason = status?.problem ? `${status.problem}${vpsDesktopOutdated(status) && !vpsDesktopSelfUpdates(status) ? `. ${VPS_OUTDATED_HINT}` : ""}` : reason;
         } else {

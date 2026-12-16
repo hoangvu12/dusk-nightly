@@ -83,6 +83,29 @@ describe("E2B added once in Computers", () => {
     expect(fake.sandboxes.size, "a bot's next screen action reuses its sandbox").toBe(2);
   }, 120_000);
 
+  it("checks a bot's computer the way the background upkeep does without creating or resuming its sandbox", async () => {
+    const bot = await botOnE2b("Upkeep");
+    const existing = new Set(fake.sandboxes.keys());
+    await api(`/api/bots/${bot.id}/computer`);
+    expect(fake.sandboxes.size, "a status check creates no sandbox").toBe(existing.size);
+
+    await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
+    const created = [...fake.sandboxes.values()].filter((one) => !existing.has(one.id));
+    expect(created).toHaveLength(1);
+    const sandbox = created[0]!;
+    await server.stop();
+    sandbox.state = "paused";
+    await server.start();
+    const connects = fake.requests.filter((request) => request.path.endsWith("/connect")).length;
+    await api(`/api/bots/${bot.id}/computer`);
+    await api(`/api/bots/${bot.id}/computer`);
+    expect(sandbox.state, "a status check leaves a paused sandbox paused").toBe("paused");
+    expect(fake.requests.filter((request) => request.path.endsWith("/connect")).length).toBe(connects);
+
+    await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
+    expect(sandbox.state, "the bot's next screen action resumes it").toBe("running");
+  }, 120_000);
+
   it("deletes the bots' sandboxes when E2B is removed, and puts its bots back on choosing for themselves", async () => {
     const removed = await api<{ computers: WireComputer[] }>(`/api/computers/${computer.id}`, { method: "DELETE" });
     expect(removed.status, JSON.stringify(removed.body)).toBe(200);

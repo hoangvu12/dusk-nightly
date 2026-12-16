@@ -38,7 +38,7 @@ import {
 import { DATA_DIR, isValidSshAlias, vpsSshAlias, type AppConfig } from "./config.ts";
 import { augmentedPath } from "./env-path.ts";
 import { killCliTree, spawnCli } from "./procs.ts";
-import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts"; import { wakeE2bHost } from "./e2b-hosts.ts";
+import { prepareVpsSsh, vpsDockerCommand } from "./vps-ssh.ts"; import { prepareHostForDesktop } from "./e2b-hosts.ts";
 import { boxChromeExecArgs, boxChromeRelay, forwardViewer, isThisServerVps } from "./vps-local.ts";
 import { sshViewer } from "./vps-viewer.ts";
 import { dockerUnreachableProblem, gateDockerHost, retryTransient } from "./vps-docker-transport.ts";
@@ -293,9 +293,9 @@ function tailCollector() {
   };
 }
 
-export const defaultRunner = (args: string[], options: VpsCommandOptions = {}) => wakeE2bHost(args[0] === "-H" ? args[1]?.replace(/^ssh:\/\//, "") : undefined)?.then(() => runDocker(args, options)) ?? runDocker(args, options);
-function runDocker(args: string[], options: VpsCommandOptions): Promise<{ stdout: string; stderr: string }> {
-  const cancelled = () => Object.assign(new Error("Docker-over-SSH command cancelled"), { name: "AbortError", status: 499 }); if (options.signal?.aborted) return Promise.reject(cancelled());
+export function defaultRunner(args: string[], options: VpsCommandOptions = {}): Promise<{ stdout: string; stderr: string }> {
+  const cancelled = () => Object.assign(new Error("Docker-over-SSH command cancelled"), { name: "AbortError", status: 499 });
+  if (options.signal?.aborted) return Promise.reject(cancelled());
   return new Promise((resolve, reject) => {
     const docker = vpsDockerCommand(args, prepareVpsSsh(DATA_DIR));
     const child = spawnCli(docker.command, docker.args, {
@@ -1055,7 +1055,7 @@ export async function vpsComputerAction(
 ): Promise<VpsComputerStatus> {
   cfg = snapshotVpsConfig(cfg);
   const alias = vpsSshAlias(cfg);
-  if (!alias) throw Object.assign(new Error("VPS is not configured: add an SSH config alias in Settings → API keys"), { status: 409 });
+  if (!alias) throw Object.assign(new Error("VPS is not configured: add an SSH config alias in Settings → API keys"), { status: 409 }); const preparing = action === "provision" || action === "start" ? prepareHostForDesktop(alias) : null; if (preparing) await preparing;
   const key = `${alias}:${vpsContainerName(botId)}`;
   const pending = action === "provision" ? pendingProvisions.get(key) : undefined;
   if (pending) return pending;

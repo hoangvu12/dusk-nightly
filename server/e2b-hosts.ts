@@ -24,9 +24,13 @@ export function e2bBotHost(computerAlias: string, botId: string): string {
   return host;
 }
 
-export function wakeE2bHost(host: string | undefined): Promise<void> | null {
-  const bot = host === undefined ? undefined : botsByHost.get(host);
+export function prepareHostForDesktop(host: string): Promise<void> | null {
+  const bot = botsByHost.get(host);
   return bot && hosts ? hosts.wake(bot.computerId, bot.botId) : null;
+}
+
+export function createdOnDesktopStart(host: string | null): boolean {
+  return Boolean(host && botsByHost.has(host));
 }
 
 export function e2bHostActivity(host: string): void {
