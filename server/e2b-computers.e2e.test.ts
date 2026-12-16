@@ -1,0 +1,110 @@
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
+import { dirname } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import type { WireComputer } from "../shared/computers.ts";
+import { launchRestartableServer, type RestartableServer } from "./testing/restartable-server.ts";
+import { startFakeE2b } from "./testing/fake-e2b.ts";
+
+const KEY = `e2b_${randomBytes(20).toString("hex")}`;
+const SSHD_BANNER = "SSH-2.0-FakeSandboxSshd";
+
+let fake: Awaited<ReturnType<typeof startFakeE2b>>;
+let sshd: Server;
+let sshdConnections = 0;
+const sshdSockets = new Set<Socket>();
+let server: RestartableServer;
+let computer: WireComputer;
+const envBefore = { DUSK_E2B_API_URL: process.env.DUSK_E2B_API_URL, DUSK_VERIFY_HOME_OUTSIDE: process.env.DUSK_VERIFY_HOME_OUTSIDE };
+
+async function api<T = any>(path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; body: T }> {
+  const response = await fetch(`${server.url}${path}`, {
+    method: init.method ?? "GET",
+    headers: { "content-type": "application/json" },
+    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  return { status: response.status, body: await response.json() as T };
+}
+
+async function botOnE2b(name: string): Promise<{ id: string; threadId: string }> {
+  const bot = (await api<{ bot: { id: string; threadId: string } }>("/api/bots", { method: "POST", body: { name } })).body.bot;
+  const patched = await api(`/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "cloud", vpsAlias: computer.alias, browser: false } });
+  expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+  return bot;
+}
+
+const sandboxOf = (botMetadata: string) => [...fake.sandboxes.values()].filter((sandbox) => (sandbox.create.metadata as Record<string, string>).duskBot === botMetadata);
+const sshDir = () => dirname(execFileSync(process.platform === "win32" ? "where" : "which", ["ssh-keygen"], { encoding: "utf8" }).split(/\r?\n/)[0]!);
+
+describe("E2B added once in Computers", () => {
+  beforeAll(async () => {
+    sshd = createServer((socket) => { sshdConnections++; sshdSockets.add(socket); socket.on("error", () => socket.destroy()).end(`${SSHD_BANNER}\r\n`); });
+    await new Promise<void>((resolve) => sshd.listen(0, "127.0.0.1", resolve));
+    fake = await startFakeE2b({ apiKey: KEY, sshd: { host: "127.0.0.1", port: (sshd.address() as AddressInfo).port } });
+    Object.assign(process.env, { DUSK_E2B_API_URL: fake.endpoints.apiUrl, DUSK_VERIFY_HOME_OUTSIDE: "1" });
+    server = await launchRestartableServer({ pathFirst: sshDir() });
+  }, 60_000);
+
+  afterAll(async () => {
+    await server?.close();
+    await fake?.close();
+    for (const socket of sshdSockets) socket.destroy();
+    await new Promise((resolve) => sshd?.close(resolve));
+    for (const [key, value] of Object.entries(envBefore)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+  }, 60_000);
+
+  it("refuses a key that isn't an E2B API key", async () => {
+    expect((await api("/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B", address: "", secret: "-----BEGIN OPENSSH PRIVATE KEY-----" } })).status).toBe(400);
+    expect((await api<{ computers: WireComputer[] }>("/api/computers")).body.computers).toEqual([]);
+  });
+
+  it("lists E2B by name, keeping its key in the vault and never showing it", async () => {
+    const added = await api<{ computer: WireComputer }>("/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B", address: "", secret: KEY } });
+    expect(added.status, JSON.stringify(added.body)).toBe(201);
+    computer = added.body.computer;
+    expect(computer).toMatchObject({ kind: "e2b", name: "E2B", address: "E2B" });
+    expect((await api<{ computers: WireComputer[] }>("/api/computers")).body.computers).toEqual([computer]);
+    expect(JSON.stringify(await api("/api/computers"))).not.toContain(KEY);
+    expect(JSON.stringify(await api("/api/saved-secrets"))).not.toContain(KEY);
+    expect(fake.sandboxes.size).toBe(0);
+  });
+
+  it("gives each bot set to it its own sandbox on first use, reached over SSH through the bridge", async () => {
+    const [first, second] = [await botOnE2b("Sandbox one"), await botOnE2b("Sandbox two")];
+    expect(fake.sandboxes.size, "no sandbox before first use").toBe(0);
+
+    for (const bot of [first, second]) {
+      const before = sshdConnections;
+      await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
+      expect(sshdConnections, "the Desktop's Docker commands reached the sandbox's sshd").toBeGreaterThan(before);
+    }
+    expect(fake.sandboxes.size).toBe(2);
+    for (const sandbox of fake.sandboxes.values()) {
+      expect(sandbox.create).toMatchObject({ templateID: "dusk-desktop", autoPause: true, network: { allowPublicTraffic: false } });
+      expect(sandbox.files.get("/home/user/.ssh/authorized_keys")?.content).toMatch(/^ssh-ed25519 /);
+      expect(sandboxOf((sandbox.create.metadata as Record<string, string>).duskBot!)).toHaveLength(1);
+    }
+
+    await api(`/api/bots/${first.id}/computer/provision`, { method: "POST", body: {} });
+    expect(fake.sandboxes.size, "a bot's next screen action reuses its sandbox").toBe(2);
+  }, 120_000);
+
+  it("deletes the bots' sandboxes when E2B is removed, and puts its bots back on choosing for themselves", async () => {
+    const removed = await api<{ computers: WireComputer[] }>(`/api/computers/${computer.id}`, { method: "DELETE" });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    expect(removed.body.computers).toEqual([]);
+    expect(fake.sandboxes.size).toBe(0);
+
+    const deadline = Date.now() + 15_000;
+    let bots: Array<{ vpsAlias?: string; computer?: string }> = [];
+    do {
+      bots = (await api<{ bots: typeof bots }>("/api/bots?messages=0")).body.bots;
+      if (!bots.some((bot) => bot.vpsAlias === computer.alias)) break;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    } while (Date.now() < deadline);
+    expect(bots.filter((bot) => bot.vpsAlias === computer.alias)).toEqual([]);
+  }, 60_000);
+});

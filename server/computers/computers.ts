@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:f
 import { join } from "node:path";
 import { z } from "zod";
 
-import { COMPUTER_ALIAS_PREFIX, type WireComputer } from "../../shared/computers.ts";
+import { COMPUTER_ALIAS_PREFIX, E2B_COMPUTER_ALIAS_PREFIX, type WireComputer } from "../../shared/computers.ts";
+import { serveE2bHosts } from "../e2b-hosts.ts";
+import { createE2bComputers } from "./e2b-computers.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
 import type { SharedDoc } from "../home/docs.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
@@ -18,7 +20,9 @@ const ID = /^[a-f0-9]{12}$/;
 const ADDRESS = /^(?:([A-Za-z0-9._-]{1,64})@)?([A-Za-z0-9](?:[A-Za-z0-9.-]{0,252}))(?::(\d{1,5}))?$/;
 const PRIVATE_KEY = /^-----BEGIN [A-Z ]*PRIVATE KEY-----\n[\s\S]+\n-----END [A-Z ]*PRIVATE KEY-----$/;
 
-const computerSchema = z.object({
+const E2B_KEY = /^e2b_[A-Za-z0-9]{16,128}$/;
+
+const sshComputerSchema = z.object({
   id: z.string().regex(ID),
   kind: z.literal("ssh"),
   name: z.string().trim().min(1).max(60),
@@ -26,18 +30,40 @@ const computerSchema = z.object({
   host: z.string(),
   port: z.number().int().min(1).max(65_535).optional(),
 });
+const e2bComputerSchema = z.object({ id: z.string().regex(ID), kind: z.literal("e2b"), name: z.string().trim().min(1).max(60) });
+const computerSchema = z.discriminatedUnion("kind", [sshComputerSchema, e2bComputerSchema]);
 type Computer = z.infer<typeof computerSchema>;
+type SshComputer = z.infer<typeof sshComputerSchema>;
 const listSchema = z.object({
   computers: z.array(computerSchema).default([]),
-  removed: z.array(z.object({ id: z.string(), name: z.string() })).default([]),
+  removed: z.array(z.object({ id: z.string(), kind: z.enum(["ssh", "e2b"]).default("ssh"), name: z.string() })).default([]),
 });
 type List = z.infer<typeof listSchema>;
-const newComputer = z.object({ name: z.string().trim().min(1).max(60), address: z.string().trim(), secret: z.string() });
+const newComputer = z.object({ kind: z.enum(["ssh", "e2b"]).default("ssh"), name: z.string().trim().min(1).max(60), address: z.string().trim().default(""), secret: z.string() });
 
-const aliasOf = (id: string) => `${COMPUTER_ALIAS_PREFIX}${id}`;
+const aliasOf = (computer: Pick<Computer, "id" | "kind">) => `${computer.kind === "e2b" ? E2B_COMPUTER_ALIAS_PREFIX : COMPUTER_ALIAS_PREFIX}${computer.id}`;
 const secretLabel = (computer: Pick<Computer, "id">) => `Computer key ${computer.id}`;
-const addressOf = (computer: Computer) => `${computer.user ? `${computer.user}@` : ""}${computer.host}${computer.port ? `:${computer.port}` : ""}`;
-const wire = (computer: Computer): WireComputer => ({ id: computer.id, kind: computer.kind, name: computer.name, address: addressOf(computer), alias: aliasOf(computer.id) });
+const addressOf = (computer: Computer) => computer.kind === "e2b" ? "E2B" : `${computer.user ? `${computer.user}@` : ""}${computer.host}${computer.port ? `:${computer.port}` : ""}`;
+const wire = (computer: Computer): WireComputer => ({ id: computer.id, kind: computer.kind, name: computer.name, address: addressOf(computer), alias: aliasOf(computer) });
+
+type Made = { computer: Computer; secret: string } | { error: string };
+type NewBody = z.infer<typeof newComputer>;
+
+function sshComputer(body: NewBody): Made {
+  const address = ADDRESS.exec(body.address);
+  if (!address) return { error: "The address is a host name or IP, with user@ before it and :port after it if needed." };
+  const secret = body.secret.replace(/\r\n/g, "\n").trim();
+  if (!PRIVATE_KEY.test(secret)) return { error: "The key is an SSH private key, starting with -----BEGIN and ending with PRIVATE KEY-----." };
+  const [, user, host, port] = address;
+  if (port && Number(port) > 65_535) return { error: "The port is a number up to 65535." };
+  return { computer: { id: randomBytes(6).toString("hex"), kind: "ssh", name: body.name, host: host!, ...(user ? { user } : {}), ...(port ? { port: Number(port) } : {}) }, secret };
+}
+
+function e2bComputer(body: NewBody): Made {
+  const secret = body.secret.trim();
+  if (!E2B_KEY.test(secret)) return { error: "The key is an E2B API key, starting with e2b_." };
+  return { computer: { id: randomBytes(6).toString("hex"), kind: "e2b", name: body.name }, secret };
+}
 
 export interface ComputersDeps {
   dataDir: string;
@@ -63,7 +89,7 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
 
   function moveBotsOffRemoved(list: List): void {
     for (const bot of deps.store.bots) {
-      const gone = list.removed.find((one) => bot.vpsAlias === aliasOf(one.id));
+      const gone = list.removed.find((one) => bot.vpsAlias === aliasOf(one));
       if (!gone) continue;
       const wasThere = bot.computer === "cloud";
       if (wasThere) for (const task of deps.store.tasks(bot.id)) if (task.surface === "cloud") deps.store.patchTask(bot.id, task.threadId, { surface: undefined, surfaceSource: undefined });
@@ -74,9 +100,10 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
   }
 
   function writeSshHosts(list: List): void {
-    let keys: Array<{ computer: Computer; key: string }>;
+    let keys: Array<{ computer: SshComputer; key: string }>;
     try {
       keys = list.computers.flatMap((computer) => {
+        if (computer.kind !== "ssh") return [];
         const found = deps.vault.find(secretLabel(computer), VAULT_OWNER);
         return found ? [{ computer, key: found.value }] : [];
       });
@@ -89,7 +116,7 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
       const keyFile = join(keysDir, computer.id);
       writeFileAtomicIfChanged(keyFile, `${key.replace(/\r\n/g, "\n").trim()}\n`, { mode: 0o600 });
       return [
-        `Host ${aliasOf(computer.id)}`,
+        `Host ${aliasOf(computer)}`,
         `  HostName ${computer.host}`,
         ...(computer.user ? [`  User ${computer.user}`] : []),
         ...(computer.port ? [`  Port ${computer.port}`] : []),
@@ -103,9 +130,21 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
     const kept = new Set(keys.map(({ computer }) => computer.id));
     for (const name of readdirSync(keysDir)) if (!kept.has(name)) rmSync(join(keysDir, name), { force: true });
     const config = join(sshDir, VPS_COMPUTERS_CONFIG);
-    if (blocks.length) writeFileAtomicIfChanged(config, blocks.join(""), { mode: 0o600 });
+    const text = blocks.join("") + e2b.hostBlocks(e2bIds(list));
+    if (text) writeFileAtomicIfChanged(config, text, { mode: 0o600 });
     else if (existsSync(config)) rmSync(config);
   }
+
+  const e2bIds = (list: List) => list.computers.filter((computer) => computer.kind === "e2b").map((computer) => computer.id);
+  const e2b = createE2bComputers({
+    dataDir: deps.dataDir,
+    apiKey(computerId) {
+      try { return deps.vault.find(secretLabel({ id: computerId }), VAULT_OWNER)?.value ?? null; }
+      catch (error) { if (error instanceof SavedSecretsUnavailable) return null; throw error; }
+    },
+    hostsChanged: () => writeSshHosts(load()),
+  });
+  serveE2bHosts(e2b.hosts);
 
   function apply(): void {
     const list = load();
@@ -145,15 +184,11 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
       if (method !== "POST") return json(res, 405, { error: "method not allowed" });
       const body = newComputer.safeParse(await readBody(req, 64_000));
       if (!body.success) return json(res, 400, { error: "Send a name, an address and a key." });
-      const address = ADDRESS.exec(body.data.address);
-      if (!address) return json(res, 400, { error: "The address is a host name or IP, with user@ before it and :port after it if needed." });
-      const secret = body.data.secret.replace(/\r\n/g, "\n").trim();
-      if (!PRIVATE_KEY.test(secret)) return json(res, 400, { error: "The key is an SSH private key, starting with -----BEGIN and ending with PRIVATE KEY-----." });
+      const made = body.data.kind === "e2b" ? e2bComputer(body.data) : sshComputer(body.data);
+      if ("error" in made) return json(res, 400, { error: made.error });
+      const { computer, secret } = made;
       const list = load();
       if (list.computers.some((one) => one.name.toLowerCase() === body.data.name.toLowerCase())) return json(res, 409, { error: `A computer named ${body.data.name} is already added.` });
-      const [, user, host, port] = address;
-      const computer: Computer = { id: randomBytes(6).toString("hex"), kind: "ssh", name: body.data.name, host: host!, ...(user ? { user } : {}), ...(port ? { port: Number(port) } : {}) };
-      if (computer.port !== undefined && computer.port > 65_535) return json(res, 400, { error: "The port is a number up to 65535." });
       try {
         deps.vault.adopt({ label: secretLabel(computer), bots: [VAULT_OWNER], value: secret });
       } catch (error) {
@@ -169,7 +204,14 @@ export function startComputers(deps: ComputersDeps): { doc: SharedDoc; routes: R
     const list = load();
     const computer = list.computers.find((one) => one.id === match[1]);
     if (!computer) return json(res, 404, { error: "No such computer." });
-    save({ computers: list.computers.filter((one) => one !== computer), removed: [...list.removed, { id: computer.id, name: computer.name }] });
+    if (computer.kind === "e2b") {
+      try {
+        await e2b.remove(computer.id);
+      } catch (error) {
+        return json(res, 502, { error: `${computer.name} is kept: its bots' sandboxes could not be removed from E2B (${(error as Error).message}).` });
+      }
+    }
+    save({ computers: list.computers.filter((one) => one !== computer), removed: [...list.removed, { id: computer.id, kind: computer.kind, name: computer.name }] });
     const secret = deps.vault.list().find((one) => one.label === secretLabel(computer));
     if (secret) deps.vault.remove(secret.id);
     apply();

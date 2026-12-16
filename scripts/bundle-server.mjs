@@ -48,6 +48,7 @@ const ENTRY_POINTS = [
   "hooks/dusk-hook.ts",
   "container-mcp.ts",
   "vps-container-mcp.ts",
+  "e2b-ssh-bridge.ts",
   "permission-proxy.ts",
   "connector-proxy.ts",
   "mcp-gate.ts",

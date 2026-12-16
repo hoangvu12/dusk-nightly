@@ -11,7 +11,8 @@ import { SettingsGroup, SettingsRows } from "./SettingsPrimitives";
 import { textAreaCls, textFieldCls } from "./ui/GrokDialog";
 
 const POLL_MS = 3_000;
-const EMPTY: NewComputer = { name: "", address: "", secret: "" };
+const EMPTY: NewComputer = { kind: "ssh", name: "", address: "", secret: "" };
+const EMPTY_E2B: NewComputer = { kind: "e2b", name: "E2B", address: "", secret: "" };
 
 export function ComputersGroup() {
   const [computers, setComputers] = useComputers(POLL_MS);
@@ -56,9 +57,20 @@ export function ComputersGroup() {
         ))}
         {!computers.length && <NoteRow>{t("settings.computers.empty")}</NoteRow>}
         <NavRow data-panel-action="add-computer" title={t("settings.computers.add")} onClick={() => open({ adding: EMPTY })} />
+        <NavRow data-panel-action="add-e2b" title={t("settings.computers.addE2b")} hint={t("settings.computers.e2bHint")} onClick={() => open({ adding: EMPTY_E2B })} />
       </SettingsRows>
       <AnimatePresence>
-        {adding && (
+        {adding?.kind === "e2b" && (
+          <FormDialog key="add-e2b" data-panel-modal="add-e2b" title={t("settings.computers.addE2b")} description={t("settings.computers.e2bAddHint")}
+            saveLabel={t("settings.computers.save")} busy={busy} error={error ?? undefined}
+            canSave={Boolean(adding.name.trim() && adding.secret.trim())} onSave={add} onClose={() => open({})}>
+            <FormField label={t("settings.computers.name")}><input autoFocus maxLength={60} {...field("name")} /></FormField>
+            <FormField label={t("settings.computers.e2bKey")}><input type="password" spellCheck={false} autoComplete="off" placeholder="e2b_…" {...field("secret")} /></FormField>
+          </FormDialog>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {adding && adding.kind !== "e2b" && (
           <FormDialog key="add" data-panel-modal="add-computer" title={t("settings.computers.add")} description={t("settings.computers.addHint")}
             saveLabel={t("settings.computers.save")} busy={busy} error={error ?? undefined}
             canSave={Boolean(adding.name.trim() && adding.address.trim() && adding.secret.trim())} onSave={add} onClose={() => open({})}>
@@ -73,7 +85,7 @@ export function ComputersGroup() {
       <AnimatePresence>
         {removing && (
           <FormDialog key="remove" data-panel-modal="remove-computer" title={t("settings.computers.removeTitle", { name: removing.name })}
-            description={t("settings.computers.removeHint")} saveLabel={t("settings.computers.remove")} busy={busy} error={error ?? undefined}
+            description={t(removing.kind === "e2b" ? "settings.computers.removeE2bHint" : "settings.computers.removeHint")} saveLabel={t("settings.computers.remove")} busy={busy} error={error ?? undefined}
             onSave={remove} onClose={() => open({})}>
             {null}
           </FormDialog>
