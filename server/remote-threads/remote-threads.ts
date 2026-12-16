@@ -2,6 +2,8 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
+import { DEVICE_THREAD_CARD } from "../../shared/ask-first.ts";
+import type { AskFirstOutcome, AskFirstRequest } from "../ask-first.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
 import { botMoveRefusal } from "../bot-moves.ts";
 import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
@@ -229,7 +231,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     return { states };
   });
 
-  async function start(from: BotRecord, fromThreadId: string, origin: WorkOrigin, body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
+  async function start(from: BotRecord, fromThreadId: string, origin: WorkOrigin, body: Record<string, unknown>, ask?: (request: AskFirstRequest) => Promise<AskFirstOutcome>): Promise<{ status: number; body: Record<string, unknown> }> {
     const wanted = typeof body.device === "string" ? body.device : "";
     const title = typeof body.title === "string" ? body.title.trim() : "";
     const message = typeof body.message === "string" ? body.message.trim() : "";
@@ -240,6 +242,8 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     if (device.self) return { status: 400, body: { error: `${device.name} is this device: leave device out to start a thread here.` } };
     const worker = body.teammate === undefined ? from : store.bots.find((bot) => bot.id === body.teammate && canReach(from, bot));
     if (!worker) return { status: 403, body: { error: "That teammate is not available to you." } };
+    const asked = await ask?.({ tool: DEVICE_THREAD_CARD, subject: device.name, change: `${worker === from ? "" : `@${worker.name}: `}#${title}\n\n${message}` });
+    if (asked === "deny") return { status: 403, body: { error: `The person did not allow starting #${title} on ${device.name}, so it did not start.` } };
     const parent = { botId: from.id, botName: from.name, threadId: fromThreadId };
     const sentOrigin: WorkOrigin = origin.kind === "user" ? { kind: "user", request: origin.request } : origin;
     let opened: z.output<typeof startRemoteThread.output>;
@@ -285,6 +289,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
   const internalRoutes = (scope: {
     from: BotRecord; fromThreadId: string; origin: () => WorkOrigin;
     ownsThread: (botId: string, threadId: string) => boolean; startRefusal: () => string | null;
+    ask: (request: AskFirstRequest) => Promise<AskFirstOutcome>;
   }): RouteHandler =>
     async ({ req, res, path, method, json, readBody }) => {
       const messaging = path === "/api/internal/thread-messages";
@@ -299,7 +304,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
       if (method !== "POST") return PASS;
       const refused = scope.startRefusal();
       if (refused) return json(res, 403, { error: refused });
-      const started = await start(scope.from, scope.fromThreadId, scope.origin(), await readBody(req, 200_000));
+      const started = await start(scope.from, scope.fromThreadId, scope.origin(), await readBody(req, 200_000), scope.ask);
       return json(res, started.status, started.body);
     };
 

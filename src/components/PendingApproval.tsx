@@ -17,8 +17,8 @@ import { routineSetsScript } from "../../shared/routine-request";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useInboxOrigin } from "./InboxLine";
 import { yourComputerAsk } from "@/lib/your-computer";
-import { deviceCommandLine } from "@/lib/device-command";
-import { RUN_COMMAND_TOOL } from "../../shared/device-command";
+import { askFirstLine } from "@/lib/ask-first";
+import { RUN_COMMAND_TOOL } from "../../shared/ask-first";
 import { draftEdits, draftOf, EmailReviewView, MessageReviewView, messageDraftEdits, messageDraftOf, PurchaseSummaryView, useEmailDraft } from "./ReviewCards";
 import type { EmailEdits, EmailReview } from "../../shared/email-review";
 import type { MessageEdits, MessageReview } from "../../shared/message-review";
@@ -162,8 +162,8 @@ function approvalWords(pending: Pending, botName?: string): { line: string; summ
   if (card?.messageReview) return { line: t(card.messageReview.post ? "messageReview.postTitle" : "messageReview.title"), detail: "" };
   if (outbound) return { line: outbound.headline, ...(outbound.summary ? { summary: outbound.summary } : {}), detail };
   if (ask) return { line: ask.line, detail };
-  const onDevice = deviceCommandLine(card, botName ?? t("approval.someone"));
-  if (onDevice) return { line: onDevice, inline: detail, detail };
+  const askLine = askFirstLine(card, botName ?? t("approval.someone"));
+  if (askLine) return { line: askLine, inline: detail, detail };
   // a connected app's call reads as what it does; its raw input folds behind Details
   const appLine = appActionLine(card);
   if (appLine) return { line: appLine, detail };

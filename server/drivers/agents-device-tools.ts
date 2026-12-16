@@ -1,4 +1,4 @@
-import { RUN_COMMAND_TOOL } from "../../shared/device-command.ts";
+import { RUN_COMMAND_TOOL } from "../../shared/ask-first.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 

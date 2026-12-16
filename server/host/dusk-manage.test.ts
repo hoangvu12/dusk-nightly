@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { DUSK_MANAGE_PATH } from "../drivers/agents-manage-tool.ts";
+import type { AskFirstAnswer, AskFirstRequest } from "../ask-first.ts";
 import type { BotRecord } from "../store.ts";
 import { createDuskManage, type RouteAnswer } from "./dusk-manage.ts";
 
 const SCOUT = { id: "scout", name: "Scout", modelSelection: { instanceId: "claude", model: "sonnet" } } as unknown as BotRecord;
 const QUILL = { id: "quill", name: "Quill", modelSelection: { instanceId: "claude", model: "haiku" } } as unknown as BotRecord;
 
-function harness(refusal: string | null = null, instructionsRefusal: string | null = refusal) {
+function harness(refusal: string | null = null, instructionsRefusal: string | null = refusal, answer: AskFirstAnswer = "allow") {
   const bots = new Map([SCOUT, QUILL].map((bot) => [bot.id, structuredClone(bot)]));
   const config: Record<string, unknown> = { language: "en" };
   const route = vi.fn(async (path: string, _method: "PATCH", body: Record<string, unknown>): Promise<RouteAnswer> => {
@@ -17,15 +18,16 @@ function harness(refusal: string | null = null, instructionsRefusal: string | nu
     return { status: 200, body: {} };
   });
   const decided = vi.fn();
+  const ask = vi.fn(async (_request: AskFirstRequest) => answer);
   const manage = createDuskManage({ bot: (id) => bots.get(id), bots: () => [...bots.values()], refusal: (_bot, _thread, writesInstructions) => writesInstructions ? instructionsRefusal : refusal, frozen: () => false, route,
     config: () => config, engines: async () => [{ instanceId: "claude", displayName: "Claude", snapshot: { state: "ready" }, models: { options: [{ id: "sonnet" }, { id: "haiku" }] } }], decided });
   const call = async (body: unknown) => {
     let answer: { status: number; body: Record<string, string> } | undefined;
-    await manage.internal({ method: "POST", path: DUSK_MANAGE_PATH, res: {} as never, botId: "scout", threadId: "t", readBody: async () => body,
+    await manage.internal({ method: "POST", path: DUSK_MANAGE_PATH, res: {} as never, botId: "scout", threadId: "t", readBody: async () => body, ask,
       json: ((_res: unknown, status: number, out: Record<string, string>) => { answer = { status, body: out }; }) as never });
     return answer!;
   };
-  return { bots, config, route, decided, call };
+  return { bots, config, route, decided, ask, call };
 }
 
 describe("manage_dusk", () => {
@@ -88,5 +90,41 @@ describe("manage_dusk", () => {
     expect(h.route).toHaveBeenLastCalledWith("/api/config", "PATCH", { language: "de", features: { autoRecall: false } });
     expect(app.body.text).toContain("language: \"en\" -> \"de\"");
     expect((await h.call({ action: "set_bot", bot: "nobody", changes: { name: "x" } })).status).toBe(404);
+  });
+
+  it("asks the person before turning on X research or a browser, or changing a working folder, and changes nothing when they say no", async () => {
+    for (const [changes, line] of [
+      [{ xResearch: true }, "xResearch: default -> true"],
+      [{ browser: true }, "browser: default -> true"],
+      [{ cwd: "/home/me/code" }, "cwd: default -> \"/home/me/code\""],
+    ] as const) {
+      const h = harness(null, null, "deny");
+      const set = await h.call({ action: "set_bot", bot: "quill", changes: { name: "Quill Two", ...changes } });
+      expect(set).toMatchObject({ status: 403, body: { error: expect.stringContaining("did not allow") } });
+      expect(h.ask).toHaveBeenCalledWith({ tool: "dusk_settings", subject: "@Quill", change: `name: "Quill" -> "Quill Two"\n${line}` });
+      expect(h.route).not.toHaveBeenCalled();
+      expect(h.bots.get("quill")!.name).toBe("Quill");
+    }
+    const h = harness(null, null, "allow");
+    expect((await h.call({ action: "set_bot", bot: "quill", changes: { xResearch: true } })).status).toBe(200);
+    expect(h.bots.get("quill")!.xResearch).toBe(true);
+    expect(h.decided).toHaveBeenCalledWith(expect.objectContaining({ asked: "allow" }));
+  });
+
+  it("asks before turning the app's browser on, with each feature it changes", async () => {
+    const h = harness(null, null, "deny");
+    expect((await h.call({ action: "set_app", changes: { language: "de", features: { browser: true, autoRecall: false } } })).status).toBe(403);
+    expect(h.ask).toHaveBeenCalledWith({ tool: "dusk_settings", subject: "app", change: "language: \"en\" -> \"de\"\nfeatures.browser: default -> true\nfeatures.autoRecall: default -> false" });
+    expect(h.route).not.toHaveBeenCalled();
+    expect(h.config.language).toBe("en");
+  });
+
+  it("turns X research or a browser off, and makes other changes, at once without a card", async () => {
+    const h = harness(null, null, "deny");
+    expect((await h.call({ action: "set_bot", bot: "quill", changes: { xResearch: false, browser: false, speakReplies: true } })).status).toBe(200);
+    expect((await h.call({ action: "set_app", changes: { features: { browser: false } } })).status).toBe(200);
+    expect(h.ask).not.toHaveBeenCalled();
+    expect(h.bots.get("quill")!).toMatchObject({ xResearch: false, browser: false, speakReplies: true });
+    expect(h.config.features).toEqual({ browser: false });
   });
 });

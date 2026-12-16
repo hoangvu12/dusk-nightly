@@ -4,6 +4,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 
+import { APP_SETTINGS_TITLE, DUSK_SETTINGS_CARD } from "../../shared/ask-first.ts";
+import type { AskFirstOutcome, AskFirstRequest } from "../ask-first.ts";
 import { peerAllowed } from "../peer-roster.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { BotRecord } from "../store.ts";
@@ -27,6 +29,9 @@ const FEATURE_FIELDS: ReadonlySet<string> = new Set([
   "roomMemoryCapture", "parallelRoomJobs", "suggestions", "suggestionsPerDay", "routineWakeAgain",
 ]);
 
+const widensBotReach = (key: string, value: unknown) => key === "cwd" || ((key === "xResearch" || key === "browser") && value !== false);
+const widensAppReach = (key: string, value: unknown) => key === "browser" && value !== false;
+
 const changes = z.record(z.string(), z.unknown());
 const bodySchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("get"), bot: z.string().max(128).optional() }).strict(),
@@ -47,7 +52,7 @@ export interface DuskManageDeps {
   route(path: string, method: "PATCH", body: Record<string, unknown>): Promise<RouteAnswer>;
   config(): Record<string, unknown>;
   engines(): Promise<readonly Engine[]>;
-  decided(row: { threadId: string; botId: string; botName: string; tool: string; summary: string }): void;
+  decided(row: { threadId: string; botId: string; botName: string; tool: string; summary: string; asked?: Exclude<AskFirstOutcome, "deny"> }): void;
 }
 
 const OWNER: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
@@ -72,6 +77,11 @@ const errorOf = (answer: RouteAnswer): string => {
   return typeof error === "string" && error.trim() ? error.slice(0, 300) : "That could not be changed.";
 };
 const shown = (value: unknown): string => value === undefined ? "default" : JSON.stringify(value).slice(0, 200);
+const objectOf = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
+const oneLinePerSettingChange = (record: Record<string, unknown>, wanted: Record<string, unknown>): string => Object.entries(wanted).flatMap(([key, value]) => key === "features"
+  ? Object.entries(objectOf(value)).map(([feature, on]) => `features.${feature}: ${shown(objectOf(record.features)[feature])} -> ${shown(on)}`)
+  : [`${key}: ${shown(record[key])} -> ${shown(value)}`]).join("\n");
+const NOT_ALLOWED = "The person did not allow this change, so nothing changed. Do not ask again in chat unless they bring it up.";
 const snapshot = (record: Record<string, unknown>, keys: readonly string[]) => Object.fromEntries(keys.map((key) => [key, shown(record[key])]));
 
 function engineLines(engines: readonly Engine[]): string {
@@ -109,7 +119,7 @@ export function createDuskManage(deps: DuskManageDeps) {
   }
 
   return {
-    async internal(ctx: { method: string; path: string; res: ServerResponse; json: (res: ServerResponse, status: number, body: unknown) => void; botId: string; threadId: string; readBody: () => Promise<unknown> }): Promise<typeof PASS | void> {
+    async internal(ctx: { method: string; path: string; res: ServerResponse; json: (res: ServerResponse, status: number, body: unknown) => void; botId: string; threadId: string; readBody: () => Promise<unknown>; ask: (request: AskFirstRequest) => Promise<AskFirstOutcome> }): Promise<typeof PASS | void> {
       if (ctx.path !== DUSK_MANAGE_PATH) return PASS;
       if (ctx.method !== "POST") return ctx.json(ctx.res, 405, { error: "method not allowed" });
       const parsed = bodySchema.safeParse(await ctx.readBody());
@@ -134,11 +144,14 @@ export function createDuskManage(deps: DuskManageDeps) {
         if (off.length || offFeatures.length) {
           return ctx.json(ctx.res, 403, { error: `Not changeable by a bot: ${[...off, ...offFeatures.map((key) => `features.${key}`)].join(", ")}. Keys, sign-in, safety, billing and computer settings stay with the person in Settings.` });
         }
+        const asked = Object.entries(objectOf(features)).some(([key, value]) => widensAppReach(key, value))
+          ? await ctx.ask({ tool: DUSK_SETTINGS_CARD, subject: APP_SETTINGS_TITLE, change: oneLinePerSettingChange(deps.config(), body.changes) }) : undefined;
+        if (asked === "deny") return ctx.json(ctx.res, 403, { error: NOT_ALLOWED });
         const before = snapshot(deps.config(), keys);
         const answer = await deps.route("/api/config", "PATCH", body.changes);
         if (answer.status < 200 || answer.status >= 300) return ctx.json(ctx.res, answer.status, { error: errorOf(answer) });
         const summary = keys.map((key) => `${key}: ${before[key]} -> ${shown(deps.config()[key])}`).join("; ");
-        deps.decided({ threadId: ctx.threadId, botId: from.id, botName: from.name, tool: "manage_dusk", summary: `app: ${summary}` });
+        deps.decided({ threadId: ctx.threadId, botId: from.id, botName: from.name, tool: "manage_dusk", summary: `app: ${summary}`, asked });
         return ctx.json(ctx.res, 200, { text: `Changed the app's settings (${summary}). Tell the person in one line.` });
       }
       const target = named(from, body.bot);
@@ -147,12 +160,15 @@ export function createDuskManage(deps: DuskManageDeps) {
       if (off.length) {
         return ctx.json(ctx.res, 403, { error: `Not changeable by a bot: ${off.join(", ")}. Permissions, sharing, who it talks to, what it sends, its computer and its keys stay with the person in its settings.` });
       }
+      const asked = Object.entries(body.changes).some(([key, value]) => widensBotReach(key, value))
+        ? await ctx.ask({ tool: DUSK_SETTINGS_CARD, subject: `@${target.name}`, change: oneLinePerSettingChange(target as unknown as Record<string, unknown>, body.changes) }) : undefined;
+      if (asked === "deny") return ctx.json(ctx.res, 403, { error: NOT_ALLOWED });
       const before = snapshot(target as unknown as Record<string, unknown>, keys);
       const answer = await deps.route(`/api/bots/${encodeURIComponent(target.id)}`, "PATCH", body.changes);
       if (answer.status < 200 || answer.status >= 300) return ctx.json(ctx.res, answer.status, { error: errorOf(answer) });
       const after = (deps.bot(target.id) ?? target) as unknown as Record<string, unknown>;
       const summary = keys.filter((key) => key !== "keepThreadModels").map((key) => `${key}: ${before[key]} -> ${shown(after[key])}`).join("; ");
-      deps.decided({ threadId: ctx.threadId, botId: from.id, botName: from.name, tool: "manage_dusk", summary: `@${target.name}: ${summary}` });
+      deps.decided({ threadId: ctx.threadId, botId: from.id, botName: from.name, tool: "manage_dusk", summary: `@${target.name}: ${summary}`, asked });
       return ctx.json(ctx.res, 200, { text: `Changed @${target.name} (${summary}). It applies from its next turn. Tell the person in one line.` });
     },
   };

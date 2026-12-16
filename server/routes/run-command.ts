@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import type { RunCommandAnswer } from "../device-command-ask.ts";
+import { RUN_COMMAND_TOOL } from "../../shared/ask-first.ts";
+import type { AskFirstOutcome, AskFirstRequest } from "../ask-first.ts";
 import { runCommandRoute } from "../device-commands.ts";
 import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
@@ -29,8 +30,7 @@ function resultText(device: string, seconds: number, ran: Ran): { text: string; 
 
 export function createRunCommandRoutes(deps: {
   link: Pick<DeviceLink, "devices" | "call">;
-  asksFirst(): boolean;
-  ask(request: { device: string; command: string }, ended: AbortSignal): Promise<RunCommandAnswer>;
+  ask(request: AskFirstRequest): Promise<AskFirstOutcome>;
 }): RouteHandler {
   return async ({ req, res, path, method, json, readBody }) => {
     if (method !== "POST" || path !== "/api/internal/run-command") return PASS;
@@ -39,12 +39,8 @@ export function createRunCommandRoutes(deps: {
     const { device: wanted, command, timeout_seconds: seconds } = parsed.data;
     const device = onlineDevice(deps.link, wanted);
     if (device instanceof DeviceLinkError) return json(res, device.status, { error: device.message });
-    if (deps.asksFirst()) {
-      const ended = new AbortController();
-      res.once("close", () => ended.abort());
-      if (await deps.ask({ device: device.name, command }, ended.signal) === "deny") {
-        return json(res, 403, { error: `The person did not allow running this on ${device.name}, so it did not run.` });
-      }
+    if (await deps.ask({ tool: RUN_COMMAND_TOOL, subject: device.name, change: command }) === "deny") {
+      return json(res, 403, { error: `The person did not allow running this on ${device.name}, so it did not run.` });
     }
     try {
       const ran = await deps.link.call(device.id, runCommandRoute, { command, timeoutSeconds: seconds }, { timeoutMs: seconds * 1000 + LINK_GRACE_MS });

@@ -82,6 +82,38 @@ afterAll(async () => {
 }, 60_000);
 
 describe("threads on another device", () => {
+  it("at Ask, shows a card naming the Device and the thread, and starts nothing there until the person allows it", async () => {
+    const patch = (approvalMode: string) => fetch(`${desktopD.url}/api/bots/${desktopDBot}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ approvalMode, applyToAllThreads: true }) });
+    const main = (await bots(desktopD)).find((bot) => bot.id === desktopDBot)!.threadId;
+    type Card = { tool?: string; title: string; subtitle: string; requestId: string; answered?: string };
+    const openCard = async () => ((await (await fetch(`${desktopD.url}/api/threads/${main}/messages?limit=200`)).json()) as { messages: Array<{ card?: Card }> }).messages
+      .map((message) => message.card).find((card) => card?.tool === "device_thread" && !card.answered);
+    const answer = async (behavior: "allow" | "deny") => {
+      await expect.poll(openCard, { timeout: 60_000 }).toBeDefined();
+      const card = (await openCard())!;
+      expect(card).toMatchObject({ title: "server-a", subtitle: "#Asked first\n\nDo Asked first." });
+      expect((await serverATasks()).some((task) => task.title === "Asked first")).toBe(false);
+      await fetch(`${desktopD.url}/api/threads/${main}/respond`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestId: card.requestId, behavior }) });
+    };
+    expect((await patch("ask")).status).toBe(200);
+    rmSync(files().release, { force: true });
+    try {
+      const [denied] = await Promise.all([desktopDTurn([startOnServerA("Asked first")]), answer("deny")]).then(([texts]) => texts);
+      expect(denied).toContain("The person did not allow starting #Asked first on server-a, so it did not start.");
+      expect((await serverATasks()).some((task) => task.title === "Asked first")).toBe(false);
+
+      const [allowed] = await Promise.all([desktopDTurn([startOnServerA("Asked first")]), answer("allow")]).then(([texts]) => texts);
+      expect(allowed).toMatch(/^Started thread #Asked first on server-a/);
+      expect((await serverATasks()).some((task) => task.title === "Asked first")).toBe(true);
+    } finally {
+      writeFileSync(files().release, "");
+      expect((await patch("full")).status).toBe(200);
+    }
+    await expect.poll(async () => (await messages(desktopD, desktopDBot, main)).some((message) => message.role === "user" && message.text?.includes("#Asked first on server-a finished")), { timeout: 30_000 }).toBe(true);
+    await runControlDusk(["wait", "--bot", desktopDBot, "--task", main, "--timeout", "60", "--url", desktopD.url]);
+    rmSync(files().release, { force: true });
+  }, 240_000);
+
   it("runs on the other Device with the chosen harness and model, is listed with its Device and state, and resumes its starter with the result", async () => {
     const [started] = await desktopDTurn([startOnServerA("Count files")]);
     expect(started).toMatch(/^Started thread #Count files on server-a \[thread id: [\w-]+\]\. It is running now\./);
