@@ -1,6 +1,5 @@
 import { execFile, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -10,11 +9,9 @@ import { startFakeE2b } from "./testing/fake-e2b.ts";
 
 const MINUTE = 60_000;
 const API_KEY = "e2b_test_key";
-const SSHD_BANNER = "SSH-2.0-FakeSandboxSshd";
 
 let dataDir: string;
 let fake: Awaited<ReturnType<typeof startFakeE2b>>;
-let sshd: Server;
 let clock: number;
 
 const host = (botId: string) => `dusk-e2b-test-${botId}`;
@@ -44,14 +41,11 @@ function sshConnect(e2b: E2bSandboxes, botId: string): Promise<string> {
 beforeEach(async () => {
   dataDir = mkdtempSync(join(tmpdir(), "dusk-e2b-"));
   clock = Date.parse("2026-12-16T09:00:00Z");
-  sshd = createServer((socket) => socket.on("error", () => socket.destroy()).end(`${SSHD_BANNER}\r\n`));
-  await new Promise<void>((resolve) => sshd.listen(0, "127.0.0.1", resolve));
-  fake = await startFakeE2b({ apiKey: API_KEY, sshd: { host: "127.0.0.1", port: (sshd.address() as AddressInfo).port } });
+  fake = await startFakeE2b({ apiKey: API_KEY });
 });
 
 afterEach(async () => {
   await fake.close();
-  await new Promise((resolve) => sshd.close(resolve));
   rmSync(dataDir, { recursive: true, force: true });
 });
 

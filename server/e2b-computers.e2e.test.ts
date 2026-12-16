@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -9,12 +8,8 @@ import { launchRestartableServer, type RestartableServer } from "./testing/resta
 import { startFakeE2b } from "./testing/fake-e2b.ts";
 
 const KEY = `e2b_${randomBytes(20).toString("hex")}`;
-const SSHD_BANNER = "SSH-2.0-FakeSandboxSshd";
 
 let fake: Awaited<ReturnType<typeof startFakeE2b>>;
-let sshd: Server;
-let sshdConnections = 0;
-const sshdSockets = new Set<Socket>();
 let server: RestartableServer;
 let computer: WireComputer;
 const envBefore = { DUSK_E2B_API_URL: process.env.DUSK_E2B_API_URL, DUSK_VERIFY_HOME_OUTSIDE: process.env.DUSK_VERIFY_HOME_OUTSIDE };
@@ -41,9 +36,7 @@ const sshDir = () => dirname(execFileSync(process.platform === "win32" ? "where"
 
 describe("E2B added once in Computers", () => {
   beforeAll(async () => {
-    sshd = createServer((socket) => { sshdConnections++; sshdSockets.add(socket); socket.on("error", () => socket.destroy()).end(`${SSHD_BANNER}\r\n`); });
-    await new Promise<void>((resolve) => sshd.listen(0, "127.0.0.1", resolve));
-    fake = await startFakeE2b({ apiKey: KEY, sshd: { host: "127.0.0.1", port: (sshd.address() as AddressInfo).port } });
+    fake = await startFakeE2b({ apiKey: KEY });
     Object.assign(process.env, { DUSK_E2B_API_URL: fake.endpoints.apiUrl, DUSK_VERIFY_HOME_OUTSIDE: "1" });
     server = await launchRestartableServer({ pathFirst: sshDir() });
   }, 60_000);
@@ -51,8 +44,6 @@ describe("E2B added once in Computers", () => {
   afterAll(async () => {
     await server?.close();
     await fake?.close();
-    for (const socket of sshdSockets) socket.destroy();
-    await new Promise((resolve) => sshd?.close(resolve));
     for (const [key, value] of Object.entries(envBefore)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   }, 60_000);
 
@@ -77,9 +68,9 @@ describe("E2B added once in Computers", () => {
     expect(fake.sandboxes.size, "no sandbox before first use").toBe(0);
 
     for (const bot of [first, second]) {
-      const before = sshdConnections;
+      const before = fake.sshdConnections();
       await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
-      expect(sshdConnections, "the Desktop's Docker commands reached the sandbox's sshd").toBeGreaterThan(before);
+      expect(fake.sshdConnections(), "the Desktop's Docker commands reached the sandbox's sshd").toBeGreaterThan(before);
     }
     expect(fake.sandboxes.size).toBe(2);
     for (const sandbox of fake.sandboxes.values()) {

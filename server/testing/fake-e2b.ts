@@ -1,8 +1,8 @@
 // Modelled on E2B's spec/openapi.yml and spec/envd/envd.yaml (github.com/e2b-dev/E2B).
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { connect, type Socket } from "node:net";
-import type { AddressInfo } from "node:net";
+import { connect, createServer as createNetServer } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { createWebSocketStream, WebSocketServer } from "ws";
 
 export interface FakeSandbox {
@@ -16,7 +16,6 @@ export interface FakeSandbox {
 
 export interface FakeE2bOptions {
   apiKey: string;
-  sshd?: { host: string; port: number };
 }
 
 export async function startFakeE2b(options: FakeE2bOptions) {
@@ -57,12 +56,26 @@ export async function startFakeE2b(options: FakeE2bOptions) {
     send(response, 200, [{ path, name: path.split("/").pop(), type: "file" }]);
   }
 
+  const PAGE = 2;
+  function list(response: ServerResponse, query: URLSearchParams) {
+    const wanted = [...new URLSearchParams(query.get("metadata") ?? "")];
+    const states = (query.get("state") ?? "running").split(",");
+    const matching = [...sandboxes.values()].filter((sandbox) => states.includes(sandbox.state)
+      && wanted.every(([key, value]) => (sandbox.create.metadata as Record<string, string> | undefined)?.[key] === value));
+    const from = Number(query.get("nextToken") ?? 0);
+    const page = matching.slice(from, from + Math.min(PAGE, Number(query.get("limit") ?? PAGE)));
+    response.writeHead(200, { "Content-Type": "application/json", ...(from + page.length < matching.length ? { "X-Next-Token": String(from + page.length) } : {}) });
+    response.end(JSON.stringify(page.map((sandbox) => ({ sandboxID: sandbox.id, state: sandbox.state, metadata: sandbox.create.metadata }))));
+  }
+
   async function api(request: IncomingMessage, response: ServerResponse) {
-    const path = new URL(request.url ?? "/", "http://api").pathname;
+    const url = new URL(request.url ?? "/", "http://api");
+    const path = url.pathname;
     requests.push({ method: request.method ?? "", path });
     if (request.headers["x-api-key"] !== options.apiKey) return error(response, 401, "Invalid API key");
     const body = await readBody(request);
     const json = body.length ? JSON.parse(body.toString("utf8")) as Record<string, unknown> : {};
+    if (request.method === "GET" && path === "/v2/sandboxes") return list(response, url.searchParams);
     if (request.method === "POST" && path === "/sandboxes") {
       if (refuseCreate) return send(response, refuseCreate.status, refuseCreate.body);
       const sandbox: FakeSandbox = {
@@ -101,24 +114,38 @@ export async function startFakeE2b(options: FakeE2bOptions) {
       : Promise.resolve(error(response, 502, "sandbox not running"));
     handled.catch((failure: unknown) => error(response, 500, String(failure)));
   });
-  const sockets = new Set<Socket>();
-  server.on("connection", (socket) => { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
+  const sshdSockets = new Set<Socket>();
+  let sshdConnections = 0;
+  const sshd = createNetServer((socket) => {
+    sshdConnections++;
+    sshdSockets.add(socket);
+    socket.on("close", () => sshdSockets.delete(socket)).on("error", () => socket.destroy()).end("SSH-2.0-FakeSandboxSshd\r\n");
+  });
+  await new Promise<void>((resolve) => sshd.listen(0, "127.0.0.1", resolve));
+  const sshdPort = (sshd.address() as AddressInfo).port;
+  const connections = new Set<Socket>();
+  server.on("connection", (socket) => { connections.add(socket); socket.on("close", () => connections.delete(socket)); });
   const bridge = new WebSocketServer({ noServer: true });
+  const toSshd = new Set<Socket>();
+  let closed = false;
   server.on("upgrade", (request, socket, head) => {
     socket.on("error", () => socket.destroy());
     const sandbox = sandboxFor(request);
     const status = !sandbox || sandbox.state !== "running" || request.headers["e2b-sandbox-port"] !== "8081" ? 502
       : request.headers["e2b-traffic-access-token"] !== sandbox.trafficAccessToken ? 403 : 0;
-    if (status || !options.sshd) {
+    if (closed || status) {
       socket.end(`HTTP/1.1 ${status || 502} Refused\r\nConnection: close\r\n\r\n`);
       return;
     }
-    const { host, port } = options.sshd;
     bridge.handleUpgrade(request, socket, head, (ws) => {
-      const tcp = connect(port, host);
+      if (closed) return ws.terminate();
+      const tcp = connect(sshdPort, "127.0.0.1");
+      toSshd.add(tcp);
       const stream = createWebSocketStream(ws);
       stream.pipe(tcp).pipe(stream);
       tcp.on("error", () => ws.terminate());
+      tcp.on("close", () => toSshd.delete(tcp));
+      ws.on("close", () => tcp.destroy());
       stream.on("error", () => tcp.destroy());
     });
   });
@@ -129,6 +156,16 @@ export async function startFakeE2b(options: FakeE2bOptions) {
     sandboxes,
     requests,
     refuseCreates(status: number, body: Record<string, unknown>) { refuseCreate = { status, body }; },
-    close: () => new Promise<void>((resolve) => { bridge.close(); for (const socket of sockets) socket.destroy(); server.close(() => resolve()); }),
+    sshdConnections: () => sshdConnections,
+    close: () => new Promise<void>((resolve) => {
+      closed = true;
+      for (const client of bridge.clients) client.terminate();
+      for (const tcp of toSshd) tcp.destroy();
+      for (const socket of sshdSockets) socket.destroy();
+      bridge.close();
+      sshd.close();
+      for (const socket of connections) socket.destroy();
+      server.close(() => resolve());
+    }),
   };
 }
