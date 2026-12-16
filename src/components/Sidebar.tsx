@@ -1160,6 +1160,7 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
             <div className="px-3 py-6 text-center text-[13px] text-ink-secondary">{t("sidebar.noMatch", { query })}</div>
           )}
           {simpleDesk && <SidebarMoreUnreads edge="top" />}
+          {!q && !rail && state.sharedList && <p data-sidebar-shared-list={state.sharedList} role="status" className="m-0 px-3 py-1 text-[12px] leading-4 text-ink-secondary">{t(`sidebar.sharedList.${state.sharedList}`)}</p>}
           {!q && <NeedsYouButton compact={rail} />}{!q && <SidebarPeople compact={rail} />}
           {primary && !primaryHeadless && <BotListItem {...botRow(primary)} />}
           {unsectionedChief && (phone ? (

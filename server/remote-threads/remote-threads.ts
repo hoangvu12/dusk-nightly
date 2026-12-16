@@ -65,6 +65,7 @@ export interface RemoteThreadsDeps {
   link: DeviceLink;
   store: Pick<Store, "bots" | "bot" | "createBot" | "patchBot" | "botByThread" | "groupByThread" | "createTask" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
   skills: PersonasDeps["skills"];
+  indexedTitle(threadId: string): string | undefined;
   openThread(botId: string, threadId: string, text: string, origin: WorkOrigin): Promise<Opened>;
   sourceApprovalMode(botId: string, threadId: string): z.infer<typeof startRemoteThread.input>["approvalMode"];
   checkModel(raw: unknown): { ok: true; selection: { instanceId: string; model: string } } | { ok: false; error: string };
@@ -281,7 +282,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     }));
     save();
     return mine.sort((a, b) => b.startedAt - a.startedAt).map((record) => ({
-      threadId: record.threadId, title: record.title, device: deviceName(record.deviceId), online: online.has(record.deviceId), state: record.state, startedAt: record.startedAt,
+      threadId: record.threadId, title: deps.indexedTitle(record.threadId) ?? record.title, device: deviceName(record.deviceId), online: online.has(record.deviceId), state: record.state, startedAt: record.startedAt,
     }));
   }
 

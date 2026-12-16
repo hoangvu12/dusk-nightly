@@ -52,6 +52,7 @@ beforeAll(async () => {
     FAKE_KNOBS.forEach((key, index) => { if (before[index] === undefined) delete process.env[key]; else process.env[key] = before[index]; });
   }
   [desktopD, serverA] = linked.servers as [LinkedServer, LinkedServer];
+  expect((await api(desktopD, "PUT", "/api/home", { home: desktopD.id })).status).toBe(200);
   writer = await newBot(desktopD, "Writer", "Team");
   scout = await newBot(serverA, "Scout", "Team");
   await newBot(serverA, "Loner");
@@ -111,7 +112,7 @@ describe("one bot list across Devices", () => {
       expect((await api(desktopD, "POST", `/api/bots/${scout.id}/read`, { threadId: scout.threadId })).status).toBeLessThan(300);
       expect((await bot(serverA, scout.id))?.unread).toBe(false);
       await live.until((frame) => frame.kind === "bot" && frame.bot?.id === scout.id && frame.bot.unread === false);
-      expect((await bot(desktopD, scout.id))?.unread).toBe(false);
+      await expect.poll(async () => (await bot(desktopD, scout.id))?.unread, POLL).toBe(false);
     } finally {
       live.close();
     }
@@ -152,7 +153,7 @@ describe("one bot list across Devices", () => {
 
     await desktopD.stop();
     await desktopD.start();
-    expect(await bot(desktopD, scout.id)).toMatchObject({ name: "Scout", deviceOffline: true });
+    await expect.poll(() => bot(desktopD, scout.id), POLL).toMatchObject({ name: "Scout", deviceOffline: true });
     expect(await group(desktopD, scouts)).toMatchObject({ name: "Scouts", deviceOffline: true });
 
     await serverA.start();

@@ -17,6 +17,7 @@ import { flushSync } from "react-dom";
 import type { BotMovedTo, BotVisibility, CardAnswerer, CloudBackend, ConnectorToolGrant, EffortLevel, InstalledPackageMetadata, LiveCallState, ServerFrame, GroupThreadUsage, SteerQueueReason, WireBot, WireGroup, WireTask, OptionCardData as WireOptionCard } from "../../shared/wire";
 import { movesThreadToTop } from "../../shared/wire"; import type { DefaultBotFields } from "../../shared/default-bot";
 import { reorderStable } from "../../shared/bot-order";
+import type { SharedListGap } from "../../shared/home";
 import { withOneChief } from "../../shared/bot-owner";
 import { DATA_ROUTES, type DataSheet, type DataTable } from "../../shared/data-surface";
 import type { NotificationLogEntry } from "../../shared/notification";
@@ -541,6 +542,7 @@ export interface AppState {
   bots: Bot[];
   groups: Group[];
   sections?: string[];
+  sharedList?: SharedListGap;
   instances: InstanceInfo[];
   modelVariantSessions: Record<string, ModelVariantSession>;
   config: ConfigStatus | null;
@@ -625,6 +627,7 @@ export type Action =
       bots: Bot[];
       groups: Group[];
       sections?: string[];
+      sharedList?: SharedListGap;
       computerControl: Record<string, ComputerControlState>;
       botQueuedMessages?: AppState["pendingQueued"];
       preserveNavigation?: boolean;
@@ -638,6 +641,7 @@ export type Action =
   | { type: "transcriptSnapshot"; threadId: string; messages: Message[]; hasMore: boolean; activeLeafId?: string | null; generation: number; heldAtStart: Message[]; leafAtStart?: string | null }
   | { type: "botQueues"; queues: AppState["pendingQueued"] }
   | { type: "sections"; sections: string[] }
+  | { type: "sharedList"; gap: SharedListGap }
   | { type: "botsOrdered"; botIds: string[] }
   | { type: "sectionDeleted"; section: string; sections: string[] }
   | { type: "openRoutine"; routineId: string; botId?: string; edit?: boolean }
@@ -923,6 +927,7 @@ export function reducer(state: AppState, action: Action): AppState {
           return keepGroupNavigation(previous, merged, action.preserveNavigation === true && navigatedSince(previous, action.navigationSince, state.transcriptGeneration), action.taskIdsAtStart);
         }),
         sections: action.sections ?? [],
+        sharedList: action.sharedList ?? null,
         computerControl: action.computerControl,
         selectedId,
         hydrated: true as const, source: "fresh" as const,
@@ -1021,6 +1026,8 @@ export function reducer(state: AppState, action: Action): AppState {
       };
     case "sections":
       return { ...state, sections: action.sections };
+    case "sharedList":
+      return { ...state, sharedList: action.gap };
     case "botsOrdered": {
       // The server's fleet order (PUT /api/bots/order): a stable partial reorder, so the sidebar shows what a phone just did.
       const bots = reorderStable(state.bots, action.botIds);
@@ -3081,11 +3088,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         taskIdsAtStart: new Set([...stateRef.current.bots, ...stateRef.current.groups].flatMap(owner => owner.tasks?.map(task => task.threadId) ?? [])),
       };
     };
-    const applyChat = ({ bots, groups, sections, computerControl, botQueuedMessages, loadedThreads }: ChatSnapshot, marks: LoadMarks) => rawDispatch({
+    const applyChat = ({ bots, groups, sections, sharedList, computerControl, botQueuedMessages, loadedThreads }: ChatSnapshot, marks: LoadMarks) => rawDispatch({
       type: "hydrate",
       bots,
       groups: groups ?? [],
       sections: sections ?? [],
+      sharedList,
       computerControl: computerControl ?? {},
       botQueuedMessages,
       loadedThreads,
@@ -3176,6 +3184,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       switch (frame.kind) {
         case "sections":
           rawDispatch({ type: "sections", sections: frame.sections });
+          break;
+        case "sharedList":
+          rawDispatch({ type: "sharedList", gap: frame.gap });
           break;
         case "bots.order":
           rawDispatch({ type: "botsOrdered", botIds: frame.botIds });

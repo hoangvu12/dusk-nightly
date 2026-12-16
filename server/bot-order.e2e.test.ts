@@ -79,12 +79,11 @@ describe("the sidebar bot order", () => {
     expect((await api(desktopD, "PUT", "/api/bots/order", { botIds: [] })).status).toBe(400);
   });
 
-  it("keeps both Devices' reorders made while Home is stopped", async () => {
+  it("refuses a reorder while Home is stopped, and keeps Home's order", async () => {
     await serverA.stop();
-    expect((await reorder(desktopD, ["Bravo", "Alpha"])).status).toBe(200);
-    expect((await reorder(laptopC, ["Delta", "Charlie"])).status).toBe(200);
+    expect((await reorder(desktopD, ["Bravo", "Alpha"])).status).toBe(503);
     await serverA.start();
-    await everyDeviceShows(["Delta", "Bravo", "Alpha", "Charlie"]);
+    await everyDeviceShows(["Charlie", "Alpha", "Bravo", "Delta"]);
   }, 120_000);
 
   it("keeps a bot's place and section on every Device after it moves to another Device", async () => {

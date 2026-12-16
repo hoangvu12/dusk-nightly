@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
-import type { WireDevice } from "../../shared/device-link.ts";
 import type { HomeView } from "../../shared/home.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
 import type { DeviceLink } from "../device-link/link.ts";
@@ -13,12 +12,11 @@ import { createSealer } from "./seal.ts";
 
 export const SYNC_MS = 2_000;
 
-const device = z.object({ id: z.string(), name: z.string(), online: z.boolean(), alwaysOn: z.boolean(), self: z.boolean() });
 const choice = z.object({ home: z.string().nullable(), at: z.number() });
 const homeWhich = linkRoute("home-which", z.object({}), choice);
 const homeSet = linkRoute("home-set", z.object({ home: z.string().min(1), at: z.number() }), choice);
 export const homePull = linkRoute("home-pull", z.object({ key: z.string(), versions: z.record(z.string(), z.number()) }),
-  choice.extend({ key: z.string(), docs: z.record(z.string(), z.object({ version: z.number(), sealed: z.string() })), devices: z.array(device) }));
+  choice.extend({ key: z.string(), docs: z.record(z.string(), z.object({ version: z.number(), sealed: z.string() })) }));
 const seenSchema = z.record(z.string(), z.string());
 const homePush = linkRoute("home-push",
   z.object({ key: z.string(), docs: z.record(z.string(), z.object({ sealed: z.string(), seen: seenSchema.nullable() })) }),
@@ -32,7 +30,6 @@ const stateSchema = z.object({
   seen: z.record(z.string(), seenSchema).default({}),
   pending: z.record(z.string(), z.object({ stamp: z.string() })).default({}),
   joinedHome: z.array(z.string()).default([]),
-  devices: z.array(device).default([]),
 });
 type State = z.infer<typeof stateSchema>;
 
@@ -46,7 +43,7 @@ function load(file: string): State {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export function startHome(deps: { dataDir: string; link: DeviceLink; docs: SharedDoc[]; now?(): number }): { routes: RouteHandler } {
+export function startHome(deps: { dataDir: string; link: DeviceLink; docs: SharedDoc[]; now?(): number }): { routes: RouteHandler; home(): string | null; isHome(): boolean } {
   const { link, docs } = deps;
   const now = deps.now ?? Date.now;
   const file = join(deps.dataDir, "home.json");
@@ -73,7 +70,7 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
 
   function adopt(home: string | null, at: number): boolean {
     if (at <= state.at || home === state.home) return false;
-    Object.assign(state, { home, at, versions: {}, agreed: {}, seen: {}, pending: {}, joinedHome: [], devices: [] });
+    Object.assign(state, { home, at, versions: {}, agreed: {}, seen: {}, pending: {}, joinedHome: [] });
     reachable = false;
     save();
     return true;
@@ -116,7 +113,6 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
     reachable = answer !== null;
     if (!answer || state.home !== home) return;
     if (answer.home !== home) return void (answer.home && await choose(answer.home, answer.at));
-    state.devices = answer.devices;
     notice();
     for (const doc of docs) {
       const sent = answer.docs[doc.name];
@@ -183,7 +179,7 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
         if (own) out[doc.name] = { version, sealed: sealer.seal(own.value, key) };
       }
     }
-    return { home: state.home, at: state.at, key: sealer.publicKey, docs: out, devices: isHome() ? link.devices() : [] };
+    return { home: state.home, at: state.at, key: sealer.publicKey, docs: out };
   });
   link.handle(homePush, async ({ key, docs: sent }) => {
     if (!isHome()) throw new DeviceLinkError(409, "This device is not Home.");
@@ -223,10 +219,12 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
   const view = (): HomeView => ({
     home: state.home,
     reachable: isHome() || (state.home !== null && reachable),
-    devices: isHome() || !state.home || !state.devices.length ? link.devices() : state.devices.map((one): WireDevice => ({ ...one, self: one.id === link.id })),
+    devices: link.devices(),
   });
 
   return {
+    home: () => state.home,
+    isHome,
     routes: async ({ req, res, path, method, json, readBody }) => {
       if (path !== "/api/home") return PASS;
       if (method === "GET") return json(res, 200, view());
