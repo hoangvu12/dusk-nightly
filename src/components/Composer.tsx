@@ -83,7 +83,7 @@ import "@/styles/composer.css";
 import { ComposerReplyStrip, ComposerSelectionQuote } from "./ReplyQuote";
 import { SelectionAskPill } from "./SelectionAskPill";
 import { setSelectionQuote, useSelectionQuote, withSelectionQuote } from "@/lib/selection-quote";
-import { ComposerVoiceStrip } from "./ComposerVoiceStrip";
+import { ComposerVoiceStrip } from "./ComposerVoiceStrip"; import { ComposerContextRing } from "./ComposerContextRing";
 import { useSendHold } from "./use-send-hold";
 import { useSlotHandoff } from "./use-slot-handoff";
 import { VoiceFirstRunSheet } from "./VoiceFirstRunSheet";
@@ -1143,7 +1143,7 @@ export const Composer = memo(function Composer({
               className={singleRow ? "flex-1 py-1.5" : "mb-px mt-[3px] flex-1"}
             />
           )}
-          <div ref={actionsRef} data-composer-actions className={cn("flex items-center", simpleDock ? "relative gap-2" : cn("gap-1", singleRow && "relative"), !singleRow && !simpleDock && "@max-[30rem]/composer:ml-auto", stacked && "ml-auto")}>{followUpHinted && <FollowUpKeyHint id={followUpHintId} enter={steersNow ? "steer" : "queue"} sendKey={sendKey} />}
+          <div ref={actionsRef} data-composer-actions className={cn("flex items-center", simpleDock ? "relative gap-2" : cn("gap-1", singleRow && "relative"), !singleRow && !simpleDock && "@max-[30rem]/composer:ml-auto", stacked && "ml-auto")}>{followUpHinted && <FollowUpKeyHint id={followUpHintId} enter={steersNow ? "steer" : "queue"} sendKey={sendKey} />}{simpleDock && !locked && !group && <ComposerContextRing usage={bot?.tasks?.find((task) => task.threadId === threadId)?.usage} />}
         {!locked && recording && (
           <button
             type="button"
