@@ -122,7 +122,7 @@ describe("a turn on a server the desktop app did not start", () => {
     const bot = await botOn("Ember fixture", "cloud");
     vpsState({ containers: { [bot.id]: "stopped" } });
     const plain: any = await turn(bot, "what is 2 + 2");
-    expect(plain.mcpConfig.mcpServers.computer.args.at(-1)).toBe("computer");
+    expect(plain.mcpConfig.mcpServers.computer.url).toMatch(/\/api\/internal\/mcp-http\/computer$/);
     expect(readVpsState().actions ?? []).toEqual([]);
 
     await turn(bot, "take a screenshot", [{ name: "screenshot", server: "computer", input: {} }]);

@@ -180,7 +180,7 @@ describe("an Auto bot's own VPS computer on a handoff turn", () => {
 
   it("stays asleep through a handoff that never touches it", async () => {
     const sent = await handOff([]);
-    expect(sent.mcpConfig.mcpServers.computer.args.at(-1)).toBe("computer");
+    expect(sent.mcpConfig.mcpServers.computer.url).toMatch(/\/api\/internal\/mcp-http\/computer$/);
     expect(sent.systemPrompt).toContain(WAKES_ON_CALL_VPS_NOTE.trim());
     expect(readVpsState().actions ?? []).toEqual([]);
     expect(driverCalls()).toEqual([]);
