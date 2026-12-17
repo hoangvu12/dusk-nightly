@@ -34,9 +34,10 @@ const names: Record<string, string> = {};
 const reorder = (server: LinkedServer, order: string[]) => api(server, "PUT", "/api/bots/order", { botIds: order.map((name) => ids[name]) });
 
 async function everyDeviceShows(order: string[]): Promise<void> {
-  for (const server of [desktopD, serverA, laptopC]) expect(await within(() => ours(server), (shown) => same(shown, order)), server.host).toEqual(order);
-  const full = await allIds(desktopD);
-  for (const server of [serverA, laptopC]) expect(await within(() => allIds(server), (shown) => same(shown, full)), server.host).toEqual(full);
+  const devices = [desktopD, serverA, laptopC];
+  for (const server of devices) expect(await within(() => ours(server), (shown) => same(shown, order)), server.host).toEqual(order);
+  const lists = await within(() => Promise.all(devices.map(allIds)), (all) => all.every((ids) => same(ids, all[0])));
+  devices.forEach((server, at) => expect(lists[at], server.host).toEqual(lists[0]));
 }
 
 beforeAll(async () => {
@@ -80,10 +81,11 @@ describe("the sidebar bot order", () => {
   });
 
   it("refuses a reorder while Home is stopped, and keeps Home's order", async () => {
+    const homeOrder = await ours(serverA);
     await serverA.stop();
     expect((await reorder(desktopD, ["Bravo", "Alpha"])).status).toBe(503);
     await serverA.start();
-    await everyDeviceShows(["Charlie", "Alpha", "Bravo", "Delta"]);
+    await everyDeviceShows(homeOrder);
   }, 120_000);
 
   it("keeps a bot's place and section on every Device after it moves to another Device", async () => {
