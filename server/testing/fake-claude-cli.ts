@@ -848,7 +848,9 @@ const relayAsk = async (ask: TestAsk): Promise<TestAnswer> => {
 const askSocket = argAfter("--input-format") === "stream-json" ? (() => {
   const name = `fake-claude-ask-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
   const shared = process.env.FAKE_CLAUDE_DUMP ? dirname(process.env.FAKE_CLAUDE_DUMP) : process.env.FAKE_CLAUDE_DUMP_DIR ?? tmpdir();
-  const path = process.platform === "win32" ? `\\\\.\\pipe\\${name}` : join(shared, `${name}.sock`);
+  const beside = join(shared, `${name}.sock`);
+  // A unix socket path must fit sun_path: 104 bytes on macOS, 108 on Linux.
+  const path = process.platform === "win32" ? `\\\\.\\pipe\\${name}` : Buffer.byteLength(beside) < 104 ? beside : join(tmpdir(), `${name}.sock`);
   const server = createNetServer((conn) => {
     conn.setEncoding("utf8");
     conn.on("error", () => {});
