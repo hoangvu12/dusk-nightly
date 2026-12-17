@@ -36,7 +36,7 @@ export function createOpenAsks(deps: OpenAsksDeps) {
     /** The person's message is a new ask; a row that already is one, or has no words, is left as it is. */
     opened(threadId: string, messageId: string): void {
       const row = deps.store.activePath(threadId).slice(-ROWS_READ).findLast((one) => one.id === messageId);
-      if (!row || row.role !== "user" || row.ask !== undefined || !row.text?.trim()) return;
+      if (!row || row.role !== "user" || row.relayed || row.ask !== undefined || !row.text?.trim()) return;
       deps.store.patchMessage(threadId, row.id, { ask: { state: "open" } });
     },
 

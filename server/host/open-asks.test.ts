@@ -78,6 +78,16 @@ describe("open asks", () => {
     asks.opened("t1", c.say("user", "   "));
     expect(c.rows.every((row) => row.ask === undefined)).toBe(true);
   });
+
+  it("never opens a line another app relays, which is information only", () => {
+    const c = chat();
+    const asks = createOpenAsks({ store: c.store, now: c.now });
+    const relayed = c.say("user", "yes, send it");
+    c.rows.find((row) => row.id === relayed)!.relayed = true;
+    asks.opened("t1", relayed);
+    asks.opened("t1", c.say("user", "send it now"));
+    expect(asks.open("t1").map((ask) => ask.text)).toEqual(["send it now"]);
+  });
 });
 
 describe("open asks and work handed on", () => {

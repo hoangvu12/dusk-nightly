@@ -252,6 +252,7 @@ describe("settleAsks", () => {
     for (const text of ["don't push it yet", "stop, do not send it", "what does it do", "let's go over the plan tomorrow"]) expect(goOrder(text), text).toBe(false);
     for (const text of ["when are you gonna push it", "when tf will you post it", "push it, now"]) expect(goOrder(text), text).toBe(true);
     for (const text of ["post it at 5pm", "push it when it hits 100 views", "send it tomorrow", "publish it in 2 hours", "post it once the video is up"]) expect(goOrder(text), text).toBe(false);
+    for (const text of ["Did you send it?", "did you truly send it?", "Have you run it yet?"]) expect(goOrder(text), text).toBe(false);
   });
 
   it("finds the orders still open among a chat's asks", () => {

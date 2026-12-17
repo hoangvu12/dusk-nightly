@@ -163,7 +163,7 @@ export interface TurnForAsks {
 }
 
 const GO_ORDER = /\b(?:do it|do that|push it|go ahead|go for it|send it|post it|ship it|publish it|run it)\b|^\s*(?:go|yes,? go|now)[.!]*\s*$/i;
-const NOT_AN_ORDER = /\b(?:don['’]?t|do not|never|not yet|stop)\b/i;
+const NOT_AN_ORDER = /\b(?:don['’]?t|do not|never|not yet|stop)\b|^\s*(?:did|have|has|was|were)\s+(?:you|it|that|this|they|we)\b[^?]*\?\s*$/i;
 const FOR_LATER = /\b(?:at \d|\d{1,2}(?::\d{2})?\s*(?:am|pm)|tomorrow|tonight|later|in (?:a|an|\d+) (?:sec|second|min|minute|hour|day|week)s?|in a (?:bit|while)|soon|shortly|after|once|every|each|until|next)\b|\bwhen\b(?!\s+(?:the\s+\w+\s+|tf\s+)?(?:are|r|will|do|is)\b)/i;
 /** What still stops a turn on the person's order: their sign-in or approval, a permission, money past what they approved. */
 const REAL_LIMIT = /\b(?:not connected|isn['’]?t connected|no access|sign(?:ed)? in|approv\w*|permission|budget|spend\w*|charge\w*|unsafe)\b/i;
