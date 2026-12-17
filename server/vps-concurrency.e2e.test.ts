@@ -1,5 +1,5 @@
 import { DOCKER_NAMES } from "../electron/legacy-names.mjs";
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -13,6 +13,15 @@ import { openSse } from "./testing/sse.ts";
 import { vpsContainerName } from "./vps-computer.ts";
 import { agentsEnv } from "./testing/mounted-mcp.ts";
 import { askMountedComputer } from "./testing/mounted-computer.ts";
+
+function leftFiles(dir: string): string {
+  let names: string[];
+  try { names = readdirSync(dir, { recursive: true, encoding: "utf8" }); } catch { return "no data folder left"; }
+  return [`data folder left with ${names.length} entries:`, ...names.slice(0, 60).map(name => {
+    try { const stat = statSync(join(dir, name)); return `${name} ${stat.isDirectory() ? "dir" : `${stat.size} B`} ${stat.mtime.toISOString()}`; }
+    catch { return `${name} gone`; }
+  })].join("\n");
+}
 
 async function harness(options: Parameters<typeof createTeamVpsFixture>[0] & { host?: boolean } = {}) {
   const { host, ...vpsOptions } = options;
@@ -87,7 +96,7 @@ async function harness(options: Parameters<typeof createTeamVpsFixture>[0] & { h
         for (const pid of [...pids, ...dockerPids, ...sshPids]) {
           await expect.poll(() => { try { process.kill(pid, 0); return true; } catch { return false; } }, { timeout: 6_000, interval: 50 }).toBe(false);
         }
-        expect(existsSync(fixture.info.dataDir)).toBe(false);
+        expect(existsSync(fixture.info.dataDir), leftFiles(fixture.info.dataDir)).toBe(false);
         writeFileSync(evidencePath, JSON.stringify({ passedCleanup: true, actions: evidence, observedEngineProcesses: pids.size, observedBlockedDockerProcesses: dockerPids.size, observedSshProcesses: sshPids.size }, null, 2));
       } finally {
         await vps.close();
