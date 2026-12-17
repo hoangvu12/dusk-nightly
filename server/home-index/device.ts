@@ -32,7 +32,8 @@ export function startHomeIndex(deps: {
   let mirror: IndexView | null = null;
   let reachedHome: string | null = null;
   let written: { home: string; rows: string } | null = null;
-  let writing: ReturnType<typeof setTimeout> | null = null;
+  let writing = false;
+  let writeAgain = false;
 
   const take = (view: IndexView | null) => {
     const before = mirror;
@@ -41,7 +42,6 @@ export function startHomeIndex(deps: {
   };
 
   async function write(): Promise<void> {
-    writing = null;
     const home = deps.home();
     if (!home) return;
     const rows = await deps.ownRows();
@@ -56,7 +56,20 @@ export function startHomeIndex(deps: {
     }
   }
   const writeOwnRowsSoon = () => {
-    writing ??= setTimeout(() => void write().catch(() => {}), WRITE_AFTER_MS);
+    if (writing) {
+      writeAgain = true;
+      return;
+    }
+    writing = true;
+    void new Promise((resolve) => setTimeout(resolve, WRITE_AFTER_MS))
+      .then(write)
+      .catch(() => { written = null; })
+      .finally(() => {
+        writing = false;
+        if (!writeAgain) return;
+        writeAgain = false;
+        writeOwnRowsSoon();
+      });
   };
 
   async function read(home: string, after: number, waitMs: number): Promise<IndexView | null> {
