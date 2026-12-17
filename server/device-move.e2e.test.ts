@@ -141,7 +141,7 @@ describe("moving a bot to another device", () => {
     await desktopF.stop();
     await until(OFFLINE_WITHIN_MS * 2, () => api(laptopC, "GET", "/api/devices"), (view) => (view.body as DevicesView).devices.some((device) => device.id === desktopF.id && !device.online));
     const refused = await api(laptopC, "POST", `/api/device-moves/${bot.id}`, { deviceId: desktopF.id });
-    expect(refused).toEqual({ status: 409, body: { error: "desktopF is offline. A bot moves only to a device that is on." } });
+    expect(refused).toEqual({ status: 409, body: { error: "desktopF is offline. A bot moves only to a device dusk can reach." } });
     expect((await botOn(laptopC, bot.id)).movedTo).toBeUndefined();
     expect(await move(bot.id)).toBeNull();
     await desktopF.start();

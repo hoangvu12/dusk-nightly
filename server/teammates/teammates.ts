@@ -6,7 +6,7 @@ import type { DefaultBotFields } from "../../shared/default-bot.ts";
 import type { BotActivity } from "../../shared/wire.ts";
 import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
 import type { Used } from "../coordinator.ts";
-import type { DeviceLink } from "../device-link/link.ts";
+import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
 import type { ListedRow } from "../home-index/rows.ts";
 import { openQuestion } from "../host/ask-cards.ts";
@@ -89,7 +89,8 @@ export function createTeammates(deps: TeammatesDeps) {
   }
   const row = (id: string) => elsewhere().find((one) => one.id === id);
 
-  const offline = (to: Teammate) => `${to.name} lives on ${to.device}, which is offline, so nothing was sent. Tell the person; it can be sent once ${to.device} is back online.`;
+  const offline = (to: Teammate) =>
+    `${whyNotOnline(deviceOf(to.owner) ?? { name: to.device })} ${to.name} lives there, so nothing was sent. Tell the person; it can be sent once ${to.device} can be reached.`;
 
   function failure(to: Teammate, error: unknown): Error {
     if (error instanceof DeviceLinkError && error.status < 500) return new Error(error.message);

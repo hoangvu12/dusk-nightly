@@ -23,7 +23,8 @@ function useDevices(): [DevicesView | null, (view: DevicesView) => void] {
   return [view, setView];
 }
 
-const statusOf = (device: WireDevice) => t(device.self ? "settings.devices.thisDevice" : device.online ? "settings.devices.online" : "settings.devices.offline");
+const statusOf = (device: WireDevice) => device.unreachablePort !== undefined ? t("settings.devices.unreachable", { port: device.unreachablePort })
+  : t(device.self ? "settings.devices.thisDevice" : device.online ? "settings.devices.online" : "settings.devices.offline");
 
 export function DevicesGroup() {
   const [view, setView] = useDevices();

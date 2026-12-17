@@ -14,6 +14,8 @@ export const DESKTOP_APP: readonly Action[] = [
   entry("desktop.set-keep-awake", C.keepAwake, "Keep the computer awake before routines or while plugged in", "everyday"),
   entry("desktop.app-update.download", C.appUpdateDownload, "Check for and download a desktop app update", "everyday"),
   entry("desktop.app-update.restart", C.appUpdateRestart, "Restart the desktop app to install its update", "approval"),
+  entry("desktop.firewall.check", C.firewallCheck, "See whether Windows Firewall keeps other devices from reaching this PC", "everyday"),
+  entry("desktop.firewall.fix", C.firewallFix, "Let other devices through Windows Firewall to this PC, after one Windows admin prompt", "approval"),
   entry("desktop.set-outputs-here", C.sharedFilesOutputs, "Send bots' outputs to this computer", "everyday"),
   entry("desktop.answer-cloud-deletes", C.sharedFilesDeletes, "Answer files deleted on the Cloud: remove here too, or keep", "approval"),
   entry("desktop.open-workspace", C.workspaceOpen, "Switch the desktop app to another workspace", "everyday"),

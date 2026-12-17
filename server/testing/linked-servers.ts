@@ -26,6 +26,7 @@ export interface LinkedServer extends RestartableServer {
   address: string;
   /** The Device id other servers list it by. */
   id: string;
+  stopKeepingTailscaleOnline(): Promise<void>;
 }
 
 export interface LinkedServers {
@@ -57,7 +58,8 @@ export async function launchLinkedServers(hosts: string[], options: { readyMs?: 
     ...hosts.map((host, index) => ({ ip: addresses[index]!, user: OWNER_USER, host, dataDirRoot: roots[index] })),
     { ip: STRANGER_ADDRESS, user: STRANGER_USER, host: "strangers-laptop" },
   ];
-  writeFileSync(join(root, "tailnet.json"), JSON.stringify({ nodes }));
+  const writeTailnet = () => writeFileSync(join(root, "tailnet.json"), JSON.stringify({ nodes }));
+  writeTailnet();
   const cli = join(root, "tailscale.ts");
   copyFileSync(FAKE, cli);
   const linkPort = await freePortBlock([0]);
@@ -80,16 +82,28 @@ export async function launchLinkedServers(hosts: string[], options: { readyMs?: 
   for (;;) {
     const views = await Promise.all(launched.map(devices));
     if (views.every((view) => view.devices.filter((device) => device.online).length === hosts.length)) {
-      const servers = launched.map((server, index) => Object.assign(server, {
-        host: hosts[index]!, address: addresses[index]!, id: views[index]!.devices.find((device) => device.self)!.id,
-      }));
-      for (const server of servers) {
-        const start = server.start;
-        server.start = async () => {
-          await start();
-          await listedOnlineByRunningPeers(server, servers.filter((other) => other !== server), options.readyMs ?? 15_000);
-        };
-      }
+      const servers = launched.map((server, index): LinkedServer => {
+        const { stop, start } = server;
+        const id = views[index]!.devices.find((device) => device.self)!.id;
+        const tailscaleOnline = (online: boolean) => { nodes[index]!.online = online; writeTailnet(); };
+        const othersSeeItOffline = async () => (await Promise.all(launched.filter((other) => other !== server)
+          .map((other) => devices(other).then((view) => !view.devices.some((device) => device.id === id && device.online), () => true)))).every(Boolean);
+        const linked: LinkedServer = Object.assign(server, {
+          host: hosts[index]!, address: addresses[index]!, id,
+          stop: async () => {
+            tailscaleOnline(false);
+            for (const until = Date.now() + 15_000; !await othersSeeItOffline() && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 200));
+            await stop();
+          },
+          stopKeepingTailscaleOnline: stop,
+          start: async () => {
+            tailscaleOnline(true);
+            await start();
+            await listedOnlineByRunningPeers(linked, servers.filter((other) => other !== linked), options.readyMs ?? 15_000);
+          },
+        });
+        return linked;
+      });
       return { servers, linkPort, close };
     }
     if (Date.now() > deadline) {

@@ -1,0 +1,1 @@
+{"tailscale":null,"rules":[{"name":"TCP Query User{6F1A2B3C-0D4E-4F5A-8B6C-7D8E9F0A1B2C}C:\\Users\\person\\AppData\\Local\\Programs\\duskbot\\dusk bot.exe","direction":"Inbound","action":"Block","enabled":"True","profile":"Private"}]}

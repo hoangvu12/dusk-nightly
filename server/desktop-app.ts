@@ -25,6 +25,8 @@ export const DESKTOP_APP_COMMANDS = {
   keepAwake: { method: "PUT", path: "/api/desktop-app/keep-awake", fields: { keepAwake: z.boolean().optional(), pluggedIn: z.boolean().optional() } },
   appUpdateDownload: { method: "POST", path: "/api/desktop-app/app-update/download", fields: {} },
   appUpdateRestart: { method: "POST", path: "/api/desktop-app/app-update/restart", fields: {} },
+  firewallCheck: { method: "POST", path: "/api/desktop-app/firewall/check", fields: {} },
+  firewallFix: { method: "POST", path: "/api/desktop-app/firewall/fix", fields: {} },
   sharedFilesOutputs: { method: "PUT", path: "/api/desktop-app/shared-files/outputs", fields: { enabled: z.boolean() } },
   sharedFilesDeletes: { method: "POST", path: "/api/desktop-app/shared-files/deletes", fields: { folderId: z.string().regex(/^[\w-]{1,200}$/), remove: z.boolean() } },
   workspaceOpen: { method: "POST", path: "/api/desktop-app/workspaces/open", fields: { id: z.string().min(1).max(200) } },

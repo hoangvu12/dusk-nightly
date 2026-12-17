@@ -30,4 +30,4 @@ export const deviceSettings = z.object({
   alwaysOn: z.boolean().optional(),
 }).strict();
 
-export const deviceIdentity = z.object({ id: z.string().min(1), name: z.string(), alwaysOn: z.boolean() });
+export const deviceIdentity = z.object({ id: z.string().min(1), name: z.string(), alwaysOn: z.boolean(), platform: z.string().optional() });

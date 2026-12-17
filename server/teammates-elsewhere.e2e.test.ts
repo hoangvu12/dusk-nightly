@@ -230,6 +230,6 @@ describe("teammates on another Device", () => {
     expect(listedText).toMatch(new RegExp(`- Archivist \\[id: ${archivist.id}[^\\]]*, on server-b, offline: server-b is not reachable now\\]`));
 
     const [refused] = replies(await say(serverA, planner, "Hand the index over 4f8b", "send-offline"));
-    expect(refused).toMatchObject({ error: true, text: expect.stringContaining("Archivist lives on server-b, which is offline, so nothing was sent.") });
+    expect(refused).toMatchObject({ error: true, text: expect.stringContaining("server-b is offline. Archivist lives there, so nothing was sent.") });
   }, 180_000);
 });

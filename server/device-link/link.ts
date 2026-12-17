@@ -23,7 +23,7 @@ const settings = linkRoute("device-settings", deviceSettings, deviceIdentity);
 
 const savedSchema = z.object({
   self: z.object({ name: z.string().optional(), alwaysOn: z.boolean().optional() }).default({}),
-  peers: z.record(z.string(), z.object({ name: z.string(), alwaysOn: z.boolean(), address: z.string() })).default({}),
+  peers: z.record(z.string(), z.object({ name: z.string(), alwaysOn: z.boolean(), address: z.string(), platform: z.string().optional() })).default({}),
 });
 
 type Handler = (input: unknown, caller: LinkCaller) => Promise<unknown>;
@@ -50,8 +50,13 @@ export function onlineDevice(link: Pick<DeviceLink, "devices">, wanted: string) 
   const device = devices.find((one) => one.id === key) ?? devices.find((one) => one.name.trim().toLowerCase() === key.toLowerCase());
   const online = onlineNow(devices);
   if (!device) return new DeviceLinkError(404, `No device is named "${key}". ${online}`);
-  if (!device.online) return new DeviceLinkError(503, `${device.name} is offline. ${online}`);
+  if (!device.online) return new DeviceLinkError(503, `${whyNotOnline(device)} ${online}`);
   return device;
+}
+
+export function whyNotOnline(device: Pick<WireDevice, "name" | "unreachablePort">): string {
+  return device.unreachablePort === undefined ? `${device.name} is offline.`
+    : `${device.name} is on, but dusk there can't be reached on port ${device.unreachablePort}; its firewall may be blocking it.`;
 }
 
 function linkPort(): number {
@@ -77,12 +82,13 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
   const ownerUntil = new Map<string, number>();
   let tailnet: Tailnet | null = null;
   let online = new Set<string>();
+  let unreachable = new Set<string>();
   let listener: Server | null = null;
   let boundAddress: string | null = null;
   let lastBindError = "";
 
   const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);
-  const selfIdentity = () => ({ id, name: saved.self.name ?? tailnet?.self.hostName ?? hostname(), alwaysOn: saved.self.alwaysOn ?? deps.headless });
+  const selfIdentity = () => ({ id, name: saved.self.name ?? tailnet?.self.hostName ?? hostname(), alwaysOn: saved.self.alwaysOn ?? deps.headless, platform: process.platform });
   const applySelf = (change: DeviceSettings) => {
     Object.assign(saved.self, change);
     save();
@@ -92,7 +98,10 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
   const devices = (): WireDevice[] => [
     { ...selfIdentity(), online: true, self: true },
     ...Object.entries(saved.peers)
-      .map(([peerId, peer]) => ({ id: peerId, name: peer.name, alwaysOn: peer.alwaysOn, online: online.has(peerId), self: false }))
+      .map(([peerId, peer]) => ({
+        id: peerId, name: peer.name, alwaysOn: peer.alwaysOn, ...(peer.platform ? { platform: peer.platform } : {}), online: online.has(peerId),
+        ...(unreachable.has(peerId) ? { unreachablePort: port } : {}), self: false,
+      }))
       .sort((a, b) => a.name.localeCompare(b.name)),
   ];
 
@@ -188,7 +197,7 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
     try {
       answer = await send(address, route.name, input, options.timeoutMs ?? 30_000);
     } catch {
-      throw new DeviceLinkError(504, `${name} did not answer.`);
+      throw new DeviceLinkError(504, unreachable.has(deviceId) ? whyNotOnline({ name, unreachablePort: port }) : `${name} did not answer.`);
     }
     if (answer.status !== 200) throw new DeviceLinkError(answer.status, errorText(answer.body) ?? `${name} answered ${answer.status}.`);
     const output = route.output.safeParse(answer.body);
@@ -196,16 +205,18 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
     return output.data;
   }
 
-  async function probe(peer: TailnetNode): Promise<string | null> {
+  async function probe(peer: TailnetNode): Promise<{ answered: string } | { unreachable: string[] } | null> {
+    let answer: { status: number; body: unknown };
     try {
-      const answer = await send(peer.address, identity.name, {}, PROBE_MS);
-      const them = deviceIdentity.safeParse(answer.body);
-      if (answer.status !== 200 || !them.success || them.data.id === id) return null;
-      saved.peers[them.data.id] = { name: them.data.name, alwaysOn: them.data.alwaysOn, address: peer.address };
-      return them.data.id;
+      answer = await send(peer.address, identity.name, {}, PROBE_MS);
     } catch {
-      return null;
+      return { unreachable: Object.keys(saved.peers).filter((peerId) => saved.peers[peerId]!.address === peer.address) };
     }
+    const them = deviceIdentity.safeParse(answer.body);
+    if (answer.status !== 200 || !them.success || them.data.id === id) return null;
+    const { name, alwaysOn, platform } = them.data;
+    saved.peers[them.data.id] = { name, alwaysOn, address: peer.address, ...(platform ? { platform } : {}) };
+    return { answered: them.data.id };
   }
 
   async function refresh(): Promise<void> {
@@ -213,12 +224,14 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
     tailnet = next;
     if (!next) {
       online = new Set();
+      unreachable = new Set();
       return;
     }
     bind(next.self.address);
     const mine = next.peers.filter((peer) => peer.userId === next.self.userId && peer.online);
-    const answered = await Promise.all(mine.map(probe));
-    online = new Set(answered.filter((peerId): peerId is string => peerId !== null));
+    const probed = await Promise.all(mine.map(probe));
+    online = new Set(probed.flatMap((one) => (one && "answered" in one ? [one.answered] : [])));
+    unreachable = new Set(probed.flatMap((one) => (one && "unreachable" in one ? one.unreachable : [])));
     save();
   }
 
@@ -251,6 +264,7 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
           const them = await call(deviceId, settings, change.data);
           saved.peers[deviceId] = { ...saved.peers[deviceId]!, name: them.name, alwaysOn: them.alwaysOn };
           online.add(deviceId);
+          unreachable.delete(deviceId);
           save();
         } catch (error) {
           if (!(error instanceof DeviceLinkError)) throw error;

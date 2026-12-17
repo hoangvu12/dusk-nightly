@@ -6,6 +6,11 @@ export interface WireDevice {
   name: string;
   /** False for a Device seen before that does not answer the device link now. */
   online: boolean;
+  /** Set while Tailscale reports the Device on but its dusk does not answer the device link on this port: unreachable,
+   * not offline. */
+  unreachablePort?: number;
+  /** Node's `process.platform` there; absent for a Device on a dusk that doesn't say. */
+  platform?: string;
   /** The Device never sleeps; defaults to on for a server with no desktop app. */
   alwaysOn: boolean;
   /** The Device that answered this list. */

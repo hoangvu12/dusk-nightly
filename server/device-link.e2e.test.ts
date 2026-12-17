@@ -9,6 +9,7 @@ import { launchLinkedServers, OFF_TAILNET_ADDRESS, STRANGER_ADDRESS, type Linked
 let linked: LinkedServers;
 let desktopD: LinkedServer;
 let serverA: LinkedServer;
+const { platform } = process;
 
 function linkCall(to: string, from: string, path: string, method = "POST"): Promise<{ status: number; body: any }> {
   return new Promise((resolve, reject) => {
@@ -50,16 +51,16 @@ afterAll(async () => { await linked?.close(); }, 60_000);
 describe("device link", () => {
   it("each server lists the other, named after its Tailscale host and Always on as a headless server", async () => {
     expect(await view(desktopD)).toEqual({ tailnet: true, devices: [
-      { id: desktopD.id, name: "desktop-d", online: true, alwaysOn: true, self: true },
-      { id: serverA.id, name: "server-a", online: true, alwaysOn: true, self: false },
+      { id: desktopD.id, name: "desktop-d", platform, online: true, alwaysOn: true, self: true },
+      { id: serverA.id, name: "server-a", platform, online: true, alwaysOn: true, self: false },
     ] });
-    expect(await other(serverA)).toEqual({ id: desktopD.id, name: "desktop-d", online: true, alwaysOn: true, self: false });
+    expect(await other(serverA)).toEqual({ id: desktopD.id, name: "desktop-d", platform, online: true, alwaysOn: true, self: false });
   });
 
   it("answers a link call only from the owner's own tailnet identity, and serves no app API on the tailnet", async () => {
     expect((await linkCall(serverA.address, STRANGER_ADDRESS, "/link/identity")).status).toBe(403);
     expect((await linkCall(serverA.address, OFF_TAILNET_ADDRESS, "/link/identity")).status).toBe(403);
-    expect(await linkCall(serverA.address, desktopD.address, "/link/identity")).toEqual({ status: 200, body: { id: serverA.id, name: "server-a", alwaysOn: true } });
+    expect(await linkCall(serverA.address, desktopD.address, "/link/identity")).toEqual({ status: 200, body: { id: serverA.id, name: "server-a", alwaysOn: true, platform } });
     expect((await linkCall(serverA.address, desktopD.address, "/api/health", "GET")).status).toBe(404);
     expect((await linkCall(serverA.address, desktopD.address, "/api/bots", "GET")).status).toBe(404);
   });
@@ -67,7 +68,7 @@ describe("device link", () => {
   it("shows a rename and an Always on change, made on either Device, on both", async () => {
     const serverAId = serverA.id, desktopDId = desktopD.id;
     const changed = await patch(desktopD, serverAId, { name: "Server A", alwaysOn: false });
-    expect(changed).toEqual({ status: 200, body: { id: serverAId, name: "Server A", online: true, alwaysOn: false, self: false } });
+    expect(changed).toEqual({ status: 200, body: { id: serverAId, name: "Server A", platform, online: true, alwaysOn: false, self: false } });
     expect(await self(serverA)).toMatchObject({ name: "Server A", alwaysOn: false });
 
     expect((await patch(desktopD, desktopDId, { name: "Desktop D" })).body).toMatchObject({ name: "Desktop D", self: true });
@@ -80,12 +81,24 @@ describe("device link", () => {
     await serverA.stop();
     const gone = await within(OFFLINE_WITHIN_MS, () => other(desktopD), (device) => device?.online === false);
     expect(gone).toMatchObject({ name: "Server A", online: false, alwaysOn: false });
+    expect(gone).not.toHaveProperty("unreachablePort");
     const refused = await patch(desktopD, gone!.id, { name: "Asleep" });
     expect(refused.status).toBe(502);
     expect(refused.body.error).toBe("Server A did not answer.");
 
     await serverA.start();
     expect(await within(OFFLINE_WITHIN_MS, () => other(desktopD), (device) => device?.online === true)).toMatchObject({ id: gone!.id, name: "Server A", online: true });
+  }, 90_000);
+
+  it("calls a Device Tailscale reports on but whose link port refuses unreachable, naming the port and the firewall", async () => {
+    await serverA.stopKeepingTailscaleOnline();
+    const why = `Server A is on, but dusk there can't be reached on port ${linked.linkPort}; its firewall may be blocking it.`;
+    const shown = await within(OFFLINE_WITHIN_MS, () => other(desktopD), (device) => device?.unreachablePort !== undefined);
+    expect(shown).toMatchObject({ name: "Server A", online: false, unreachablePort: linked.linkPort });
+    expect((await patch(desktopD, shown!.id, { name: "Asleep" })).body.error).toBe(why);
+
+    await serverA.start();
+    expect(await within(OFFLINE_WITHIN_MS, () => other(desktopD), (device) => device?.online === true)).not.toHaveProperty("unreachablePort");
   }, 90_000);
 
   it("keeps upstream pairing for a caller outside the tailnet", async () => {

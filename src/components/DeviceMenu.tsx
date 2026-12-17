@@ -32,9 +32,12 @@ function useHome(): string | null {
   return home;
 }
 
+const notOnline = (device: WireDevice) => device.unreachablePort === undefined ? t("deviceMenu.offline", { name: device.name })
+  : t("deviceMenu.unreachable", { name: device.name, port: device.unreachablePort });
+
 function DeviceRow({ devices, value, disabled, onChange }: { devices: WireDevice[]; value: string; disabled?: boolean; onChange: (deviceId: string) => void }) {
   return <SelectRow data-panel-row="device" title={t("deviceMenu.runsOn")} value={value} disabled={disabled} onChange={onChange}
-    options={devices.map((device) => ({ value: device.id, label: device.name, disabled: !device.online, ...(device.online ? {} : { title: t("deviceMenu.offline", { name: device.name }) }) }))} />;
+    options={devices.map((device) => ({ value: device.id, label: device.name, disabled: !device.online, ...(device.online ? {} : { title: notOnline(device) }) }))} />;
 }
 
 export function NewBotDevice({ device, disabled, onChange }: { device: string | undefined; disabled: boolean; onChange: (deviceId: string | undefined) => void }) {
@@ -52,7 +55,7 @@ export function NewBotDevice({ device, disabled, onChange }: { device: string | 
         <DeviceRow devices={devices} value={device ?? here.id} disabled={disabled} onChange={pick} />
         {home && !home.self && (
           <SwitchRow data-panel-row="always-on" title={t("deviceMenu.alwaysOn")} checked={onHome} disabled={disabled || !home.online} onChange={() => pick(onHome ? here.id : home.id)}
-            hint={t(home.online ? "deviceMenu.alwaysOnHint" : "deviceMenu.offline", { name: home.name })} />
+            hint={home.online ? t("deviceMenu.alwaysOnHint", { name: home.name }) : notOnline(home)} />
         )}
       </div>
     </SettingsGroup>

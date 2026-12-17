@@ -10,7 +10,7 @@ import { ATTACHMENTS_DIR, FILE_MIMES, imageMimeOf } from "../attachments.ts";
 import { onJsonBody } from "../harness/http.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
 import { PASS, type RouteContext, type RouteHandler } from "../routes/table.ts";
-import type { DeviceLink } from "../device-link/link.ts";
+import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
 import { reorderStable } from "../../shared/bot-order.ts";
 import { ON_DEVICE_PARAM, UPLOAD_THREAD_PARAM } from "../../shared/device-link.ts";
@@ -290,9 +290,9 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
       if (req.destroyed) return void res.destroy();
       const status = Number(Reflect.get(Object(error), "status")) || 502;
       if (status >= 502) heardFrom(deviceId, false);
-      const name = link.devices().find((device) => device.id === deviceId)?.name ?? "That device";
+      const why = whyNotOnline(link.devices().find((device) => device.id === deviceId) ?? { name: "That device" });
       const offline = status >= 502;
-      const offlineReason = method === "GET" || method === "HEAD" ? `${name} is offline.` : `${name} is offline, so nothing was changed.`;
+      const offlineReason = method === "GET" || method === "HEAD" ? why : `${why.slice(0, -1)}, so nothing was changed.`;
       res.writeHead(status === 413 ? 413 : offline ? 503 : 502, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: offline ? offlineReason : error instanceof Error ? error.message : String(error) }));
     }

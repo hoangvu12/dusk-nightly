@@ -35,6 +35,7 @@ import { useDesktopNotices } from "./notice-dialogs";
 import { useLateCloudOnScreen } from "./onboarding/late-cloud";
 import { localDesktopPage } from "./onboarding/WelcomeGate";
 import { TwoPlacesCard } from "./TwoPlacesCard";
+import { FirewallCard, useFirewallBlock } from "./FirewallNotice";
 import { FeedbackCard } from "./FeedbackCard";
 import { feedbackDue } from "@/lib/feedback-prompt";
 import { noticeActed, noticeClosed, noticeOnScreen } from "@/lib/notice-clock";
@@ -75,6 +76,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   // other AI tools here with memory or skills never brought in: the import, offered once
   const bring = useBringNotice();
   const welcomeCovers = useWelcomeOnScreen(), makingCovers = useLateCloudOnScreen();
+  const firewall = useFirewallBlock(local && !remote && window.duskDesktop?.platform === "win32");
   useEffect(() => {
     if (!bridge) return;
     let active = true, updated = false;
@@ -188,6 +190,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
     : notice === TWO_PLACES_NOTICE ? (two.suggest ? notice : null)
     : notice === BRING_NOTICE ? (bring.find ? notice : null) : null;
   useEffect(() => { noticeOnScreen(card); }, [card]);
+  if (firewall.blocked) return <FirewallCard onFix={firewall.fix} onDismiss={firewall.dismiss} />;
   if (toast) return <NoticeToast text={toast} onDone={() => setToast(null)} />;
   if (!notice && digest && !waits) return <NoticeToast text={digest.line} onDone={digest.seen} />;
   if (!notice && allowance && !waits) {

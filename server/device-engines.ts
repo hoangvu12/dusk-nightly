@@ -1,7 +1,7 @@
 import type { ModelSelection } from "./contracts.ts";
 import { defaultModel, readyToRun, selectDefaultModelSelection, signedOut, type DefaultSelectionContext, type SelectableInstance } from "./default-model-selection.ts";
 import { appRequest } from "./device-bots/serve.ts";
-import { onlineDevice, onlineNow, type DeviceLink } from "./device-link/link.ts";
+import { onlineDevice, onlineNow, whyNotOnline, type DeviceLink } from "./device-link/link.ts";
 import { DeviceLinkError } from "./device-link/route.ts";
 import { PASS, type RouteHandler } from "./routes/table.ts";
 
@@ -117,7 +117,8 @@ export function engineListRoutes(deps: { link: Pick<DeviceLink, "name" | "device
       } catch (error) {
         if (!(error instanceof DeviceLinkError)) throw error;
         if (error.status < 502) return json(res, 502, { error: `${device.name} refused it: ${error.message}` });
-        return json(res, 503, { error: `${device.name} is offline. ${onlineNow(link.devices().filter((one) => one.id !== device.id))}` });
+        const devices = link.devices();
+        return json(res, 503, { error: `${whyNotOnline(devices.find((one) => one.id === device.id) ?? device)} ${onlineNow(devices.filter((one) => one.id !== device.id))}` });
       }
     }
     const where = device?.name ?? link.name;
