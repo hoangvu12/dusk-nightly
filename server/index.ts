@@ -103,7 +103,7 @@ import { initialVpsMode, sharedVpsDefaults } from "./shared-vps-defaults.ts";
 import type { BotDesktopProgress } from "./bot-desktop.ts";
 import { createVpsLifecycleHost } from "./vps-lifecycle-host.ts";
 import { createVpsCapacityHost, knownScreenCapacity, setVpsCapacityHost } from "./vps-capacity.ts";
-import { computerLikely, prewakeComputer, rememberComputerTurn, takeComputerLikely } from "./computer-prewake.ts"; import { LAZY_VPS_NOTE, vpsTurnStartPlan, WAKES_ON_CALL_VPS_NOTE } from "./vps-turn-start.ts"; import { ComputerToolLists, createComputerRelay, relayedComputerSpec, vpsToolsKey, type RelayBridge, type RelayTurn } from "./vps-computer-relay.ts";
+import { computerLikely, rememberComputerTurn, takeComputerLikely } from "./computer-likely.ts"; import { LAZY_VPS_NOTE, vpsTurnStartPlan, WAKES_ON_CALL_VPS_NOTE } from "./vps-turn-start.ts"; import { ComputerToolLists, createComputerRelay, relayedComputerSpec, vpsToolsKey, type RelayBridge, type RelayTurn } from "./vps-computer-relay.ts";
 import type { VpsLifecycleResource, VpsLifecycleTarget, VpsLifecycleStage } from "./vps-lifecycle.ts";
 import { closeVpsBrowser } from "./vps-browser-close.ts";
 import { NO_EXEC_COMPUTER, VPS_EXEC_CHANGED, vpsContainerExec, withVpsGuestFile } from "./vps-exec.ts";
@@ -6556,17 +6556,18 @@ function announceDesktopBuild(threadId: string): (step: BotDesktopProgress) => v
 async function mountBotVps(
   bot: BotRecord,
   owner: TurnOwner,
-  opts: { start: boolean; lazy?: boolean; wakesOnCall?: boolean; chosen?: boolean; onClaimed: (capture: () => Promise<{ png: string; format: string }>) => void; onRejected?: (failure: string) => void },
+  opts: { start: boolean; now: boolean; onClaimed: (capture: () => Promise<{ png: string; format: string }>) => void; onRejected?: (failure: string) => void },
 ) {
   const botVpsConfig = vpsConfigForBot(cfg, bot), alias = vpsSshAlias(botVpsConfig)!, current = () => activeInternalGenerationByThread.get(owner.threadId) === owner.generation, vpsResource = `computer:vps:${vpsSshAliasForBot(cfg, bot)}:${bot.id}`;
   const provision = () => vps.vpsComputerAction("provision", botVpsConfig, bot.id, undefined, { stillAllowed: current, onStarting: () => computerStateChanged(bot.id, alias, "starting"), onProgress: announceDesktopBuild(owner.threadId) });
   let attached: { bridge: RelayBridge; claim: () => Promise<void> } | null = null;
-  const attach = async (remote: vps.VpsComputerStatus, sshAlias: string, started: boolean, relayed = true) => {
+  const attach = async (remote: vps.VpsComputerStatus, sshAlias: string, started: boolean) => {
     const targetCfg = { vps: { sshAlias } }; await rememberVpsReady(bot.id, remote, started); if (!remote.container_id) throw new Error("The VPS computer identity could not be verified");
     const ssh = await sshForConnection(DATA_DIR, sshAlias);
     turnVpsTargets.get(owner.threadId)?.removeSshLogin?.();
     turnVpsTargets.set(owner.threadId, { generation: owner.generation, botId: bot.id, ownerId: bot.id, config: targetCfg, containerId: remote.container_id, removeSshLogin: ssh.removeLogin });
-    const vpsMcp = vps.vpsComputerMcp(targetCfg, bot.id, remote.container_id), vpsControl = controlIntegration(bot.id, owner.threadId, owner.generation, relayed ? { relayed: true } : {});
+    turn.toolsKey = vpsToolsKey(remote);
+    const vpsMcp = vps.vpsComputerMcp(targetCfg, bot.id, remote.container_id), vpsControl = controlIntegration(bot.id, owner.threadId, owner.generation, { relayed: true });
     // Live frames only once this turn holds the desktop, or it would publish another turn's screen as its own.
     const vpsCapture = () => vps.vpsComputerScreenshot(targetCfg, bot.id);
     return attached = { bridge: { ...vpsMcp, env: { ...vpsMcp.env, DUSK_CONTROL_URL: vpsControl.url, DUSK_CONTROL_TOKEN: vpsControl.token, ...(ssh.config ? { DUSK_SSH_CONFIG: ssh.config } : {}) } },
@@ -6574,27 +6575,33 @@ async function mountBotVps(
   };
   const wake = () => prepareVpsTurn(owner, bot.id, alias, async () => {
     vpsThreadStarted(bot.id, owner.threadId);
-    const remote = await provision();
+    const remote = opts.start ? await provision() : await vps.inspectVpsForAuto(botVpsConfig, bot.id);
     if (!current()) {
-      wakeChosenVps(bot);
+      if (opts.start) wakeChosenVps(bot);
       throw new DirectTurnSetupCancelled("This turn ended while its computer was starting");
     }
-    if (!remote.ready || !remote.sshAlias) throw new Error(remote.problem ?? "the VPS computer could not be started");
-    return (await attach(remote, remote.sshAlias, true)).bridge;
+    if (!remote.ready || !remote.sshAlias) {
+      throw new Error(opts.start ? remote.problem ?? "the VPS computer could not be started"
+        : `${remote.problem ?? "the VPS computer is not running"}. ${vps.vpsUnavailableHint({ autoStartVps: bot.autoStartVps, reachable: remote.daemonUp })}`.trim());
+    }
+    return (await attach(remote, remote.sshAlias, opts.start)).bridge;
   }).catch((error: unknown) => { if (turnVpsTargets.get(owner.threadId)?.generation !== owner.generation) vpsThreadEnded(bot.id, owner.threadId); throw error; });
-  return prepareVpsTurn(owner, bot.id, alias, async () => {
-    const onCall = opts.wakesOnCall || opts.chosen;
-    let remote = await (opts.start && !onCall ? provision() : vps.inspectVpsForAuto(botVpsConfig, bot.id));
-    // an outdated desktop that updates itself is asleep: the first call wakes it, which updates it on its home volume
-    const asleep = Boolean((opts.lazy || onCall) && !remote?.ready && remote?.daemonUp && (!vpsDesktopOutdated(remote) || vpsDesktopSelfUpdates(remote))
-      && (!opts.start || opts.lazy || computerRelay.knowsTools(vpsToolsKey(remote)))); if (!asleep && opts.start && onCall && !remote?.ready && remote?.daemonUp) remote = await provision();
-    if (asleep && !computerRelay.knowsTools(vpsToolsKey(remote))) { computerRelay.open(owner, { bridge: () => attached?.bridge ?? null, wake, toolsKey: vpsToolsKey(remote) }); return { asleep: true as const }; }
-    if (!asleep && (!remote?.ready || !remote.sshAlias)) return { problem: remote?.problem ?? null, reachable: remote?.daemonUp === true, outdated: vpsDesktopOutdated(remote) && !vpsDesktopSelfUpdates(remote) };
-    if (asleep) vpsThreadEnded(bot.id, owner.threadId); else await attach(remote, remote.sshAlias!, opts.start, botBox.enabled());
-    autoVmClaims.set(owner.threadId, { owner, lazy: true, label: "the VPS computer", ...(asleep ? { startsComputer: true as const } : { onRejected: opts.onRejected }),
-      claim: async () => (attached ?? (await computerRelay.wake(owner), attached!)).claim() });
-    return { integration: asleep || botBox.enabled() ? relayedComputer(owner, bot.id, { bridge: () => attached?.bridge ?? null, wake, toolsKey: vpsToolsKey(remote) }) : attached!.bridge, ...(asleep ? { asleep: true as const } : {}) };
+  const turn: RelayTurn = { bridge: () => attached?.bridge ?? null, wake, toolsKey: computerRelay.newestToolsKey() ?? "" };
+  if (opts.now) return prepareVpsTurn(owner, bot.id, alias, async () => {
+    const remote = await provision();
+    if (!remote.ready || !remote.sshAlias) return { problem: remote.problem ?? null, reachable: remote.daemonUp, outdated: vpsDesktopOutdated(remote) && !vpsDesktopSelfUpdates(remote) };
+    await attach(remote, remote.sshAlias, true);
+    autoVmClaims.set(owner.threadId, { owner, lazy: true, label: "the VPS computer", onRejected: opts.onRejected, claim: () => attached!.claim() });
+    return { integration: relayedComputer(owner, bot.id, turn) };
   });
+  vpsThreadEnded(bot.id, owner.threadId);
+  if (!turn.toolsKey) {
+    computerRelay.open(owner, turn);
+    return { asleep: true as const };
+  }
+  autoVmClaims.set(owner.threadId, { owner, lazy: true, label: "the VPS computer", startsComputer: true,
+    claim: async () => (attached ?? (await computerRelay.wake(owner), attached!)).claim() });
+  return { integration: relayedComputer(owner, bot.id, turn), asleep: true as const };
 }
 
 /** A bot box has no docker or ssh, and a sleeping computer has no bridge yet: the engine's harness proxy reaches it through this server. */
@@ -8890,13 +8897,6 @@ async function beginTurn(
         if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while the engine was read");
       }
       await remoteThreads.personas.read(threadId);
-      if (opts?.runOn === "cloud") {
-        const readiness = await cloudRoutineReadiness(botId, threadId);
-        if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
-          throw new DirectTurnSetupCancelled("turn stopped during cloud readiness");
-        }
-        if (!readiness.ready) throw new Error(readiness.reason ?? "The cloud computer is not ready");
-      }
       const shared = (await homeSettings.read()).settings;
       await warmSummaries.beforeTurn(threadId, () => directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)); if (personLine && oneOnOne(threadId) === bot.id) startFreshSession(bot, threadId, userMessage);
       await compactConversation({ bot, threadId, generation: dispatchClaimId, instance, model,
@@ -9296,9 +9296,8 @@ async function beginTurn(
             canWorkOnCloud(cloudEngine(instance))) {
           vpsThreadStarted(bot.id, threadId);
           const vpsStart = vpsTurnStartPlan({ wants, autoStart: vpsDefaults().autoStart, autoStartVps: bot.autoStartVps ?? true, automationSource: opts?.automationSource, canSelect: canSelectComputer, chosen: placeSource !== undefined && placeSource !== "auto-pin", computerSelectionContinuation: opts?.computerSelectionContinuation });
-          const prewakeInput = { botId: bot.id, place: wants, ownComputer: true, enabled: vpsStart !== "inspect", personMessage: personLine ? resolvedImages.text : "", personChoseComputer: vpsStart === "start" || vpsStart === "chosen", history: store.activePath(threadId), currentMessageId: userMessage.id };
-          const mounted = await mountBotVps(bot, resourceOwner, { start: vpsStart === "start" || vpsStart === "wakes-on-call" || vpsStart === "chosen", lazy: vpsStart === "lazy" || (vpsStart === "chosen" && canSelectComputer),
-            wakesOnCall: computerLikely(prewakeInput) || vpsStart === "wakes-on-call", chosen: vpsStart === "chosen",
+          computerLikely({ botId: bot.id, place: wants, ownComputer: true, enabled: vpsStart !== "inspect", personMessage: personLine ? resolvedImages.text : "", history: store.activePath(threadId), currentMessageId: userMessage.id });
+          const mounted = await mountBotVps(bot, resourceOwner, { start: vpsStart !== "inspect", now: vpsStart === "start",
             onClaimed: (vpsCapture) => {
               pinAutoSurface("cloud");
               adoptClaimedCapture(vpsCapture);
@@ -9320,7 +9319,7 @@ async function beginTurn(
               autoVpsProblem = mounted.problem ?? "the VPS computer could not be reached";
               autoVpsReachable = mounted.reachable; autoVpsOutdated = "outdated" in mounted && mounted.outdated === true;
             }
-          } prewakeComputer(computerRelay, resourceOwner, prewakeInput);
+          }
         }
 
         if (teamComputer && !deferredSharedComputer) {
@@ -11203,10 +11202,10 @@ async function runClaimedGroupMemberTurn(
       if (turnProvider(readyBot) === "vps") {
         vpsThreadStarted(readyBot.id, threadId);
         roomVpsBotId = readyBot.id;
-        const mounted = await mountBotVps(readyBot, resourceOwner, { start: true, onClaimed: showClaimedScreen }).catch((error: unknown) => { if (error instanceof DirectTurnSetupCancelled || error instanceof ComputerWaitParked) throw error; return { problem: error instanceof Error ? error.message : String(error) }; });
+        const mounted = await mountBotVps(readyBot, resourceOwner, { start: true, now: false, onClaimed: showClaimedScreen }).catch((error: unknown) => { if (error instanceof DirectTurnSetupCancelled || error instanceof ComputerWaitParked) throw error; return { problem: error instanceof Error ? error.message : String(error) }; });
         if (!roomSetupIsCurrent()) return false;
         if ("integration" in mounted) { integrations.localComputer = mounted.integration; roomComputerKind = "vps"; }
-        else { vpsThreadEnded(readyBot.id, threadId); console.warn(`room turn: ${readyBot.name} answers without its computer: ${mounted.problem ?? "not ready"}`); }
+        else { vpsThreadEnded(readyBot.id, threadId); console.warn(`room turn: ${readyBot.name} answers without its computer: ${"problem" in mounted ? mounted.problem ?? "not ready" : "no computer tool list is known yet"}`); }
       }
     }
 

@@ -16,7 +16,7 @@ export interface RelayTurn {
   bridge: () => RelayBridge | null;
   /** wakes the computer, or joins its wake, and returns its bridge */
   wake: () => Promise<RelayBridge>;
-  /** the desktop and driver a tool list belongs to */
+  /** the desktop and driver a tool list belongs to: the newest known until the wake finds the one the computer runs */
   toolsKey: string;
 }
 
@@ -139,8 +139,12 @@ export class ComputerToolLists {
     return this.lists[key] ?? null;
   }
 
+  newestKey(): string | null {
+    return Object.keys(this.lists).at(-1) ?? null;
+  }
+
   set(key: string, tools: unknown[]): void {
-    if (!tools.length || JSON.stringify(this.lists[key]) === JSON.stringify(tools)) return;
+    if (!tools.length || (this.newestKey() === key && JSON.stringify(this.lists[key]) === JSON.stringify(tools))) return;
     const rest = Object.entries(this.lists).filter(([name]) => name !== key).slice(-(KEPT_LISTS - 1));
     this.lists = { ...Object.fromEntries(rest), [key]: tools };
     if (this.file) try { writeFileAtomic(this.file, JSON.stringify(this.lists), { mode: 0o600 }); } catch {}
@@ -187,7 +191,11 @@ export function createComputerRelay(options: { lists: ComputerToolLists; open?: 
     const entry = turns.get(owner.threadId);
     return entry && entry.owner.generation === owner.generation ? entry : undefined;
   };
-  const awake = (entry: Entry): Promise<RelayBridge> => {
+  const remember = (toolsKey: string, answer: RelayAnswer) => {
+    const listed = "result" in answer ? answer.result as { tools?: unknown; nextCursor?: unknown } | null : null;
+    if (Array.isArray(listed?.tools) && listed.nextCursor === undefined) options.lists.set(toolsKey, listed.tools);
+  };
+  const awake =(entry: Entry): Promise<RelayBridge> => {
     const bridge = entry.turn.bridge();
     if (bridge) { entry.wakeDeadline = undefined; return Promise.resolve(bridge); }
     if (!entry.waking) {
@@ -207,8 +215,9 @@ export function createComputerRelay(options: { lists: ComputerToolLists; open?: 
     if (entry.closed) throw new Error("This turn ended before the cloud computer was ready.");
     if (!entry.session || entry.session.closed || entry.bridge !== bridge) {
       entry.session?.close();
-      entry.session = open(bridge);
+      const session = entry.session = open(bridge);
       entry.bridge = bridge;
+      void session.request("tools/list", {}, budgetMs).then((answer) => remember(entry.turn.toolsKey, answer));
     }
     return entry.session;
   };
@@ -228,9 +237,9 @@ export function createComputerRelay(options: { lists: ComputerToolLists; open?: 
       const entry = entryFor(owner);
       if (entry) close(entry);
     },
-    /** A turn that finds the computer asleep mounts its tools only when their list is known. */
-    knowsTools(toolsKey: string): boolean {
-      return options.lists.get(toolsKey) !== null;
+    /** The list a turn offers before it contacts its computer: the one a desktop answered most recently. */
+    newestToolsKey(): string | null {
+      return options.lists.newestKey();
     },
     asleep(owner: RelayOwner): boolean {
       const entry = entryFor(owner);
@@ -263,8 +272,7 @@ export function createComputerRelay(options: { lists: ComputerToolLists; open?: 
         return { error: (error as { slow?: unknown }).slow ? text : `The cloud computer could not be started: ${text}` };
       }
       const answer = await session.request(method, params ?? {}, Math.max(1_000, deadline - Date.now()), signal);
-      const listed = "result" in answer ? answer.result as { tools?: unknown; nextCursor?: unknown } | null : null;
-      if (method === "tools/list" && Array.isArray(listed?.tools) && listed.nextCursor === undefined) options.lists.set(entry.turn.toolsKey, listed.tools);
+      if (method === "tools/list") remember(entry.turn.toolsKey, answer);
       return answer;
     },
   };
