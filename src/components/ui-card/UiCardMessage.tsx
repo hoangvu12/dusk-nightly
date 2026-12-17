@@ -9,6 +9,7 @@ import { t } from "@/lib/i18n";
 import { UI_ROOT_SCOPE, uiButtonLabel, uiChildIds, uiChildren, uiHeading, uiString, type UiCardPayload, type UiComponent, type UiScope } from "../../../shared/ui-card";
 import { ASK_CARD_LIFT, ASK_CARD_RING } from "../AskCard";
 import { UiAudioPlayer, UiBadge, UiCodeBlock, UiDivider, UiIcon, UiImage, UiMarkdown, UiProgress, UiVideo } from "./UiCardDisplay";
+import { UiChart, UiTable } from "./UiCardData";
 
 const SURFACE = `w-full overflow-hidden rounded-[24px] ${ASK_CARD_RING} ${ASK_CARD_LIFT}`;
 
@@ -134,6 +135,10 @@ function UiNode({ id, scope, at }: { id: string; scope: UiScope; at: Tap }): Rea
       return <UiMarkdown component={component} style={style} />;
     case "CodeBlock":
       return <UiCodeBlock component={component} style={style} />;
+    case "Table":
+      return <UiTable component={component} scope={scope} data={at.card.dataModel} name={accessibleLabel(component)} style={style} />;
+    case "Chart":
+      return <UiChart component={component} scope={scope} data={at.card.dataModel} style={style} />;
     default:
       return null;
   }

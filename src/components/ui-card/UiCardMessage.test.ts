@@ -8,15 +8,19 @@ import { parseShowUi, uiCardText } from "../../../shared/ui-card";
 import { UI_ICON_NAMES } from "../../../shared/ui-icons";
 import { UiCardMessage } from "./UiCardMessage";
 
+vi.mock("vega-embed", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("vega-embed")>();
+  return { default: (element: HTMLElement, spec: Parameters<typeof actual.default>[1], options: Parameters<typeof actual.default>[2]) => actual.default(element, spec, { ...options, renderer: "svg" }) };
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
-
 const DUSK = "https://dusk.bot/a2ui/v1_0/catalog.json";
 
-function stored(components: unknown[], version = 1, dataModel?: Record<string, unknown>, done = false): Message {
+function stored(components: unknown[], version = 1, dataModel?: Record<string, unknown>, done = false, catalogId = BASIC): Message {
   const parsed = parseShowUi([
-    { version: "1.0", createSurface: { surfaceId: "booking", catalogId: BASIC, ...(dataModel ? { dataModel } : {}) } },
+    { version: "1.0", createSurface: { surfaceId: "booking", catalogId, ...(dataModel ? { dataModel } : {}) } },
     { version: "1.0", updateComponents: { surfaceId: "booking", components } },
   ]);
   if (!parsed.ok) throw new Error(parsed.error);
@@ -203,6 +207,57 @@ describe("a UI card in the chat", () => {
     await act(async () => { host.querySelectorAll<HTMLElement>('[data-ui-component="seat"]')[1]!.click(); });
     expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body)).uiAction).toEqual({ messageId: "u1", componentId: "seat", version: 1, scope: "/guests/1" });
     expect([...host.querySelectorAll('[data-ui-component="seat"]')].map((button) => button.getAttribute("aria-busy"))).toEqual([null, "true", null]);
+  });
+
+  const RUNS = [
+    { id: "root", component: "Table", "@accessibility": { label: "Runs this week" }, rows: { "@path": "/runs" }, emptyTitle: "No runs yet", emptyText: { "@path": "/hint" },
+      columns: [{ header: "Day", field: "day" }, { header: "Task", field: "task" }, { header: "Cost", field: "cost", align: "end" }] },
+  ];
+  const WEEK = { hint: "Ask me again tomorrow.", runs: [{ day: "Dec 11", task: "Inbox digest", cost: 2.1 }, { day: "Dec 12", task: "Fix flaky tests", cost: 3.2, extra: "unused" }] };
+  const tableText = () => [...host.querySelectorAll("tr")].map((row) => [...row.children].map((cell) => cell.textContent));
+
+  it("draws a Table's rows from a path, one per item, under its column headers", () => {
+    mount(stored(RUNS, 1, WEEK, false, DUSK));
+    expect(host.querySelector('[role="region"]')!.getAttribute("aria-label")).toBe("Runs this week");
+    expect(tableText()).toEqual([["Day", "Task", "Cost"], ["Dec 11", "Inbox digest", "2.1"], ["Dec 12", "Fix flaky tests", "3.2"]]);
+    expect(host.querySelectorAll("td")[2]!.style.textAlign).toBe("end");
+  });
+
+  it("shows a Table's empty state for an empty array and follows a data-only update", () => {
+    mount(stored(RUNS, 1, { ...WEEK, runs: [] }, false, DUSK));
+    expect(part("root")!.textContent).toContain("No runs yet");
+    expect(part("root")!.textContent).toContain("Ask me again tomorrow.");
+    mount(stored(RUNS, 2, WEEK, false, DUSK));
+    expect(tableText()).toHaveLength(3);
+    expect(part("root")!.textContent).not.toContain("No runs yet");
+  });
+
+  it("names an empty Table with no empty text of its own as empty", () => {
+    mount(stored([{ id: "root", component: "Table", rows: [], columns: [{ header: "Day", field: "day" }] }], 1, undefined, false, DUSK));
+    expect(part("root")!.textContent).toContain("This table has no data rows.");
+  });
+
+  const chart = (type: string, series = [{ field: "booked", label: "Booked" }]) => [{ id: "root", component: "Chart", type, data: { "@path": "/week" }, xField: "day", series }];
+  const marks = (role: string) => vi.waitFor(() => {
+    const labels = [...host.querySelectorAll(`[data-ui-component="root"] svg [aria-roledescription="${role}"]`)].map((mark) => mark.getAttribute("aria-label"));
+    expect(labels.length).toBeGreaterThan(0);
+    return labels;
+  }, { timeout: 5000 });
+
+  it.each([["bar", "bar"], ["line", "line mark"], ["area", "area mark"], ["pie", "arc mark"]])("draws a %s Chart from card data and follows a data-only update", async (type, role) => {
+    const valueMarks = type === "bar" || type === "pie" ? role : "point";
+    mount(stored(chart(type), 1, { week: [{ day: "Fri", booked: 14 }, { day: "Sat", booked: 17 }] }, false, DUSK));
+    await marks(role);
+    expect(await marks(valueMarks)).toEqual(["Fri · Booked: 14", "Sat · Booked: 17"]);
+    mount(stored(chart(type), 2, { week: [{ day: "Fri", booked: 9 }, { day: "Sun", booked: 4 }] }, false, DUSK));
+    await vi.waitFor(async () => expect(await marks(valueMarks)).toEqual(["Fri · Booked: 9", "Sun · Booked: 4"]), { timeout: 5000 });
+  });
+
+  it("shows a Chart's title over it and names the chart by its series and points", () => {
+    const [line] = chart("line", [{ field: "booked", label: "Booked" }, { field: "walkIns", label: "Walk-ins" }]);
+    mount(stored([{ ...line, title: { "@path": "/title" } }], 1, { title: "Bookings by weekday", week: [{ day: "Fri", booked: 14, walkIns: 3 }] }, false, DUSK));
+    expect(part("root")!.querySelector("figcaption")!.textContent).toBe("Bookings by weekday");
+    expect(part("root")!.querySelector('[role="img"]')!.getAttribute("aria-label")).toBe("Chart of Booked, Walk-ins across 1 points");
   });
 
   it("shows the server's refusal of a stale tap", async () => {

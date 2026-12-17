@@ -4,7 +4,7 @@ import { parseShowUi, parseUiUpdate, type UiCard } from "./ui-card.ts";
 
 const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 const DUSK = "https://dusk.bot/a2ui/v1_0/catalog.json";
-const CAN_USE = "This card can use Text, Image, Icon, Video, AudioPlayer, Row, Column, Card, Divider, Button, and from dusk's catalog Badge, Progress, Markdown and CodeBlock.";
+const CAN_USE = "This card can use Text, Image, Icon, Video, AudioPlayer, Row, Column, Card, Divider, Button, and from dusk's catalog Badge, Progress, Markdown, CodeBlock, Table and Chart.";
 
 function card(components: unknown[]): unknown[] {
   return [
@@ -235,5 +235,30 @@ describe("parseShowUi with card data", () => {
   it("counts each row a template draws toward the component limit", () => {
     const guests = Array.from({ length: 100 }, (_, index) => ({ name: `Guest ${index}` }));
     expect(refusal(withData(GUESTS, { dataModel: { guests } }))).toBe("the card draws more than 250 components; the limit is 250.");
+  });
+
+  const dusk = (components: unknown[]) => [
+    { version: "1.0", createSurface: { surfaceId: "week", catalogId: DUSK, dataModel: { runs: [] } } },
+    { version: "1.0", updateComponents: { surfaceId: "week", components } },
+  ];
+  const TABLE = { id: "root", component: "Table", rows: { "@path": "/runs" }, columns: [{ header: "Day", field: "day" }] };
+  const CHART = { id: "root", component: "Chart", type: "bar", data: { "@path": "/runs" }, xField: "day", series: [{ field: "cost" }] };
+
+  it("takes a Table and a Chart from dusk's catalog", () => {
+    expect(parseShowUi(dusk([{ id: "root", component: "Column", children: ["table", "chart"] }, { ...TABLE, id: "table" }, { ...CHART, id: "chart" }])).ok).toBe(true);
+    expect(parseShowUi(card([{ ...TABLE, rows: [{ day: "Mon" }], "@catalogId": DUSK }])).ok).toBe(true);
+  });
+
+  it("names a Table's bad columns and rows", () => {
+    expect(refusal(dusk([{ ...TABLE, columns: [{ header: "Day" }] }]))).toBe('component "root": columns item 0 needs a header and a field, and align may be start, center or end.');
+    expect(refusal(dusk([{ ...TABLE, columns: [] }]))).toBe('component "root": columns must be a list of 1 to 8 columns.');
+    expect(refusal(dusk([{ ...TABLE, rows: ["Mon"] }]))).toBe('component "root": rows must be a list of row objects or a data binding.');
+    expect(refusal(dusk([{ ...TABLE, rows: { "@path": "/ru~ns" } }]))).toBe('component "root": rows path "/ru~ns" is not a JSON Pointer; write ~ as ~0 and / inside a key as ~1.');
+  });
+
+  it("names a Chart's bad type and series", () => {
+    expect(refusal(dusk([{ ...CHART, type: "radar" }]))).toBe('component "root": type must be one of bar, line, area, pie; got "radar".');
+    expect(refusal(dusk([{ ...CHART, series: [] }]))).toBe('component "root": series must be a list of 1 to 4 series, each {field, label?}.');
+    expect(refusal(dusk([{ ...CHART, type: "pie", series: [{ field: "cost" }, { field: "tokens" }] }]))).toBe('component "root": a pie Chart has one series.');
   });
 });

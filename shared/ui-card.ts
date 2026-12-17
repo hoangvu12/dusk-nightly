@@ -33,9 +33,9 @@ export const UI_DUSK_CATALOG = "https://dusk.bot/a2ui/v1_0/catalog.json";
 const CATALOGS = [UI_BASIC_CATALOG, UI_DUSK_CATALOG];
 
 const BASIC_COMPONENTS = ["Text", "Image", "Icon", "Video", "AudioPlayer", "Row", "Column", "Card", "Divider", "Button"] as const;
-const DUSK_COMPONENTS = ["Badge", "Progress", "Markdown", "CodeBlock"] as const;
+const DUSK_COMPONENTS = ["Badge", "Progress", "Markdown", "CodeBlock", "Table", "Chart"] as const;
 type UiComponentName = (typeof BASIC_COMPONENTS)[number] | (typeof DUSK_COMPONENTS)[number];
-const LATER = new Set(["List", "Tabs", "Modal", "TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput", "Table", "Chart", "Carousel", "NumberStepper"]);
+const LATER = new Set(["List", "Tabs", "Modal", "TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput", "Carousel", "NumberStepper"]);
 const CAN_USE = `This card can use ${BASIC_COMPONENTS.join(", ")}, and from dusk's catalog ${DUSK_COMPONENTS.slice(0, -1).join(", ")} and ${DUSK_COMPONENTS.at(-1)}.`;
 const MESSAGE_KINDS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface", "callRendererFunction", "agentFunctionResponse"];
 
@@ -48,6 +48,10 @@ export const UI_IMAGE_VARIANTS = ["icon", "avatar", "smallFeature", "mediumFeatu
 export const UI_BADGE_COLORS = ["secondary", "success", "warning", "danger", "info"] as const;
 export const UI_BADGE_VARIANTS = ["soft", "outline", "solid", "dot"] as const;
 export const UI_BADGE_SIZES = ["sm", "md", "lg"] as const;
+export const UI_TABLE_ALIGN = ["start", "center", "end"] as const;
+export const UI_CHART_TYPES = ["bar", "line", "area", "pie"] as const;
+const UI_TABLE_COLUMNS = 8;
+const UI_CHART_SERIES = 4;
 const LIVE = ["off", "polite", "assertive"];
 
 type Problem = string | undefined;
@@ -140,6 +144,34 @@ const action: Check = (value) => {
   return undefined;
 };
 
+const rowList: Check = (value) => {
+  if (bound(value)) return binding(value as Record<string, unknown>);
+  return Array.isArray(value) && value.every((row) => isRecord(row) && literalValue(row)) ? undefined : "must be a list of row objects or a data binding";
+};
+
+const fieldName = (value: unknown) => typeof value === "string" && value.length > 0;
+const optionalLabel = (value: unknown) => value === undefined || literalString(value) === undefined;
+
+const listOf = (max: number, item: (value: Record<string, unknown>) => boolean, problem: (index: number) => string, empty: string): Check => (value) => {
+  if (!Array.isArray(value) || value.length === 0 || value.length > max) return empty;
+  const bad = value.findIndex((entry) => !isRecord(entry) || !item(entry));
+  return bad === -1 ? undefined : problem(bad);
+};
+
+const columns = listOf(
+  UI_TABLE_COLUMNS,
+  ({ header, field: key, align, ...rest }) => !Object.keys(rest).length && literalString(header) === undefined && fieldName(key) && (align === undefined || oneOf(UI_TABLE_ALIGN)(align) === undefined),
+  (index) => `item ${index} needs a header and a field, and align may be start, center or end`,
+  `must be a list of 1 to ${UI_TABLE_COLUMNS} columns`,
+);
+
+const series = listOf(
+  UI_CHART_SERIES,
+  ({ field: key, label: name, ...rest }) => !Object.keys(rest).length && fieldName(key) && optionalLabel(name),
+  (index) => `item ${index} must be {field, label?}`,
+  `must be a list of 1 to ${UI_CHART_SERIES} series, each {field, label?}`,
+);
+
 const ACCESSIBILITY: Record<string, Check> = {
   label: literalString,
   description: literalString,
@@ -163,7 +195,7 @@ const COMMON: Record<string, Check> = {
   "@checks": () => "checks are not supported yet",
 };
 
-const FIELDS: Record<UiComponentName, { required: string[]; fields: Record<string, Check> }> = {
+const FIELDS: Record<UiComponentName, { required: string[]; fields: Record<string, Check>; whole?: (component: Record<string, unknown>) => Problem }> = {
   Text: { required: ["text"], fields: { text: dynamicString, variant: oneOf(UI_TEXT_VARIANTS), weight } },
   Row: { required: ["children"], fields: { children, justify: oneOf(UI_ROW_JUSTIFY), align: oneOf(UI_ALIGN), weight } },
   Column: { required: ["children"], fields: { children, justify: oneOf(UI_ROW_JUSTIFY), align: oneOf(UI_ALIGN), weight } },
@@ -178,6 +210,12 @@ const FIELDS: Record<UiComponentName, { required: string[]; fields: Record<strin
   Progress: { required: ["value"], fields: { value: fraction, label: literalString, weight } },
   Markdown: { required: ["text"], fields: { text: longString(UI_CARD_LIMITS.bytes), weight } },
   CodeBlock: { required: ["code"], fields: { code: longString(UI_CARD_LIMITS.bytes), language: literalString, weight } },
+  Table: { required: ["columns", "rows"], fields: { columns, rows: rowList, emptyTitle: dynamicString, emptyText: dynamicString, weight } },
+  Chart: {
+    required: ["type", "data", "xField", "series"],
+    fields: { type: oneOf(UI_CHART_TYPES), data: rowList, xField: (value) => (fieldName(value) ? undefined : "must be the name of a field in each row"), series, title: dynamicString, weight },
+    whole: (chart) => (chart.type === "pie" && Array.isArray(chart.series) && chart.series.length > 1 ? "a pie Chart has one series" : undefined),
+  },
 };
 
 export type UiParse<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -248,7 +286,7 @@ function updateDataModel(data: JsonValue | undefined, path: string, valueOrRemov
   return writeAt(data, keysOf(path, UI_ROOT_SCOPE), valueOrRemove === null ? undefined : valueOrRemove) ?? {};
 }
 
-function uiValue(value: JsonValue | undefined, scope: UiScope, data: JsonValue | undefined): JsonValue | undefined {
+export function uiValue(value: JsonValue | undefined, scope: UiScope, data: JsonValue | undefined): JsonValue | undefined {
   if (!isRecord(value)) return value;
   if (typeof value["@path"] === "string") return uiRead(data, value["@path"], scope);
   if (value["@call"] === "@index") {
@@ -344,6 +382,8 @@ function componentProblem(raw: Record<string, unknown>, surfaceCatalog: string |
     const problem = check(value);
     if (problem) return `${field} ${problem}`;
   }
+  const whole = spec.whole?.(raw);
+  if (whole) return whole;
   for (const { field, path } of bindingsOf(raw)) {
     const problem = path === undefined ? undefined : pointerProblem(path);
     if (problem) return `${field} path ${JSON.stringify(path)} ${problem}`;
