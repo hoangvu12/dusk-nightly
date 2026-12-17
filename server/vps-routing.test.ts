@@ -17,13 +17,14 @@ import {
   MANAGED_LABEL,
 } from "./container-computer.ts";
 import { VPS_CONTAINER_LABEL, VPS_IMAGE, VPS_MANAGED_LABEL, VPS_VIEWER_LABEL, vpsContainerName } from "./vps-computer.ts";
-import { CONTROL_BUSY, CONTROL_REFUSAL_PLAIN, controlRefusal, createControlClient } from "./control-client.ts";
+import { CONTROL_BUSY, createControlClient } from "./control-client.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { teamComputerOwner } from "./team-computers.ts";
 import { PIDS_LIMIT } from "./container-limits.ts";
 import { workerPort } from "./testing/worker-port.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { FAKE_SSH_RUNS_DOCKER_ON_BOX } from "../scripts/testing/fake-ssh-box.ts";
+import { askMountedComputer } from "./testing/mounted-computer.ts";
 import { BOT_DESKTOP_IMAGE, BOT_DESKTOP_LABEL, BOT_DESKTOP_MODE_LABEL, BOT_DESKTOP_NETWORK, BOT_DESKTOP_VERSION } from "../shared/bot-desktop.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -138,6 +139,7 @@ case "$*" in
       exit 1
     fi
     cat "$FAKE_DOCKER_DIR/image.json" ;;
+  *" exec "*" mcp --socket "*) exec "$FAKE_NODE" "$FAKE_VPS_DRIVER" fixture-vps-mcp "$server" "" "" ;;
   *" exec "*"dusk-desktop-probe"*) echo '{"schema_version":"1","overall":"ok","checks":[]}' ;;
   *" exec "*"--version"*) echo "cua-driver ${CUA_DRIVER_VERSION}" ;;
   *" exec "*"--screenshot-out-file"*)
@@ -195,6 +197,18 @@ posixOnly("VPS turn routing e2e (fake ACP fleet + fake docker over SSH)", () => 
       await new Promise((r) => setTimeout(r, 200));
     }
   };
+
+  const turnComputer = async (botId: string) => {
+    const dump = `${acpDump}.mcp.${botId}.json`;
+    await until(async () => existsSync(dump), "the turn's mounted tools");
+    return (JSON.parse(readFileSync(dump, "utf8")) as Array<{ name: string; args: string[]; env: Array<{ name: string; value: string }> }>).find((row) => row.name === "computer");
+  };
+  const callTurnComputer = async (botId: string) => {
+    const computer = await turnComputer(botId);
+    expect(computer, "the turn was offered the computer's tools").toBeTruthy();
+    return askMountedComputer(computer!, "tools/call", { name: "get_screen_size", arguments: {} });
+  };
+  const driverSessions = (calls: string) => calls.split("\n").filter((line) => / exec /.test(line) && / mcp( |$)/.test(line)).join("\n");
 
   beforeAll(async () => {
     chmodSync(FAKE_CLI, 0o755);
@@ -255,6 +269,8 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
       DUSK_EXTRA_PATH: fakeBin,
       FAKE_DOCKER_DIR: fakeBin,
       FAKE_DOCKER_LOG: dockerLog,
+      FAKE_NODE: process.execPath,
+      FAKE_VPS_DRIVER: join(SERVER_DIR, "testing", "fake-vps-driver.mjs"),
       DUSK_COMPUTER_CALL_WAIT_MS: String(CALL_WAIT_MS),
       DUSK_CLOUD_COMPUTER_IDLE_MS: "1500",
       // the fake daemon speaks the Cua desktop; the bot desktop's own route is covered in bot-desktop.test.ts
@@ -406,7 +422,7 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
     Object.assign(container[0].HostConfig, hostConfig);
     const configured = JSON.stringify(container);
     writeFileSync(template, configured);
-    writeFileSync(gateFile, "open");
+    rmSync(gateFile, { force: true });
     rmSync(`${acpDump}.mcp.${bot.id}.json`, { force: true });
     const offset = readFileSync(dockerLog, "utf8").length;
     try {
@@ -417,13 +433,14 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
       expect(status.status).toBe(200);
       expect(status.body).toMatchObject({ backend: "vps", ready: true, security: "hardened", container: "running" });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Use the existing VPS desktop" })).status).toBe(202);
+      await callTurnComputer(bot.id);
+      writeFileSync(gateFile, "open");
       await until(async () => {
         const saved = await botById(bot.id);
         return !saved.busy && saved.messages.some((message: any) => message.text?.startsWith("echo: "));
       }, "the turn on the customized VPS");
-      const mounted = JSON.parse(readFileSync(`${acpDump}.mcp.${bot.id}.json`, "utf8"));
-      expect(mounted.find((tool: any) => tool.name === "computer")?.args).toContain(CONTAINER_ID);
       const calls = readFileSync(dockerLog, "utf8").slice(offset);
+      expect(driverSessions(calls)).toContain(CONTAINER_ID);
       expect(calls).not.toMatch(/ssh:\/\/production-vps (run|start|stop|rm|pull|build|update) /);
       expect(readFileSync(template, "utf8")).toBe(configured);
     } finally {
@@ -507,7 +524,7 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
     expect(readFileSync(dockerLog, "utf8").slice(offset)).not.toMatch(/ssh:\/\/production-vps (?:stop|rm|kill|pause) /);
   }, hostTimeout(15_000));
 
-  it.each(["cloud", null] as const)("starts a %s turn after a slow preview without reporting preparation failure", async computer => {
+  it.each(["cloud", null] as const)("answers a %s turn during a slow preview without waiting on it, with the computer's tools offered", async computer => {
     expect((await api("PUT", "/api/config", { vps: { sshAlias: "production-vps", mode: "per-bot" } })).status).toBe(200);
     const bot = (await api("POST", "/api/bots")).body.bot;
     await api("PATCH", `/api/bots/${bot.id}`, {
@@ -524,29 +541,23 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
     try {
       await until(async () => existsSync(started), "the slow preview");
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Check the VPS after its screen refresh" })).status).toBe(202);
-      await until(async () => (await botById(bot.id))?.busy === true, "turn setup waiting on the preview");
-      // Deliberately past the old 5 s acquisition deadline: a normal screen refresh must not end the turn.
-      await new Promise(resolve => setTimeout(resolve, 6_000));
-      const waiting = await botById(bot.id);
-      expect(waiting.busy, JSON.stringify(waiting.messages)).toBe(true);
-      expect(JSON.stringify(waiting.messages)).not.toContain("the VPS is being prepared");
-      rmSync(hold, { force: true });
-      expect((await preview).status).toBe(200);
       await until(async () => {
         const saved = await botById(bot.id);
         return !saved.busy && saved.messages.some((message: any) => message.text?.startsWith("echo: "));
-      }, "the recovered VPS turn");
-      const mounted = JSON.parse(readFileSync(`${acpDump}.mcp.${bot.id}.json`, "utf8"));
-      expect(mounted.find((tool: any) => tool.name === "computer")?.args).toContain(CONTAINER_ID);
+      }, "the turn, while the preview still holds the computer");
+      expect(existsSync(hold), "the preview was still running").toBe(true);
+      expect(JSON.stringify((await botById(bot.id)).messages)).not.toContain("the VPS is being prepared");
+      expect(await turnComputer(bot.id)).toBeTruthy();
+      rmSync(hold, { force: true });
+      expect((await preview).status).toBe(200);
     } finally {
       rmSync(hold, { force: true });
       await preview;
       await api("POST", `/api/bots/${bot.id}/interrupt`, {});
     }
-    // a 6 s deliberate wait plus three polls that each allow 30 s: the old 30 s cap for the whole test fired first on a loaded runner
   }, 120_000);
 
-  it.each(["stopped", "missing", "stopped-during-turn"])(
+  it.each(["stopped", "missing"])(
     "lets Auto discover a %s VPS and start or create it through its chat tool",
     async state => {
       await api("PUT", "/api/config", { vps: { sshAlias: "production-vps", mode: "per-bot" } });
@@ -569,10 +580,7 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
         const turnTools = () => { try { return JSON.parse(readFileSync(ownDump, "utf8")) as any[]; } catch { return null; } };
         await until(async () => turnTools() !== null, "the discovery turn");
         const first = turnTools()!;
-        if (state === "stopped-during-turn") {
-          expect(first.find((tool: { name: string }) => tool.name === "computer")).toBeTruthy();
-          writeFileSync(template, original.replace('"Running":true', '"Running":false'));
-        } else expect(first.find((tool: { name: string }) => tool.name === "computer")).toBeUndefined();
+        expect(first.find((tool: { name: string }) => tool.name === "computer"), "its tools are offered before anything looks at it").toBeTruthy();
         const agents = first.find((tool: { name: string }) => tool.name === "agents");
         const token = agents.env.find((entry: { name: string }) => entry.name === "DUSK_COMMS_TOKEN").value;
         const availability = await (await fetch(`${BASE}/api/internal/computer/select`, { headers: { authorization: `Bearer ${token}` } })).json() as any;
@@ -581,12 +589,12 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
         const selected = await fetch(`${BASE}/api/internal/computer/select`, { method: "POST",
           headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ surface: "auto" }) });
         expect(await selected.json()).toMatchObject({ status: "pending", surface: "cloud" });
-        rmSync(ownDump, { force: true });
         const before = readFileSync(dockerLog, "utf8").length;
         writeFileSync(gateFile, "open");
-        await until(async () => turnTools() !== null && !(await botById(bot.id))?.busy, "the switched VPS turn");
-        const next = turnTools()!;
-        expect(next.find((tool: { name: string }) => tool.name === "computer")?.args).toContain("production-vps");
+        await until(async () => {
+          const saved = await botById(bot.id);
+          return !saved?.busy && saved.messages.filter((message: any) => message.text?.startsWith("echo: ")).length >= 2;
+        }, "the switched VPS turn");
         const commands = readFileSync(dockerLog, "utf8").slice(before).split("\n")
           // a start names the container by id, which every fixture container shares; a run names it, so another bot's run is not this one's
           .filter((line) => line.includes(" start ") || line.includes(vpsContainerName(bot.id))).join("\n");
@@ -730,8 +738,9 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
     expect((await api("PUT", "/api/config", { vps: { sshAlias: "production-vps", mode: "per-bot" } })).status).toBe(200);
     const bot = (await api("POST", "/api/bots")).body.bot;
     await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud", modelSelection: { instanceId: "vps", model: "fake-model" } });
-    writeFileSync(gateFile, "open");
+    rmSync(gateFile, { force: true });
     rmSync(`${acpDump}.mcp.${bot.id}.json`, { force: true });
+    const offset = readFileSync(dockerLog, "utf8").length;
     const created = await api("POST", "/api/routines", {
       botId: bot.id, name: "Explicit VPS check", prompt: "Check the VPS desktop.", enabled: false, runOn: "cloud",
       schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
@@ -739,14 +748,15 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     const started = await api("POST", `/api/routines/${created.body.routine.id}/run`);
     expect(started.status, JSON.stringify(started.body)).toBe(201);
+    await callTurnComputer(bot.id);
+    writeFileSync(gateFile, "open");
+    expect(driverSessions(readFileSync(dockerLog, "utf8").slice(offset))).toMatch(/ssh:\/\/production-vps /);
     let completed: any;
     await until(async () => {
       completed = (await api("GET", "/api/routines")).body.runs.find((run: any) => run.id === started.body.run.id);
       return completed && ["completed", "failed"].includes(completed.status);
     }, "the explicitly cloud-targeted VPS routine");
     expect(completed.status, JSON.stringify(completed)).toBe("completed");
-    const rows = JSON.parse(readFileSync(`${acpDump}.mcp.${bot.id}.json`, "utf8")) as Array<{ name: string; args: string[] }>;
-    expect(rows.find((row) => row.name === "computer")?.args).toContain("production-vps");
   }, hostTimeout(30_000));
 
   it(
@@ -787,6 +797,7 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
       const sent = await api("POST", `/api/bots/${bot.id}/messages`, { text: "check the remote desktop" });
       expect(sent.status).toBe(202);
       await until(async () => (await botById(bot.id))?.busy === true, "the gated turn");
+      await callTurnComputer(bot.id);
 
       const aliasChange = await api("PUT", "/api/config", { vps: { sshAlias: "other-vps" } });
       expect(aliasChange.status).toBe(409);
@@ -809,21 +820,11 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
       expect(echo).toContain("/home/cua/workspace");
       expect(echo).toContain("persistent volume");
 
-      // SAFETY: the fake ACP CLI wrote this dump from session/new's mcpServers; fake-acp-cli.ts pins the shape.
-      const mcpServers = JSON.parse(readFileSync(`${acpDump}.mcp.${bot.id}.json`, "utf8")) as Array<{
-        name: string;
-        command: string;
-        args?: string[];
-      }>;
-      const computer = mcpServers.find((s) => s.name === "computer");
-      expect(computer, "no computer MCP server reached the agent").toBeTruthy();
-      const bridgeArgs = computer?.args ?? [];
-      expect(bridgeArgs.some((a) => a.includes("vps-container-mcp"))).toBe(true);
-      expect(bridgeArgs.includes("production-vps")).toBe(true);
-      expect(bridgeArgs.includes(CONTAINER_ID)).toBe(true);
+      const calls = readFileSync(dockerLog, "utf8");
+      expect(driverSessions(calls)).toMatch(new RegExp(`ssh://production-vps .*${CONTAINER_ID}`));
 
       // The Local VM boot probe also hits the fake docker, without -H.
-      const invocations = readFileSync(dockerLog, "utf8")
+      const invocations = calls
         .split("\n")
         .filter((line) => line.startsWith("-H ssh://"));
       expect(invocations.length).toBeGreaterThan(0);
@@ -839,11 +840,18 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
       expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" })).status).toBe(200);
       const explicitThread = (await api("POST", `/api/bots/${bot.id}/tasks`, {})).body.task.threadId;
       rmSync(`${acpDump}.mcp.${bot.id}.json`, { force: true });
+      rmSync(gateFile, { force: true });
+      writeFileSync(dockerLog, "");
       const cloudTurn = await api("POST", `/api/bots/${bot.id}/messages`, { threadId: explicitThread, text: "Open Chrome on the VPS and inspect the page" });
       expect(cloudTurn.status, JSON.stringify(cloudTurn.body)).toBe(202);
-      await until(async () => existsSync(`${acpDump}.mcp.${bot.id}.json`) && (await botById(bot.id))?.busy === false, "the explicit VPS turn");
-      const explicitTools = JSON.parse(readFileSync(`${acpDump}.mcp.${bot.id}.json`, "utf8"));
-      expect(explicitTools.find((tool: { name: string }) => tool.name === "computer")?.args).toContain("production-vps");
+      await callTurnComputer(bot.id);
+      writeFileSync(gateFile, "open");
+      expect(driverSessions(readFileSync(dockerLog, "utf8"))).toMatch(/ssh:\/\/production-vps /);
+      await until(async () => {
+        const task = (await botById(bot.id))?.tasks?.find((entry: any) => entry.threadId === explicitThread);
+        const replies = (await api("GET", `/api/threads/${explicitThread}/messages`)).body.messages as any[];
+        return !task?.busy && replies.some((message) => message.text?.startsWith("echo: "));
+      }, "the explicit VPS turn");
       const threadPreview = await api("GET", `/api/bots/${bot.id}/computer?threadId=${explicitThread}`);
       expect(threadPreview.body).toMatchObject({ surface: "cloud", backend: "vps", ready: true });
 
@@ -853,7 +861,6 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
       });
       expect(created.status, JSON.stringify(created.body)).toBe(201);
       expect(created.body.routine.runOn).toBe("maus");
-      rmSync(`${acpDump}.mcp.${bot.id}.json`, { force: true });
       const started = await api("POST", `/api/routines/${created.body.routine.id}/run`);
       expect(started.status, JSON.stringify(started.body)).toBe(201);
       let completed: any;
@@ -861,8 +868,6 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
         completed = (await api("GET", "/api/routines")).body.runs.find((run: any) => run.id === started.body.run.id);
         return completed?.status === "completed";
       }, "the routine on the existing VPS");
-      const routineTools = JSON.parse(readFileSync(`${acpDump}.mcp.${bot.id}.json`, "utf8"));
-      expect(routineTools.find((tool: { name: string }) => tool.name === "computer")?.args).toContain("production-vps");
       const routineMessages = (await api("GET", `/api/threads/${completed.threadId}/messages?limit=100`)).body.messages;
       expect(routineMessages.some((message: any) => message.text?.includes("a sandboxed computer on the user's own VPS"))).toBe(true);
 
@@ -906,15 +911,13 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
       await api("PATCH", `/api/bots/${bot.id}`, { name: "TCPR operator", modelSelection: { instanceId: "vps", model: "fake-model" } });
       expect((await api("PATCH", `/api/bots/${bot.id}`, { cloudBackend: "vps" })).status).toBe(200);
       expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" })).status).toBe(200);
-      const mountedComputer = () => {
-        const servers = JSON.parse(readFileSync(`${acpDump}.mcp.${bot.id}.json`, "utf8")) as Array<{ name: string; args?: string[]; env?: Array<{ name: string; value: string }> }>;
-        const computer = servers.find((server) => server.name === "computer");
+      const mountedComputer = async () => {
+        const computer = await turnComputer(bot.id);
         expect(computer, "no computer MCP server reached the agent").toBeTruthy();
-        const env = (name: string) => computer!.env?.find((entry) => entry.name === name)?.value ?? "";
-        return { args: computer!.args ?? [], url: env("DUSK_CONTROL_URL"), token: env("DUSK_CONTROL_TOKEN") };
+        return computer!;
       };
-      // A computer call's check, exactly as the mounted bridge makes it: the real control client, with its own timeout.
-      const gate = (mount: { url: string; token: string }) => createControlClient({ url: mount.url, token: mount.token }).state(true);
+      const callScreen = (mount: Awaited<ReturnType<typeof mountedComputer>>) =>
+        askMountedComputer(mount, "tools/call", { name: "get_screen_size", arguments: {} });
       const activities = async (threadId: string) =>
         ((await api("GET", `/api/threads/${threadId}/messages`)).body.messages as any[])
           .filter((m) => m.kind === "activity").map((m) => String(m.tool?.name ?? ""));
@@ -925,25 +928,22 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
       try {
         expect((await api("POST", `/api/bots/${bot.id}/messages`, { threadId: refill.threadId, text: "Refill capacity on the VPS" })).status).toBe(202);
         await until(async () => existsSync(`${acpDump}.mcp.${bot.id}.json`) && await taskBusy(refill.threadId), "the long VPS turn");
-        const refillMount = mountedComputer();
-        expect(refillMount.args).toContain("production-vps");
+        const refillMount = await mountedComputer();
         rmSync(`${acpDump}.mcp.${bot.id}.json`, { force: true });
 
         expect((await api("POST", `/api/bots/${bot.id}/messages`, { threadId: check.threadId, text: "Check the queue on the VPS" })).status).toBe(202);
         await until(async () => existsSync(`${acpDump}.mcp.${bot.id}.json`) && await taskBusy(check.threadId), "the second VPS turn, while the first still runs");
-        const checkMount = mountedComputer();
-        expect(checkMount.args).toContain("production-vps");
-        expect(checkMount.token).not.toBe(refillMount.token);
+        const checkMount = await mountedComputer();
+        expect(checkMount.env).not.toEqual(refillMount.env);
         expect(await taskBusy(refill.threadId)).toBe(true);
         expect((await activities(check.threadId)).join("|")).not.toContain("Waiting for its turn");
         expect((await activities(refill.threadId)).join("|")).not.toContain("Waiting for its turn");
-        expect((await api("PUT", "/api/config", { vps: { sshAlias: "other-vps" } })).status).toBe(409);
 
-        expect(await gate(checkMount)).toEqual({ held: false, helpOpen: false });
+        expect(JSON.stringify(await callScreen(checkMount))).not.toContain(CONTROL_BUSY);
+        expect((await api("PUT", "/api/config", { vps: { sshAlias: "other-vps" } })).status).toBe(409);
         const started = Date.now();
-        const contended = await gate(refillMount);
-        expect(contended).toEqual({ held: true, helpOpen: false, blockedReason: CONTROL_BUSY });
-        expect(controlRefusal(contended)).not.toBe(CONTROL_REFUSAL_PLAIN);
+        const contended = await callScreen(refillMount);
+        expect(contended.result).toMatchObject({ isError: true, content: [{ type: "text", text: CONTROL_BUSY }] });
         expect(Date.now() - started).toBeGreaterThanOrEqual(CALL_WAIT_MS - 200);
         // The chip may add a queue position and an estimate; the holder it names is what is under test.
         const waitChip = /^Waiting for its turn on this computer(?:, \d+(?:st|nd|rd|th) in queue)?: TCPR operator is running Queue check\. Starts automatically when that finishes(?:; recent waits here have taken [^.]+)?\.$/;
@@ -965,7 +965,7 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
     60_000,
   );
 
-  it("runs a teammate turn whose Auto VPS is unavailable, telling the model why instead of failing it", async () => {
+  it("runs a teammate turn whose Auto VPS is unavailable, and its first computer call says why instead of failing the turn", async () => {
     expect((await api("PUT", "/api/config", { vps: { sshAlias: "production-vps", mode: "per-bot" } })).status).toBe(200);
     const asker = (await api("POST", "/api/bots")).body.bot;
     await api("PATCH", `/api/bots/${asker.id}`, { name: "Asker", browser: false, autoStartVps: false, modelSelection: { instanceId: "asker", model: "fake-model" } });
@@ -976,9 +976,10 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
     const template = join(dirname(dockerLog), "container.json.tpl");
     const original = readFileSync(template, "utf8");
     writeFileSync(template, original.replace('"Running":true', '"Running":false'));
-    writeFileSync(gateFile, "open");
+    rmSync(gateFile, { force: true });
     rmSync(askerGate, { force: true });
     rmSync(`${askerDump}.mcp.${asker.id}.json`, { force: true });
+    rmSync(`${acpDump}.mcp.${teammate.id}.json`, { force: true });
     try {
       expect((await api("POST", `/api/bots/${asker.id}/messages`, { text: "Ask your teammate for the queue summary" })).status).toBe(202);
       await until(async () => existsSync(`${askerDump}.mcp.${asker.id}.json`), "the asker's turn");
@@ -993,16 +994,17 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
       const queued = await sent.json() as { receipts?: Array<{ threadId?: string }> };
       expect(sent.status, JSON.stringify(queued)).toBe(200);
       const workThread = queued.receipts?.[0]?.threadId ?? "";
+      const refused = JSON.stringify(await callTurnComputer(teammate.id));
+      expect(refused).toContain("The dusk bot VPS container is stopped");
+      expect(refused).toContain("Wake it from this bot's Computer tab");
+      expect(refused).not.toMatch(/start VPS automatically/i);
+      writeFileSync(gateFile, "open");
       const replies = async () => ((await api("GET", `/api/threads/${workThread}/messages?limit=100`)).body.messages as any[]) ?? [];
       await until(async () => (await replies()).some((message) =>
         message.text?.startsWith("echo: ") || String(message.tool?.name ?? "").startsWith("error:")), "the teammate's turn");
-      const thread = await replies();
-      expect(thread.filter((message) => String(message.tool?.name ?? "").startsWith("error:"))).toEqual([]);
-      const echo = thread.find((message) => message.text?.startsWith("echo: ")).text as string;
-      expect(echo).toContain("This bot's VPS computer is unavailable this turn (The dusk bot VPS container is stopped)");
-      expect(echo).toContain("Wake it from this bot's Computer tab to use it.");
-      expect(echo).not.toMatch(/start VPS automatically/i);
+      expect((await replies()).filter((message) => String(message.tool?.name ?? "").startsWith("error:"))).toEqual([]);
     } finally {
+      writeFileSync(gateFile, "open");
       writeFileSync(template, original);
       writeFileSync(askerGate, "open");
       await api("POST", `/api/bots/${asker.id}/interrupt`, {});
@@ -1080,15 +1082,16 @@ createServer(socket => socket.end()).listen(port, '127.0.0.1');
       // A real turn mounts the computer bridge against the bot's own server.
       expect((await api("PATCH", `/api/bots/${alpha.id}`, { browser: false, modelSelection: { instanceId: "vps", model: "fake-model" } })).status).toBe(200);
       rmSync(`${acpDump}.mcp.${alpha.id}.json`, { force: true });
+      rmSync(gateFile, { force: true });
+      writeFileSync(dockerLog, "");
       try {
         expect((await api("POST", `/api/bots/${alpha.id}/messages`, { text: "Check the desk on my own server" })).status).toBe(202);
-        await until(async () => existsSync(`${acpDump}.mcp.${alpha.id}.json`), "the alpha turn's computer mount");
-        const servers = JSON.parse(readFileSync(`${acpDump}.mcp.${alpha.id}.json`, "utf8")) as Array<{ name: string; args?: string[] }>;
-        const computer = servers.find((server) => server.name === "computer");
-        expect(computer, "no computer MCP server reached the agent").toBeTruthy();
-        expect(computer!.args).toContain("alpha-vps");
-        expect(computer!.args).not.toContain("production-vps");
+        await callTurnComputer(alpha.id);
+        const sessions = driverSessions(readFileSync(dockerLog, "utf8"));
+        expect(sessions).toMatch(/ssh:\/\/alpha-vps /);
+        expect(sessions).not.toContain("production-vps");
       } finally {
+        writeFileSync(gateFile, "open");
         await api("POST", `/api/bots/${alpha.id}/interrupt`, {});
       }
 

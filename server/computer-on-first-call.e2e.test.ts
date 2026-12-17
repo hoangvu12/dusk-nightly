@@ -8,7 +8,7 @@ import { writeFileAtomic } from "./atomic.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { engineFreePath } from "./testing/engine-free-path.ts";
-import { vpsToolsKey } from "./vps-computer-relay.ts";
+import { SANDBOX_DESKTOP_TOOLS_KEY } from "./cua-driver-tools.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 let child: ChildProcess;
@@ -76,7 +76,7 @@ beforeAll(async () => {
   mkdirSync(join(ui, "assets"), { recursive: true });
   writeFileSync(join(ui, "index.html"), "<title>Computer on first call</title>");
   writeFileSync(join(ui, "assets", "test.css"), "body{}");
-  writeFileSync(join(data, "vps-computer-tools.json"), JSON.stringify({ [vpsToolsKey({ desktop: "cua", driver_version: "fixture" })]: [
+  writeFileSync(join(data, "vps-computer-tools.json"), JSON.stringify({ [SANDBOX_DESKTOP_TOOLS_KEY]: [
     { name: "screenshot", inputSchema: { type: "object", properties: {} } },
   ] }));
   writeFileSync(join(data, "config.json"), JSON.stringify({ features: { llmThreadTitles: false }, vps: { sshAlias: "fixture-vps", mode: "per-bot" }, instances: { claude: {

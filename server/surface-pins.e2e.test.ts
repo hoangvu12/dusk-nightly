@@ -12,6 +12,7 @@ import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { engineFreePath } from "./testing/engine-free-path.ts";
 import { decodeCuaConnection } from "./local-computer.ts";
 import { agentsEnv } from "./testing/mounted-mcp.ts";
+import { askMountedComputer } from "./testing/mounted-computer.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -56,16 +57,12 @@ describe("surface pin provenance against the real server", () => {
     try { return JSON.parse(readFileSync(dumpFile, "utf8")); } catch { return null; }
   }, Boolean);
   const mountedComputer = (sent: any) => sent.mcpConfig.mcpServers.computer;
-  const onBox = (sent: any) => mountedComputer(sent)?.args.includes("fixture-vps-mcp") === true;
   const boxRunningFor = async (botId: string) => {
     await apiOk("PUT", "/api/config", { vps: { sshAlias: "fixture-vps", mode: "per-bot" } });
     vpsState({ containers: { [botId]: "running" } });
   };
   const noBox = () => apiOk("PUT", "/api/config", { vps: { sshAlias: "" } });
-  // The first screen tools/call, exactly as the mounted proxy issues it: a claim and its pin land on use, not on mount.
-  const gate = (c: any) => fetch(c.env.DUSK_CONTROL_URL, {
-    headers: { authorization: `Bearer ${c.env.DUSK_CONTROL_TOKEN}` },
-  }).then(response => response.json() as Promise<any>);
+  const callComputer = (sent: any) => askMountedComputer(mountedComputer(sent), "tools/call", { name: "get_screen_size", arguments: {} });
   const threadState = (botId: string, threadId: string) =>
     api("GET", "/api/bots?messages=0").then(({ body }) =>
       body.bots.find((bot: any) => bot.id === botId)?.tasks.find((task: any) => task.threadId === threadId));
@@ -133,8 +130,7 @@ describe("surface pin provenance against the real server", () => {
     writeFileSync(join(ui, "assets", "test.css"), "body{}");
     writeFileSync(join(data, "config.json"), JSON.stringify({ features: { llmThreadTitles: false }, instances: { claude: {
       driver: "claudeAgent", config: { cli: join(ROOT, "server/testing/fake-claude-cli.ts") },
-      // the first computer call is what reaches the VPS computer, as with a real model.
-      environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_DUMP: dumpFile, FAKE_CLAUDE_SLOW_FINISH_GATE: finishFile, FAKE_CLAUDE_USES_CLOUD_COMPUTER: "1" },
+      environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_DUMP: dumpFile, FAKE_CLAUDE_SLOW_FINISH_GATE: finishFile },
     } } }));
   });
   afterAll(async () => {
@@ -168,7 +164,7 @@ describe("surface pin provenance against the real server", () => {
     resetTurn();
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Work slowly.", threadId: task.threadId });
     await busy(bot.id, task.threadId);
-    expect(await gate(mountedComputer(await dump()))).toEqual({ held: false, helpOpen: false });
+    expect((await callComputer(await dump())).result).toMatchObject({ content: [{ text: `fixture get_screen_size on ${bot.id}` }] });
     await until(() => savedTask(bot.id, task.threadId)?.surface === "cloud", Boolean);
     const refused = await api("PATCH", `/api/bots/${bot.id}/tasks/${task.threadId}`, { surface: "local" });
     expect(refused.status).toBe(409);
@@ -258,7 +254,8 @@ describe("surface pin provenance against the real server", () => {
     resetTurn();
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Work where you should.", threadId: task.threadId });
     const sent = await dump();
-    expect(onBox(sent)).toBe(true);
+    expect(mountedComputer(sent), "the turn is offered the cloud computer's tools").toBeTruthy();
+    expect((await apiOk("GET", `/api/bots/${bot.id}/computer?threadId=${task.threadId}`)).surface).toBe("cloud");
     expect(sent.systemPrompt).not.toContain("You can act on the user's computer");
     writeFileSync(finishFile, "finish");
     await idle(bot.id, task.threadId);
@@ -275,9 +272,8 @@ describe("surface pin provenance against the real server", () => {
     await boxRunningFor(bot.id);
     resetTurn();
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Use the available computer.", threadId: task.threadId });
-    expect(onBox(await dump())).toBe(true);
     expect(savedTask(bot.id, task.threadId)).not.toHaveProperty("surface");
-    expect(await gate(mountedComputer(await dump()))).toEqual({ held: false, helpOpen: false });
+    expect((await callComputer(await dump())).result).toMatchObject({ content: [{ text: `fixture get_screen_size on ${bot.id}` }] });
     await until(() => savedTask(bot.id, task.threadId)?.surface === "cloud", Boolean);
     expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "cloud", surfaceSource: "auto" });
     expect(await threadState(bot.id, task.threadId)).not.toHaveProperty("surfaceSource");
@@ -343,9 +339,10 @@ describe("surface pin provenance against the real server", () => {
     await stop();
   });
 
-  it("clears a select_computer pin to a cloud computer that fails, and keeps a person's pin, answering without it", async () => {
+  it("clears a select_computer pin to a cloud computer that fails, and keeps a person's pin, its first call saying why", async () => {
     await start();
     const { bot } = await apiOk("POST", "/api/bots", { name: "Failed place bot" });
+    await apiOk("PATCH", `/api/bots/${bot.id}`, { autoStartVps: false });
     const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, {});
     await apiOk("PUT", "/api/config", { vps: { sshAlias: "fixture-vps", mode: "per-bot" } });
     const lastRow = async () => {
@@ -378,9 +375,7 @@ describe("surface pin provenance against the real server", () => {
     await apiOk("PATCH", `/api/bots/${bot.id}/tasks/${task.threadId}`, { surface: "cloud" });
     resetTurn();
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Use the cloud computer.", threadId: task.threadId });
-    const pinned = await dump();
-    expect(mountedComputer(pinned)).toBeUndefined();
-    expect(pinned.systemPrompt).toContain("Your computer is not answering right now");
+    expect(JSON.stringify(await callComputer(await dump()))).toContain("the fixture VPS does not answer");
     writeFileSync(finishFile, "finish");
     await idle(bot.id, task.threadId);
     expect(await lastRow()).not.toMatch(/^error:/);
@@ -389,7 +384,7 @@ describe("surface pin provenance against the real server", () => {
     await stop();
   });
 
-  it("answers without its computer when the computer it works on is unreachable, with no error card", async () => {
+  it("answers when the computer it works on is unreachable, its first call saying so in plain words, with no error card", async () => {
     await start();
     const { bot } = await apiOk("POST", "/api/bots", { name: "Works on cloud bot" });
     const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, {});
@@ -398,10 +393,9 @@ describe("surface pin provenance against the real server", () => {
     vpsState({ unreachable: 'error during connect: Get "http://%2Frun%2Fopenmausbot-docker%2Fdocker.sock/v1.56/images/x/json": EOF' });
     resetTurn();
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Review this paragraph for me.", threadId: task.threadId });
-    const sent = await dump();
-    expect(mountedComputer(sent)).toBeUndefined();
-    expect(sent.systemPrompt).toContain("Your computer is not answering right now");
-    expect(sent.systemPrompt).not.toMatch(/%2F|docker\.sock/);
+    const refused = JSON.stringify(await callComputer(await dump()));
+    expect(refused).toContain("isn't answering right now");
+    expect(refused).not.toMatch(/%2F|docker\.sock/);
     writeFileSync(finishFile, "finish");
     await idle(bot.id, task.threadId);
     const { messages } = await apiOk("GET", `/api/threads/${task.threadId}/messages?limit=30`);
@@ -446,6 +440,7 @@ describe("surface pin provenance against the real server", () => {
     const { bot } = await apiOk("POST", "/api/bots", { name: "Relayed place bot" });
     // An Ask thread, as a Slack relay's guarded send expects.
     const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, { approvalMode: "ask" });
+    await apiOk("PATCH", `/api/bots/${bot.id}`, { autoStartVps: false });
     await apiOk("PUT", "/api/config", { vps: { sshAlias: "fixture-vps", mode: "per-bot" } });
     const lastRow = async () => {
       const { messages } = await apiOk("GET", `/api/threads/${task.threadId}/messages?limit=30`);

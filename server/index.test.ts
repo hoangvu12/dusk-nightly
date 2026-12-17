@@ -7551,7 +7551,7 @@ describe("harness HTTP API", () => {
       await api("PATCH", `/api/bots/${bot.id}`, { browser: false, computer: "off", cloudBackend: "vps" });
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Describe your available computer tools" })).status).toBe(202);
-      type Dump = { argv: string[]; mcpConfig: { mcpServers: Record<string, { args?: string[] }> }; systemPrompt: string };
+      type Dump = { argv: string[]; mcpConfig: { mcpServers: Record<string, { url?: string }> }; systemPrompt: string };
       const local = await readJsonFileWhenReady<Dump>(fakeClaudeDump);
       expect(local.mcpConfig.mcpServers.computer).toBeUndefined();
       await api("POST", `/api/bots/${bot.id}/interrupt`, {}); await idle();
@@ -7571,7 +7571,7 @@ describe("harness HTTP API", () => {
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Open Chrome on the VPS" })).status).toBe(202);
       const pinnedCloud = await readJsonFileWhenReady<Dump>(fakeClaudeDump, 10_000);
       expect(pinnedCloud.argv[pinnedCloud.argv.indexOf("--model") + 1]).toBe("claude-sonnet-5");
-      expect(pinnedCloud.mcpConfig.mcpServers.computer?.args).toEqual(expect.arrayContaining([expect.stringMatching(/vps-container-mcp\.(?:ts|js)$/)]));
+      expect(pinnedCloud.mcpConfig.mcpServers.computer?.url, "the VPS computer's tools, reached on their first call").toMatch(/\/api\/internal\/mcp-http\/computer$/);
       expect(pinnedCloud.systemPrompt).toContain(computerPrompt("vps"));
       expect((await api("GET", `/api/bots/${bot.id}/computer?threadId=${bot.threadId}`)).body.surface).toBe("cloud");
       const joined = await api("POST", `/api/bots/${bot.id}/computer/join?threadId=${bot.threadId}`, {});

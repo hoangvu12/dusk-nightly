@@ -185,7 +185,7 @@ it("a computer it has not claimed yet is refused from the moment the rule lands:
   expect(connected.status, JSON.stringify(connected.body)).toBeLessThan(400);
   expect((await team.as(owner, "PATCH", `/api/bots/${botId}`, { computer: "cloud" })).status).toBe(200);
   try {
-    const { launched, words } = await ruleLandsMidTurn({ allowedComputers: ["memberComputer"] }, [WAIT, { name: "screenshot", server: "computer", input: {} }], "uses a computer", { ended: refusal });
+    const { launched, words } = await ruleLandsMidTurn({ allowedComputers: ["memberComputer"] }, [WAIT, { name: "get_screen_size", server: "computer", input: {} }], "uses a computer", { ended: refusal });
     expect(Object.keys(launched.mcpConfig?.mcpServers ?? {})).toContain("computer");
     expect(words).not.toMatch(/didn't start/);
     expect(words).not.toContain(FINISHED);

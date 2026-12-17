@@ -48,6 +48,20 @@ async function turn(text: string, calls: unknown[] = [], to = bot) {
   return { sent: JSON.parse(readFileSync(dumpFile, "utf8")), lines };
 }
 
+async function stopChiefAnsweringFailedCalls() {
+  const chief = (await api<{ bots: Array<{ id: string; chiefOfStaff?: boolean }> }>("/api/bots?messages=0")).body.bots.find((one) => one.chiefOfStaff);
+  if (chief) expect((await api(`/api/bots/${chief.id}`, { method: "PATCH", body: { chiefOfStaff: false } })).status).toBe(200);
+}
+
+async function autoBotOnTheBox(name: string) {
+  const made = (await api<{ bot: typeof bot }>("/api/bots", { method: "POST", body: { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } } })).body.bot;
+  expect((await api(`/api/bots/${made.id}`, { method: "PATCH", body: { computer: null, browser: false } })).status).toBe(200);
+  const before = callsToBox().length;
+  await api(`/api/bots/${made.id}/computer/provision`, { method: "POST", body: {} });
+  expect(callsToBox().length, "Auto settled this bot on Build box").toBeGreaterThan(before);
+  return made;
+}
+
 describe.skipIf(process.platform === "win32")("an Auto bot whose SSH computer doesn't answer", () => {
   beforeAll(async () => {
     directory = mkdtempSync(join(tmpdir(), "dusk-unanswered-box-"));
@@ -79,14 +93,9 @@ describe.skipIf(process.platform === "win32")("an Auto bot whose SSH computer do
       driver: "claudeAgent", config: { cli: join(ROOT, "server/testing/fake-claude-cli.ts") },
       environment: { FAKE_CLAUDE_DUMP: dumpFile, FAKE_CLAUDE_TOOL_CALLS_FILE: callsFile, FAKE_CLAUDE_TOOL_RESULTS: resultsFile },
     } } });
-    writeFileSync(join(server.dataDir, "vps-computer-tools.json"), JSON.stringify({ "cua:earlier": [{ name: "screenshot", inputSchema: { type: "object", properties: {} } }] }));
-    await server.stop();
-    await server.start();
+    await stopChiefAnsweringFailedCalls();
     expect((await api("/api/computers", { method: "POST", body: { name: "Build box", address: `me@${BOX}`, secret: BOX_KEY } })).status).toBe(201);
-    bot = (await api<{ bot: typeof bot }>("/api/bots", { method: "POST", body: { name: "Box bot", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } } })).body.bot;
-    expect((await api(`/api/bots/${bot.id}`, { method: "PATCH", body: { computer: null, browser: false } })).status).toBe(200);
-    await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
-    expect(callsToBox().length).toBeGreaterThan(0);
+    bot = await autoBotOnTheBox("Box bot");
   }, 180_000);
 
   afterAll(async () => {
@@ -96,6 +105,22 @@ describe.skipIf(process.platform === "win32")("an Auto bot whose SSH computer do
     else process.env.DUSK_VERIFY_HOME_OUTSIDE = envBefore;
   }, 60_000);
 
+  it("offers a fresh server's scheduled run the computer's tools without contacting the box", async () => {
+    const scheduled = await autoBotOnTheBox("Scheduled bot");
+    const before = callsToBox().length;
+    writeFileSync(callsFile, JSON.stringify([{ name: "names_only", server: "computer", input: {} }]));
+    rmSync(resultsFile, { force: true });
+    const { routine } = (await api<{ routine: { id: string } }>("/api/routines", { method: "POST", body: { name: "Morning check", prompt: "Say good morning.", botId: scheduled.id, schedule: { type: "once", at: Date.now() + 1_000 } } })).body;
+    await expect.poll(async () => (await api<{ runs: Array<{ routineId: string; status: string }> }>("/api/routines")).body.runs.find((run) => run.routineId === routine.id)?.status,
+      { timeout: 90_000, interval: 200 }).toBe("completed");
+    writeFileSync(callsFile, "[]");
+    expect(existsSync(join(server.dataDir, "vps-computer-tools.json")), "no computer had listed its tools on this server").toBe(false);
+    expect(callsToBox().slice(before)).toEqual([]);
+    const [listed] = toolResults();
+    expect(listed).toMatchObject({ server: "computer", ok: false });
+    for (const tool of ["launch_app", "get_window_state", "run_steps"]) expect(String(listed.content)).toContain(tool);
+  }, 120_000);
+
   it("answers hi with the computer's tools offered and the box never contacted", async () => {
     const before = callsToBox().length;
     const { sent } = await turn("hi");
@@ -104,8 +129,8 @@ describe.skipIf(process.platform === "win32")("an Auto bot whose SSH computer do
   }, 120_000);
 
   it("answers a computer call with the box's can't-be-reached error, and the turn still replies", async () => {
-    const { lines } = await turn("take a screenshot", [{ name: "screenshot", server: "computer", input: {} }]);
-    expect(toolResults()).toMatchObject([{ server: "computer", name: "screenshot", ok: false }]);
+    const { lines } = await turn("take a screenshot", [{ name: "get_screen_size", server: "computer", input: {} }]);
+    expect(toolResults()).toMatchObject([{ server: "computer", name: "get_screen_size", ok: false }]);
     expect(JSON.stringify(toolResults()[0].content)).toContain("Build box can't be reached");
     expect(JSON.stringify(lines)).not.toContain("failed to respond");
   }, 120_000);

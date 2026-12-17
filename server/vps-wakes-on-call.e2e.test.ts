@@ -10,7 +10,7 @@ import { writeFileAtomic } from "./atomic.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { engineFreePath } from "./testing/engine-free-path.ts";
-import { vpsToolsKey } from "./vps-computer-relay.ts";
+import { SANDBOX_DESKTOP_TOOLS_KEY } from "./cua-driver-tools.ts";
 import { WAKES_ON_CALL_VPS_NOTE } from "./vps-turn-start.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -64,8 +64,7 @@ beforeAll(async () => {
   mkdirSync(join(ui, "assets"), { recursive: true });
   writeFileSync(join(ui, "index.html"), "<title>VPS wakes on call</title>");
   writeFileSync(join(ui, "assets", "test.css"), "body{}");
-  // what an earlier turn on an awake desktop listed: the fixture desktop is "cua" with driver "fixture"
-  writeFileSync(join(data, "vps-computer-tools.json"), JSON.stringify({ [vpsToolsKey({ desktop: "cua", driver_version: "fixture" })]: [
+  writeFileSync(join(data, "vps-computer-tools.json"), JSON.stringify({ [SANDBOX_DESKTOP_TOOLS_KEY]: [
     { name: "screenshot", inputSchema: { type: "object", properties: {} } },
     { name: "launch_app", inputSchema: { type: "object", properties: { url: { type: "string" } } } },
   ] }));

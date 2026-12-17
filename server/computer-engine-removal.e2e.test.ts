@@ -238,12 +238,12 @@ describe("removing the Computer engine", () => {
 
     const cloudTurn = await server.turn(starter.id, main, "Take a screenshot of the cloud computer.");
     expect(cloudTurn.argv[cloudTurn.argv.indexOf("--model") + 1]).toBe(replacement.model);
-    expect(cloudTurn.mcpConfig.mcpServers.computer.env.DUSK_CONTROL_URL).toBeTruthy();
+    expect(cloudTurn.mcpConfig.mcpServers.computer?.url, "the VPS desktop's tools are offered").toBeTruthy();
     expect(madeFor(starter.id)).toBe(1);
 
     const { task: atlasNew } = await server.api("POST", `/api/bots/${auto.id}/tasks`, {});
     const autoMovedTurn = await server.turn(auto.id, atlasNew.threadId, "Take a screenshot of the cloud computer.");
-    expect(autoMovedTurn.mcpConfig.mcpServers.computer.env.DUSK_CONTROL_URL).toBeTruthy();
+    expect(autoMovedTurn.mcpConfig.mcpServers.computer?.url, "the VPS desktop's tools are offered").toBeTruthy();
     expect(madeFor(auto.id)).toBe(1);
 
     // back on Auto, a plain question makes no new desktop

@@ -63,7 +63,6 @@ describe("the relayed VPS computer", () => {
     writeFileSync(log, "");
     const { turn, wakes } = asleepTurn(log);
     relay.open(owner, turn);
-    expect(relay.newestToolsKey()).toBe(KEY);
     expect(relay.asleep(owner)).toBe(true);
 
     expect(await relay.request(owner, { method: "tools/list", params: {} })).toEqual({ result: { tools: KNOWN } });
@@ -78,23 +77,12 @@ describe("the relayed VPS computer", () => {
     expect(wakes).toHaveLength(1);
     expect(relay.asleep(owner)).toBe(false);
     expect(readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line).name).sort()).toEqual(["launch_app", "screenshot"]);
-    expect(lists.get(KEY)?.map((tool) => (tool as { name: string }).name), "the wake remembers the driver's list for the next sleeping turn").toEqual(["screenshot", "launch_app"]);
 
+    // once awake, the list comes from the driver and is remembered for the next sleeping turn
     const live = await relay.request(owner, { method: "tools/list", params: {} });
     expect((live as { result: { tools: Array<{ name: string }> } }).result.tools.map((tool) => tool.name)).toEqual(["screenshot", "launch_app"]);
+    expect(lists.get(KEY)?.map((tool) => (tool as { name: string }).name)).toEqual(["screenshot", "launch_app"]);
     relay.close(owner);
-  });
-
-  it("offers the list a desktop answered most recently", () => {
-    const lists = new ComputerToolLists();
-    const relay = createComputerRelay({ lists });
-    expect(relay.newestToolsKey()).toBeNull();
-    const OLDER = vpsToolsKey({ desktop: "bot-desktop", driver_version: "0.9" });
-    lists.set(OLDER, KNOWN);
-    lists.set(KEY, KNOWN);
-    expect(relay.newestToolsKey()).toBe(KEY);
-    lists.set(OLDER, KNOWN);
-    expect(relay.newestToolsKey()).toBe(OLDER);
   });
 
   it("wakes once for a shell command, then serves screen calls without waking again", async () => {
@@ -184,6 +172,16 @@ describe("the relayed VPS computer", () => {
     new ComputerToolLists(file).set(KEY, KNOWN);
     expect(new ComputerToolLists(file).get(KEY)).toEqual(KNOWN);
     expect(new ComputerToolLists(join(home, "missing.json")).get(KEY)).toBeNull();
+  });
+
+  it("lists the build's own tools for a computer no driver has answered for yet, without waking it", async () => {
+    const shipped = [{ name: "launch_app", inputSchema: { type: "object" } }];
+    const relay = createComputerRelay({ lists: new ComputerToolLists(join(home, "fresh.json"), shipped) });
+    const { turn, wakes } = asleepTurn(join(home, "fresh.log"));
+    relay.open(owner, turn);
+    expect(await relay.request(owner, { method: "tools/list", params: {} })).toEqual({ result: { tools: shipped } });
+    expect(wakes).toHaveLength(0);
+    relay.close(owner);
   });
 
   it("mounts the harness proxy, holding only the turn's capability", () => {

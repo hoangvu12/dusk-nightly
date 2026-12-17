@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-dusk.ts";
 import { createTeamVpsFixture } from "../scripts/testing/team-vps-fixture.ts";
-import { createControlClient } from "./control-client.ts";
+import { askMountedComputer } from "./testing/mounted-computer.ts";
 import { vpsContainerName } from "./vps-computer.ts";
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -100,20 +100,16 @@ it.skipIf(process.platform === "win32")("sleeps despite read-only watch traffic,
   } finally { await h.close(); }
 }, 35_000);
 
-it.skipIf(process.platform === "win32")("keeps an active GUI turn awake, sleeps after Stop, and lets a later computer turn wake the same container", async () => {
+it.skipIf(process.platform === "win32")("keeps an active GUI turn awake, sleeps after Stop, and lets a later turn's first computer call wake the same container", async () => {
   const h = await harness(true);
   const dumpFile = join(h.fixture.info.dataDir, "fake-claude-dump.json");
-  const computer = async () => {
-    let connection: { url: string; token: string } | undefined;
+  const callComputer = async () => {
+    let mounted: { url: string; headers?: Record<string, string> } | undefined;
     await expect.poll(() => {
-      try {
-        const dump = JSON.parse(readFileSync(dumpFile, "utf8"));
-        const env = dump.mcpConfig?.mcpServers?.computer?.env;
-        if (env?.DUSK_CONTROL_URL && env?.DUSK_CONTROL_TOKEN) connection = { url: env.DUSK_CONTROL_URL, token: env.DUSK_CONTROL_TOKEN };
-      } catch {}
-      return Boolean(connection);
+      try { mounted = JSON.parse(readFileSync(dumpFile, "utf8")).mcpConfig?.mcpServers?.computer; } catch {}
+      return Boolean(mounted);
     }, { timeout: 10_000, interval: 50 }).toBe(true);
-    return createControlClient(connection);
+    return askMountedComputer(mounted!, "tools/call", { name: "get_screen_size", arguments: {} });
   };
   try {
     await h.enable();
@@ -121,7 +117,8 @@ it.skipIf(process.platform === "win32")("keeps an active GUI turn awake, sleeps 
     const identity = h.row()!.Id;
     const first = await h.api("POST", `/api/bots/${h.bot.id}/messages`, { text: "Inspect this computer and keep working." });
     expect(first.status, JSON.stringify(first.body)).toBe(202);
-    expect((await (await computer()).state(true)).held).toBe(false);
+    const used = await callComputer();
+    expect(used.result, JSON.stringify(used)).toBeTruthy();
     await delay(1_700);
     expect(h.row()?.State.Running).toBe(true);
     expect(h.mutations().filter((action) => action === "stop")).toHaveLength(0);
@@ -130,9 +127,12 @@ it.skipIf(process.platform === "win32")("keeps an active GUI turn awake, sleeps 
     rmSync(dumpFile, { force: true });
     const again = await h.api("POST", `/api/bots/${h.bot.id}/messages`, { text: "Use this computer again." });
     expect(again.status, JSON.stringify(again.body)).toBe(202);
-    // asleep, the turn starts at once and wakes the computer beside it, since the message is about the computer
     await expect.poll(() => existsSync(dumpFile), { timeout: 10_000, interval: 50 }).toBe(true);
-    await expect.poll(() => h.row()?.State.Running, { timeout: 8_000, interval: 50 }).toBe(true);
+    await delay(500);
+    expect(h.row()?.State.Running).toBe(false);
+    const woke = await callComputer();
+    expect(woke.result, JSON.stringify(woke)).toBeTruthy();
+    expect(h.row()?.State.Running).toBe(true);
     expect(h.row()?.Id).toBe(identity);
     expect(h.mutations().filter((action) => action === "start")).toHaveLength(1);
     expect(h.mutations()).not.toContain("rm");

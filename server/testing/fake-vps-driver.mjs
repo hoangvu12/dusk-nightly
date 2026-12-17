@@ -5,6 +5,7 @@ import { appendFileSync } from 'node:fs';
 const [, , , alias, ownerId, containerId] = process.argv;
 const TOOLS = [
   { name: 'screenshot', description: 'Capture the desktop.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'get_screen_size', description: 'Report the screen size.', inputSchema: { type: 'object', properties: {} } },
   { name: 'launch_app', description: 'Open an app or URL.', inputSchema: { type: 'object', properties: { url: { type: 'string' } } } },
 ];
 const write = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);

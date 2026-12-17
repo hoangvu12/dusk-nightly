@@ -12,6 +12,7 @@ import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { VPS_CONTAINER_LABEL, VPS_MANAGED_LABEL, vpsContainerName } from "./vps-computer.ts";
 import { agentsEnv } from "./testing/mounted-mcp.ts";
+import { askMountedComputer } from "./testing/mounted-computer.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -188,18 +189,22 @@ describe.skipIf(process.platform === "win32")("a bot's old VPS desktop after an 
     }, { timeout: 20_000, interval: 250 }).toBe(200);
     const threadId = await send(bot.id, "Check the VPS desktop.");
     const sent = await dumpFor("Check the VPS desktop.");
-    expect(sent.mcpConfig?.mcpServers?.computer, "this computer must not stand in for the VPS").toBeUndefined();
-    expect(readFileSync(join(fakeBin, "docker.log"), "utf8")).toContain(`-H ssh://old-vps inspect ${vpsContainerName(bot.id)}`);
+    const offered = sent.mcpConfig?.mcpServers?.computer;
+    expect(offered?.url, "the VPS's tools are offered, and this computer never stands in for it").toMatch(/\/api\/internal\/mcp-http\/computer$/);
+    writeFileSync(join(fakeBin, "docker.log"), "");
+    void askMountedComputer(offered, "tools/call", { name: "get_screen_size", arguments: {} }).catch(() => undefined);
+    await expect.poll(() => existsSync(join(fakeBin, "docker.log")) ? readFileSync(join(fakeBin, "docker.log"), "utf8") : "", { timeout: 20_000 })
+      .toContain(`-H ssh://old-vps inspect ${vpsContainerName(bot.id)}`);
     // Nor can the bot pick it: select_computer offers this computer to no bot whose own desktop awaits its update.
     const token = agentsEnv(sent.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN as string;
     const select = (method: "GET" | "POST") => fetch(`${base}/api/internal/computer/select`, {
       method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       ...(method === "POST" ? { body: JSON.stringify({ surface: "auto" }) } : {}),
     }).then(async (response) => ({ status: response.status, body: await response.json() as any }));
-    const offered = (await select("GET")).body.options as any[];
+    const options = (await select("GET")).body.options as any[];
     // a bot with a VPS on Auto is offered only its VPS
-    expect(offered.map(option => option.surface)).toEqual(["cloud"]);
-    expect(offered.find(option => option.surface === "cloud").reason).toContain(VPS_OUTDATED_HINT);
+    expect(options.map(option => option.surface)).toEqual(["cloud"]);
+    expect(options.find(option => option.surface === "cloud").reason).toContain(VPS_OUTDATED_HINT);
     const picked = await select("POST");
     expect(picked.body.surface).not.toBe("local");
     await finish(bot.id, threadId);
