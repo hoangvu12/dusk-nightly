@@ -65,7 +65,8 @@ import * as checkpoints from "./checkpoints.ts";
 import { commandReceipt } from "./commands.ts";
 import { buildTurnDigest, coverageForDriver, digestPromptLine, renderDigest, toolEvidence } from "./digest.ts";
 import { appendDecision, onDecision, bindDecisionRetention, decisionRetentionDays, flushDecisionLog, pruneDecisions, withDecisionActor, type DecisionActor, type DecisionVia } from "./decision-log.ts";
-import { folderToFollow, inMyFolderCwd, validateBotCwd } from "./bot-cwd.ts";
+import { folderToFollow, inMyFolderCwd, sharedProjectFolder, validateBotCwd } from "./bot-cwd.ts";
+import { createHelperWorktree, type HelperWorktree, isolationBase, removeUntouchedWorktree, worktreeField } from "./helper-worktree.ts";
 import { ATTACHMENTS_DIR, attachmentExists, deleteAttachment, keptAttachmentNames, offerAttachmentClear, saveAudio, saveImage } from "./attachments.ts";
 import {
   messageAttachmentName,
@@ -15021,6 +15022,8 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         const direct = targets.some(target => !target.groupId), fresh = direct && call.thread === "new";
         const folder = inMyFolderCwd(call.inMyFolder, direct, store.taskByThread(internalSender.id, address.threadId)?.cwd, DATA_DIR);
         if (folder.error) return refuse(400, folder.error);
+        const isolatedFrom = call.isolation === "worktree" ? await isolationBase({ away: targets.some(target => teammateAway(target.botId)), thread: call.thread, folder: targets.every(target => !target.groupId) ? sharedProjectFolder(store.taskByThread(internalSender.id, address.threadId)?.cwd, DATA_DIR) : undefined }) : undefined;
+        if (isolatedFrom && "error" in isolatedFrom) return refuse(400, isolatedFrom.error);
         if (fresh && !EXTERNAL && internalCapability.openedThreads >= MAX_THREADS_OPENED_PER_TURN) {
           return refuse(429, `You have already opened ${MAX_THREADS_OPENED_PER_TURN} threads this turn, which is the limit. Do not retry: finish your turn and tell the person which threads you still wanted to open, so they can open them or ask you again.`);
         }
@@ -15064,7 +15067,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         for (let hop = coordinator.node(internalCapability.roomHandoffId ?? generation); hop; hop = hop.parentId ? coordinator.node(hop.parentId) : undefined) waitingThreads.add(hop.threadId);
         const refused: string[] = [];
         for (const target of targets) {
-          let createdThread: string | undefined;
+          let createdThread: string | undefined, worktree: HelperWorktree | undefined;
           const room = target.groupId ? destination : undefined;
           try {
             requireActiveInternalCapability();
@@ -15094,8 +15097,8 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
             // A Chief answers, for the person, the question a teammate it manages waits on in a thread the Chief did not open.
             const forPerson = EXTERNAL || room || fresh || call.answers || mode !== "work" || call.thread === "standing" || !teammatePrompts.actsForPerson(internalSender, internalCapability.threadId) || !canManage(internalSender, recipient) || !threadReadableFrom(internalCapability.threadId)(call.thread) ? undefined : await questionRouting.answerForPerson({ sender: internalSender, senderThreadId: address.threadId, target: recipient, threadId: call.thread, message: call.message });
             if (forPerson) { if (forPerson.outcome === "failed") refused.push(forPerson.detail); receipts.push(forPerson); continue; }
-            const chat = room || EXTERNAL ? undefined : oneChat.home(target.botId, address.threadId, call.thread, waitingThreads), home = folder.cwd && (chat?.cwd ?? recipient.cwd) !== folder.cwd ? undefined : chat;
-            const continued = home ?? (room || fresh ? undefined : workThreadFor(store, { botId: target.botId, botName: recipient.name, fromBotId: internalSender.id, fromThreadId: address.threadId, thread: call.thread, notice: mode === "notify",
+            const chat = room || EXTERNAL || isolatedFrom ? undefined : oneChat.home(target.botId, address.threadId, call.thread, waitingThreads), home = folder.cwd && (chat?.cwd ?? recipient.cwd) !== folder.cwd ? undefined : chat;
+            const continued = home ?? (room || fresh || isolatedFrom ? undefined : workThreadFor(store, { botId: target.botId, botName: recipient.name, fromBotId: internalSender.id, fromThreadId: address.threadId, thread: call.thread, notice: mode === "notify",
               answering: coordinator.answersTo(internalCapability.roomHandoffId ?? generation), also: (task) => !CLOUD_TEAM || threadStarters.get(task.threadId) === opener, reach: (task) => outsideLineage.mayReach(address.threadId, task.threadId) }));
             const relayed = EXTERNAL || (!call.answers && (room || fresh || mode === "consult")) ? undefined : await questionRouting.relay({ sender: internalSender, senderThreadId: address.threadId,
               senderNode: coordinator.node(internalCapability.roomHandoffId ?? generation), target: recipient, message: call.message, ...(call.answers ? { answers: call.answers } : {}), ...(continued ? { threadId: continued.threadId } : {}),
@@ -15107,9 +15110,10 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
             if (lane) delegatedLevel.apply(internalSender, internalCapability.threadId, internalCapability.roomHandoffId ?? generation, recipient, lane.threadId);
             if (!room) {
               const opened = { botId: internalSender.id, name: internalSender.name, threadId: address.threadId, at: Date.now() };
+              if (isolatedFrom) { worktree = await createHelperWorktree(isolatedFrom, DATA_DIR); requireActiveInternalCapability(); }
               const task = continued ?? (fresh
-                ? store.createTask(target.botId, call.title ?? (call.message.replace(/\s+/g, " ").trim().slice(0, 60) || `From ${internalSender.name}`), false, call.projectId, opened, undefined, undefined, folder.cwd, false, !CLOUD_TEAM)
-                : store.createTask(target.botId, `@${internalSender.name} · work`, false, undefined, { ...opened, kind: "work" }, undefined, undefined, folder.cwd, false, !CLOUD_TEAM));
+                ? store.createTask(target.botId, call.title ?? (call.message.replace(/\s+/g, " ").trim().slice(0, 60) || `From ${internalSender.name}`), false, call.projectId, opened, undefined, undefined, worktree?.cwd ?? folder.cwd, false, !CLOUD_TEAM)
+                : store.createTask(target.botId, `@${internalSender.name} · work`, false, undefined, { ...opened, kind: "work" }, undefined, undefined, worktree?.cwd ?? folder.cwd, false, !CLOUD_TEAM));
               if (!task) throw new Error("The recipient no longer exists");
               target.threadId = task.threadId;
               if (!continued) createdThread = task.threadId;
@@ -15135,7 +15139,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
               detail: lane
                 ? `runs in its own thread "${lane.title}", in parallel with the other room jobs; its result posts in this room and ${returns}`
                 : title
-                  ? `${outsideRoomNote(addressedRoom, via)}sent to "${title}"; it runs after anything still running there`
+                  ? `${outsideRoomNote(addressedRoom, via)}sent to "${title}"${worktree ? ` in a new git worktree at ${worktree.cwd} on branch ${worktree.branch}, from commit ${worktree.commit}` : ""}; it runs after anything still running there`
                   : "handed to the coordinator; the teammate's turn has not started yet",
               requestId: node.id,
               ...(via === "room" ? {} : { threadId: node.threadId }),
@@ -15145,7 +15149,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
               reason: call.reason, doneWhen: call.doneWhen ? redactSecretsInText(call.doneWhen) : undefined, title: store.taskByThread(recipient.id, node.threadId)?.title,
               brief: redactSecretsInText(call.message) }));
           } catch (error) {
-            if (createdThread) store.deleteTask(target.botId, createdThread);
+            if (createdThread) { store.deleteTask(target.botId, createdThread); if (worktree) await removeUntouchedWorktree(worktree); }
             const said = error instanceof Error ? error.message : String(error);
             refused.push(said);
               // A bot hidden since the call was admitted is not the sender's to see: keep the id, no current name.
@@ -15172,7 +15176,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         id: a.id, botId: a.assignee.botId, botName: store.bot(a.assignee.botId)?.name ?? a.assignee.botId, status: a.status,
         ...(a.outcome !== undefined ? { outcome: a.outcome } : {}), ...(a.outcomeDetail !== undefined ? { outcomeDetail: a.outcomeDetail } : {}),
         result: a.result, ...(a.output !== undefined ? { output: a.output } : {}), ...(a.question !== undefined ? { question: a.question } : {}), ...(a.decide ? { asksYou: true } : {}), mode: a.mode, reply: a.reply, ...queuedWaiting(a.id),
-        createdAt: a.createdAt, ...(a.startedAt !== undefined ? { startedAt: a.startedAt } : {}), ...(a.finishedAt !== undefined ? { finishedAt: a.finishedAt } : {}),
+        ...worktreeField(store.taskByThread(a.assignee.botId, a.assignee.destination.threadId)?.cwd, DATA_DIR), createdAt: a.createdAt, ...(a.startedAt !== undefined ? { startedAt: a.startedAt } : {}), ...(a.finishedAt !== undefined ? { finishedAt: a.finishedAt } : {}),
       });
       if (method === "GET" && path === "/api/internal/assignment-status") {
         const id = url.searchParams.get("id")?.trim() ?? "";
@@ -15224,19 +15228,19 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
           thread: z.string().trim().min(1).max(128).default("standing"), title: z.string().trim().max(80).refine(fitsOnOneLine).optional(),
           reply: z.enum(["resume", "none"]).default("resume"),
           consult: z.boolean().default(false),
-          inMyFolder: z.boolean().optional(),
+          inMyFolder: z.boolean().optional(), isolation: z.enum(["shared", "worktree"]).default("shared"),
           done_when: z.string().trim().max(1000).optional(), answers: z.string().trim().min(1).max(128).optional(),
           mode: z.enum(["async", "wait"]).default("async"),
           outputSchema: z.record(z.string(), z.unknown()).optional(),
         }).safeParse(await readInternalBody());
         if (!parsed.success) return json(res, 400, { error: `Provide 1-4 distinct botIds and a message of 1-${PEER_MESSAGE_MAX} characters; thread is standing, new or the id of a thread you opened on that teammate, title one line of at most 80 characters, reply is resume or none, consult is a boolean, done_when at most 1000 characters, mode is async or wait.` });
-        const { groupId, botIds, message, reason, rework, thread, title, reply, consult, inMyFolder, done_when: doneWhen, answers, mode, outputSchema } = parsed.data;
+        const { groupId, botIds, message, reason, rework, thread, title, reply, consult, inMyFolder, isolation, done_when: doneWhen, answers, mode, outputSchema } = parsed.data;
         const unusableSchema = outputSchema && outputSchemaProblem(outputSchema);
         if (unusableSchema) return json(res, 400, { error: unusableSchema });
         if (mode === "wait" && reply === "none") return json(res, 400, { error: "mode wait waits for a result, and reply none sends nothing back: leave one of them out" });
         const speakingIn = store.groupByThread(internalCapability.threadId);
         if (mode === "wait" && speakingIn && (groupId ?? speakingIn.id) === speakingIn.id) return json(res, 400, { error: WAIT_IN_ROOM });
-        const result = await coordinateBots({ groupId, botIds, message, reason: reason || undefined, rework, thread, title: title || undefined, reply, consult, inMyFolder, doneWhen: doneWhen || undefined, ...(answers ? { answers } : {}), ...(outputSchema ? { outputSchema } : {}) }); refusedHandoffs.settled(internalCapability.threadId, internalSender, botIds, result.status);
+        const result = await coordinateBots({ groupId, botIds, message, reason: reason || undefined, rework, thread, title: title || undefined, reply, consult, inMyFolder, isolation, doneWhen: doneWhen || undefined, ...(answers ? { answers } : {}), ...(outputSchema ? { outputSchema } : {}) }); refusedHandoffs.settled(internalCapability.threadId, internalSender, botIds, result.status);
         const runsNothing = result.status < 300 && !consult && !answers ? botIds.map(id => store.bot(id)).filter(b => b && !runsCommands(b, registry.get(b.modelSelection.instanceId)?.driverKind)).map(b => b!.name) : [];
         if (runsNothing.length) result.body.note = `${runsNothing.join(", ")} cannot run code, tests or commands (no computer): if this work needs running, do that part yourself or with a teammate that can, and never say it was run or tested.`;
         const waitIds = mode === "wait" && result.status < 300 ? (result.body.receipts as PeerDeliveryReceipt[]).flatMap(r => r.outcome !== "failed" && r.requestId ? [r.requestId] : []) : [];

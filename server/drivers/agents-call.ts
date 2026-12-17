@@ -122,6 +122,8 @@ function renderAssignmentStatus(r: Json, id: string): string {
   const state = workState(a.status);
   const pending = a.status === "needs_input";
   const lines = [`Assignment ${assignmentLine(a)}`, `workState: ${state}. hasPendingQuestion: ${pending ? "yes" : "no"}.`];
+  const worktree = a.worktree;
+  if (jsonRecord(worktree)) lines.push(`Worktree: ${worktree.path}${typeof worktree.branch === "string" ? ` on branch ${worktree.branch}` : ""}.`);
   const question = typeof a.question === "string" ? a.question.trim() : "";
   if (question && pending && a.asksYou === true) {
     lines.push(`It is blocked on a question for you: ${JSON.stringify(question)}. Answer it with coordinate_bots answers "${id}" when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it. Never guess an answer.`);
@@ -298,7 +300,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       reason: typeof canonical.reason === "string" && canonical.reason.trim() ? canonical.reason.trim() : undefined,
       rework: canonical.rework,
       thread: canonical.thread, reply: canonical.reply,
-      title: typeof canonical.title === "string" && canonical.title.trim() ? canonical.title.trim() : undefined, consult: canonical.consult, inMyFolder: canonical.in_my_folder,
+      title: typeof canonical.title === "string" && canonical.title.trim() ? canonical.title.trim() : undefined, consult: canonical.consult, inMyFolder: canonical.in_my_folder, isolation: canonical.isolation,
       done_when: typeof canonical.done_when === "string" && canonical.done_when.trim() ? canonical.done_when.trim() : undefined,
       answers: typeof canonical.answers === "string" && canonical.answers.trim() ? canonical.answers.trim() : undefined,
       mode: canonical.mode,

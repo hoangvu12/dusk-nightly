@@ -102,7 +102,7 @@
             "type": "array",
             "items": {
               "type": "string",
-              "description": "A teammate's id exactly as list_bots or your roster prints it ([id: …]). A teammate's unique display name also resolves; a name shared by two reachable teammates is refused."
+              "description": "A teammate's id exactly as list_bots or your roster prints it ([id: …])."
             }
           },
           "message": {
@@ -115,20 +115,28 @@
           },
           "rework": {
             "type": "boolean",
-            "description": "True only to send concrete work again to someone whose request already finished or failed: a correction, a re-check or a retry."
+            "description": "True only to send concrete work again to someone whose request already finished or failed."
           },
           "thread": {
             "type": "string",
-            "description": "standing (default): this conversation's one work thread with each teammate. new: a new thread on the teammate, its own history and run. Or a threadId from your receipts or list_threads. Results return here."
+            "description": "standing (default): this conversation's one work thread with each teammate. new: a new thread on the teammate, its own history and run. Or a threadId from your receipts or list_threads."
           },
           "title": {
             "type": "string",
             "maxLength": 80,
-            "description": "With thread \"new\": the new thread's sidebar name, short and specific (e.g. \"Launch: Reddit draft\"). Defaults to the start of message."
+            "description": "With thread \"new\": the new thread's sidebar name, short and specific. Defaults to the start of message."
           },
           "in_my_folder": {
             "type": "boolean",
             "description": "Default true."
+          },
+          "isolation": {
+            "type": "string",
+            "enum": [
+              "shared",
+              "worktree"
+            ],
+            "description": "shared (default): your folder. worktree: a new git worktree and branch from your commit, for a PR per teammate; uncommitted edits stay out."
           },
           "reply": {
             "type": "string",
@@ -152,7 +160,7 @@
           },
           "context": {
             "type": "string",
-            "description": "Optional: facts from this chat they need (names, dates, decisions), in your words."
+            "description": "Optional: facts from this chat they need, in your words."
           },
           "answers": {
             "type": "string",

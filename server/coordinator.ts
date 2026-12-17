@@ -17,6 +17,7 @@ export type CoordinateBotsCall = {
   reply: "resume" | "none";
   consult: boolean;
   inMyFolder?: boolean;
+  isolation?: "shared" | "worktree";
   doneWhen?: string;
   outputSchema?: OutputSchema;
   title?: string;
