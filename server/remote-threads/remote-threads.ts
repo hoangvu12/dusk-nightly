@@ -200,9 +200,11 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     return record.reported.ok ? "done" : "failed";
   }
 
+  const sending = new WeakSet<NonNullable<HostedRemoteThread["reported"]>>();
   async function deliver(record: HostedRemoteThread): Promise<void> {
     const reported = record.reported;
-    if (!reported || reported.delivered) return;
+    if (!reported || reported.delivered || sending.has(reported)) return;
+    sending.add(reported);
     try {
       await link.call(record.parentDeviceId, reportRemoteThread, { threadId: record.threadId, parentThreadId: record.parent.threadId, ok: reported.ok, result: reported.result });
     } catch (error) {
@@ -211,6 +213,8 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
         const line = store.appendMessage(record.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(conversationLanguage(record.threadId), "server.teammates.sendFailed", { detail: error.message }), ok: false } });
         reported.messageId = line.id;
       }
+    } finally {
+      sending.delete(reported);
     }
     if (record.reported !== reported) return;
     reported.delivered = true;
