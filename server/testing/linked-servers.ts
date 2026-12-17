@@ -38,6 +38,16 @@ async function devices(server: RestartableServer): Promise<DevicesView> {
   return await (await fetch(`${server.url}/api/devices`)).json() as DevicesView;
 }
 
+async function listedOnlineByRunningPeers(server: LinkedServer, peers: LinkedServer[], readyMs: number): Promise<void> {
+  const deadline = Date.now() + readyMs;
+  for (;;) {
+    const views = await Promise.all(peers.map((peer) => devices(peer).catch(() => null)));
+    if (views.every((view) => !view || view.devices.some((device) => device.id === server.id && device.online))) return;
+    if (Date.now() > deadline) throw new Error(`${server.host} did not come back online for its peers: ${JSON.stringify(views)}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
 /** One server per host name, owner's user, at 127.0.0.2, .3, …; resolves once every server lists every other online. */
 export async function launchLinkedServers(hosts: string[], options: { readyMs?: number; pathFirst?: string; scripted?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<LinkedServers> {
   const root = mkdtempSync(join(tmpdir(), "dusk-linked-"));
@@ -73,6 +83,13 @@ export async function launchLinkedServers(hosts: string[], options: { readyMs?: 
       const servers = launched.map((server, index) => Object.assign(server, {
         host: hosts[index]!, address: addresses[index]!, id: views[index]!.devices.find((device) => device.self)!.id,
       }));
+      for (const server of servers) {
+        const start = server.start;
+        server.start = async () => {
+          await start();
+          await listedOnlineByRunningPeers(server, servers.filter((other) => other !== server), options.readyMs ?? 15_000);
+        };
+      }
       return { servers, linkPort, close };
     }
     if (Date.now() > deadline) {
