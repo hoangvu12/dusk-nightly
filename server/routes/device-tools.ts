@@ -3,7 +3,8 @@ import { z } from "zod";
 import { RUN_COMMAND_TOOL } from "../../shared/ask-first.ts";
 import type { AskFirstOutcome, AskFirstRequest } from "../ask-first.ts";
 import { runCommandRoute } from "../device-commands.ts";
-import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
+import type { WireDevice } from "../../shared/device-link.ts";
+import { onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
 import { RUN_COMMAND_DEFAULT_SECONDS, RUN_COMMAND_MAX_SECONDS } from "../drivers/agents-device-tools.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -28,11 +29,23 @@ function resultText(device: string, seconds: number, ran: Ran): { text: string; 
   return { text: lines.join("\n"), ...(ran.exitCode !== 0 || ran.timedOut ? { isError: true as const } : {}) };
 }
 
-export function createRunCommandRoutes(deps: {
+const PLATFORM_NAMES: Record<string, string> = { darwin: "macOS", win32: "Windows", linux: "Linux" };
+
+export function devicesText(devices: readonly WireDevice[]): string {
+  return devices.map((device) => {
+    const platform = device.platform ? ` (${PLATFORM_NAMES[device.platform] ?? device.platform})` : "";
+    const state = device.self ? "online, the Device you run on" : device.online ? "online"
+      : device.unreachablePort === undefined ? "offline" : `unreachable: ${whyNotOnline(device)}`;
+    return `- ${device.name}${platform}: ${state}`;
+  }).join("\n");
+}
+
+export function createDeviceToolRoutes(deps: {
   link: Pick<DeviceLink, "devices" | "call">;
   ask(request: AskFirstRequest): Promise<AskFirstOutcome>;
 }): RouteHandler {
   return async ({ req, res, path, method, json, readBody }) => {
+    if (method === "GET" && path === "/api/internal/devices") return json(res, 200, { text: devicesText(deps.link.devices()) });
     if (method !== "POST" || path !== "/api/internal/run-command") return PASS;
     const parsed = body.safeParse(await readBody(req));
     if (!parsed.success) return json(res, 400, { error: z.prettifyError(parsed.error) });
