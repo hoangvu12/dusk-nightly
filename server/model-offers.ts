@@ -7,7 +7,7 @@ const offeredIds = (instance: Offering) => [...new Set([...(instance.models.defa
 /** The instance ids that offer `model`, for a refusal a bot can correct itself from. */
 export function instancesOffering(instances: ReadonlyArray<Offering>, model: string): string {
   const ids = instances.filter((instance) => offeredIds(instance).includes(model)).map((instance) => `"${instance.instanceId}"`);
-  return ids.length ? `; "${model}" is offered by instance ${ids.join(", ")}` : `; no instance offers "${model}"`;
+  return ids.length ? `; "${model}" is offered by instance ${ids.join(", ")}` : `; no instance offers "${model}". See list_engines for the instance ids`;
 }
 
 function editDistance(a: string, b: string): number {
@@ -33,5 +33,5 @@ export function offeredModel(instance: Offering, model: string): { ok: true; mod
   const quoted = (list: string[]) => list.map((id) => `"${id}"`);
   if (prefixed.length > 1) return { ok: false, error: `model "${model}" could be ${quoted(prefixed).join(" or ")} on instance "${instance.instanceId}": use one of these ids` };
   const closest = ids.map((id) => ({ id, far: distance(model, id) })).sort((a, b) => a.far - b.far).slice(0, CLOSEST_SHOWN).map(({ id }) => id);
-  return { ok: false, error: `model "${model}" is not offered by instance "${instance.instanceId}"${closest.length ? `; it offers ${quoted(closest).join(", ")}` : ""}` };
+  return { ok: false, error: `model "${model}" is not offered by instance "${instance.instanceId}"${closest.length ? `; it offers ${quoted(closest).join(", ")}` : ""}. See list_models for every id it offers.` };
 }

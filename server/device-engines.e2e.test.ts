@@ -106,7 +106,7 @@ describe("engines on a Device, asked live", () => {
     ]);
     expect(started).toMatch(/^Started thread #Signed out work on laptop-b/);
     expect(started).toContain(`${ONLY_ON_B} does not look signed in on laptop-b, so its first turn may fail.`);
-    expect(await threadOnB("Signed out work")).toBeDefined();
+    await expect.poll(() => threadOnB("Signed out work"), { timeout: 30_000 }).toBeDefined();
   }, 240_000);
 
   it("with no engine named, runs the thread on the engine laptop-b is signed in to", async () => {
@@ -122,7 +122,7 @@ describe("engines on a Device, asked live", () => {
     ]);
     expect(started).toMatch(/^Started thread #Picked work on laptop-b/);
     expect(started).not.toContain("does not look signed in");
-    expect((await threadOnB("Picked work"))?.modelSelection?.instanceId).toBe(WORK);
+    await expect.poll(async () => (await threadOnB("Picked work"))?.modelSelection?.instanceId, { timeout: 30_000 }).toBe(WORK);
   }, 240_000);
 
   it("says laptop-b is offline when it is", async () => {

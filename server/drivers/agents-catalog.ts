@@ -30,7 +30,7 @@ import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption
 import { OTHER_CHATS, withoutOtherChats } from "./other-chats-catalog.ts"; import { CHAIN_FIELDS_SCHEMA, SCRIPT_SAVE_SCHEMA } from "./trigger-chain-schema.ts";
 export { catalogProfileFromEnv, type CatalogProfile } from "./agents-catalog-profile.ts";
 
-const ENGINE_IDS = "The valid instance and model ids are the ones dusk_action's engine.list Action shows; an engine CLI's own model names are not.";
+const ENGINE_IDS = "Valid ids: instance ids from list_engines, model ids from list_models; not an engine CLI's own model names.";
 
 export const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
 
@@ -341,6 +341,23 @@ const TOOL_DEFINITIONS = [
         },
       },
       required: ["title", "message"],
+    },
+  },
+  {
+    name: "list_engines",
+    description:
+      "List the AI engines on this device: each one's id (the instanceId for model_selection), its name, whether it can run now or why not (not installed, switched off, signed out), and its default model. A read: it changes nothing.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {} },
+  },
+  {
+    name: "list_models",
+    description:
+      "List the model ids an engine offers, default first, with their labels: pass one as model_selection.model exactly as written. A read: it changes nothing.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { engine: { type: "string", description: "An engine id from list_engines." } },
+      required: ["engine"],
     },
   },
   {

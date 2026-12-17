@@ -10,6 +10,7 @@ const PLAIN_PROPERTY = {
   type: "boolean",
   description: "With device: true sends only the message, without your instructions, skills or memory. Use it for many threads at once that need no persona.",
 };
+const LIST_ON_A_DEVICE = { type: "string", description: "Optional: another of your devices, by name, for its own list: what a thread started there accepts." };
 const START_THREAD_ON_A_DEVICE = " With device, the thread runs on another of your devices instead, and its result resumes you the same way.";
 const COORDINATE_ON_A_DEVICE = { type: "string", description: "Run each named teammate's work on this other device, with its own instructions and memory." };
 
@@ -18,6 +19,7 @@ type CatalogTool = { name: string; description: string; inputSchema: { propertie
 export function withDeviceOption<T extends CatalogTool>(profile: Pick<CatalogProfile, "devices">, tools: readonly T[]): T[] {
   if (profile.devices !== true) return [...tools];
   return tools.map((tool) => {
+    if (tool.name === "list_engines" || tool.name === "list_models") return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, device: LIST_ON_A_DEVICE } } };
     if (tool.name !== "start_thread" && tool.name !== "coordinate_bots") return tool;
     const properties = { ...tool.inputSchema.properties, device: DEVICE_PROPERTY, plain: PLAIN_PROPERTY };
     if (tool.name === "coordinate_bots") return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...properties, device: COORDINATE_ON_A_DEVICE } } };

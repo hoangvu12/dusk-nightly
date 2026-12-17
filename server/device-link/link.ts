@@ -36,11 +36,14 @@ export interface DeviceLink {
   routes: RouteHandler;
 }
 
+export const onlineNow = (devices: readonly WireDevice[]) =>
+  `Online now: ${devices.filter((one) => one.online).map((one) => one.self ? `${one.name} (this device)` : one.name).join(", ")}.`;
+
 export function onlineDevice(link: Pick<DeviceLink, "devices">, wanted: string) {
   const devices = link.devices();
   const key = wanted.trim();
   const device = devices.find((one) => one.id === key) ?? devices.find((one) => one.name.trim().toLowerCase() === key.toLowerCase());
-  const online = `Online now: ${devices.filter((one) => one.online).map((one) => one.self ? `${one.name} (this device)` : one.name).join(", ")}.`;
+  const online = onlineNow(devices);
   if (!device) return new DeviceLinkError(404, `No device is named "${key}". ${online}`);
   if (!device.online) return new DeviceLinkError(503, `${device.name} is offline. ${online}`);
   return device;

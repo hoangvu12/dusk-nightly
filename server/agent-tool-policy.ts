@@ -5,6 +5,8 @@ export const READ_ONLY_AGENT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "list_team_setup",
   "list_rooms",
   "list_threads",
+  "list_engines",
+  "list_models",
   "assignment_status",
   "session_search",
   "tool_result_read",

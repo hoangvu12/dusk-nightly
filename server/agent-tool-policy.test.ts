@@ -8,6 +8,8 @@ describe("built-in agent tool read policy", () => {
       "list_team_setup",
       "list_rooms",
       "list_threads",
+      "list_engines",
+      "list_models",
       "assignment_status",
       "session_search",
       "tool_result_read",

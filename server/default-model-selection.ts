@@ -66,7 +66,7 @@ export function readyToRun(instance: SelectableInstance, context: DefaultSelecti
   return instance.enabled !== false && instance.snapshot.state === "available" && context.refusal?.(instance) === undefined && !signedOut(instance);
 }
 
-const defaultModel = (instance: SelectableInstance) => instance.models.default.trim()
+export const defaultModel = (instance: SelectableInstance) => instance.models.default.trim()
   ? instance.models.default
   : instance.models.options.find((model) => model.id.trim())?.id ?? "";
 
