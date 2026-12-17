@@ -20,11 +20,11 @@ type Placed = ImageAttachment | FileAttachment;
  * keeps the tile, marked failed, so it can be retried or removed; bytes the server turned away for good take the tile
  * off. Either way the error is rethrown for the notice.
  */
-export async function sendPlacedUpload(draftId: string, placed: Placed, file: File): Promise<void> {
+export async function sendPlacedUpload(draftId: string, placed: Placed, file: File, threadId?: string): Promise<void> {
   const { id } = placed;
   const signal = startUpload(id, file.size);
   keepUploadSource(id, file);
-  const transfer = { signal, onProgress: (loaded: number, total: number) => reportUpload(id, loaded, total) };
+  const transfer = { signal, threadId, onProgress: (loaded: number, total: number) => reportUpload(id, loaded, total) };
   let completed: Attachment | null;
   try {
     completed = placed.kind === "image"
@@ -57,7 +57,7 @@ export async function sendPlacedUpload(draftId: string, placed: Placed, file: Fi
 }
 
 /** Sends a failed tile's file again; a tile with no file left to send is taken off instead. */
-export async function retryPlacedUpload(draftId: string, attachment: Attachment): Promise<void> {
+export async function retryPlacedUpload(draftId: string, attachment: Attachment, threadId?: string): Promise<void> {
   if (attachment.kind === "paste" || !attachment.failed) return;
   const file = uploadSource(attachment.id);
   if (!file) {
@@ -66,5 +66,5 @@ export async function retryPlacedUpload(draftId: string, attachment: Attachment)
   }
   const placed: Placed = { ...attachment, uploading: true, failed: false };
   if (!replaceDraftAttachment(draftId, attachment.id, placed)) return;
-  await sendPlacedUpload(draftId, placed, file);
+  await sendPlacedUpload(draftId, placed, file, threadId);
 }

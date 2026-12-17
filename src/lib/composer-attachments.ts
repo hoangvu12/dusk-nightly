@@ -1,6 +1,7 @@
 import { noteMediaSizes, type MediaSize } from "./media-sizes.ts";
 import { randomUuid } from "./random-uuid.ts";
 import { sendUpload, type UploadProgress } from "./upload-request.ts";
+import { UPLOAD_THREAD_PARAM } from "../../shared/device-link.ts";
 import { FILE_MAX_BYTES } from "../../shared/upload-limits.ts";
 export { FILE_MAX_BYTES };
 export { dataContextFor, type DataContext, type DataViewContext } from "../../shared/data-context.ts";
@@ -52,7 +53,7 @@ export function attachmentBackspaced(
   return attachments.at(-1);
 }
 
-export type UploadTransfer = { signal?: AbortSignal; onProgress?: UploadProgress };
+export type UploadTransfer = { signal?: AbortSignal; onProgress?: UploadProgress; threadId?: string };
 
 export type Attachment = PasteAttachment | FileAttachment | ImageAttachment;
 
@@ -341,6 +342,8 @@ function retryableUploadStatus(status: number): boolean {
   return status === 408 || status === 425 || status === 429 || status >= 500;
 }
 
+const forThread = (transfer?: UploadTransfer) => transfer?.threadId ? `&${UPLOAD_THREAD_PARAM}=${encodeURIComponent(transfer.threadId)}` : "";
+
 async function uploadWithRetry<T>(url: string, init: { method: string; headers: Record<string, string>; body: Blob | Uint8Array }, transfer: UploadTransfer = {}): Promise<T> {
   for (let attempt = 0; attempt < UPLOAD_ATTEMPTS; attempt += 1) {
     let response: Response;
@@ -429,7 +432,7 @@ export async function imageAttachmentFromFile(
   const bytes = new Uint8Array(await file.arrayBuffer());
   const uploadId = newUploadId();
   const saved = await uploadWithRetry<{ path: string; mime: string; bytes: number; media?: MediaSize }>(
-    `/api/attachments?uploadId=${encodeURIComponent(uploadId)}`,
+    `/api/attachments?uploadId=${encodeURIComponent(uploadId)}${forThread(transfer)}`,
     {
       method: "POST",
       headers: { "content-type": file.type },
@@ -476,7 +479,7 @@ export async function fileAttachmentFromFile(file: File, transfer?: UploadTransf
   if (isImageFile({ type: mime })) await refuseUndrawableImage(file);
   const uploadId = newUploadId();
   const saved = await uploadWithRetry<{ path: string; name: string; bytes: number; mime?: string }>(
-    `/api/files?name=${encodeURIComponent(file.name)}&uploadId=${encodeURIComponent(uploadId)}`,
+    `/api/files?name=${encodeURIComponent(file.name)}&uploadId=${encodeURIComponent(uploadId)}${forThread(transfer)}`,
     {
       method: "POST",
       headers: { "content-type": mime },

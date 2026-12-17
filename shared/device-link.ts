@@ -25,3 +25,4 @@ export interface DeviceSettings {
 }
 
 export const ON_DEVICE_PARAM = "onDevice";
+export const UPLOAD_THREAD_PARAM = "threadId";

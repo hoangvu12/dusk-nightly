@@ -1,8 +1,9 @@
-import { request } from "node:http";
+import { request, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders } from "node:http";
 import { randomUUID } from "node:crypto";
+import { pipeline } from "node:stream";
 import { z } from "zod";
 
-import type { DeviceLink } from "../device-link/link.ts";
+import type { DeviceLink, RawHandler } from "../device-link/link.ts";
 import { linkRoute } from "../device-link/route.ts";
 
 export const OWN_ONLY_HEADER = "x-dusk-own-only";
@@ -18,6 +19,12 @@ export const appEvents = linkRoute("app-events",
   z.object({ stream: z.string().nullable(), after: z.number().int(), waitMs: z.number().int().min(0).max(20_000) }),
   z.object({ stream: z.string(), reset: z.boolean(), last: z.number().int(), frames: z.array(frame) }));
 
+export const APP_STREAM = "app-stream";
+const METHOD_HEADER = "x-dusk-method";
+const PATH_HEADER = "x-dusk-path";
+const PASSED_ON = ["content-length", "range", "if-none-match"] as const;
+const HOP_BY_HOP = new Set(["connection", "keep-alive", "transfer-encoding"]);
+
 const KEPT_FRAMES = 2_000;
 const IDLE_CLOSE_MS = 60_000;
 
@@ -29,6 +36,41 @@ export interface Loopback {
 function headersFor(own: Loopback, type?: string, threadRouted = false): Record<string, string> {
   const token = own.ownerToken();
   return { host: `127.0.0.1:${own.port}`, [OWN_ONLY_HEADER]: "1", ...(threadRouted ? { [THREAD_ROUTED_HEADER]: "1" } : {}), ...(type ? { "content-type": type } : {}), ...(token ? { "x-dusk-desktop-owner": token } : {}) };
+}
+
+function passedOn(headers: IncomingHttpHeaders): OutgoingHttpHeaders {
+  return Object.fromEntries(PASSED_ON.flatMap((name) => headers[name] === undefined ? [] : [[name, headers[name]]]));
+}
+
+export function appStreamRequest(method: string, path: string, from: IncomingHttpHeaders): OutgoingHttpHeaders {
+  return { [METHOD_HEADER]: method, [PATH_HEADER]: path, ...(from["content-type"] ? { "content-type": from["content-type"] } : {}), ...passedOn(from) };
+}
+
+export function endToEnd(answer: IncomingMessage): OutgoingHttpHeaders {
+  return Object.fromEntries(Object.entries(answer.headers).filter(([name]) => !HOP_BY_HOP.has(name)));
+}
+
+function ownStream(own: Loopback): RawHandler {
+  return (req, res) => {
+    const method = String(req.headers[METHOD_HEADER]);
+    const path = String(req.headers[PATH_HEADER]);
+    if (!/^[A-Z]+$/.test(method) || !path.startsWith("/api/")) {
+      req.resume();
+      res.writeHead(400, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ error: "Send the method and an /api/ path." }));
+    }
+    const type = req.headers["content-type"];
+    const out = request({ host: "127.0.0.1", port: own.port, path, method, headers: { ...headersFor(own, type), ...passedOn(req.headers) } }, (answer) => {
+      res.writeHead(answer.statusCode ?? 502, endToEnd(answer));
+      pipeline(answer, res, () => {});
+    });
+    out.on("error", () => {
+      if (res.headersSent) return res.destroy();
+      res.writeHead(502, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "This device's app did not answer." }));
+    });
+    pipeline(req, out, () => {});
+  };
 }
 
 export function ownRequest(own: Loopback, input: z.output<typeof appRequest.input>, threadRouted = false): Promise<z.input<typeof appRequest.output>> {
@@ -106,4 +148,5 @@ function ownFrames(own: Loopback) {
 export function serveOwnApp(link: DeviceLink, own: Loopback): void {
   link.handle(appRequest, (input) => ownRequest(own, input));
   link.handle(appEvents, ownFrames(own));
+  link.handleRawRequest(APP_STREAM, ownStream(own));
 }

@@ -190,6 +190,7 @@ export const Composer = memo(function Composer({
     ? (members?.find((b) => b.id === groupBusyBotId)?.name ??
       (groupWorking ? t("composer.busy.team") : t("composer.busy.aBot")))
     : (bot?.name ?? t("composer.busy.theBot"));
+  const draftThreadId = group ? group.threadId : bot?.threadId;
   const draftId = group
     ? `group:${group.id}:${group.threadId}`
     : `bot:${bot?.id ?? ""}:${bot?.threadId ?? ""}`;
@@ -543,24 +544,24 @@ export const Composer = memo(function Composer({
     const optimistic = optimisticImageAttachment(file);
     if (!optimistic) return null;
     appendDraftAttachments(draftId, [optimistic]);
-    await sendPlacedUpload(draftId, optimistic, file);
+    await sendPlacedUpload(draftId, optimistic, file, draftThreadId);
     return null;
-  }, [draftId]);
+  }, [draftId, draftThreadId]);
   const uploadFile = useCallback(async (file: File): Promise<FileAttachment | "placed" | null> => {
     const pending = pendingFileAttachment(file);
     if (!pending) return null;
     appendDraftAttachments(draftId, [pending]);
-    await sendPlacedUpload(draftId, pending, file);
+    await sendPlacedUpload(draftId, pending, file, draftThreadId);
     return "placed";
-  }, [draftId]);
+  }, [draftId, draftThreadId]);
   const retryUpload = useCallback((id: string) => {
     const failed = attachments.find((attachment) => attachment.id === id);
     if (!failed || failed.kind === "paste") return;
     changeDraftAttachmentPending(draftId, true);
-    void retryPlacedUpload(draftId, failed)
+    void retryPlacedUpload(draftId, failed, draftThreadId)
       .catch((error: unknown) => setAttachmentNotice(attachNotice([uploadFailure(failed.name, error)])))
       .finally(() => changeDraftAttachmentPending(draftId, false));
-  }, [attachments, draftId]);
+  }, [attachments, draftId, draftThreadId]);
   const pickFiles = async (picked: ArrayLike<File> | null) => {
     if (!picked?.length) return;
     let files = Array.from(picked);

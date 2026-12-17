@@ -1,4 +1,5 @@
-import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders, type Server, type ServerResponse } from "node:http";
+import { pipeline, type Readable } from "node:stream";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -26,6 +27,8 @@ const savedSchema = z.object({
 });
 
 type Handler = (input: unknown, caller: LinkCaller) => Promise<unknown>;
+export type RawHandler = (req: IncomingMessage, res: ServerResponse, caller: LinkCaller) => void;
+const STREAM_IDLE_MS = 30_000;
 
 export interface DeviceLink {
   readonly id: string;
@@ -33,6 +36,8 @@ export interface DeviceLink {
   devices(): WireDevice[];
   call<In extends z.ZodType, Out extends z.ZodType>(deviceId: string, route: LinkRoute<In, Out>, input: z.input<In>, options?: { timeoutMs?: number }): Promise<z.output<Out>>;
   handle<In extends z.ZodType, Out extends z.ZodType>(route: LinkRoute<In, Out>, handler: (input: z.output<In>, caller: LinkCaller) => Promise<z.input<Out>>): void;
+  rawRequest(deviceId: string, name: string, request: { headers: OutgoingHttpHeaders; body?: Readable }): Promise<IncomingMessage>;
+  handleRawRequest(name: string, handler: RawHandler): void;
   routes: RouteHandler;
 }
 
@@ -68,6 +73,7 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
   const file = join(deps.dataDir, "devices.json");
   const saved = loadSaved(file);
   const handlers = new Map<string, { input: z.ZodType; handler: Handler }>();
+  const rawHandlers = new Map<string, RawHandler>();
   const ownerUntil = new Map<string, number>();
   let tailnet: Tailnet | null = null;
   let online = new Set<string>();
@@ -102,10 +108,11 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
     const address = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
     if (!await isOwner(address)) return json(res, 403, { error: "Only the owner's own devices may call this device." });
     const name = /^\/link\/([\w-]+)$/.exec(new URL(req.url ?? "/", "http://link").pathname)?.[1];
-    const entry = name && req.method === "POST" ? handlers.get(name) : undefined;
+    const entry = name && req.method === "POST" ? handlers.get(name) ?? rawHandlers.get(name) : undefined;
     if (!entry) return json(res, 404, { error: "No such device link route." });
     const caller = req.headers[CALLER_HEADER];
     if (typeof caller !== "string" || !caller) return json(res, 400, { error: `Send the calling device's id in ${CALLER_HEADER}.` });
+    if (typeof entry === "function") return entry(req, res, { id: caller, address });
     try {
       const input = entry.input.safeParse(await readBody(req));
       if (!input.success) return json(res, 400, { error: z.prettifyError(input.error) });
@@ -156,12 +163,27 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
     });
   }
 
-  async function call<In extends z.ZodType, Out extends z.ZodType>(deviceId: string, route: LinkRoute<In, Out>, input: z.input<In>, options: { timeoutMs?: number } = {}): Promise<z.output<Out>> {
+  function reach(deviceId: string): { address: string; name: string } {
     const peer = saved.peers[deviceId];
     if (deviceId !== id && !peer) throw new DeviceLinkError(404, "No such device.");
     const address = deviceId === id ? tailnet?.self.address : peer?.address;
     if (!tailnet || !address) throw new DeviceLinkError(503, "Tailscale is not running on this device.");
-    const name = peer?.name ?? selfIdentity().name;
+    return { address, name: peer?.name ?? selfIdentity().name };
+  }
+
+  async function rawRequest(deviceId: string, route: string, out: { headers: OutgoingHttpHeaders; body?: Readable }): Promise<IncomingMessage> {
+    const { address, name } = reach(deviceId);
+    return new Promise((resolve, reject) => {
+      const req = request({ host: address, port, path: `/link/${route}`, method: "POST", localAddress: tailnet?.self.address, headers: { ...out.headers, [CALLER_HEADER]: id } }, resolve);
+      req.setTimeout(STREAM_IDLE_MS, () => req.destroy());
+      req.on("error", () => reject(new DeviceLinkError(504, `${name} did not answer.`)));
+      if (out.body) pipeline(out.body, req, () => {});
+      else req.end();
+    });
+  }
+
+  async function call<In extends z.ZodType, Out extends z.ZodType>(deviceId: string, route: LinkRoute<In, Out>, input: z.input<In>, options: { timeoutMs?: number } = {}): Promise<z.output<Out>> {
+    const { address, name } = reach(deviceId);
     let answer: { status: number; body: unknown };
     try {
       answer = await send(address, route.name, input, options.timeoutMs ?? 30_000);
@@ -212,6 +234,10 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
     call,
     handle(route, handler) {
       handlers.set(route.name, { input: route.input, handler: handler as Handler });
+    },
+    rawRequest,
+    handleRawRequest(name, handler) {
+      rawHandlers.set(name, handler);
     },
     routes: async ({ req, res, path, method, json, readBody }) => {
       if (path === "/api/devices" && method === "GET") return json(res, 200, { tailnet: tailnet !== null, devices: devices() } satisfies DevicesView);
