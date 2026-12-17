@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { runControlDusk } from "../scripts/control-dusk.ts";
 import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 
 const KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAAfake\n-----END OPENSSH PRIVATE KEY-----";
@@ -26,12 +27,13 @@ const openCard = async () => ((await api(serverA, "GET", `/api/threads/${duskBot
 
 async function duskBotTurn(key: string, steps: unknown[]): Promise<string[]> {
   writeFileSync(serverA.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.`, timeoutMs: 90_000 }] } }));
-  const sent = await api(serverA, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: do it for me.`, threadId: duskBot.threadId });
+  const sent = await api(serverA, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: over to you.`, threadId: duskBot.threadId });
   expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
   const evidence = `${serverA.planPath}.evidence.jsonl`;
   const turn = () => existsSync(evidence)
     ? readFileSync(evidence, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)).find((entry) => entry.planKey === key) : undefined;
   await expect.poll(() => turn() !== undefined, { timeout: 90_000 }).toBe(true);
+  await runControlDusk(["wait", "--bot", duskBot.id, "--task", duskBot.threadId, "--timeout", "60", "--url", serverA.url]);
   return turn().evidence.filter((entry: any) => entry?.step).map((entry: any) => String(entry.response.result?.content?.[0]?.text ?? entry.response.error?.message ?? ""));
 }
 

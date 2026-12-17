@@ -31,14 +31,19 @@ const signOutOnB = async (instanceId: string) => expect((await api(laptopB, "POS
 const enginesIn = (answer: string): Engine[] => JSON.parse(answer.slice(answer.indexOf("\n") + 1)).engines;
 const threadOnB = async (title: string) => ((await api(laptopB, "GET", "/api/bots?messages=0")).body.bots as Hosted[])
   .flatMap((bot) => bot.tasks).find((task) => task.hostedOn === laptopB.id && task.title === title);
+const resultBack = async (title: string) => {
+  const messages = async () => (await api(serverA, "GET", `/api/threads/${duskBot.threadId}/messages?limit=200`)).body.messages as Array<{ role: string; text?: string }>;
+  await expect.poll(async () => (await messages()).some((row) => row.role === "user" && row.text?.startsWith(`#${title} on laptop-b `)), { timeout: 60_000 }).toBe(true);
+  await runControlDusk(["wait", "--bot", duskBot.id, "--task", duskBot.threadId, "--timeout", "60", "--url", serverA.url]);
+};
 
 function filesUnder(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? filesUnder(join(dir, entry.name)) : entry.isFile() ? [join(dir, entry.name)] : []);
 }
 
 async function duskBotTurn(key: string, steps: unknown[]): Promise<string[]> {
-  writeFileSync(serverA.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.`, timeoutMs: 90_000 }] } }));
-  const sent = await api(serverA, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: do it for me.`, threadId: duskBot.threadId });
+  writeFileSync(serverA.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.`, timeoutMs: 90_000 }, { key: "result", match: ["[thread id: "], repeat: true, reply: "Noted." }] } }));
+  const sent = await api(serverA, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: over to you.`, threadId: duskBot.threadId });
   expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
   const evidence = `${serverA.planPath}.evidence.jsonl`;
   const turn = () => existsSync(evidence)
@@ -107,6 +112,7 @@ describe("engines on a Device, asked live", () => {
     expect(started).toMatch(/^Started thread #Signed out work on laptop-b/);
     expect(started).toContain(`${ONLY_ON_B} does not look signed in on laptop-b, so its first turn may fail.`);
     await expect.poll(() => threadOnB("Signed out work"), { timeout: 30_000 }).toBeDefined();
+    await resultBack("Signed out work");
   }, 240_000);
 
   it("with no engine named, runs the thread on the engine laptop-b is signed in to", async () => {
@@ -123,6 +129,7 @@ describe("engines on a Device, asked live", () => {
     expect(started).toMatch(/^Started thread #Picked work on laptop-b/);
     expect(started).not.toContain("does not look signed in");
     await expect.poll(async () => (await threadOnB("Picked work"))?.modelSelection?.instanceId, { timeout: 30_000 }).toBe(WORK);
+    await resultBack("Picked work");
   }, 240_000);
 
   it("says laptop-b is offline when it is", async () => {
@@ -130,7 +137,7 @@ describe("engines on a Device, asked live", () => {
     const asked = await api(serverA, "GET", `/api/engines?onDevice=${laptopB.id}`);
     expect(asked).toMatchObject({ status: 503, body: { error: "laptop-b is offline." } });
     const [offline] = await duskBotTurn("T48-OFFLINE", [
-      { tool: "dusk_action", arguments: { action: "device.engines", input: {}, device: "laptop-b" } },
+      { tool: "dusk_action", arguments: { action: "device.engines", input: {}, device: "laptop-b" }, expectError: true },
     ]);
     expect(offline).toContain("laptop-b is offline.");
   }, 240_000);

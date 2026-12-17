@@ -45,6 +45,7 @@
 //     (default 30000) as 2.1.306 does; hold "busy" | "idle" | "network" also keeps a stand-in child process that burns CPU,
 //     sleeps, or holds a loopback TCP connection, as the call's command would
 //   FAKE_CLAUDE_TOOL_CALLS_FILE  path of the same JSON, read again each turn (a warm process's turns differ); missing: none
+//   FAKE_CLAUDE_TOOL_CALLS_FOR  text: only a turn whose own message holds it runs FAKE_CLAUDE_TOOL_CALLS_FILE's calls, taking the file
 //   FAKE_CLAUDE_TOOL_RESULTS  JSON-lines file every scripted MCP call's full, uncut result is appended to
 //   FAKE_CLAUDE_TOOL_CALLS_BY_TURN  JSON array, one FAKE_CLAUDE_TOOL_CALLS list per reply of FAKE_CLAUDE_REPLIES (by its REPLY_STATE)
 //   FAKE_CLAUDE_SCRIPT  JSON array of steps each happy turn plays in order instead of its replies and tool calls:
@@ -115,7 +116,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, readFileSync, renameS
 import { createServer as createNetServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { runRoomHandoffAgent } from "./room-handoff-agent.ts";
+import { ownTurnText, runRoomHandoffAgent } from "./room-handoff-agent.ts";
 
 const mode = process.env.FAKE_CLAUDE_MODE ?? "happy";
 const streamCadence = (() => {
@@ -218,7 +219,7 @@ const turnScript = ((): ScriptStep[] | null => {
     throw new Error(`FAKE_CLAUDE_SCRIPT step ${index} is not {text}, {tool: {name}}, {frame} or {waitMs}`);
   });
 })();
-const turnToolCalls = (): ScriptedToolCall[] | null => {
+const turnToolCalls = (prompt: JsonValue): ScriptedToolCall[] | null => {
   const byTurn = process.env.FAKE_CLAUDE_TOOL_CALLS_BY_TURN;
   if (byTurn) {
     let index = scriptedReplyIndex;
@@ -229,6 +230,13 @@ const turnToolCalls = (): ScriptedToolCall[] | null => {
   }
   const file = process.env.FAKE_CLAUDE_TOOL_CALLS_FILE;
   if (!file) return scriptedToolCallsAtStart;
+  const owner = process.env.FAKE_CLAUDE_TOOL_CALLS_FOR;
+  if (owner !== undefined) {
+    if (!ownTurnText(prompt).includes(owner)) return [];
+    const taken = `${file}.${process.pid}`;
+    try { renameSync(file, taken); } catch { return []; }
+    try { return parseToolCalls(readFileSync(taken, "utf8")) ?? []; } finally { rmSync(taken, { force: true }); }
+  }
   try { return parseToolCalls(readFileSync(file, "utf8")) ?? []; } catch { return []; }
 };
 let toolUseCount = 0;
@@ -1389,7 +1397,7 @@ const playTurn = (prompt: JsonValue, late = false) => {
     // Deterministic delta replay for the voice-latency harness: stream each
     // scripted reply part as fixed-size text_delta chunks at a fixed interval,
     // then the assistant message (the driver dedups the streamed text).
-    for (const call of process.env.FAKE_CLAUDE_TOOL_CALLS_FILE ? turnToolCalls() ?? [] : []) {
+    for (const call of process.env.FAKE_CLAUDE_TOOL_CALLS_FILE ? turnToolCalls(prompt) ?? [] : []) {
       const id = call.id ?? `tu-${process.pid}-${++toolUseCount}`;
       out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: call.name, input: call.input }], usage } });
       out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !call.ok, content: call.output }] } });
@@ -1414,7 +1422,7 @@ const playTurn = (prompt: JsonValue, late = false) => {
     emitPart(0);
     return;
   }
-  const scriptedToolCalls = turnToolCalls();
+  const scriptedToolCalls = turnToolCalls(prompt);
   if (scriptedToolCalls?.some((call) => call.hold)) {
     playHeldCalls(scriptedToolCalls, usage, () => {
       for (const text of replyParts) out({ type: "assistant", message: { content: [{ type: "text", text }], usage } });

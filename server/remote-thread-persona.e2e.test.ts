@@ -20,6 +20,7 @@ const SKILL = "When asked for a haiku, count syllables on your fingers first.";
 const WRITTEN = "The person keeps the shed key under the blue pot.";
 const WHILE_AWAY = "The person moved the bike to the garage.";
 const CHANGED = "Sign every reply with the word Marigold.";
+const RUN_CALLS = "Run the scripted calls.";
 const writerNotes = (writer: string) => Array.from({ length: 5 }, (_, index) => `Writer ${writer} recorded garden fact number ${index + 1}.`);
 
 let linked: LinkedServers;
@@ -41,18 +42,26 @@ const memoryText = async (server: LinkedServer, botId: string): Promise<string> 
   ((await (await fetch(`${server.url}/api/bots/${botId}/memory?notes`)).json()) as { notes: Array<{ text: string }> }).notes.map((note) => note.text).join("\n");
 const json = (body: unknown) => ({ headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
+const startedByNova: string[] = [];
+
 async function desktopDTurn(calls: Array<Record<string, unknown>>, name = "start_thread"): Promise<string[]> {
   const { tools, results } = files();
-  writeFileSync(tools, JSON.stringify(calls.map((input) => ({ server: "agents", name, input }))));
   const count = () => existsSync(results) ? readFileSync(results, "utf8").split("\n").filter(Boolean).length : 0;
   const before = count();
   const main = (await bots(desktopD)).find((bot) => bot.id === nova)!.threadId;
-  await runControlDusk(["send", "--bot", nova, "--text", "go", "--url", desktopD.url]);
-  await expect.poll(count, { timeout: 60_000 }).toBeGreaterThanOrEqual(before + calls.length);
-  writeFileSync(tools, "[]");
+  await expect.poll(async () => {
+    const said = (await messages(desktopD, nova, main)).filter((message) => message.role === "user").map((message) => message.text ?? "");
+    return startedByNova.every((threadId) => said.some((text) => text.includes(`[thread id: ${threadId}]`)));
+  }, { timeout: 60_000 }).toBe(true);
   await runControlDusk(["wait", "--bot", nova, "--task", main, "--timeout", "60", "--url", desktopD.url]);
-  return readFileSync(results, "utf8").split("\n").filter(Boolean).slice(before)
+  writeFileSync(tools, JSON.stringify(calls.map((input) => ({ server: "agents", name, input }))));
+  await runControlDusk(["send", "--bot", nova, "--text", RUN_CALLS, "--url", desktopD.url]);
+  await expect.poll(count, { timeout: 60_000 }).toBeGreaterThanOrEqual(before + calls.length);
+  await runControlDusk(["wait", "--bot", nova, "--task", main, "--timeout", "60", "--url", desktopD.url]);
+  const receipts = readFileSync(results, "utf8").split("\n").filter(Boolean).slice(before)
     .map((line) => (JSON.parse(line) as { content: Array<{ text: string }> }).content.map((part) => part.text).join("\n"));
+  startedByNova.push(...receipts.flatMap((receipt) => [...receipt.matchAll(/thread id: ([\w-]+)/g)].map((found) => found[1]!)));
+  return receipts;
 }
 
 const startOnServerA = (title: string, instanceId: string, extra: Record<string, unknown> = {}) =>
@@ -86,6 +95,15 @@ function filesUnder(dir: string): string[] {
   return readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
 }
 
+function textIfStillThere(file: string): string {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  }
+}
+
 async function otherOffline(server: LinkedServer): Promise<void> {
   await expect.poll(async () => ((await (await fetch(`${server.url}/api/devices`)).json()) as DevicesView).devices.find((device) => !device.self)?.online,
     { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
@@ -94,7 +112,6 @@ async function otherOffline(server: LinkedServer): Promise<void> {
 beforeAll(async () => {
   scratch = mkdtempSync(join(tmpdir(), "dusk-remote-persona-"));
   const { tools, results, serverADumps, serverAResults, release } = files();
-  writeFileSync(tools, "[]");
   writeFileSync(join(scratch, "server-a-tools.json"), "[]");
   mkdirSync(serverADumps);
   linked = await launchLinkedServers(["desktop-d", "server-a"]);
@@ -104,7 +121,7 @@ beforeAll(async () => {
   const onServerA = (calls: unknown[], extra: Record<string, string> = {}) =>
     fake({ FAKE_CLAUDE_TOOL_CALLS: JSON.stringify(calls), FAKE_CLAUDE_DUMP_DIR: serverADumps, FAKE_CLAUDE_TOOL_RESULTS: serverAResults, ...extra });
   const configs: Array<[LinkedServer, Record<string, unknown>]> = [
-    [desktopD, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results }), chosen: fake({}) }],
+    [desktopD, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_CALLS_FOR: RUN_CALLS, FAKE_CLAUDE_TOOL_RESULTS: results }), chosen: fake({}) }],
     [serverA, {
       claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: join(scratch, "server-a-tools.json"), FAKE_CLAUDE_DUMP_DIR: serverADumps, FAKE_CLAUDE_TOOL_RESULTS: serverAResults, FAKE_CLAUDE_RELEASE: release }),
       quiet: onServerA([]),
@@ -204,16 +221,13 @@ describe("a bot's thread on another device", () => {
 
   it("leaves no copy of the bot's instructions, memory or skills in the other device's data folder", async () => {
     const copies = filesUnder(serverA.dataDir).filter((file) => {
-      const text = readFileSync(file, "utf8");
+      const text = textIfStillThere(file);
       return [INSTRUCTION, CHANGED, REMEMBERED, SKILL].some((carried) => text.includes(carried));
     });
     expect(copies).toEqual([]);
   }, 60_000);
 
   it("coordinates as each named teammate on the other device", async () => {
-    const main = (await bots(desktopD)).find((bot) => bot.id === nova)!.threadId;
-    await expect.poll(async () => (await messages(desktopD, nova, main)).some((message) => message.role === "user" && message.text?.includes("#Count files on server-a finished")), { timeout: 60_000 }).toBe(true);
-    await runControlDusk(["wait", "--bot", nova, "--task", main, "--timeout", "60", "--url", desktopD.url]);
     const ids = [];
     for (const name of ["Luna", "Sol"]) {
       const created = await fetch(`${desktopD.url}/api/bots`, { method: "POST", ...json({ name }) });
