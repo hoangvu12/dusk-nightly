@@ -288,7 +288,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
       res.writeHead(answer.statusCode ?? 502, endToEnd(answer));
       pipeline(answer, res, () => {});
     } catch (error) {
-      if (req.destroyed) return void res.destroy();
+      if (req.destroyed && !req.complete) return void res.destroy();
       const status = Number(Reflect.get(Object(error), "status")) || 502;
       if (status >= 502) heardFrom(deviceId, false);
       const why = whyNotOnline(link.devices().find((device) => device.id === deviceId) ?? { name: "That device" });
