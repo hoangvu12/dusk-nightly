@@ -45,7 +45,7 @@ it("recovers from a failed step by itself, keeps a plan for longer jobs, and kee
   expect(TOOL_HABITS_PROMPT).toContain("Retry the same call only when it may pass");
   expect(TOOL_HABITS_PROMPT).toContain("never a third time");
   expect(TOOL_HABITS_PROMPT).toContain("Ask the person only when only they can clear it");
-  expect(TOOL_HABITS_PROMPT).toContain("Write nothing else between tool calls");
+  expect(TOOL_HABITS_PROMPT).toContain("Between tool calls write only the messages this guide allows");
 });
 
 it("ends on the result, not a habitual offer, whatever an app's own notes say", () => {
@@ -150,7 +150,8 @@ it("ends every turn on a result, a blocker or a real watch, and retries a thin l
 it("leads an angry person with the fix, never a sorry or a confession it cannot see", () => {
   for (const quick of [false, true]) {
     expect(replyHabitsPrompt(quick)).toContain("a quick comeback or the fix first, never a corporate apology or a defence");
-    expect(replyHabitsPrompt(quick)).toContain("Own a mistake you can see you made in a few words (\"That's on me.\")");
+    expect(replyHabitsPrompt(quick)).toContain("Own a mistake you can see you made in a few words and fix it");
+    expect(replyHabitsPrompt(quick)).not.toContain("That's on me");
   }
 });
 
