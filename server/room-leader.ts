@@ -1,11 +1,6 @@
 import type { GroupDefaultResponder } from "../shared/wire.ts";
 import { HANDOFF_BRIEF_RULE } from "./handoff-brief.ts";
 
-/** Rounds a leader may hand out work in for one message of the person's: its first turn and each time results wake it. */
-export const LEADER_MAX_ROUNDS = 3;
-/** Tasks a leader may hand out for one message, across its rounds. */
-export const LEADER_MAX_TASKS = 8;
-
 type Room = { dm?: boolean; memberIds: string[]; defaultResponder: GroupDefaultResponder };
 type Member = { id: string; name: string; title?: string; description?: string; hidden?: boolean };
 
@@ -37,22 +32,10 @@ export function leaderSystemNote(leader: Pick<Member, "id" | "name">, members: r
     HANDOFF_BRIEF_RULE,
     `When results come back, check them against the request, send a concrete fix with rework=true or the next step when needed, then give ${person} one short wrap-up. A member that failed or stalled is yours to handle: retry, reassign, or say plainly what is missing. Never claim work a member has not reported.`,
     `When ${person} asks the whole group something (a check-in, a hello, "how's it going?"), you answer once for the team: one short reply from what this chat and your team's reports already show, only what's new or what needs ${person}. Don't hand out work just to collect status, and don't make each member answer too.`,
-    `Keep it tight: at most ${LEADER_MAX_ROUNDS} rounds of hand-offs and ${LEADER_MAX_TASKS} tasks per message, never the same task twice, and never hand work to yourself.`,
   ].join("\n");
 }
 
 /** A member's note when its leader handed it the task. */
 export function memberSystemNote(leaderName: string, roomName: string): string {
-  return `You are working for ${leaderName}, who leads the group "${roomName}". Do this task on your own, then report back in a line or two of plain talk: what you did, the result, anything left open. No headers and no "Status update" preamble. If something blocks you, end your turn with one clear question for ${leaderName}; it comes back to you with the answer. Do not hand this task on to others.`;
-}
-
-/** Why a leader may not hand out more work for this message, or null when it may. */
-export function leaderCapRefusal(input: { round: number; tasksSoFar: number; adding: number }): string | null {
-  if (input.round > LEADER_MAX_ROUNDS) {
-    return `You have handed out work in ${LEADER_MAX_ROUNDS} rounds for this message, the limit. Nothing was sent: wrap up for the person now with what the team reported, and name anything still open.`;
-  }
-  if (input.tasksSoFar + input.adding > LEADER_MAX_TASKS) {
-    return `That would make ${input.tasksSoFar + input.adding} tasks for this message; the limit is ${LEADER_MAX_TASKS}. Nothing was sent: send fewer, or wrap up with what you have.`;
-  }
-  return null;
+  return `You are working for ${leaderName}, who leads the group "${roomName}". Do this task on your own, then report back in a line or two of plain talk: what you did, the result, anything left open. No headers and no "Status update" preamble. If something blocks you, end your turn with one clear question for ${leaderName}; it comes back to you with the answer.`;
 }

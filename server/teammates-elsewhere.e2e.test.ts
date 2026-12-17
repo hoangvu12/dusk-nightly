@@ -200,21 +200,19 @@ describe("teammates on another Device", () => {
     expect(turns(serverB).some((one) => one.botId === courier.id)).toBe(false);
   }, 120_000);
 
-  it("counts the hand-off depth limit across Devices", async () => {
+  it("has no hand-off depth limit across Devices: a chain past four hops, back to a bot already in it, runs and reports back", async () => {
     const hop = (key: string, match: string, to: Bot, message: string, more: Record<string, unknown> = {}): Entry =>
       ({ key, match: [match], steps: [{ arguments: { bot_ids: [to.id], message, thread: "new" }, ...more }], reply: `${key} handed on.` });
     script(serverA, planner, hop("hop0", "Start the chain 6b1d", archivist, "Chain hop one 1a1a."), { key: "chain-back", match: ["@Archivist (bot) · report on assignment"], reply: "The chain is done." });
-    script(serverB, archivist, hop("hop1", "Chain hop one 1a1a.", helper, "Chain hop two 2b2b."));
+    script(serverB, archivist, hop("hop1", "Chain hop one 1a1a.", helper, "Chain hop two 2b2b."), { key: "hop5", match: ["Chain hop five 5e5e."], reply: "Chain hop five done." });
     script(serverA, helper, hop("hop2", "Chain hop two 2b2b.", courier, "Chain hop three 3c3c."));
     script(serverB, courier, hop("hop3", "Chain hop three 3c3c.", scribe, "Chain hop four 4d4d."));
-    script(serverA, scribe, hop("hop4", "Chain hop four 4d4d.", archivist, "Chain hop five 5e5e.", { expectError: true }));
+    script(serverA, scribe, hop("hop4", "Chain hop four 4d4d.", archivist, "Chain hop five 5e5e."));
 
     await say(serverA, planner, "Start the chain 6b1d", "hop0");
-    await vi.waitFor(() => { if (!turn(serverA, "hop4")) throw new Error("the chain has not reached its fourth hop"); }, POLL);
-    expect(replies(turn(serverA, "hop4")!)[0]).toMatchObject({ error: true, text: expect.stringContaining("Room handoff depth limit reached") });
-    for (const key of ["hop1", "hop2", "hop3"]) expect(replies(turn(key === "hop2" ? serverA : serverB, key)!)[0]!.error, key).toBe(false);
-    await vi.waitFor(() => { if (!turn(serverA, "chain-back")) throw new Error("the chain's results have not come back to the Planner"); }, { ...POLL, timeout: 60_000 });
-    expect(turns(serverB).some((one) => ownTurnText(one.prompt).includes("Chain hop five 5e5e."))).toBe(false);
+    await vi.waitFor(() => { if (!turn(serverB, "hop5")) throw new Error("the chain has not reached its fifth hop"); }, { ...POLL, timeout: 60_000 });
+    for (const key of ["hop1", "hop2", "hop3", "hop4"]) expect(replies(turn(key === "hop2" || key === "hop4" ? serverA : serverB, key)!)[0]!.error, key).toBe(false);
+    await vi.waitFor(() => { if (!turn(serverA, "chain-back")) throw new Error("the chain's results have not come back to the Planner"); }, { ...POLL, timeout: 90_000 });
   }, 180_000);
 
   it("with that Device stopped, lists its bots as offline and refuses work for them, naming the Device", async () => {

@@ -1,4 +1,4 @@
-import { hasNativeAutoReview, supportsApprovalMode } from "../../shared/approval-mode.ts";
+import { approvalModeWidens, hasNativeAutoReview, supportsApprovalMode } from "../../shared/approval-mode.ts";
 import type { Level, LevelSource, OriginKind } from "./types.ts";
 
 export interface LevelInput {
@@ -25,6 +25,13 @@ function engineCap(inherited: Level, driverKind: string | undefined): Level {
     if (engineRuns(TRAVELS[i]!, driverKind)) return TRAVELS[i]!;
   }
   return "ask";
+}
+
+/** A helper never runs above the turn that asked for it: a wider level comes down to the asker's, or the most of it the
+ * helper's engine takes. */
+export function askerCap(level: Level, asker: Level | undefined, driverKind: string | undefined): Level {
+  if (asker === undefined || !approvalModeWidens(asker, level)) return level;
+  return engineRuns(asker, driverKind) ? asker : engineCap(asker, driverKind);
 }
 
 export function assignmentLevel(input: LevelInput): { level: Level; source: LevelSource } {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LEADER_MAX_ROUNDS, LEADER_MAX_TASKS, leaderCapRefusal, leaderSystemNote, memberSystemNote, roomLeaderId } from "./room-leader.ts";
+import { leaderSystemNote, memberSystemNote, roomLeaderId } from "./room-leader.ts";
 import { normalizeGroupDefaultResponder } from "./store.ts";
 import { checkedGroupResponder } from "./routes/groups.ts";
 
@@ -40,12 +40,5 @@ describe("a group's leader", () => {
     expect(note).toContain("you answer once for the team");
     expect(memberSystemNote("Nova", "Launch")).toContain('No headers and no "Status update" preamble');
     expect(note + memberSystemNote("Nova", "Launch")).not.toContain(String.fromCharCode(0x2014));
-  });
-
-  it("caps rounds and tasks for one message", () => {
-    expect(leaderCapRefusal({ round: 1, tasksSoFar: 0, adding: 2 })).toBeNull();
-    expect(leaderCapRefusal({ round: LEADER_MAX_ROUNDS, tasksSoFar: 2, adding: 1 })).toBeNull();
-    expect(leaderCapRefusal({ round: LEADER_MAX_ROUNDS + 1, tasksSoFar: 2, adding: 1 })).toContain("the limit");
-    expect(leaderCapRefusal({ round: 2, tasksSoFar: LEADER_MAX_TASKS - 1, adding: 2 })).toContain(`the limit is ${LEADER_MAX_TASKS}`);
   });
 });

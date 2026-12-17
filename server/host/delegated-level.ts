@@ -1,13 +1,16 @@
 // A Chief of Staff's level flows down every hop of the work it hands out, a teammate's teammate too, in threads and in
-// rooms alike: each hand-off resolves the nearest Chief conversation up its chain (docs/approval-levels.md).
-import type { ApprovalMode } from "../../shared/approval-mode.ts";
+// rooms alike: each hand-off resolves the nearest Chief conversation up its chain (docs/approval-levels.md). No hand-off
+// runs above the level of the turn that asked for it.
+import { approvalModeWidens, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { delegatedApprovalMode } from "../auto-approve.ts";
 import { chiefLevel } from "../chief-level.ts";
 import type { HandoffView, RoomAddress } from "../coordinator.ts";
+import { askerCap } from "../runtime/level.ts";
 import type { BotRecord, Store } from "../store.ts";
 
-/** A conversation that hands work on, and the node its turn runs: its parents lead up the chain. */
-export type Hop = Pick<HandoffView, "botId" | "threadId" | "parentId">;
+/** A conversation that hands work on, and the node its turn runs: its parents lead up the chain, and its level caps the
+ * work it hands out. */
+export type Hop = Pick<HandoffView, "botId" | "threadId" | "parentId"> & Partial<Pick<HandoffView, "level">>;
 
 export interface DelegatedLevelDeps {
   store: Pick<Store, "bot" | "projectBotForTask" | "taskByThread" | "patchTask" | "appendMessage">;
@@ -54,12 +57,13 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
 
   /** The teammate's thread switches to the level the work came down with, keeps it, and says so once. */
   function apply(from: BotRecord, fromThreadId: string, fromNodeId: string | undefined, target: BotRecord, threadId: string): void {
-    const parentId = fromNodeId ? deps.node(fromNodeId)?.parentId : undefined;
+    const asker = fromNodeId ? deps.node(fromNodeId) : undefined;
     const own = deps.turnLevel(store.projectBotForTask(target.id, threadId) ?? target, false, threadId);
-    const passed = handedDown({ botId: from.id, threadId: fromThreadId, ...(parentId ? { parentId } : {}) }, target, own);
-    if (!passed || store.taskByThread(target.id, threadId)?.approvalMode === passed.level) return;
-    store.patchTask(target.id, threadId, { approvalMode: passed.level, autoApprove: false, alwaysAllow: [] });
-    const name = NAMES[passed.level] ?? passed.level;
+    const passed = handedDown({ botId: from.id, threadId: fromThreadId, ...(asker?.parentId ? { parentId: asker.parentId } : {}) }, target, own);
+    const level = passed && askerCap(passed.level, asker?.level, deps.driverKind(target));
+    if (!passed || !level || !approvalModeWidens(own, level) || store.taskByThread(target.id, threadId)?.approvalMode === level) return;
+    store.patchTask(target.id, threadId, { approvalMode: level, autoApprove: false, alwaysAllow: [] });
+    const name = NAMES[level] ?? level;
     const via = passed.chief.id === from.id ? "" : `from ${passed.chief.name}, `;
     store.appendMessage(threadId, {
       role: "bot",
@@ -78,10 +82,11 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
     riding.set(threadId, { generation, from });
     const own = deps.turnLevel(store.projectBotForTask(target.id, threadId) ?? target, true, threadId);
     const passed = handedDown(from, target, own);
+    const level = passed && askerCap(passed.level, from.level, deps.driverKind(target));
     const sender = store.bot(from.botId);
-    if (!passed || !sender || (workId && announced.has(workId))) return;
+    if (!passed || !level || !approvalModeWidens(own, level) || !sender || (workId && announced.has(workId))) return;
     if (workId) { if (announced.size >= 10_000) announced.clear(); announced.add(workId); }
-    const name = NAMES[passed.level] ?? passed.level;
+    const name = NAMES[level] ?? level;
     const via = passed.chief.id === sender.id ? "" : `from ${passed.chief.name}, `;
     store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `${name}: handed on by ${sender.name}, ${via}a Chief of Staff on ${name}`, ok: true } });
   }
@@ -90,14 +95,14 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
   function ridingLevel(bot: BotRecord, threadId: string, generation: string | undefined, own: ApprovalMode): ApprovalMode {
     const ride = riding.get(threadId);
     if (!ride || ride.generation !== generation || deps.guestDriven(threadId)) return own;
-    return handedDown(ride.from, bot, own)?.level ?? own;
+    return askerCap(handedDown(ride.from, bot, own)?.level ?? own, ride.from.level, deps.driverKind(bot));
   }
 
   /** A room thread is shared, so a Chief's level rides the hand-off (`source`, the requester's node) and never lands on it. */
   function roomTurn(bot: BotRecord, threadId: string, source: Hop | undefined): ApprovalMode {
     if (deps.guestDriven(threadId)) return "ask";
     const own = deps.turnLevel(bot, source !== undefined, threadId);
-    return handedDown(source, bot, own)?.level ?? own;
+    return askerCap(handedDown(source, bot, own)?.level ?? own, source?.level, deps.driverKind(bot));
   }
 
   /** For the hand-off's record: the level its target really runs at and, when that is the level its chain brought down, the

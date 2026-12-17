@@ -30,12 +30,11 @@ describe("createCoordinator", () => {
       expect(coordinator).toBeInstanceOf(RuntimeCoordinator);
       const chief = { botId: "chief", threadId: "chief-chat" };
       coordinator.beginTurn({ id: "gen-1", address: chief, brief: "Ship it", level: "ask", origin: { kind: "user", request: "Ship it" } });
-      const { node, duplicate } = coordinator.enqueue(chief, "gen-1", undefined, { botId: "builder", threadId: "builder-work" }, "Build it");
-      expect(duplicate).toBe(false);
+      const node = coordinator.enqueue(chief, "gen-1", undefined, { botId: "builder", threadId: "builder-work" }, "Build it");
       expect(node).toMatchObject({ status: "queued", botId: "builder", parentId: "gen-1", kind: "work" });
-      const { node: asked } = coordinator.enqueue(chief, "gen-1", undefined, { botId: "tester", threadId: "tester-work" },
+      const asked = coordinator.enqueue(chief, "gen-1", undefined, { botId: "tester", threadId: "tester-work" },
         "Is staging up?", { mode: "consult", doneWhen: "a yes or a no" });
-      const { node: told } = coordinator.enqueue(chief, "gen-1", undefined, { botId: "ops", threadId: "ops-work" }, "FYI", { mode: "notify" });
+      const told = coordinator.enqueue(chief, "gen-1", undefined, { botId: "ops", threadId: "ops-work" }, "FYI", { mode: "notify" });
       const rows = readHandoffs(dir);
       expect(rows.map((row) => [row.id, row.status])).toEqual([["gen-1", "source"], [node.id, "queued"], [asked.id, "queued"], [told.id, "queued"]]);
       expect(rows[0]).toMatchObject({ origin: { kind: "user", request: "Ship it" }, mode: "work", reply: "resume" });

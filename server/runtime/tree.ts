@@ -1,6 +1,6 @@
 // "Since this turn began" is read from event ids (one global order), never timestamps: a clock can step back.
 import type { RuntimeStore } from "./store.ts";
-import { terminal, type Assignment, type Mode, type Owner, type TurnEvidence } from "./types.ts";
+import { terminal, type Assignment, type Mode, type Owner } from "./types.ts";
 
 export const CUT_TWICE = "Interrupted by another dusk bot restart after resuming once; not resumed again. Some of its steps may already have taken effect.";
 
@@ -35,35 +35,6 @@ export function outwardDetail(labels: readonly string[]): string {
 export const outwardInterrupted = (a: Assignment): boolean =>
   a.outcome === "interrupted" && (a.outcomeDetail?.startsWith(INTERRUPTED_OUTWARD) ?? false);
 
-export const NO_PROGRESS_STRIKES = 2;
-export const SAME_ERROR_STRIKES = 3;
-const ERROR_TEXT_MAX = 200;
-const STOP_TEXT_MAX = 300;
-
-export type LoopGuard = NonNullable<Assignment["guard"]>;
-
-export function nextGuard(previous: LoopGuard | undefined, evidence: TurnEvidence | undefined): LoopGuard {
-  const before = previous?.stale ?? 0;
-  const stale = evidence?.okToolCalls === undefined ? before : evidence.okToolCalls === 0 ? before + 1 : 0;
-  const fresh = (evidence?.errors ?? []).map(text => clip(text.trim(), ERROR_TEXT_MAX)).filter(Boolean);
-  const errors = [...(previous?.errors ?? []), ...fresh].slice(-SAME_ERROR_STRIKES);
-  return { stale, errors };
-}
-
-export function loopStop(guard: LoopGuard, text: string): { reason: string; detail: string } | undefined {
-  if (guard.stale >= NO_PROGRESS_STRIKES) {
-    return { reason: `${guard.stale} continuations without a successful tool call`,
-      detail: `Stopped after ${guard.stale} continuations without progress: ${clip(text.trim(), STOP_TEXT_MAX)}` };
-  }
-  const [first] = guard.errors;
-  if (first !== undefined && guard.errors.length >= SAME_ERROR_STRIKES && guard.errors.every(error => error === first)) {
-    return { reason: `the same error ${SAME_ERROR_STRIKES} times`, detail: `Stopped after ${SAME_ERROR_STRIKES} identical errors: ${first}` };
-  }
-  return undefined;
-}
-
-export const duration = (ms: number): string => ms >= 60_000 ? `${Math.floor(ms / 60_000)}m` : `${Math.floor(ms / 1000)}s`;
-
 export const clip = (text: string, max: number): string => text.length > max ? text.slice(0, max) : text;
 
 export const isTerminal = (a: Assignment): boolean => terminal(a.status);
@@ -74,9 +45,8 @@ export const awaited = (children: readonly Assignment[]): Assignment[] => childr
  * the rest of the work moves on while the person acts on it. Another card park waits on its card. */
 export const asking = (a: Assignment): boolean => a.status === "needs_input" && (!(a.cards && a.cards.length > 0) || a.level === "full");
 
-/** A one-way notice from the turn running `parent` back into the conversation that handed it that work with reply none.
- * Nothing returns from such work on its own, so this is the only way its answer gets back: the ancestor rule lets it
- * through, but never as new work and never into another conversation of that bot. */
+/** A one-way notice from the turn running `parent` back into the conversation that handed it that work with reply none:
+ * nothing returns from such work on its own, so this is the only way its answer gets back. */
 export const answersSender = (parent: Assignment | undefined, mode: Mode, target: { botId: string; threadId: string; groupId?: string | undefined }): boolean =>
   mode === "notify" && parent?.reply === "none" && parent.requester.botId === target.botId && parent.requester.threadId === target.threadId
   && parent.assignee.destination.groupId === undefined && target.groupId === undefined;

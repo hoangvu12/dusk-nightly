@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { COMPUTER_UNREACHABLE } from "../../shared/computer-unreachable.ts";
 
 import { checkInvariants } from "./invariants.ts";
-import { Runtime, type BeginRequest } from "./runtime.ts";
+import { PARENT_NOT_ACTIVE, Runtime, type BeginRequest } from "./runtime.ts";
 import { openRuntimeStore, type RuntimeStore } from "./store.ts";
-import { CUT_TWICE, INTERRUPTED_OUTWARD, loopStop, nextGuard, outwardDetail } from "./tree.ts";
+import { CUT_TWICE, INTERRUPTED_OUTWARD, outwardDetail } from "./tree.ts";
 import type { Assignment, Clock, EnqueueRequest, Limits, RunInput, RunResult, TurnRunner } from "./types.ts";
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -148,7 +148,6 @@ describe("Runtime: one tree, one lane", () => {
     const row = inner.get(child.id)!;
     expect(row).toMatchObject({ status: "queued", executions: 0 });
     expect(inner.events(child.id).map(e => e.kind)).toEqual(["enqueued"]);
-    expect(inner.get(root.id)?.budgets?.executions).toBe(1);
     w.runtime.tick();
     expect(w.runner.runs).toHaveLength(1);
     expect(w.runner.runs[0]!.a.status).toBe("running");
@@ -157,74 +156,51 @@ describe("Runtime: one tree, one lane", () => {
     invariants(w);
   });
 
-  it("dedupes the same brief under one parent and runs it again only with rework", async () => {
+  it("takes the same brief to the same teammate twice as two requests", async () => {
     const w = world();
     const root = w.runtime.begin(beginReq());
     const first = ok(w.runtime.enqueue(toBot("builder", root.id)));
-    const again = w.runtime.enqueue(toBot("builder", root.id));
-    expect(again).toMatchObject({ ok: true, duplicate: true, assignment: { id: first.id } });
-    expect(w.store.get(root.id)?.budgets?.requests).toBe(1);
-    w.runtime.tick(); await flush();
-    expect(w.store.get(first.id)?.status).toBe("completed");
-    expect(w.runtime.enqueue(toBot("builder", root.id))).toMatchObject({ ok: true, duplicate: true, assignment: { id: first.id } });
-    const rework = ok(w.runtime.enqueue(toBot("builder", root.id, undefined, { rework: true })));
-    expect(rework.id).not.toBe(first.id);
-    expect(rework.rework).toBe(true);
-    const elsewhere = ok(w.runtime.enqueue(toBot("builder", root.id, undefined,
-      { assignee: { botId: "builder", destination: { kind: "room_thread", threadId: "room-1", groupId: "g1" } } })));
-    expect(elsewhere.id).not.toBe(rework.id);
-    w.runtime.tick(); await flush();
+    const again = ok(w.runtime.enqueue(toBot("builder", root.id)));
+    expect(again.id).not.toBe(first.id);
+    w.runtime.tick(); await flush(); w.runtime.tick(); await flush();
+    expect([w.store.get(first.id)?.status, w.store.get(again.id)?.status]).toEqual(["completed", "completed"]);
     invariants(w);
   });
 
-  it("refuses with typed reasons: a parent that is not running, an ancestor, depth, the request budget, the host", () => {
-    const w = world(undefined, { depth: 2, requests: 3 });
+  it("refuses only an asker with no active turn and what the host refuses: no ancestor, depth or request limit", () => {
+    const w = world();
     const root = w.runtime.begin(beginReq());
-    expect(w.runtime.enqueue(toBot("builder", "nope"))).toMatchObject({ ok: false, outcome: "refused", reason: /no longer exists/ });
-    expect(w.runtime.enqueue(toBot("chief", root.id))).toMatchObject({ ok: false, outcome: "refused", reason: /ancestor/ });
+    expect(w.runtime.enqueue(toBot("builder", "nope"))).toEqual({ ok: false, reason: PARENT_NOT_ACTIVE });
     const lead = ok(w.runtime.enqueue(toBot("lead", root.id)));
-    expect(w.runtime.enqueue(toBot("builder", lead.id))).toMatchObject({ ok: false, outcome: "refused", reason: /not running/ });
-    w.runtime.tick();
-    expect(w.store.get(lead.id)?.status).toBe("running");
-    const deep = ok(w.runtime.enqueue({ ...toBot("builder", lead.id), requester: { kind: "bot_turn", botId: "lead", threadId: "lead-work" } }));
-    expect(deep.depth).toBe(2);
-    expect(w.runtime.enqueue({ ...toBot("tester", deep.id), requester: { kind: "bot_turn", botId: "builder", threadId: "builder-work" } }))
-      .toMatchObject({ ok: false, outcome: "refused", reason: /not running/ });
-    w.runtime.tick();
-    expect(w.runtime.enqueue({ ...toBot("tester", deep.id), requester: { kind: "bot_turn", botId: "builder", threadId: "builder-work" } }))
-      .toMatchObject({ ok: false, outcome: "refused", reason: /depth/ });
+    expect(w.runtime.enqueue(toBot("builder", lead.id))).toEqual({ ok: false, reason: PARENT_NOT_ACTIVE });
+    expect(w.runtime.enqueue(toBot("chief", root.id)).ok).toBe(true);
+    let asker = lead;
+    for (const bot of ["a", "b", "c", "d", "e"]) {
+      w.runtime.tick();
+      expect(w.store.get(asker.id)?.status).toBe("running");
+      asker = ok(w.runtime.enqueue({ ...toBot(bot, asker.id), requester: { kind: "bot_turn", botId: asker.assignee.botId, threadId: asker.assignee.destination.threadId } }));
+    }
+    expect(asker.depth).toBe(6);
+    for (let i = 0; i < 30; i++) expect(w.runtime.enqueue(toBot(`r${i}`, root.id)).ok).toBe(true);
     w.runner.validateAnswer = "No route to that bot";
-    expect(w.runtime.enqueue(toBot("ops", root.id))).toMatchObject({ ok: false, outcome: "refused", reason: "No route to that bot" });
-    w.runner.validateAnswer = undefined;
-    expect(w.runtime.enqueue(toBot("reviewer", root.id)).ok).toBe(true);
-    expect(w.runtime.enqueue(toBot("writer", root.id))).toMatchObject({ ok: false, outcome: "budget", reason: /Request budget/ });
-    expect(w.store.events(root.id).some(e => e.kind === "budget")).toBe(true);
-    expect(w.store.all()).toHaveLength(4);
+    expect(w.runtime.enqueue(toBot("ops", root.id))).toEqual({ ok: false, reason: "No route to that bot" });
   });
 
-  it("renews the root's budgets on progress, and never refuses the owed resume turn", async () => {
-    const w = world(undefined, { requests: 2, executions: 2 });
-    const root = w.runtime.begin(beginReq());
-    const a = ok(w.runtime.enqueue(toBot("a", root.id)));
-    const b = ok(w.runtime.enqueue(toBot("b", root.id)));
-    expect(w.runtime.enqueue(toBot("c", root.id))).toMatchObject({ ok: false, outcome: "budget" });
+  it("lowers a helper above its asker's level to the asker's, and says so in its envelope", () => {
+    const w = world();
+    const root = w.runtime.begin(beginReq({ level: "edits" }));
+    const helper = ok(w.runtime.enqueue(toBot("builder", root.id, "Build it", { levels: { own: "full" } })));
+    expect(helper).toMatchObject({ level: "edits", levelSource: "asker" });
+    const lower = ok(w.runtime.enqueue(toBot("tester", root.id, "Test it", { levels: { own: "ask" } })));
+    expect(lower).toMatchObject({ level: "ask", levelSource: "own" });
+    const noEdits = ok(w.runtime.enqueue(toBot("writer", root.id, "Write it", { levels: { own: "full" }, driverKind: "codex" })));
+    expect(noEdits).toMatchObject({ level: "ask", levelSource: "asker" });
     w.runtime.tick();
-    expect(w.store.get(a.id)?.status).toBe("running");
-    expect(w.store.get(b.id)).toMatchObject({ status: "failed", outcome: "budget" });
-    await flush();
-    expect(w.store.get(root.id)?.budgets).toMatchObject({ requests: 0, executions: 0, wakes: 1 });
-    expect(w.runtime.enqueue(toBot("c", root.id)).ok).toBe(true);
-    w.runtime.end(root.id, { ok: true, text: "waiting" });
-    w.runtime.tick(); await flush(); w.runtime.tick();
-    expect(w.store.get(root.id)?.status).toBe("running");
-    expect(w.runner.runs.at(-1)?.a.id).toBe(root.id);
-    await flush();
-    expect(w.store.get(root.id)?.status).toBe("completed");
-    invariants(w);
+    expect(w.runner.runs.find(r => r.a.id === helper.id)?.input.envelope).toContain("Your level for this is Edits, lowered to @chief's level: a helper never runs above the turn that asked for it");
   });
 
-  it("expires a queue entry that never started and a question nobody answered, never as completed", async () => {
-    const w = world(undefined, { queueMs: 1_000, inputWaitMs: 5_000 });
+  it("keeps a queue entry that cannot start waiting, and expires a question nobody answered, never as completed", async () => {
+    const w = world(undefined, { inputWaitMs: 5_000 });
     const root = w.runtime.begin(beginReq());
     w.runner.canStartAnswer = "builder is busy on another thread";
     const stuck = ok(w.runtime.enqueue(toBot("builder", root.id)));
@@ -235,12 +211,12 @@ describe("Runtime: one tree, one lane", () => {
     w.runner.canStartAnswer = "builder's room turn is running";
     w.runtime.tick();
     expect(w.store.events(stuck.id).filter(e => e.kind === "held").map(e => e.detail)).toEqual(["builder is busy on another thread", "builder's room turn is running"]);
-    w.clock.advance(1_001);
+    w.clock.advance(7 * 24 * 60 * 60_000);
     w.runtime.tick();
-    expect(w.store.get(stuck.id)).toMatchObject({ status: "failed", outcome: "expired", outcomeDetail: "never started" });
-    expect(w.runner.reports.map(r => r.a.id)).toEqual([stuck.id]);
+    expect(w.store.get(stuck.id)?.status).toBe("queued");
+    expect(w.runner.reports).toEqual([]);
     w.runner.canStartAnswer = true;
-    w.runner.script = () => ({ kind: "needs_input", question: "Which bucket?" });
+    w.runner.script = a => a.assignee.botId === "ops" ? { kind: "needs_input", question: "Which bucket?" } : undefined;
     const asks = ok(w.runtime.enqueue(toBot("ops", root.id)));
     w.runtime.tick(); await flush();
     expect(w.store.get(asks.id)).toMatchObject({ status: "needs_input", question: "Which bucket?" });
@@ -288,43 +264,21 @@ describe("Runtime: one tree, one lane", () => {
     invariants(w);
   });
 
-  it("stalls a turn with no activity on the monotonic clock, and a tree with no progress, but never a parked tree", async () => {
-    const w = world(() => "hold", { turnStallMs: 1_000, stallMs: 10_000 });
+  it("never stalls a quiet turn or an idle tree on its own: work waits however long it takes", async () => {
+    const w = world(() => "hold");
     const root = w.runtime.begin(beginReq());
     const a = ok(w.runtime.enqueue(toBot("a", root.id)));
     w.runtime.tick();
-    const signal = w.runner.runs[0]!.signal;
-    w.clock.advance(900);
-    w.runtime.progress(a.id);
-    w.clock.advance(900);
+    w.runtime.end(root.id, { ok: true, text: "" });
+    w.clock.advance(7 * 24 * 60 * 60_000);
     w.runtime.tick();
     expect(w.store.get(a.id)?.status).toBe("running");
-    w.clock.advance(200);
-    w.runtime.tick();
-    expect(w.store.get(a.id)).toMatchObject({ status: "failed", outcome: "stalled" });
-    expect(signal.aborted).toBe(true);
-    expect(w.store.inbox({ threadId: "chief-chat" }).map(i => i.kind)).toEqual(["stalled"]);
-    await w.runner.release(a.id, { kind: "completed", text: "too late" });
-    expect(w.store.get(a.id)?.result).not.toBe("too late");
-    w.runner.script = n => n.assignee.botId === "b" ? { kind: "needs_input", question: "?" } : undefined;
-    const b = ok(w.runtime.enqueue(toBot("b", root.id)));
-    w.runtime.tick(); await flush();
-    w.runtime.end(root.id, { ok: true, text: "" });
-    w.clock.advance(10_001);
-    w.runtime.tick(); await flush();
     expect(w.store.get(root.id)?.status).toBe("waiting");
-    expect(w.runner.runs.filter(r => r.a.id === root.id).map(r => r.input.asked?.map(c => c.id))).toEqual([[b.id]]);
-    w.runtime.answer(b.id, "yes");
-    w.runner.canStartAnswer = false;
-    w.clock.advance(10_001);
-    w.runtime.tick();
-    expect(w.store.get(root.id)).toMatchObject({ status: "failed", outcome: "stalled" });
-    expect(w.store.get(b.id)).toMatchObject({ status: "failed", outcome: "stalled" });
-    expect(w.store.events(root.id).some(e => e.kind === "stalled")).toBe(true);
-    expect(w.runner.reports.map(r => r.a.id)).toEqual([a.id, b.id, root.id]);
+    expect(w.runner.runs[0]!.signal.aborted).toBe(false);
+    await w.runner.release(a.id, { kind: "completed", text: "done at last" });
+    expect(w.store.get(a.id)).toMatchObject({ status: "completed", result: "done at last" });
     invariants(w);
   });
-
   it("reconciles a restart from stored data: rerun once, cut after handing out work, re-park, fail a rerun cut again", async () => {
     const store = openRuntimeStore(":memory:");
     const first = world(() => "hold", {}, store);
@@ -799,7 +753,6 @@ describe("Runtime: what the host relies on for the new modes and openers", () =>
     const consult = ok(w.runtime.enqueue(toBot("builder", root.id, "Is the export done?", { mode: "consult" })));
     expect(consult.id).not.toBe(work.id);
     expect(consult).toMatchObject({ mode: "consult", reply: "resume" });
-    expect(w.runtime.enqueue(toBot("builder", root.id, "Is the export done?", { mode: "consult" }))).toMatchObject({ ok: true, duplicate: true, assignment: { id: consult.id } });
     w.runtime.tick(); await flush(); w.runtime.tick(); await flush();
     w.runtime.end(root.id, { ok: true, text: "" });
     w.runtime.tick(); await flush();
@@ -834,25 +787,34 @@ describe("Runtime: a root's later executions (every turn a root)", () => {
     invariants(w);
   });
 
-  it("end() with continue queues the continued turn; the count survives the dispatch that consumed the continuation and the budget is not renewed", async () => {
+  it("end() with continue queues the continued turn; the count survives the dispatch that consumed the continuation", async () => {
     const w = world((_a, input) => input.turn === "continued" && input.continuation?.note === "Cap 1."
-      ? { kind: "continue", text: "second half", note: "Cap 2.", handoffPath: "/h/2.md" } : undefined, { executions: 10 });
+      ? { kind: "continue", text: "second half", note: "Cap 2.", handoffPath: "/h/2.md" } : undefined);
     const root = w.runtime.begin(beginReq());
-    expect(w.store.get(root.id)?.budgets?.executions).toBe(1);
     w.runtime.end(root.id, { ok: true, text: "first half", continue: { note: "Cap 1.", handoffPath: "/h/1.md" }, evidence: { commands: 2 } });
     expect(w.store.get(root.id)).toMatchObject({ status: "queued", result: "first half", evidence: { commands: 2 },
-      continuation: { note: "Cap 1.", handoffPath: "/h/1.md", count: 1 }, budgets: { executions: 1 } });
+      continuation: { note: "Cap 1.", handoffPath: "/h/1.md", count: 1 } });
     w.runtime.tick();
     expect(w.runner.runs[0]!.input).toMatchObject({ turn: "continued", resumed: true, continuation: { note: "Cap 1.", handoffPath: "/h/1.md" } });
     expect(w.runner.runs[0]!.a.continuation).toBeUndefined();
-    expect(w.store.get(root.id)?.budgets?.executions).toBe(2);
     await flush();
-    expect(w.store.get(root.id)).toMatchObject({ status: "queued", result: "second half", continuation: { note: "Cap 2.", handoffPath: "/h/2.md", count: 2 }, budgets: { executions: 2 } });
+    expect(w.store.get(root.id)).toMatchObject({ status: "queued", result: "second half", continuation: { note: "Cap 2.", handoffPath: "/h/2.md", count: 2 } });
     w.runtime.tick();
     expect(w.runner.runs[1]!.input).toMatchObject({ turn: "continued", continuation: { note: "Cap 2.", handoffPath: "/h/2.md" } });
     await flush();
-    expect(w.store.get(root.id)).toMatchObject({ status: "completed", executions: 3, budgets: { executions: 3 } });
+    expect(w.store.get(root.id)).toMatchObject({ status: "completed", executions: 3 });
     expect(w.store.events(root.id).filter(e => e.kind === "continued").map(e => e.detail)).toEqual(["queued: Cap 1.", "queued: Cap 2."]);
+    invariants(w);
+  });
+
+  it("keeps continuing a turn that makes no progress and hits the same error: no strike stops it", async () => {
+    const w = world((_a, input) => (input.continuation?.note ?? "").length < 8
+      ? { kind: "continue", text: "still stuck", note: `${input.continuation?.note ?? "Cap"}.`, evidence: { okToolCalls: 0, errors: ["E"] } } : undefined);
+    const root = w.runtime.begin(beginReq());
+    w.runtime.end(root.id, { ok: true, text: "stuck", continue: { note: "Cap" }, evidence: { okToolCalls: 0, errors: ["E"] } });
+    for (let i = 0; i < 8; i++) { w.runtime.tick(); await flush(); }
+    expect(w.store.get(root.id)).toMatchObject({ status: "completed", outcome: "done" });
+    expect(w.store.events(root.id).filter(e => e.kind === "continued").length).toBeGreaterThan(3);
     invariants(w);
   });
 
@@ -1040,7 +1002,7 @@ describe("Runtime: a cut turn that already acted outward (contract §5)", () => 
   });
 });
 
-describe("tree.ts: the outward wording and the loop guard", () => {
+describe("tree.ts: the outward wording", () => {
   it("outwardDetail dedupes, trims and clips the labels, names at most four as verb phrases, and keeps the exact prefix and close", () => {
     expect(outwardDetail(["git push", "git push", "  GMAIL_SEND_EMAIL  "]))
       .toBe("Interrupted by a dusk bot restart after it already pushed (git push), sent an email (GMAIL_SEND_EMAIL); not resumed, so nothing is done twice.");
@@ -1051,29 +1013,6 @@ describe("tree.ts: the outward wording and the loop guard", () => {
     expect(long).toMatch(/^Interrupted by a dusk bot restart after it already pushed \(git push [^)]{0,40}\); not resumed, so nothing is done twice\.$/);
     expect(long.length).toBeLessThan(200);
     expect(outwardDetail(["a\nb\tc"])).toContain("(a b c)");
-  });
-
-  it("nextGuard counts consecutive no-progress continuations, resets on progress, leaves unknown evidence alone, and keeps the last three errors clipped", () => {
-    expect(nextGuard(undefined, undefined)).toEqual({ stale: 0, errors: [] });
-    expect(nextGuard(undefined, { okToolCalls: 0 })).toEqual({ stale: 1, errors: [] });
-    expect(nextGuard({ stale: 1, errors: [] }, { okToolCalls: 0 })).toEqual({ stale: 2, errors: [] });
-    expect(nextGuard({ stale: 1, errors: ["E"] }, { okToolCalls: 2 })).toEqual({ stale: 0, errors: ["E"] });
-    expect(nextGuard({ stale: 1, errors: ["E"] }, { commands: 3 })).toEqual({ stale: 1, errors: ["E"] });
-    expect(nextGuard({ stale: 1, errors: ["E"] }, undefined)).toEqual({ stale: 1, errors: ["E"] });
-    expect(nextGuard({ stale: 0, errors: ["A", "B"] }, { errors: ["C", "D"] })).toEqual({ stale: 0, errors: ["B", "C", "D"] });
-    expect(nextGuard(undefined, { errors: ["", "  ", " E "] })).toEqual({ stale: 0, errors: ["E"] });
-    expect(nextGuard(undefined, { errors: ["x".repeat(300)] }).errors[0]).toHaveLength(200);
-  });
-
-  it("loopStop stops on two stale continuations or three identical errors, with the reason for the event and the detail for the outcome", () => {
-    expect(loopStop({ stale: 0, errors: [] }, "x")).toBeUndefined();
-    expect(loopStop({ stale: 1, errors: ["E", "E"] }, "x")).toBeUndefined();
-    expect(loopStop({ stale: 0, errors: ["E", "F", "E"] }, "x")).toBeUndefined();
-    expect(loopStop({ stale: 2, errors: [] }, ` still going ${"y".repeat(400)}`))
-      .toEqual({ reason: "2 continuations without a successful tool call", detail: `Stopped after 2 continuations without progress: ${`still going ${"y".repeat(400)}`.slice(0, 300)}` });
-    expect(loopStop({ stale: 3, errors: [] }, "x")?.detail).toBe("Stopped after 3 continuations without progress: x");
-    expect(loopStop({ stale: 0, errors: ["E", "E", "E"] }, "x")).toEqual({ reason: "the same error 3 times", detail: "Stopped after 3 identical errors: E" });
-    expect(loopStop({ stale: 2, errors: ["E", "E", "E"] }, "x")?.reason).toBe("2 continuations without a successful tool call");
   });
 });
 
@@ -1312,7 +1251,7 @@ describe("Runtime: at Full access a question is its requester's to answer, and o
 
   it("resumes the requester with the question; unanswered when that turn ends, the asker goes on with its default", async () => {
     const w = world(decides);
-    const root = w.runtime.begin(beginReq());
+    const root = w.runtime.begin(beginReq({ level: "full" }));
     const builder = ok(w.runtime.enqueue(full("builder", root.id)));
     w.runtime.end(root.id, { ok: true, text: "Handed out" });
     w.runtime.tick(); await flush();
@@ -1339,7 +1278,7 @@ describe("Runtime: at Full access a question is its requester's to answer, and o
 
   it("takes the requester's own answer, given while its turn carries the question, over the default", async () => {
     const w = world((a, input) => a.assignee.botId === "chief" && input.asked?.length ? "hold" : decides(a, input));
-    const root = w.runtime.begin(beginReq());
+    const root = w.runtime.begin(beginReq({ level: "full" }));
     const builder = ok(w.runtime.enqueue(full("builder", root.id)));
     w.runtime.end(root.id, { ok: true, text: "Handed out" });
     w.runtime.tick(); await flush();
@@ -1356,7 +1295,7 @@ describe("Runtime: at Full access a question is its requester's to answer, and o
 
   it("goes on with the default at once when nothing would take a turn for it: a one-way notice, or a poll root", async () => {
     const w = world(decides);
-    const root = w.runtime.begin(beginReq());
+    const root = w.runtime.begin(beginReq({ level: "full" }));
     const notice = ok(w.runtime.enqueue(full("builder", root.id, { mode: "notify", reply: "none" })));
     w.runtime.end(root.id, { ok: true, text: "Told the builder" });
     w.runtime.tick(); await flush();
@@ -1376,7 +1315,7 @@ describe("Runtime: at Full access a question is its requester's to answer, and o
   it("goes on with the default when the requester's carrying turn is cut by a restart after handing out more work", async () => {
     const store = openRuntimeStore(":memory:");
     const first = world((a, input) => a.assignee.botId === "chief" && input.asked?.length ? "hold" : a.assignee.botId === "tester" ? "hold" : decides(a, input), {}, store);
-    const root = first.runtime.begin(beginReq());
+    const root = first.runtime.begin(beginReq({ level: "full" }));
     const builder = ok(first.runtime.enqueue(full("builder", root.id)));
     first.runtime.end(root.id, { ok: true, text: "Handed out" });
     first.runtime.tick(); await flush();
@@ -1394,7 +1333,7 @@ describe("Runtime: at Full access a question is its requester's to answer, and o
   it("hears at once of what only the person can do and carries on with the rest; the card's work resumes when they act", async () => {
     const w = world((a, input) => a.assignee.botId === "builder" && input.answer === undefined
       ? { kind: "needs_input", question: "Waiting on the person: sign in to notion.so", cards: ["msg-1"] } : undefined);
-    const root = w.runtime.begin(beginReq());
+    const root = w.runtime.begin(beginReq({ level: "full" }));
     const builder = ok(w.runtime.enqueue(full("builder", root.id)));
     const tester = ok(w.runtime.enqueue(full("tester", root.id)));
     w.runtime.end(root.id, { ok: true, text: "Handed out" });

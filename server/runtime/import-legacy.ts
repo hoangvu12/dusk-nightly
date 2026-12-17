@@ -74,7 +74,6 @@ export function importLegacyHandoffs(store: RuntimeStore, file: string, now: num
         ...(n.requestBatchKey ? { batchKey: n.requestBatchKey } : {}),
         ...(terminal ? { finishedAt: n.lastProgressAt ?? now, outcome: status === "completed" ? "done" : status === "failed" ? "provider_error" : "stopped",
           ...(n.reported ? { reportedAt: n.lastProgressAt ?? now } : {}) } : {}),
-        ...(!parent ? { budgets: { since: now, requests: 0, executions: 0, wakes: 0 } } : {}),
       } as Assignment;
       store.insert(row, { kind: "enqueued", at: now, detail: `imported from room-handoffs.json as ${n.status}` });
       if (status === "running" || status === "waiting" || status === "resume") {
@@ -207,7 +206,7 @@ export function importLegacyDelegations(store: RuntimeStore, dataDir: string, no
           assignee: { botId: sourceBotId, destination: { kind: "standing_thread", threadId } },
           mode: "work", reply: external ? "poll" : "resume", brief: "", status: awaited ? "waiting" : "completed",
           level: "ask", levelSource: "own", executions: 1, restarts: 0, createdAt, startedAt: createdAt, lastActivityAt: now,
-          result: "", rework: false, budgets: { since: now, requests: 0, executions: 0, wakes: 0 }, version: 1,
+          result: "", rework: false, version: 1,
           ...(awaited ? {} : { outcome: "done" as const, finishedAt: now, reportedAt: now }),
         };
         store.insert(root, { kind: "enqueued", at: now, detail: "queued: root, imported from delegations.json" });
@@ -252,7 +251,7 @@ export function importLegacyDelegations(store: RuntimeStore, dataDir: string, no
           assignee: { botId: sourceBotId, destination: { kind: "standing_thread", threadId: receipt.sourceThreadId } },
           mode: "work", reply: "resume", brief: "", status: "completed", outcome: "done", level: "ask", levelSource: "own",
           executions: 1, restarts: 0, createdAt, startedAt: createdAt, lastActivityAt: finishedAt, finishedAt, reportedAt: finishedAt,
-          result: "", rework: false, budgets: { since: now, requests: 0, executions: 0, wakes: 0 }, version: 1,
+          result: "", rework: false, version: 1,
         };
         store.insert(root, { kind: "enqueued", at: now, detail: "queued: root, imported from delegation-receipts.json" });
         store.update(root, { kind: "started", at: now, detail: `running: turn 1 (host), level ${root.level}` });

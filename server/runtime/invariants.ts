@@ -98,15 +98,6 @@ export function checkInvariants(store: RuntimeStore, live: { running: Set<string
       else if (parent.depth + 1 !== a.depth) problems.push(`tree ${label}: depth ${a.depth} under depth ${parent.depth}`);
     } else if (a.rootId !== a.id || a.depth !== 0) problems.push(`tree ${label}: a root must be its own root at depth 0`);
   }
-  for (const [parentId, siblings] of childrenOf) {
-    const seen = new Map<string, number>();
-    for (const c of siblings) {
-      const key = JSON.stringify([c.brief, c.mode, c.assignee.botId, c.assignee.destination.threadId, c.assignee.destination.groupId ?? ""]);
-      const count = seen.get(key) ?? 0;
-      if (count > 0 && !c.rework) problems.push(`I3 ${c.id}: the same brief under ${parentId} without rework`);
-      seen.set(key, count + 1);
-    }
-  }
   const items = new Map<string, InboxItem>();
   for (const a of rows) for (const item of store.inbox(wakeOwner(a))) items.set(item.id, item);
   const perAssignment = new Map<string, number>();

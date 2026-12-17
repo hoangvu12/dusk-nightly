@@ -75,7 +75,7 @@ export type Outcome =
   | "duplicate";
 
 export type Level = ApprovalMode;
-export type LevelSource = "own" | "chief" | "engine_cap";
+export type LevelSource = "own" | "chief" | "engine_cap" | "asker";
 
 export interface Assignment {
   id: string;
@@ -120,8 +120,7 @@ export interface Assignment {
   /** The report reached the requester's conversation. */
   reportedAt?: number;
   deliveredAt?: number;
-  /** The same brief to the same assignee under one parent is one request;
-   * a repeat lands on it unless rework is set. */
+  /** Sent again as a correction, a re-check or a retry of finished work. */
   rework: boolean;
   /** While parked: the exact question for the person. */
   /** Its reply only acknowledged: its requester takes no turn for it (status-reply.ts). */
@@ -135,17 +134,12 @@ export interface Assignment {
   answer?: string;
   /** Who gave `answer` when the person did not: a bot that passed one on or decided it, or nobody (the default). */
   answeredBy?: Answerer;
-  /** On a root only: the budget window since its last durable progress. */
-  budgets?: { since: number; requests: number; executions: number; wakes: number };
   /** While parked on the person's cards (a root): the ids of the cards the
    * turn left open; the answer arrives when the person acts on them. */
   cards?: string[];
   /** The next execution continues the last one in place: after a step cap,
    * or a wait the host could not hold (a computer seat). Cleared at dispatch. */
   continuation?: { note: string; handoffPath?: string; count: number };
-  /** While a node continues in place, for the loop guard: `stale` counts consecutive continuations
-   * with no successful tool call; `errors` holds the last three tool error texts. */
-  guard?: { stale: number; errors: string[] };
   /** While a turn runs: the awaited children whose open questions its input carries. A restart that cuts the turn
    * reruns it with them once more; no other turn carries them again. */
   carrying?: string[];
@@ -221,8 +215,8 @@ export interface EnqueueRequest {
 }
 
 export type EnqueueResult =
-  | { ok: true; assignment: Assignment; duplicate: boolean }
-  | { ok: false; reason: string; outcome: "refused" | "budget" | "duplicate" };
+  | { ok: true; assignment: Assignment }
+  | { ok: false; reason: string };
 
 export interface RunInput {
   /** first; resume (returns settled children's results and awaited children's open questions); rerun (after a restart cut it); answered; continued. */
@@ -328,32 +322,12 @@ export interface Clock {
 }
 
 export interface Limits {
-  /** Edges from the root a child may sit at. */
-  depth: number;
-  /** Per root, counted since the root's last progress. */
-  requests: number;
-  executions: number;
-  wakes: number;
-  /** A queued assignment that never started within this is expired. */
-  queueMs: number;
-  /** No durable progress on a root for this long fails the tree. */
-  stallMs: number;
-  /** A turn with no activity for this long is stalled (the host says what
-   * counts as activity by touching progress()). */
-  turnStallMs: number;
   /** How long a parked assignment waits on the person's words before it expires: not run, not refused. Infinite
    * unless a host sets it: a question waits for the person. */
   inputWaitMs: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
-  depth: 4,
-  requests: 24,
-  executions: 48,
-  wakes: 48,
-  queueMs: 24 * 60 * 60_000,
-  stallMs: 4 * 60 * 60_000,
-  turnStallMs: 20 * 60_000,
   inputWaitMs: Number.POSITIVE_INFINITY,
 };
 

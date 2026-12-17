@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { plainComputerFailure } from "../../shared/computer-unreachable.ts";
 
 import { composeEnvelope } from "./envelope.ts";
-import { assignmentLevel } from "./level.ts";
+import { askerCap, assignmentLevel } from "./level.ts";
 import type { RuntimeStore } from "./store.ts";
-import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardDetail, ownsConversation, path, restartNote, wakeOwner } from "./tree.ts";
+import { asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, isTerminal, outwardDetail, ownsConversation, path, restartNote, wakeOwner } from "./tree.ts";
 import { DEFAULT_LIMITS, type Answerer, type Assignment, type Assignee, type Clock, type EndResult, type EnqueueRequest, type EnqueueResult, type EnvelopeNames,
   type EventKind, type InboxItem, type InboxKind, type Level, type Limits, type LiveEdge, type Origin, type Outcome, type Owner,
   type Reply, type Requester, type RunInput, type RunResult, type StatusView, type TurnRunner } from "./types.ts";
@@ -39,11 +39,12 @@ const BRIEF_MAX = 12_000;
 const RESULT_MAX = 12_000;
 const STOPPED_WITH_REQUEST = "Stopped with the request it was for";
 const DETAIL_MAX = 400;
+export const PARENT_NOT_ACTIVE = "parent_not_active: a helper can only be started from your own active turn, and this turn has ended.";
 
 const defaultClock: Clock = { now: () => Date.now(), monotonic: () => performance.now() };
 
 /** `interruption`: a resume for a teammate's question while other work is still out; the node's restart note waits for its real resume. */
-interface LiveTurn { controller: AbortController; rootId: string; activeAt: number; interruption: boolean }
+interface LiveTurn { controller: AbortController; interruption: boolean }
 
 type TerminalStatus = "completed" | "failed" | "cancelled";
 
@@ -59,7 +60,6 @@ export class Runtime {
   private closing = false;
   private ticking = false;
   private readonly turns = new Map<string, LiveTurn>();
-  private readonly rootActivity = new Map<string, number>();
   private readonly heldFor = new Map<string, string>();
   private readonly reportDue = new Set<string>();
   private batch: Map<string, Assignment> | null = null;
@@ -132,7 +132,7 @@ export class Runtime {
       id, rootId: id, depth: 0, origin: req.origin, requester: req.requester, assignee: req.assignee,
       mode: "work", reply: req.reply ?? "resume", brief: clip(req.brief, BRIEF_MAX), status: "running",
       level: req.level, levelSource: "own", executions: 1, restarts: 0, createdAt: now, startedAt: now, lastActivityAt: now,
-      result: "", rework: false, budgets: { since: now, requests: 0, executions: 1, wakes: 0 }, version: 1,
+      result: "", rework: false, version: 1,
       ...(req.goalRunId ? { goalRunId: req.goalRunId } : {}),
     };
     this.store.transaction(() => {
@@ -177,38 +177,25 @@ export class Runtime {
       return this.withBatch(() => this.admit(req));
     } catch (error) {
       this.log(`enqueue failed: ${String(error)}`);
-      return { ok: false, reason: `The request could not be recorded: ${String(error)}`, outcome: "refused" };
+      return { ok: false, reason: `The request could not be recorded: ${String(error)}` };
     }
   }
 
   private admit(req: EnqueueRequest): EnqueueResult {
-    const refuse = (reason: string, outcome: "refused" | "budget" = "refused"): EnqueueResult => ({ ok: false, reason, outcome });
+    const refuse = (reason: string): EnqueueResult => ({ ok: false, reason });
     const now = this.clock.now();
     const parent = req.parentId ? this.store.get(req.parentId) : undefined;
-    if (req.parentId && !parent) return refuse("The requesting turn no longer exists");
-    if (parent && parent.status !== "running") return refuse("The requesting turn is not running");
+    if (req.parentId && (!parent || parent.status !== "running")) return refuse(PARENT_NOT_ACTIVE);
     const brief = clip(req.brief, BRIEF_MAX);
     const mode = req.mode ?? "work";
     const lineage = parent ? path(this.store, parent) : [];
     const root = lineage[0];
     const target = req.assignee;
-    if (!answersSender(parent, mode, { botId: target.botId, ...target.destination }) && lineage.some(a => a.assignee.botId === target.botId &&
-      (!a.assignee.destination.groupId || !target.destination.groupId || a.assignee.destination.groupId === target.destination.groupId))) {
-      return refuse("Cannot assign work back to an ancestor; results return automatically");
-    }
-    if (parent) {
-      const existing = this.store.children(parent.id).findLast(c => c.brief === brief && c.mode === mode && c.assignee.botId === target.botId &&
-        c.assignee.destination.threadId === target.destination.threadId && c.assignee.destination.groupId === target.destination.groupId);
-      if (existing && !(req.rework && isTerminal(existing))) return { ok: true, assignment: existing, duplicate: true };
-      if (parent.depth + 1 > this.limits.depth) return refuse(`Assignment depth limit reached (${this.limits.depth})`);
-      if (root?.budgets && root.budgets.requests + 1 > this.limits.requests) {
-        this.store.update(root, { kind: "budget", at: now, detail: `requests: ${root.budgets.requests} since last progress` });
-        return refuse(`Request budget exhausted: ${this.limits.requests} requests without progress`, "budget");
-      }
-    }
     const chiefLineage = Boolean(req.requester.chief) || lineage.some(a => a.requester.chief === true);
-    const { level, source } = this.level({ own: req.levels.own, chief: req.levels.chief, origin: (root ?? req).origin.kind, chiefLineage,
+    const granted = this.level({ own: req.levels.own, chief: req.levels.chief, origin: (root ?? req).origin.kind, chiefLineage,
       driverKind: req.driverKind });
+    const level = askerCap(granted.level, parent?.level, req.driverKind);
+    const source = level === granted.level ? granted.source : "asker";
     const node: Assignment = {
       id: randomUUID(), rootId: parent ? parent.rootId : "", ...(parent ? { parentId: parent.id } : {}), depth: parent ? parent.depth + 1 : 0,
       origin: root ? root.origin : req.origin, requester: req.requester, assignee: target, mode,
@@ -217,16 +204,13 @@ export class Runtime {
       rework: Boolean(req.rework), ...(req.approved !== undefined ? { approved: req.approved } : {}),
       ...(req.batchKey !== undefined ? { batchKey: req.batchKey } : {}), version: 1,
     };
-    if (!parent) { node.rootId = node.id; node.budgets = { since: now, requests: 0, executions: 0, wakes: 0 }; }
+    if (!parent) node.rootId = node.id;
     const problem = this.safe("validate", () => this.runner.validate(node, parent));
     if (this.lastThrew) return refuse("The host could not validate the request now");
     if (problem) return refuse(problem);
-    this.store.transaction(() => {
-      this.store.insert(node, { kind: "enqueued", at: now, detail: "queued" });
-      if (root?.budgets) { root.budgets.requests += 1; this.store.update(root); }
-    });
-    this.touch(node, ...root ? [root] : []);
-    return { ok: true, assignment: node, duplicate: false };
+    this.store.insert(node, { kind: "enqueued", at: now, detail: "queued" });
+    this.touch(node);
+    return { ok: true, assignment: node };
   }
 
   /** How soon the next tick() matters: "busy" while work may move without a call in here (a turn, a queued or resumable
@@ -253,21 +237,13 @@ export class Runtime {
 
   private tickBody(): void {
     const now = this.clock.now();
-    const mono = this.clock.monotonic();
     const live = this.store.all({ nonTerminal: true });
     // Deepest first, so each node fails with its own reason.
     for (const snapshot of [...live].sort((a, b) => b.depth - a.depth)) {
       const n = this.store.get(snapshot.id);
       if (!n || isTerminal(n)) continue;
-      if (n.status === "queued" && !n.continuation && now - this.since(n.lastActivityAt) > this.limits.queueMs) {
-        this.cancelTree(n, n.executions > 0 ? "not resumed" : "never started", "failed", "expired");
-      } else if (n.status === "needs_input" && this.inputExpires(n) && now - this.since(n.lastActivityAt) > this.limits.inputWaitMs) {
+      if (n.status === "needs_input" && this.inputExpires(n) && now - this.since(n.lastActivityAt) > this.limits.inputWaitMs) {
         this.cancelTree(n, "the person did not answer", "failed", "expired");
-      } else if (n.status === "running") {
-        const turn = this.turns.get(n.id);
-        if (turn && mono - turn.activeAt > this.limits.turnStallMs) {
-          this.cancelTree(n, `no activity for ${duration(this.limits.turnStallMs)}`, "failed", "stalled");
-        }
       }
     }
     // Access is rechecked every tick, not only at dispatch, so no result crosses a boundary that closed under it.
@@ -278,16 +254,6 @@ export class Runtime {
       const problem = this.safe("validate", () => this.runner.validate(n, parent));
       if (this.lastThrew || !problem) continue;
       this.cancelTree(n, problem, "failed", "refused");
-    }
-    for (const rootId of new Set(live.map(n => n.rootId))) {
-      const root = this.store.get(rootId);
-      if (!root || isTerminal(root)) continue;
-      const anchor = Math.max(this.since(root.lastActivityAt), this.rootActivity.get(rootId) ?? 0);
-      if (now - anchor <= this.limits.stallMs) continue;
-      const tree = this.store.all({ rootId });
-      if (tree.some(n => n.status === "needs_input" || (n.status === "queued" && n.continuation !== undefined))) continue;
-      this.store.update(root, { kind: "stalled", at: now, detail: `no progress for ${duration(now - anchor)}` });
-      this.cancelTree(root, `no progress for ${duration(this.limits.stallMs)}`, "failed", "stalled");
     }
     for (const id of Array.from(this.reportDue)) {
       const n = this.store.get(id);
@@ -333,13 +299,6 @@ export class Runtime {
       const group = n.assignee.destination.groupId;
       if (parent?.status === "running" && group !== undefined && parent.assignee.destination.groupId === group) { this.heldBehindTurn(n, "its requester's turn in the room is running"); continue; }
       const resumed = n.status === "resume";
-      if (!resumed) {
-        const root = n.parentId ? this.store.get(n.rootId) : n;
-        if (root?.budgets && root.budgets.executions + 1 > this.limits.executions) {
-          this.cancelTree(n, `${this.limits.executions} turns without progress`, "failed", "budget");
-          continue;
-        }
-      }
       const problem = this.safe("validate", () => this.runner.validate(n, parent));
       if (this.lastThrew) continue;
       if (problem) { this.cancelTree(n, problem, "failed", "refused"); continue; }
@@ -393,7 +352,6 @@ export class Runtime {
     delete n.continuation; delete n.cards;
     if (carrying.length) n.carrying = carrying; else delete n.carrying;
     if (root.id !== n.id) root.lastActivityAt = now;
-    if (root.budgets) root.budgets.executions += 1;
     try {
       this.store.transaction(() => {
         this.store.update(n, { kind: "admitted", at: now, detail: "admitted" });
@@ -408,9 +366,8 @@ export class Runtime {
     this.heldFor.delete(n.id);
     this.touch(n, root);
     const controller = new AbortController();
-    const live: LiveTurn = { controller, rootId: root.id, activeAt: this.clock.monotonic(), interruption };
+    const live: LiveTurn = { controller, interruption };
     this.turns.set(n.id, live);
-    this.rootActivity.set(root.id, now);
     let turn: Promise<RunResult>;
     try {
       turn = Promise.resolve(this.runner.run(n, input, controller.signal));
@@ -461,13 +418,6 @@ export class Runtime {
     if (result.kind === "continue") {
       // The count comes from events because dispatch deletes n.continuation.
       n.result = clip(result.text, RESULT_MAX);
-      n.guard = nextGuard(n.guard, result.evidence);
-      const stop = loopStop(n.guard, result.text);
-      if (stop) {
-        this.store.update(n, { kind: "stalled", at: now, detail: `no progress: ${stop.reason}` });
-        this.settle(n, "failed", "stalled", stop.detail);
-        return;
-      }
       n.status = "queued"; n.lastActivityAt = now;
       n.continuation = { note: result.note, ...(result.handoffPath ? { handoffPath: result.handoffPath } : {}), count: continuations(this.store, n.id) + 1 };
       if (root && root.id !== n.id) root.lastActivityAt = now;
@@ -478,7 +428,6 @@ export class Runtime {
       this.touch(n, ...root && root.id !== n.id ? [root] : []);
       return;
     }
-    delete n.guard;
     if (result.kind === "needs_input") {
       n.status = "needs_input"; n.question = clip(result.question, BRIEF_MAX); n.lastActivityAt = now;
       if (result.cards?.length) n.cards = result.cards; else delete n.cards;
@@ -488,9 +437,7 @@ export class Runtime {
       this.touch(n);
       this.safe("park", () => this.runner.park(n, n.question ?? ""));
       if (n.decide && !this.decidable(n)) { this.decideDefault(n); return; }
-      if (n.parentId && this.wake(n, "needs_input") && root && !isTerminal(root)) {
-        this.cancelTree(root, `${this.limits.wakes} wakes without progress`, "failed", "budget");
-      }
+      if (n.parentId) this.wake(n, "needs_input");
       return;
     }
     n.result = clip(result.text, RESULT_MAX);
@@ -499,7 +446,7 @@ export class Runtime {
     const unread = new Set(this.unread(n, children).map(i => i.assignmentId));
     if (awaited(children).some(c => !isTerminal(c) || c.reportedAt === undefined || unread.has(c.id))) {
       n.status = "waiting"; n.lastActivityAt = now;
-      if (root) this.renew(root, now);
+      if (root) root.lastActivityAt = now;
       this.store.transaction(() => {
         this.store.update(n, { kind: "waiting", at: now, detail: result.kind === "failed" ? `waiting: turn ${result.outcome}` : "waiting" });
         if (root && root.id !== n.id) this.store.update(root);
@@ -524,18 +471,6 @@ export class Runtime {
     if (!n || isTerminal(n) || this.heldFor.get(id) === why) return;
     this.heldFor.set(id, why);
     this.store.update(n, { kind: "held", at: this.clock.now(), detail: clip(why, DETAIL_MAX) });
-  }
-
-  /** The host saw activity on this running turn: its stall window restarts. */
-  progress(id: string): void {
-    const turn = this.turns.get(id);
-    if (turn) {
-      turn.activeAt = this.clock.monotonic();
-      this.rootActivity.set(turn.rootId, this.clock.now());
-      return;
-    }
-    const n = this.store.get(id);
-    if (n?.status === "running") this.rootActivity.set(n.rootId, this.clock.now());
   }
 
   /** A parked question is answered, by the person unless `by` says otherwise; the next turn carries it. */
@@ -678,12 +613,11 @@ export class Runtime {
     const root = n.parentId ? this.store.get(n.rootId) : n;
     this.store.transaction(() => {
       this.store.update(n, { kind, at: now, detail: `${status}: ${outcome}${detail ? `, ${clip(detail, DETAIL_MAX)}` : ""}` });
-      if (root && root.id !== n.id && !isTerminal(root)) { this.renew(root, now); this.store.update(root); }
+      if (root && root.id !== n.id && !isTerminal(root)) { root.lastActivityAt = now; this.store.update(root); }
     });
     this.turns.get(n.id)?.controller.abort();
     this.turns.delete(n.id);
     this.heldFor.delete(n.id);
-    if (root?.id === n.id) this.rootActivity.delete(n.id);
     this.touch(n, ...root && root.id !== n.id ? [root] : []);
     this.report(n, ownTurn);
   }
@@ -703,33 +637,19 @@ export class Runtime {
     if (n.parentId) this.wake(n, n.outcome === "stalled" ? "stalled" : "settled");
   }
 
-  private wake(n: Assignment, kind: InboxKind): boolean {
-    if (n.reply === "none") return false;
+  private wake(n: Assignment, kind: InboxKind): void {
+    if (n.reply === "none") return;
     const now = this.clock.now();
     const owner = wakeOwner(n);
     const item: InboxItem = { id: randomUUID(), assignmentId: n.id, kind, createdAt: now };
     if (owner.botId !== undefined) item.ownerBotId = owner.botId;
     if (owner.threadId !== undefined) item.ownerThreadId = owner.threadId;
     if (owner.runId !== undefined) item.ownerRunId = owner.runId;
-    const root = n.parentId ? this.store.get(n.rootId) : n;
-    let over = false;
     this.store.transaction(() => {
       this.store.addInbox(item);
-      if (root?.budgets) {
-        root.budgets.wakes += 1;
-        over = root.budgets.wakes > this.limits.wakes;
-        if (root.id !== n.id) this.store.update(root, over ? { kind: "budget", at: now, detail: `wakes: ${root.budgets.wakes}` } : undefined);
-      }
       this.store.update(n, { kind: "woken", at: now, detail: kind });
-      if (over && root?.id === n.id) this.store.update(n, { kind: "budget", at: now, detail: `wakes: ${n.budgets?.wakes ?? 0}` });
     });
-    this.touch(n, ...root && root.id !== n.id ? [root] : []);
-    return over;
-  }
-
-  private renew(root: Assignment, now: number): void {
-    root.lastActivityAt = now;
-    if (root.budgets) root.budgets = { since: now, requests: 0, executions: 0, wakes: 0 };
+    this.touch(n);
   }
 
   private since(at: number): number {

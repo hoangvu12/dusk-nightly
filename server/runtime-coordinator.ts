@@ -1,25 +1,19 @@
 import { join } from "node:path";
 
-import type { BeginTurnRequest, Used, Coordinator, CoordinatorHost, CoordinatorOptions, HandoffOptions, HandoffView, HostTurnResult, LiveHandoffEdge, RoomAddress } from "./coordinator.ts";
+import type { BeginTurnRequest, Coordinator, CoordinatorHost, CoordinatorOptions, HandoffOptions, HandoffView, HostTurnResult, LiveHandoffEdge, RoomAddress } from "./coordinator.ts";
 import type { WorkOrigin } from "./peer-provenance.ts";
 import { composeEnded, composeEnvelope, composeQuestion, composeReport, composeResume, composeRootTurn, continuationLine, envelopeNote } from "./runtime/envelope.ts";
-import { Runtime } from "./runtime/runtime.ts";
+import { PARENT_NOT_ACTIVE, Runtime } from "./runtime/runtime.ts";
 import { importLegacyDelegations, importLegacyHandoffs, type LegacyThreadResolver } from "./runtime/import-legacy.ts";
 import { openRuntimeStore, type RuntimeStore } from "./runtime/store.ts";
 import { personOnly, requesterDecides, withDefault } from "./runtime/questions.ts";
 import { isStatusOnly, mayBeStatusOnly, statusReplyPrompt } from "./runtime/status-reply.ts";
-import { answersSender, childrenSince, clip, isTerminal, path } from "./runtime/tree.ts";
-import type { Answerer, Assignment, EndResult, Limits, Origin, Owner, Reply, Requester, RunInput, RunResult, StatusView, TurnRunner } from "./runtime/types.ts";
+import { answersSender, childrenSince, isTerminal, path } from "./runtime/tree.ts";
+import type { Answerer, Assignment, EndResult, Origin, Owner, Reply, Requester, RunInput, RunResult, StatusView, TurnRunner } from "./runtime/types.ts";
 import { sameRequest } from "./same-request.ts";
 
-const NOT_RUNNING = "The originating room task is no longer running";
 const WRONG_SPEAKER = "The handoff belongs to a different room speaker";
-const ANCESTOR = "Cannot assign work back to an ancestor; results return automatically";
 const ALREADY_COMPLETED = "This agent already completed your assignment. Do not send acknowledgements or approvals as new work. Finish with your decision; results return automatically. Only use rework=true for concrete additional work.";
-const ROOM_ANCESTOR = "A room request cannot return to an ancestor room; results are returned automatically";
-const DEPTH = "Room handoff depth limit reached";
-const BUDGET = "Room handoff budget exhausted";
-const NO_TURN = "The requesting turn has no root (no turn)";
 /** A stop with no other cause is the person's own. */
 const STOPPED_BY_USER = "Stopped by user";
 /** How long a person's stop holds against the same request coming back. */
@@ -29,14 +23,7 @@ const STOPPED_AGAIN = "The person stopped this teammate's work on this request. 
 const requestKey = (root: Assignment): string => root.origin.kind === "person" ? (root.origin.quote ?? "").replace(/\s+/g, " ").trim().toLowerCase() : "";
 
 const BRIEF_MAX = 12_000;
-const RUNTIME_DEPTH = /^Assignment depth limit reached/;
 const NEEDS_INPUT = /^needs input:/i;
-
-/** Per-turn stalls belong to the host's watchdog: this only keeps the runtime's window out of its way. */
-const TURN_STALL_MS = 24 * 60 * 60_000;
-
-const REQUESTS_PER_ROOT = 64;
-const EXECUTIONS_PER_ROOT = 96;
 
 const PRUNE_AFTER_MS = 30 * 24 * 60 * 60_000;
 const PRUNE_EVERY_MS = 24 * 60 * 60_000;
@@ -48,9 +35,6 @@ const address = (a: Assignment): RoomAddress => {
 
 const sameSpeaker = (a: Assignment, source: RoomAddress): boolean =>
   a.assignee.destination.groupId === source.groupId && a.assignee.destination.threadId === source.threadId && a.assignee.botId === source.botId;
-
-const ancestorOf = (ancestor: RoomAddress, target: RoomAddress): boolean =>
-  ancestor.botId === target.botId && (!ancestor.groupId || !target.groupId || ancestor.groupId === target.groupId);
 
 const kindOf = (groupId: string | undefined, parent: Assignment | undefined): HandoffView["kind"] =>
   groupId !== undefined && parent?.assignee.destination.groupId === groupId ? "assignment" : "work";
@@ -89,7 +73,7 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
     id: a.id, rootId: a.rootId, threadId: a.assignee.destination.threadId, botId: a.assignee.botId, key: a.assignee.botId,
     text: a.brief, createdAt: a.createdAt, status, result: a.result, reported: a.reportedAt !== undefined, executions: a.executions,
     lastProgressAt: a.lastActivityAt, approvalGranted: a.approved ?? false, kind: kindOf(groupId, parent), restarts: a.restarts,
-    mode: a.mode, reply: a.reply,
+    mode: a.mode, reply: a.reply, level: a.level,
   };
   if (a.outcome !== undefined) node.outcome = a.outcome;
   if (a.outcomeDetail !== undefined) node.outcomeDetail = a.outcomeDetail;
@@ -122,8 +106,8 @@ function announcingWrites(store: RuntimeStore, wrote: () => void): RuntimeStore 
 }
 
 /** A request back to a bot that waits on the asker's answer would leave each waiting on the other, as two bots did on a real
- * day, each then working the same problem with its own plan. The ancestor rule covers this within one request; this covers
- * two requests. The waiting request's words are not repeated: it may come from another person's private chat. */
+ * day, each then working the same problem with its own plan. The waiting request's words are not repeated: it may come from
+ * another person's private chat. */
 const crossed = (asker: string, request: Assignment): string => `@${asker} is already waiting on you: it handed you a request (assignment ${
   request.id}), and ${request.status === "queued" ? "that has not reached you yet" : request.status === "running" ? "you are answering it in another conversation now"
   : "you have not finished it yet"}. Asking @${asker} for something now would leave each of you waiting on the other, so this was not sent. Answer the person here from what you know; @${
@@ -149,7 +133,6 @@ export class RuntimeCoordinator implements Coordinator {
   private readonly stops: Array<{ at: number; request: string; bots: Set<string> }> = [];
   private opened = false;
   private prunedAt: number | undefined;
-  private readonly limits: Pick<Limits, "depth" | "requests">;
 
   constructor(options: CoordinatorOptions) {
     this.host = options.host;
@@ -160,11 +143,9 @@ export class RuntimeCoordinator implements Coordinator {
     this.log = options.log ?? ((line) => console.error("coordinator:", line));
     const store = openRuntimeStore(options.dataDir === ":memory:" ? ":memory:" : join(options.dataDir, "runtime.db"));
     this.store = options.wrote ? announcingWrites(store, options.wrote) : store;
-    const limits = { depth: 4, requests: REQUESTS_PER_ROOT, executions: EXECUTIONS_PER_ROOT, turnStallMs: TURN_STALL_MS, ...options.runtimeLimits };
-    this.limits = limits;
     this.runtime = new Runtime(this.store, this.runner(), {
       clock: { now: () => this.now(), monotonic: () => performance.now() },
-      limits,
+      ...(options.runtimeLimits ? { limits: options.runtimeLimits } : {}),
       ...(options.log ? { log: options.log } : {}),
     });
   }
@@ -230,26 +211,18 @@ export class RuntimeCoordinator implements Coordinator {
   }
 
   enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
-    options: HandoffOptions = {}): { node: HandoffView; duplicate: boolean } {
+    options: HandoffOptions = {}): HandoffView {
     this.ready();
     const { approvalGranted = false, rework = false, requestBatchKey, thread } = options;
     const mode = options.mode ?? "work";
     const parent = parentId ? this.store.get(parentId) : this.store.get(generation);
-    if (!parent) throw new Error(parentId ? NOT_RUNNING : NO_TURN);
-    if (parent.status !== "running") throw new Error(NOT_RUNNING);
+    if (!parent || parent.status !== "running") throw new Error(PARENT_NOT_ACTIVE);
     if (!sameSpeaker(parent, source)) throw new Error(WRONG_SPEAKER);
-    const brief = clip(text, BRIEF_MAX);
     const kind: HandoffView["kind"] = target.groupId !== undefined && target.groupId === source.groupId ? "assignment" : "work";
-    const lineage = path(this.store, parent);
-    const root = lineage[0]!;
-    if (!answersSender(parent, mode, target) && lineage.some(n => ancestorOf(address(n), target))) throw new Error(ANCESTOR);
+    const root = path(this.store, parent)[0]!;
     if (this.stoppedFor(root, target.botId)) throw new Error(STOPPED_AGAIN);
-    const siblings = this.store.children(parent.id);
-    const existing = siblings.findLast(c => c.assignee.botId === target.botId && c.assignee.destination.groupId === target.groupId && c.brief === brief && c.mode === mode);
-    if (existing && !(rework && isTerminal(existing))) return { node: view(existing, parent), duplicate: true };
-    if (mode === "work" && !rework && siblings.some(c => c.mode === "work" && kindOf(c.assignee.destination.groupId, parent) === kind &&
+    if (mode === "work" && !rework && this.store.children(parent.id).some(c => c.mode === "work" && kindOf(c.assignee.destination.groupId, parent) === kind &&
       c.assignee.destination.groupId === target.groupId && c.assignee.botId === target.botId && c.status === "completed")) throw new Error(ALREADY_COMPLETED);
-    if (kind === "work" && target.groupId && lineage.some(n => n.assignee.destination.groupId === target.groupId)) throw new Error(ROOM_ANCESTOR);
     const waiting = mode === "notify" || target.groupId !== undefined ? undefined : this.waitingOn(source.botId, target.botId);
     if (waiting) throw new Error(crossed(this.host.names(this.project(waiting.request), this.project(waiting.parent)).requester, waiting.request));
     const wanted: Reply = mode === "notify" ? "none" : options.reply ?? "resume";
@@ -270,26 +243,8 @@ export class RuntimeCoordinator implements Coordinator {
       approved: approvalGranted,
       ...(target.groupId && requestBatchKey ? { batchKey: requestBatchKey } : {}),
     });
-    if (!result.ok) {
-      if (result.outcome === "budget") throw new Error(BUDGET);
-      throw new Error(RUNTIME_DEPTH.test(result.reason) ? DEPTH : result.reason);
-    }
-    return { node: view(result.assignment, parent), duplicate: result.duplicate };
-  }
-
-  used(id: string, carried: Used = { depth: 0, requests: 0 }): Used | undefined {
-    this.ready();
-    const node = this.store.get(id);
-    if (!node) return undefined;
-    return { depth: carried.depth + node.depth, requests: carried.requests + (this.store.get(node.rootId)?.budgets?.requests ?? 0) };
-  }
-
-  carriedRefusal(id: string, carried: Used, adding: number): string | undefined {
-    const spent = this.used(id, carried);
-    if (!spent) return undefined;
-    if (spent.depth + 1 > this.limits.depth) return DEPTH;
-    if (spent.requests + adding > this.limits.requests) return BUDGET;
-    return undefined;
+    if (!result.ok) throw new Error(result.reason);
+    return view(result.assignment, parent);
   }
 
   report(id: string): string | undefined {
@@ -554,11 +509,6 @@ export class RuntimeCoordinator implements Coordinator {
     this.runtime.close();
   }
 
-  progress(threadId: string): void {
-    this.ready();
-    for (const n of this.live()) if (n.status === "running" && n.assignee.destination.threadId === threadId) this.runtime.progress(n.id);
-  }
-
   held(threadId: string, why: string): void {
     this.ready();
     for (const n of this.live()) if (n.status === "running" && n.assignee.destination.threadId === threadId) this.runtime.held(n.id, why);
@@ -677,8 +627,7 @@ export class RuntimeCoordinator implements Coordinator {
       .find(o => share(this.project(o), mine));
   }
 
-  /** Waits for the request `firstId` to be answered, keeping this one's turn out of the stall window, and ends with that
-   * answer. Undefined when it ends without one: this request is then worked on as usual. */
+  /** Waits for the request `firstId` to be answered and ends with that answer. Undefined when it ends without one: this request is then worked on as usual. */
   private async joinAnswer(a: Assignment, firstId: string, signal: AbortSignal): Promise<RunResult | undefined> {
     this.log(`${a.id} joins ${firstId}: the same request to ${a.assignee.botId}`);
     // One listener for the whole wait, however long the first takes.
@@ -688,7 +637,6 @@ export class RuntimeCoordinator implements Coordinator {
       const first = this.store.get(firstId);
       if (first?.status === "completed") return { kind: "completed", text: `${JOINED_NOTE}\n${first.result.replace(`${JOINED_NOTE}\n`, "")}` };
       if (!first || isTerminal(first)) return undefined;
-      this.runtime.progress(a.id);
       await Promise.race([stopped, new Promise<void>(resolve => setTimeout(resolve, JOIN_POLL_MS))]);
     }
   }

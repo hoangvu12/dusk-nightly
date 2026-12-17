@@ -25,8 +25,6 @@ export type CoordinateBotsCall = {
 
 export type { LegacyThreadResolver };
 
-export type Used = { depth: number; requests: number };
-
 export type HandoffStatus = "source" | "queued" | "running" | "waiting" | "resume" | "completed" | "failed" | "cancelled";
 
 export interface HandoffView {
@@ -55,6 +53,8 @@ export interface HandoffView {
   mode: Mode;
   /** resume: the requester is woken; poll: it reads its inbox; none: nothing comes back. */
   reply: Reply;
+  /** The approval level the work runs at, never above its requester's. */
+  level: Level;
   outcome?: Outcome;
   outcomeDetail?: string;
   question?: string;
@@ -172,9 +172,7 @@ export interface Coordinator {
   children(id: string): HandoffView[];
   /** A generation with no root is refused; throws an Error whose message is the typed refusal shown to the model. */
   enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
-    options?: HandoffOptions): { node: HandoffView; duplicate: boolean };
-  used(id: string, carried?: Used): Used | undefined;
-  carriedRefusal(id: string, carried: Used, adding: number): string | undefined;
+    options?: HandoffOptions): HandoffView;
   status(id: string): StatusView | undefined;
   /** The ended assignment's report for its requester; reading it during the requester's turn marks it delivered, so no wake is sent for it. */
   report(id: string): string | undefined;
@@ -215,7 +213,6 @@ export interface Coordinator {
   /** How soon the next tick() matters (Runtime.pace). */
   pace(): "busy" | "parked" | "idle";
   close(): void;
-  progress(threadId: string): void;
   /** What the turn this thread is running waits for, for the record. */
   held(threadId: string, why: string): void;
   /** True when a parked assignment took the text as its answer: the host must not start an ordinary turn. */

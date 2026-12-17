@@ -3,12 +3,11 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { handleToolCall, request } from "../scripts/mcp-server.ts";
-import { LEADER_MAX_ROUNDS } from "./room-leader.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 
 // A led group, end to end on the real server with the scripted engine: the person's line reaches the leader alone, the
-// leader hands two members work that runs side by side, results come back, and the leader wraps up inside its round cap.
-it("runs a group like a department: person to leader, two members in parallel, results back, wrap-up, hop cap", async () => {
+// leader hands two members work that runs side by side, results come back over as many rounds as it takes, and it wraps up.
+it("runs a group like a department: person to leader, two members in parallel, results back, more rounds, wrap-up", async () => {
   const session = await launchVerificationServer(process.env, undefined, undefined, undefined, { scripted: true });
   const env = { DUSK_URL: session.info.url };
   const cli = (...args: string[]) => runControlDusk(args, { env }) as Promise<any>;
@@ -31,12 +30,13 @@ it("runs a group like a department: person to leader, two members in parallel, r
           expectContextIncludes: ["You lead this group", `Quill [id: ${quill.id}]`, `Ray [id: ${ray.id}]`] },
         { steps: [hand(quill.id, "Tighten the post to three lines", { rework: true })], reply: "Asked Quill to tighten it." },
         { steps: [hand(ray.id, "Make the banner square", { rework: true })], reply: "Asked Ray for a square banner." },
-        { steps: [{ ...hand(quill.id, "One more pass on the post", { rework: true }), expectError: true }],
-          reply: "Wrap-up: the launch post and a square banner are ready." },
+        { steps: [hand(quill.id, "One more pass on the post", { rework: true })], reply: "Asked Quill for one more pass." },
+        { reply: "Wrap-up: the launch post and a square banner are ready." },
       ] },
       [quill.id]: { turns: [
         { reply: "Post drafted.", gateFile: file("quill.gate"), readyFile: file("quill.ready"), expectContextIncludes: ["You are working for Nova"] },
         { reply: "Post tightened." },
+        { reply: "Post polished." },
       ] },
       [ray.id]: { turns: [
         { reply: "Banner designed.", gateFile: file("ray.gate"), readyFile: file("ray.ready"), expectContextIncludes: ["You are working for Nova"] },
@@ -55,16 +55,12 @@ it("runs a group like a department: person to leader, two members in parallel, r
     writeFileSync(file("ray.gate"), "go");
 
     const lines = () => readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    await expect.poll(() => lines().filter((turn: any) => turn.botId === nova.id).length, { timeout: 90_000, interval: 250 }).toBe(LEADER_MAX_ROUNDS + 1);
+    await expect.poll(() => lines().filter((turn: any) => turn.botId === nova.id).length, { timeout: 90_000, interval: 250 }).toBe(5);
     expect((await cli("wait", "--channel", room.id, "--timeout", "60")).status).toBe("settled");
 
-    const novaTurns = lines().filter((turn: any) => turn.botId === nova.id);
     // only the leader answered the person's line in the room: the members' turns all ran in their own threads
     expect(lines().filter((turn: any) => turn.threadId === room.activeTaskId).every((turn: any) => turn.botId === nova.id)).toBe(true);
-    // the fourth round was refused, so nothing more went out
-    const capped = novaTurns.at(-1).evidence.find((entry: any) => entry.step)?.response;
-    expect(JSON.stringify(capped)).toContain(`in ${LEADER_MAX_ROUNDS} rounds for this message, the limit`);
-    expect(jobs().length).toBe(4);
+    expect(jobs().length).toBe(5);
     expect(jobs().every((n: any) => n.status === "completed")).toBe(true);
 
     const messages = (await api(`/api/threads/${room.activeTaskId}/messages`, undefined, "GET")).messages;
@@ -74,10 +70,11 @@ it("runs a group like a department: person to leader, two members in parallel, r
       ["Nova", "Ray", "Design the launch banner"],
       ["Nova", "Quill", "Tighten the post to three lines"],
       ["Nova", "Ray", "Make the banner square"],
+      ["Nova", "Quill", "One more pass on the post"],
     ]);
     const results = messages.filter((m: any) => m.handoff?.phase === "result");
     expect(results.map((m: any) => `${m.handoff.from.name}->${m.handoff.to.name}:${m.tool?.output}`).sort()).toEqual([
-      "Quill->Nova:Post drafted.", "Quill->Nova:Post tightened.", "Ray->Nova:Banner designed.", "Ray->Nova:Banner squared.",
+      "Quill->Nova:Post drafted.", "Quill->Nova:Post polished.", "Quill->Nova:Post tightened.", "Ray->Nova:Banner designed.", "Ray->Nova:Banner squared.",
     ]);
     const last = messages.filter((m: any) => m.kind === "text" && m.from?.botId === nova.id).at(-1);
     expect(last?.text).toContain("Wrap-up: the launch post and a square banner are ready.");

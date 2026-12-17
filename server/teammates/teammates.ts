@@ -5,7 +5,6 @@ import { APPROVAL_MODES, approvalModeFor, type ApprovalMode } from "../../shared
 import type { DefaultBotFields } from "../../shared/default-bot.ts";
 import type { BotActivity } from "../../shared/wire.ts";
 import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
-import type { Used } from "../coordinator.ts";
 import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
 import type { BotRow } from "../home-index/rows.ts";
@@ -21,14 +20,16 @@ const STATE_TIMEOUT_MS = 5_000;
 const KEEP_DONE_MS = 24 * 60 * 60_000;
 
 const asker = z.object({ botId: z.string().min(1), name: z.string(), threadId: z.string().min(1), peers: z.array(z.string()).optional(), visibility: z.unknown().optional() });
+/** Devices on earlier versions require it on teammate-run and refuse work past their own hand-off limits; it is sent as zero. */
 const carried = z.object({ depth: z.number().int().min(0), requests: z.number().int().min(0) });
+const NOTHING_CARRIED = { depth: 0, requests: 0 };
 const outcome = z.object({ ok: z.boolean(), result: z.string() });
 
 export const teammateOpen = linkRoute("teammate-open",
   z.object({ botId: z.string().min(1), from: asker, thread: z.string().min(1), title: z.string().optional(), notice: z.boolean() }),
   z.object({ threadId: z.string(), title: z.string(), level: z.enum(APPROVAL_MODES) }));
 export const teammateRun = linkRoute("teammate-run",
-  z.object({ nodeId: z.string().min(1), botId: z.string().min(1), threadId: z.string().min(1), from: asker, text: z.string().min(1), answer: z.string().optional(), origin: workOriginSchema, carried }),
+  z.object({ nodeId: z.string().min(1), botId: z.string().min(1), threadId: z.string().min(1), from: asker, text: z.string().min(1), answer: z.string().optional(), origin: workOriginSchema, carried: carried.optional() }),
   z.object({}));
 export const teammateState = linkRoute("teammate-state",
   z.object({ nodeId: z.string().min(1) }),
@@ -38,7 +39,7 @@ export const teammateAnswered = linkRoute("teammate-answered", z.object({ nodeId
 
 const savedRun = z.object({
   nodeId: z.string(), caller: z.string(), botId: z.string(), threadId: z.string(), since: z.string().optional(),
-  carried, at: z.number(), done: outcome.optional(), asked: z.string().optional(), answeredHere: z.boolean().optional(),
+  at: z.number(), done: outcome.optional(), asked: z.string().optional(), answeredHere: z.boolean().optional(),
 });
 type Run = z.infer<typeof savedRun>;
 
@@ -60,7 +61,6 @@ export interface TeammatesDeps {
   start(botId: string, threadId: string, text: string, origin: WorkOrigin, asker: { botId: string; name: string }): Promise<Opened>;
   unsettled(botId: string, threadId: string): boolean;
   stop(botId: string, threadId: string): Promise<void>;
-  progress(threadId: string): void;
   answered(nodeId: string, answer: string, deviceId: string): boolean;
 }
 
@@ -107,9 +107,9 @@ export function createTeammates(deps: TeammatesDeps) {
     }
   }
 
-  async function run(to: Teammate, node: { id: string; threadId: string; answer?: string }, from: BotRecord, fromThreadId: string, brief: string, origin: WorkOrigin, carry: Used, signal: AbortSignal): Promise<{ ok: boolean; text: string }> {
+  async function run(to: Teammate, node: { id: string; threadId: string; answer?: string }, from: BotRecord, fromThreadId: string, brief: string, origin: WorkOrigin, signal: AbortSignal): Promise<{ ok: boolean; text: string }> {
     try {
-      await link.call(to.owner, teammateRun, { nodeId: node.id, botId: to.id, threadId: node.threadId, from: askerOf(from, fromThreadId), text: brief, ...(node.answer !== undefined ? { answer: node.answer } : {}), origin, carried: carry });
+      await link.call(to.owner, teammateRun, { nodeId: node.id, botId: to.id, threadId: node.threadId, from: askerOf(from, fromThreadId), text: brief, ...(node.answer !== undefined ? { answer: node.answer } : {}), origin, carried: NOTHING_CARRIED });
     } catch (error) {
       return { ok: false, text: failure(to, error).message };
     }
@@ -125,7 +125,6 @@ export function createTeammates(deps: TeammatesDeps) {
       try {
         const state = await link.call(to.owner, teammateState, { nodeId: node.id }, { timeoutMs: STATE_TIMEOUT_MS });
         if (state.state === "done") return { ok: state.ok, text: state.result };
-        deps.progress(node.threadId);
       } catch (error) {
         if (error instanceof DeviceLinkError && error.status === 404) return { ok: false, text: `${to.device} no longer has this work: ${error.message}` };
       }
@@ -167,7 +166,7 @@ export function createTeammates(deps: TeammatesDeps) {
       save();
       return {};
     }
-    const record: Run = { nodeId: input.nodeId, caller: caller.id, botId: target.id, threadId: input.threadId, since: store.activePath(input.threadId).at(-1)?.id, carried: input.carried, at: Date.now() };
+    const record: Run = { nodeId: input.nodeId, caller: caller.id, botId: target.id, threadId: input.threadId, since: store.activePath(input.threadId).at(-1)?.id, at: Date.now() };
     runs.set(record.nodeId, record);
     const asked = input.answer === undefined ? undefined : openQuestion(store.messagesFor(input.threadId));
     if (asked?.card) store.patchMessage(input.threadId, asked.id, { card: { ...asked.card, answered: "answer", answeredText: input.answer, answeredBy: { kind: "bot", name: input.from.name } } });
@@ -224,9 +223,7 @@ export function createTeammates(deps: TeammatesDeps) {
     }
   });
 
-  const carriedInto = (threadId: string): Used | undefined => [...runs.values()].findLast((record) => record.threadId === threadId && !record.done)?.carried;
-
-  return { elsewhere, row, offline, open, run, level: (threadId: string) => levels.get(threadId), carriedInto };
+  return { elsewhere, row, offline, open, run, level: (threadId: string) => levels.get(threadId) };
 }
 
 export type Teammates = ReturnType<typeof createTeammates>;
