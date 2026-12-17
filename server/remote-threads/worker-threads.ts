@@ -10,6 +10,7 @@ const PAGE_CHARS = 16_000;
 
 type Parent = { botId: string; threadId: string };
 type Asker = { botId: string; deviceId?: string };
+type Ancestor = Parent & { deviceId?: string };
 
 export interface WorkerFamilies {
   started: ReadonlyArray<{ threadId: string; deviceId: string; parent: Parent }>;
@@ -45,6 +46,8 @@ export interface WorkerThreadsDeps {
   /** Queues `text` for the thread's next turn, which starts now when nothing runs there. */
   queue(botId: string, threadId: string, text: string, options: { peerAsk: { botId: string; name: string }; origin?: WorkOrigin; prompt: string }): void;
   stop(botId: string, threadId: string): Promise<void>;
+  /** A thread the asker started was stopped through stop_thread. */
+  stopped(threadId: string): void;
 }
 
 const notYours = (threadId: string) =>
@@ -79,27 +82,30 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
     return bot && task ? { bot, task } : undefined;
   };
 
-  /** The thread's link to the thread that started it, as start_thread leaves it: a hosted thread's to the conversation
-   * on the Device that started it, a thread opened here to the one it was opened from. */
-  function parentLink(threadId: string): { hosted: { deviceId: string; botId: string; threadId: string } } | { here: Parent } | undefined {
+  /** The conversation that started `threadId`, with the Device it is on when that is another one: a thread started from
+   * another Device keeps its record there, one opened here its opener. The same links count a thread's depth. */
+  function parentOf(threadId: string): Ancestor | undefined {
     const record = families.hosted.find((one) => one.threadId === threadId);
-    if (record) return { hosted: { deviceId: record.parentDeviceId, botId: record.parent.botId, threadId: record.parent.threadId } };
+    if (record) return { deviceId: record.parentDeviceId, botId: record.parent.botId, threadId: record.parent.threadId };
     const thread = owned(threadId);
     const opener = thread?.task.openedBy;
-    return opener?.threadId && !opener.roomLane && opener.botId === thread!.bot.id ? { here: { botId: opener.botId, threadId: opener.threadId } } : undefined;
+    return opener?.threadId && !opener.roomLane && opener.botId === thread!.bot.id ? { botId: opener.botId, threadId: opener.threadId } : undefined;
   }
 
-  /** Whether `threadId`, a thread here, hangs under a thread the asker started: one this bot opened here, for a bot here; one
-   * started from the asking Device's conversation, through the parent links below it, for a bot on another Device. */
+  /** The conversation here that started `ancestor`, a thread on another Device. */
+  const startedHere = (ancestor: Ancestor): Ancestor | undefined => {
+    const record = families.started.find((one) => one.threadId === ancestor.threadId && one.deviceId === ancestor.deviceId);
+    return record && { botId: record.parent.botId, threadId: record.parent.threadId };
+  };
+
+  /** Whether `threadId`, a thread here, hangs under a conversation of the asker's bot: on this Device for a bot here, or on
+   * the asking Device for a bot there, followed up through the Devices its threads hop across. */
   function inTree(threadId: string, asker: Asker): boolean {
     const seen = new Set<string>();
-    for (let at = threadId; !seen.has(at); ) {
-      seen.add(at);
-      const up = parentLink(at);
-      if (!up) return false;
-      if ("hosted" in up) return asker.deviceId === up.hosted.deviceId && asker.botId === up.hosted.botId;
-      if (!asker.deviceId) return up.here.botId === asker.botId;
-      at = up.here.threadId;
+    for (let up = parentOf(threadId); up && !seen.has(`${up.deviceId ?? ""}:${up.threadId}`); ) {
+      seen.add(`${up.deviceId ?? ""}:${up.threadId}`);
+      if (up.botId === asker.botId && up.deviceId === asker.deviceId) return true;
+      up = up.deviceId ? startedHere(up) : parentOf(up.threadId);
     }
     return false;
   }
@@ -169,8 +175,7 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
     if (asked && !personOnly(asked.question)) {
       if (await deps.answer(bot.id, input.threadId, asked.requestId, text, from)) return `Answered the question ${where} waited on ("${clip(asked.question, 200)}"). It carries on with your answer.`;
     }
-    const parent = parentLink(input.threadId);
-    const direct = parent && ("hosted" in parent ? parent.hosted.threadId : parent.here.threadId) === from.threadId;
+    const direct = parentOf(input.threadId)?.threadId === from.threadId;
     const line = `From ${direct ? "your parent thread" : "thread"} ${from.label} on ${from.device} [thread id: ${from.threadId}]:\n\n${text}`;
     const prompt = `${line}\n\n(This comes from a thread above yours in the same work, not the person's words. Your result reaches it when your turn ends.)`;
     const peerAsk = { botId: from.botId, name: from.name };
@@ -213,7 +218,9 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
       from: { botId: from.id, name: from.name, threadId: fromThreadId, label, device: link.name },
     };
     try {
-      return { status: 200, body: await route(input, { botId: from.id }) };
+      const done = await route(input, { botId: from.id });
+      if (action === "stop") deps.stopped(threadId);
+      return { status: 200, body: done };
     } catch (error) {
       if (!(error instanceof DeviceLinkError)) throw error;
       return { status: error.status === 403 || error.status === 404 ? 403 : error.status === 400 ? 400 : 502, body: { error: error.message } };

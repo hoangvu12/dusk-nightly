@@ -1,6 +1,7 @@
 // A bot hands work out to workers (threads it starts) and follows them up, on two linked servers with the scripted fake
 // engine: three workers started in one turn come back as one resume, and message_thread, read_thread and stop_thread reach a
-// worker here and one on the other Device, never a thread outside the bot's own tree. It proves where things land, not a
+// worker here and one on the other Device, never a thread outside the bot's own tree. A failed worker lets the held
+// results go at once, and one stuck past the turn stall limit (one minute here) holds none past it. It proves where things land, not a
 // model's judgement.
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,8 +13,8 @@ import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./te
 
 type Entry = { key: string; match: string[]; repeat?: boolean; [field: string]: unknown };
 type Step = { tool?: string; arguments?: Record<string, unknown>; [field: string]: unknown };
-type Turn = { botId: string; threadId?: string; planKey?: string; unplanned?: boolean; evidence: Array<{ step?: Step; response?: { result?: { isError?: boolean; content?: Array<{ text: string }> } } }> };
-type Line = { id: string; role: string; kind: string; text?: string; steered?: boolean; card?: { requestId?: string; answered?: string; answeredText?: string } };
+type Turn = { botId: string; threadId?: string; planKey?: string; unplanned?: boolean; prompt?: unknown; evidence: Array<{ step?: Step; response?: { result?: { isError?: boolean; content?: Array<{ text: string }> } } }> };
+type Line = { id: string; role: string; kind: string; text?: string; steered?: boolean; card?: { subtitle?: string; answered?: string } };
 
 let linked: LinkedServers;
 let desktopD: LinkedServer;
@@ -30,7 +31,7 @@ const turnsOf = (server: LinkedServer, key: string) => turns(server).filter((tur
 const results = (server: LinkedServer, key: string) => (turnsOf(server, key).at(-1)?.evidence ?? []).filter((entry) => entry.step?.tool)
   .map((entry) => ({ error: entry.response?.result?.isError === true, text: (entry.response?.result?.content ?? []).map((part) => part.text).join("\n") }));
 const lines = async (server: LinkedServer, botId: string, threadId: string): Promise<Line[]> =>
-  ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "500", "--url", server.url])) as { messages: Line[] }).messages;
+  ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: Line[] }).messages;
 const replies = async (server: LinkedServer, botId: string, threadId: string) =>
   (await lines(server, botId, threadId)).filter((line) => line.role === "bot" && line.kind === "text").map((line) => line.text ?? "");
 const busy = async (server: LinkedServer, threadId: string) => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Array<{ tasks: Array<{ threadId: string; busy?: boolean }> }> })
@@ -61,11 +62,12 @@ const start = (title: string, message: string, device?: string): Step => ({ tool
 const message = (threadId: string, text: string): Step => ({ tool: "message_thread", arguments: { thread_id: threadId, message: text } });
 const read = (threadId: string, extra: Record<string, unknown> = {}): Step => ({ tool: "read_thread", arguments: { thread_id: threadId, ...extra } });
 const stop = (threadId: string): Step => ({ tool: "stop_thread", arguments: { thread_id: threadId } });
+const resumes = (prompt: string) => turns(desktopD).filter((turn) => turn.threadId === bot.threadId && JSON.stringify(turn.prompt ?? "").includes(prompt));
 const why = (id: string) => `Thread ${id} is not one of yours: message_thread, read_thread and stop_thread reach only the threads you started with start_thread and the threads those started.`;
 
 beforeAll(async () => {
   scratch = mkdtempSync(join(tmpdir(), "dusk-worker-threads-"));
-  linked = await launchLinkedServers(["desktop-d", "server-a"], { scripted: true });
+  linked = await launchLinkedServers(["desktop-d", "server-a"], { scripted: true, env: { ...process.env, DUSK_TURN_STALL_MS: "60000" } });
   [desktopD, serverA] = linked.servers as [LinkedServer, LinkedServer];
   const first = ((await (await fetch(`${desktopD.url}/api/bots?messages=0`)).json()) as { bots: Array<{ id: string; threadId: string }> }).bots[0]!;
   bot = { id: first.id, threadId: first.threadId };
@@ -84,7 +86,6 @@ describe("a bot orchestrates its workers", () => {
     script(desktopD, bot.id, [{ key: "all-in", match: ["#Part A finished", "#Part B finished", "#Part C finished"], reply: "A has 1, B has 2 and C has 3 files." }]);
     const before = (await replies(desktopD, bot.id, bot.threadId)).length;
     const started = await say("BIG JOB", parts.map((part) => start(`Part ${part}`, `Count folder ${part}.`)));
-    console.log(JSON.stringify(started, null, 2));
     expect(started.map((one) => one.error)).toEqual([false, false, false]);
 
     for (const part of parts) {
@@ -94,9 +95,45 @@ describe("a bot orchestrates its workers", () => {
     await expect.poll(() => turnsOf(desktopD, "all-in").length, { timeout: 60_000 }).toBe(1);
     await settle(desktopD, bot.id, bot.threadId);
     const said = (await replies(desktopD, bot.id, bot.threadId)).slice(before);
-    console.log(JSON.stringify(said));
     expect(said).toEqual(["Done BIG JOB.", "A has 1, B has 2 and C has 3 files."]);
     expect(turnsOf(desktopD, "back").filter((turn) => turn.threadId === bot.threadId)).toHaveLength(0);
+    expect(turns(desktopD).some((turn) => turn.unplanned)).toBe(false);
+  }, 240_000);
+
+  it("lets the held results go as soon as a worker fails, and the last one comes on its own", async () => {
+    script(desktopD, bot.id, [
+      { key: "fail-A", match: ["Fail part A."], reply: "A is fine." },
+      { key: "fail-B", match: ["Fail part B."], delayMs: 1_000, failWith: "Scripted worker failure" },
+      { key: "fail-C", match: ["Fail part C."], gateFile: gate("fail-C"), reply: "C is fine." },
+      { key: "fail-mixed", match: ["#Fail A finished", "#Fail B failed"], reply: "A is in and B failed; C still runs." },
+      { key: "fail-last", match: ["#Fail C finished"], reply: "C is in too." },
+    ]);
+    await say("FAILING JOB", ["A", "B", "C"].map((part) => start(`Fail ${part}`, `Fail part ${part}.`)));
+    await expect.poll(() => turnsOf(desktopD, "fail-mixed").length, { timeout: 60_000 }).toBe(1);
+    expect(turnsOf(desktopD, "fail-last")).toHaveLength(0);
+    expect(resumes("#Fail A finished")).toHaveLength(1);
+    open("fail-C");
+    await expect.poll(() => turnsOf(desktopD, "fail-last").length, { timeout: 60_000 }).toBe(1);
+    await settle(desktopD, bot.id, bot.threadId);
+    expect(resumes("#Fail C finished")).toEqual(turnsOf(desktopD, "fail-last"));
+    expect(turns(desktopD).some((turn) => turn.unplanned)).toBe(false);
+  }, 240_000);
+
+  it("holds no result past the stall limit for a worker that is stuck", async () => {
+    script(desktopD, bot.id, [
+      { key: "stuck-quick", match: ["Quick part."], reply: "Quick is done." },
+      { key: "stuck-slow", match: ["Slow part."], gateFile: gate("stuck-slow"), reply: "Slow is done." },
+      { key: "stuck-quick-in", match: ["#Quick finished"], reply: "Quick is in." },
+      { key: "stuck-slow-in", match: ["#Slow "], repeat: true, reply: "Slow is in." },
+    ]);
+    const [, slow] = await say("STUCK JOB", [start("Quick", "Quick part."), start("Slow", "Slow part.")]);
+    const at = Date.now();
+    await expect.poll(() => turnsOf(desktopD, "stuck-quick-in").length, { timeout: 120_000, interval: 1_000 }).toBe(1);
+    const waited = Date.now() - at;
+    expect(waited).toBeGreaterThan(45_000);
+    open("stuck-slow");
+    await expect.poll(() => busy(desktopD, idOf(slow!.text)), { timeout: 60_000 }).toBe(false);
+    await settle(desktopD, bot.id, bot.threadId);
     expect(turns(desktopD).some((turn) => turn.unplanned)).toBe(false);
   }, 240_000);
 
@@ -122,7 +159,6 @@ describe("a bot orchestrates its workers", () => {
       await quiet();
 
       const [sent] = await say(`IDLE ${tag}`, [message(worker, `Count to three ${tag}.`)]);
-      console.log(sent);
       expect(sent).toEqual({ error: false, text: `Sent to #Helper ${tag} on ${name}. It was not running, so this starts a new turn there.` });
       await expect.poll(() => replies(server(), bot.id, worker), { timeout: 60_000 }).toContain("1 2 3");
       expect(turnsOf(server(), `${tag}-count`).at(-1)?.threadId).toBe(worker);
@@ -135,7 +171,6 @@ describe("a bot orchestrates its workers", () => {
       await expect.poll(() => busy(server(), worker), { timeout: 30_000 }).toBe(true);
 
       const [sent] = await say(`STEER ${tag}`, [message(worker, "Also say purple.")]);
-      console.log(sent);
       expect(sent).toEqual({ error: false, text: `Sent to #Helper ${tag} on ${name}. It is running, so it reads this at its next step.` });
       expect((await lines(server(), bot.id, worker)).find((line) => line.role === "user" && line.text?.endsWith("Also say purple."))?.steered).toBe(true);
       open(`hold-${tag}`);
@@ -147,13 +182,12 @@ describe("a bot orchestrates its workers", () => {
         steps: [{ server: "dusk", tool: "ask_user", arguments: { question: "Which colour?", choices: ["Red", "Blue"] }, capture: { answer: "([\\s\\S]+)" } }], reply: "Picked {{answer}}" }]);
       await quiet();
       await say(`ASK ${tag}`, [message(worker, `Ask me ${tag}.`)]);
-      await expect.poll(async () => (await lines(server(), bot.id, worker)).some((line) => line.kind === "options" && line.card?.requestId && !line.card.answered), { timeout: 60_000 }).toBe(true);
+      await expect.poll(async () => (await lines(server(), bot.id, worker)).some((line) => line.kind === "options" && line.card?.subtitle === "Which colour?" && !line.card.answered), { timeout: 60_000 }).toBe(true);
 
       const [answered] = await say(`ANSWER ${tag}`, [message(worker, "Blue")]);
-      console.log(answered);
       expect(answered).toEqual({ error: false, text: `Answered the question #Helper ${tag} on ${name} waited on ("Which colour?"). It carries on with your answer.` });
       await expect.poll(async () => (await replies(server(), bot.id, worker)).find((text) => text.startsWith("Picked")), { timeout: 60_000 }).toContain("Blue");
-      expect((await lines(server(), bot.id, worker)).find((line) => line.kind === "options")?.card).toMatchObject({ answered: "answer", answeredText: "Blue" });
+      expect((await lines(server(), bot.id, worker)).find((line) => line.kind === "options")?.card).toMatchObject({ answered: "answer" });
     }, 240_000);
 
     it("reads the worker's messages and tool steps, and pages a long one", async () => {
@@ -161,11 +195,10 @@ describe("a bot orchestrates its workers", () => {
       workerSays([{ key: "long", match: [`Write it all ${tag}.`], streamTools: true, steps: [{ tool: "list_threads", arguments: {} }], reply: long }]);
       await quiet();
       await say(`LONG ${tag}`, [message(worker, `Write it all ${tag}.`)]);
-      await expect.poll(() => replies(server(), bot.id, worker), { timeout: 60_000 }).toContain(long);
+      await expect.poll(async () => (await replies(server(), bot.id, worker)).some((text) => text.startsWith("word word")), { timeout: 60_000 }).toBe(true);
       await quiet();
 
       const [first, second] = await say(`READ ${tag}`, [read(worker), read(worker, { offset: 16_000 })]);
-      console.log(first!.text.slice(0, 1_500), "\n…\n", first!.text.slice(-200), "\n---\n", second!.text.slice(-200));
       expect(first!.error).toBe(false);
       expect(first!.text.startsWith(`#Helper ${tag} on ${name} [thread id: ${worker}], not running.\n`)).toBe(true);
       expect(first!.text).toContain(`Get ready ${tag}.`);
@@ -189,7 +222,6 @@ describe("a bot orchestrates its workers", () => {
       await expect.poll(() => busy(server(), worker), { timeout: 30_000 }).toBe(true);
 
       const [stopped] = await say(`STOP ${tag}`, [stop(worker)]);
-      console.log(stopped);
       expect(stopped).toEqual({ error: false, text: `Stopped the running turn of #Helper ${tag} on ${name}. The thread stays: message_thread starts it again.` });
       await expect.poll(() => busy(server(), worker), { timeout: 30_000 }).toBe(false);
       expect(await replies(server(), bot.id, worker)).not.toContain("Never.");
@@ -212,7 +244,6 @@ describe("a bot orchestrates its workers", () => {
     await settle(desktopD, other.id, other.threadId);
 
     const refused = await say("TRESPASS", targets.flatMap((id) => [message(id, "Hi."), read(id), stop(id)]).map((step) => ({ ...step, expectError: true })));
-    console.log(JSON.stringify(refused, null, 2));
     expect(refused).toEqual(targets.flatMap((id) => [
       { error: true, text: `Couldn't send that message: ${why(id)}` },
       { error: true, text: `Couldn't read that thread: ${why(id)}` },

@@ -1,3 +1,4 @@
+import { agentToolAnnotations } from "../agent-tool-policy.ts";
 import type { Json } from "./agents-client.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 
@@ -10,7 +11,7 @@ const THREAD_ID = { type: "string", description: "The thread's id, from start_th
 const WORKER_THREAD_TOOLS = [
   {
     name: MESSAGE_THREAD_TOOL,
-    description: "Send a message to a thread you started with start_thread, or one those started, on any device: a follow-up or a correction. A thread that is not running starts a turn with it; a running one reads it at its next step, or when its turn ends if its engine can't take it mid-turn; one waiting on a question it asked takes it as the answer (approvals stay the person's). From a thread started on another device it also reaches the thread that started you and your siblings. Any other thread is refused.",
+    description: "Follow up with a thread you started with start_thread, or one those started, on any device: a follow-up or a correction. A thread that is not running starts a turn with it; a running one takes it at its next step, or when its turn ends if its engine can't take it mid-turn; one waiting on a question it asked takes it as the answer (approvals stay the person's). From a thread started on another device it also reaches the thread that started you and your siblings. Any other thread is refused.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -20,7 +21,7 @@ const WORKER_THREAD_TOOLS = [
   },
   {
     name: READ_THREAD_TOOL,
-    description: "Read what a thread you started (or one those started) has done, on any device: its messages and tool steps, oldest first, at most 16,000 characters a page. Pass since, an id from an earlier read, for only what came after it, and offset as a page's notice says for the next page. It changes nothing.",
+    description: "See what a worker thread you started (or one those started) has done so far, on any device: its replies and tool steps, oldest first, at most 16,000 characters a page. since, an id from an earlier call, gives only what came after it; offset, as a page's notice says, the next page. It changes nothing.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -37,10 +38,13 @@ const WORKER_THREAD_TOOLS = [
     description: "Stop the running turn of a thread you started (or one those started), on any device. The thread stays, with its history, and message_thread starts it again.",
     inputSchema: { type: "object", additionalProperties: false, properties: { thread_id: THREAD_ID }, required: ["thread_id"] },
   },
-];
+].map((tool) => {
+  const annotations = agentToolAnnotations(tool.name);
+  return annotations ? { ...tool, annotations } : tool;
+});
 
-export function withWorkerThreadTools<T>(tools: readonly T[]): Array<T | typeof WORKER_THREAD_TOOLS[number]> {
-  return [...tools, ...WORKER_THREAD_TOOLS];
+export function withWorkerThreadTools<T extends { name: string }>(tools: readonly T[]): Array<T | typeof WORKER_THREAD_TOOLS[number]> {
+  return tools.flatMap((tool) => (tool.name === "start_thread" ? [tool, ...WORKER_THREAD_TOOLS] : [tool]));
 }
 
 export async function callMessageThread(args: Json, context: ToolCallContext): Promise<ToolCallResult> {

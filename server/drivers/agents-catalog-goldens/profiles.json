@@ -1,7 +1,7 @@
 {
   "default": {
-    "bytes": 86721,
-    "sha256": "4c600053ca183b79f62f8f01464f083bd510dc2ee7c18349d0c7a3de7625ae2a",
+    "bytes": 88831,
+    "sha256": "bd15cbf31b0d351df19352346a2dd669394225c12d51dd9384a2d1790c2b6b35",
     "tools": [
       "set_status",
       "send_message",
@@ -21,6 +21,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -70,8 +73,8 @@
     ]
   },
   "voice": {
-    "bytes": 87499,
-    "sha256": "7ef4162a3ec6eb5eea2a0cfdc3fe5eb017161b8e246b23369fc0e8572cc9965a",
+    "bytes": 89609,
+    "sha256": "8fd13c21c72989797cd528bf08896d368c81943faeb51d988b6b06f9a1804db7",
     "tools": [
       "set_status",
       "send_message",
@@ -91,6 +94,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -141,8 +147,8 @@
     ]
   },
   "skills": {
-    "bytes": 89957,
-    "sha256": "3ec65d51fc125eec7e49d3ca0eccad9058a4861caab489035b67698ed5fd10ca",
+    "bytes": 92067,
+    "sha256": "d0d4b65b104a96d4cdc30293da2fdcee5e1db3efb704ff27d0103d508384a7fc",
     "tools": [
       "set_status",
       "send_message",
@@ -162,6 +168,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -213,8 +222,8 @@
     ]
   },
   "skills+voice": {
-    "bytes": 90735,
-    "sha256": "6bbbc6cfd1776b1bbfd64eaebd046a4256b948ca658fe15ed0a29423b821a372",
+    "bytes": 92845,
+    "sha256": "671fe26f5cffa2fd2926ebf6f8f931d6c668ba050fcb3859c4cbd9602d259834",
     "tools": [
       "set_status",
       "send_message",
@@ -234,6 +243,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -286,8 +298,8 @@
     ]
   },
   "non-chief": {
-    "bytes": 78440,
-    "sha256": "f9ef94f8e0f5dd9106fc0b06919e5b8f1a826552edd834e827e6338e3651369a",
+    "bytes": 80550,
+    "sha256": "17670eacecb4e4cb17d619013c7bb4a75a91e2fb69d6ba4ca610c8095802ca8b",
     "tools": [
       "set_status",
       "send_message",
@@ -307,6 +319,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -351,8 +366,8 @@
     ]
   },
   "voice+non-chief": {
-    "bytes": 79218,
-    "sha256": "5f5bfa6a09077d5d1bb805dec607b5b0408e6605dacd422b9fddc43306c03bb6",
+    "bytes": 81328,
+    "sha256": "41c8b7119626f6bfa669a871cceed425f49ad809da5f21fadf6879428655a2a7",
     "tools": [
       "set_status",
       "send_message",
@@ -372,6 +387,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -417,8 +435,8 @@
     ]
   },
   "skills+non-chief": {
-    "bytes": 81676,
-    "sha256": "8a83f130525ff3e6579017891f75bf29dc587642a7bc9027130ebadaf013844a",
+    "bytes": 83786,
+    "sha256": "19dc6424ed6f88f40d298220a6e9f14edb877e293340c930c789a18c42bc7449",
     "tools": [
       "set_status",
       "send_message",
@@ -438,6 +456,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -484,8 +505,8 @@
     ]
   },
   "skills+voice+non-chief": {
-    "bytes": 82454,
-    "sha256": "8a9faebbcd2c36853800495bd5ff929cdc274c1f8d6699486a86d511eef585ba",
+    "bytes": 84564,
+    "sha256": "ffc53aa31c2c53d8c6e391fa409781093adf061dea25cc3f486949b9e95d9675",
     "tools": [
       "set_status",
       "send_message",
@@ -505,6 +526,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -552,8 +576,8 @@
     ]
   },
   "skills+voice+cloud-home": {
-    "bytes": 89627,
-    "sha256": "fd276271c5f94934c93430bbfbe1283c025be3610b3539900b0ff568ad2045bf",
+    "bytes": 91737,
+    "sha256": "4737043eb07379aeb5d5292f34252bd4d11c7024d57d03ce4e2a614f277a5f31",
     "tools": [
       "set_status",
       "send_message",
@@ -573,6 +597,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "attach_file",
@@ -624,8 +651,8 @@
     ]
   },
   "skills+voice+non-chief+cloud-home": {
-    "bytes": 81346,
-    "sha256": "f9b5517e48cd1dc34960a95d79c0dbb8eb37da5daae8ae63cd3e83c7ca0bc06c",
+    "bytes": 83456,
+    "sha256": "c3782f10c05689de1f2733eac17f19e397324abfab96169b48c9109babd52f29",
     "tools": [
       "set_status",
       "send_message",
@@ -645,6 +672,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "attach_file",
@@ -691,8 +721,8 @@
     ]
   },
   "skills+voice+x": {
-    "bytes": 99604,
-    "sha256": "c1b690bdf27a69c3bf5684e2a69e1c335fb571bb5970f942f4ddc9925864a181",
+    "bytes": 101714,
+    "sha256": "37514746d03f8f9a416f6d35020e2e35c4e1cd4f2b2d3e78acd3ddb1b81be0f8",
     "tools": [
       "set_status",
       "send_message",
@@ -716,6 +746,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -773,8 +806,8 @@
     ]
   },
   "skills+voice+x+team": {
-    "bytes": 100020,
-    "sha256": "4860d468624468fca59b175f069a4b16a0f653a665e6d38c8ad274349179a174",
+    "bytes": 102130,
+    "sha256": "d7166f8205ae956e3940c2060f2feface20378dd17d5865c954ddbf9d2a1e31e",
     "tools": [
       "set_status",
       "send_message",
@@ -798,6 +831,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -856,8 +892,8 @@
     ]
   },
   "skills+skill-reader": {
-    "bytes": 90373,
-    "sha256": "49c9b378aaf91e8da09cb131c632ab985440cafe18e27c5d3369fc05d07f8bbb",
+    "bytes": 92483,
+    "sha256": "9ac15dd81a176438fd661a3190030a9ecd5bbc47b956337547d8276137e7443c",
     "tools": [
       "set_status",
       "send_message",
@@ -877,6 +913,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -929,8 +968,8 @@
     ]
   },
   "default+legacy-switches": {
-    "bytes": 86721,
-    "sha256": "4c600053ca183b79f62f8f01464f083bd510dc2ee7c18349d0c7a3de7625ae2a",
+    "bytes": 88831,
+    "sha256": "bd15cbf31b0d351df19352346a2dd669394225c12d51dd9384a2d1790c2b6b35",
     "tools": [
       "set_status",
       "send_message",
@@ -950,6 +989,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -999,8 +1041,8 @@
     ]
   },
   "default+dusk": {
-    "bytes": 87372,
-    "sha256": "048f39eb82843726f6f3cfee3c9cde4ffed5b17a37e3aa42e946a1c4dd6623e3",
+    "bytes": 89482,
+    "sha256": "38e741fccfbc3613259488630560f5e6c2328def1851fbd82763a8da694bf7e8",
     "tools": [
       "set_status",
       "send_message",
@@ -1020,6 +1062,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -1071,8 +1116,8 @@
     ]
   },
   "skills+voice+dusk": {
-    "bytes": 91386,
-    "sha256": "dce30bd52cf21939db6353e74cc21507b75acb58c7696ecc53aac1886f3fa5a9",
+    "bytes": 93496,
+    "sha256": "c9dc6c87bb031a53a646eb202b05af1120f6b5a0687aff3b27f674268ca85000",
     "tools": [
       "set_status",
       "send_message",
@@ -1092,6 +1137,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -1146,8 +1194,8 @@
     ]
   },
   "default+no-computer-pick": {
-    "bytes": 85280,
-    "sha256": "5d8eb443055a81867b1f724e3681848fc1f29ac66fcd77a70f10be4bf70d64c6",
+    "bytes": 87390,
+    "sha256": "474702cba8a4eb48e9c9744daa9eda19c64cb32974ef6bb9e7d5a8c2e57fd9c1",
     "tools": [
       "set_status",
       "send_message",
@@ -1166,6 +1214,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -1215,8 +1266,8 @@
     ]
   },
   "default+room": {
-    "bytes": 70267,
-    "sha256": "598e65ff9ffaca76e2e05eafc62bb316ab5bc21b537ae99809171a797a0415a9",
+    "bytes": 72377,
+    "sha256": "02cbd4bed9ea0d666c6423d408acfce99b2a0ff9289b9d50bce9e369cb08f6d4",
     "tools": [
       "set_status",
       "send_message",
@@ -1234,6 +1285,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",
@@ -1271,8 +1325,8 @@
     ]
   },
   "non-chief+room": {
-    "bytes": 61986,
-    "sha256": "53a0ddcf80a87739f11581912deb28863555c0b1c753676342d814803f3dc5e5",
+    "bytes": 64096,
+    "sha256": "b8b1369675614637ebc99a1c3071e3c32267516a7c22a405a765cb2e9f40ddd0",
     "tools": [
       "set_status",
       "send_message",
@@ -1290,6 +1344,9 @@
       "list_threads",
       "close_thread",
       "start_thread",
+      "message_thread",
+      "read_thread",
+      "stop_thread",
       "list_engines",
       "list_models",
       "vm_exec",

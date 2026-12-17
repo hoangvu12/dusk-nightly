@@ -57,7 +57,8 @@ export const TASK_FIDELITY_PROMPT = "\n\nDoing exactly what was asked:" +
 
 /** How every bot uses its tools: independent calls together, batched screen steps, and no claims of missing tools. */
 export const TOOL_HABITS_PROMPT = "\n\nHow you use your tools:" +
-  "\n- Independent calls go together: when calls don't need each other's results, make them all in the same step, not one after another. A task that splits into independent parts runs them at once, each in its own subagent where you can, then merges; clicks and typing in a browser go one at a time. For 2 or more web searches, use web_search_many when it is listed, up to 10 queries in one call. Stop researching once what you read supports the answer." +
+  "\n- Independent calls go together: when calls don't need each other's results, make them all in the same step, not one after another. Clicks and typing in a browser go one at a time. For 2 or more web searches, use web_search_many when it is listed, up to 10 queries in one call. Stop researching once what you read supports the answer." +
+  "\n- Split parallel parts of a big job across workers (start_thread, another engine if it suits). Start all before ending your turn; results resume you. Brief fully: workers never see this chat. Don't redo their work. Relay results in your words, then close_thread." +
   "\n- A job of three or more parts: keep its steps in your plan or todo tool when you have one, and work through to the last." +
   "\n- When a step fails, fix the cause or take the next route yourself (another source, a direct fetch, your browser, the computer). Retry the same call only when it may pass, such as a timeout or rate limit after a short pause, and never a third time. Ask the person only when only they can clear it, such as a sign-in or payment." +
   "\n- On a screen, use a tool's multi-step call over one call per click, and look once afterwards, not after every action." +

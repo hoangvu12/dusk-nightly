@@ -105,21 +105,21 @@ afterAll(async () => {
 describe("messages between threads on different devices", () => {
   let steered: string;
 
-  it("a parent's follow-up reaches its running child on another device, shows in both histories, and the child reads it on its next turn", async () => {
+  it("a parent's follow-up reaches its running child on another device, shows in both histories, and the child reads it at its next step", async () => {
     const parent = helpers.desktopD;
     tools("serverA", HELD);
     steered = threadIdIn((await desktopDTurn(parent, [startOn("server-a", "Steer me")]))[0]!);
     await expect.poll(async () => (await hostedTasks("serverA")).find((task) => task.threadId === steered)?.busy, { timeout: 30_000 }).toBe(true);
 
     const [sent] = await scripted("desktopD", [message(steered, "Also count the folders.")], () => runControlDusk(["send", "--bot", parent.id, "--text", "go", "--url", servers.desktopD.url]));
-    expect(sent).toBe("Sent to #Steer me on server-a. It is running, so it reads this when its current turn ends.");
+    expect(sent).toBe("Sent to #Steer me on server-a. It is running, so it reads this at its next step.");
     await runControlDusk(["wait", "--bot", parent.id, "--task", parent.threadId, "--timeout", "60", "--url", servers.desktopD.url]);
     expect(await activities("desktopD", parent.id, parent.threadId)).toContain("Sent a message to #Steer me on server-a");
 
     const line = `From your parent thread ${await threadLabel("desktopD", parent.threadId)} on desktop-d [thread id: ${parent.threadId}]:\n\nAlso count the folders.`;
-    expect(await userLines("serverA", helpers.desktopD.id, steered)).not.toContain(line);
+    expect(await userLines("serverA", helpers.desktopD.id, steered)).toContain(line);
+    expect(await hostedTasks("serverA").then((tasks) => tasks.find((task) => task.threadId === steered)?.busy)).toBe(true);
     writeFileSync(file("release"), "");
-    await expect.poll(async () => userLines("serverA", helpers.desktopD.id, steered), { timeout: 30_000 }).toContain(line);
     const page = (await (await fetch(`${servers.serverA.url}/api/threads/${steered}/messages?limit=200`)).json()) as { messages: Line[] };
     expect(page.messages.find((one) => one.text === line)?.peerAsk?.name).toBe(parent.name);
     await expect.poll(() => readdirSync(file("serverA-dumps")).some((name) => readFileSync(join(file("serverA-dumps"), name), "utf8").includes("Also count the folders.")), { timeout: 30_000 }).toBe(true);
