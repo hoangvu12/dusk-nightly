@@ -504,7 +504,6 @@ it("tells a teammate the person's job is its task, and a routine's handoff is no
   const resumed = f.prompt(f.turn("T2"));
   expect(resumed).toMatch(/\[From @Mira \(bot\) · report on assignment [^:]*: done · information only\]/);
   expect(resumed).toContain("NIGHTLY-QA-DONE");
-  expect(resumed).toContain("check claims against what was observed; redo only what the evidence does not cover");
 }), hostTimeout(90_000));
 
 // Auto reaches the person's own desktop only on macOS and Windows.

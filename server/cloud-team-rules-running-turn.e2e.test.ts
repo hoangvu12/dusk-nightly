@@ -166,7 +166,7 @@ it("a hand-off it starts after the change gets the new rules", async () => {
   expect(Object.keys(helper.mcpConfig?.mcpServers ?? {})).not.toContain("orders");
   // Helper's answer then wakes Scout for one more turn in this chat. Wait for that turn here: started after this test,
   // it would play the next test's scripted calls, and its Gmail call would count as that test's own.
-  await expect.poll(async () => existsSync(dumpPath()) && JSON.stringify(dump()).includes("own account, not verification") && await idle(),
+  await expect.poll(async () => existsSync(dumpPath()) && JSON.stringify(dump()).includes("report on assignment") && await idle(),
     { timeout: 60_000, interval: 100 }).toBe(true);
 }, hostTimeout(120_000));
 

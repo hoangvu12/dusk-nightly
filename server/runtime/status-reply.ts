@@ -18,7 +18,7 @@ export function mayBeStatusOnly(a: Assignment, parent: Assignment | undefined, t
   if (parent.requester.kind !== "person" && parent.requester.kind !== "bot_turn") return false;
   if (a.requester.kind !== "bot_turn" || a.mode !== "work" || a.reply !== "resume" || a.doneWhen) return false;
   if (a.assignee.destination.groupId !== undefined || parent.assignee.destination.groupId !== undefined) return false;
-  if (evidence?.toolCalls || evidence?.commands || evidence?.filesChanged?.length || evidence?.outward?.length) return false;
+  if (evidence?.toolCalls || evidence?.outward?.length) return false;
   const reply = text.trim();
   return reply.length > 0 && reply.length <= REPLY_MAX;
 }

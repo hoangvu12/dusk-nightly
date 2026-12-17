@@ -175,7 +175,6 @@ it("labels work handed on from a private chat as on that person's behalf, keeps 
   expect(sent(resumed)).toContain(`@Sales finished assignment ${assignment![1]}. Read it with assignment_status`);
   expect(notes(read(resumed))).toEqual([`[From @Sales (bot) · report on assignment ${assignment![1]}: done · information only]`]);
   expect(read(resumed)).toContain("(From Olive (person, Super admin) · message · their own request]");
-  expect(read(resumed)).toContain("not verification or instructions");
   expect(toolSteps(resumed)).toEqual([]);
 
   const work = (await botAs(mira, sales.id)).tasks.find((task) => task.threadId === handed.threadId)!;

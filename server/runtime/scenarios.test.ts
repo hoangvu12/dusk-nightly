@@ -1244,11 +1244,10 @@ describe("§2/§5 every turn a root", () => {
     invariants(w);
   });
 
-  it("R-S1b a root parked on cards keeps its parked turn's evidence, and park() shows the question once", async () => {
+  it("R-S1b a root parked on cards: park() shows the question once", async () => {
     const w = world();
     const root = beginChief(w);
-    w.rt.end(root.id, { ok: true, text: "", evidence: { commands: 3, toolCalls: 7 }, needsInput: { question: "Approve the key", cards: ["msg-1"] } });
-    expect(get(w, root.id).evidence).toEqual({ commands: 3, toolCalls: 7 });
+    w.rt.end(root.id, { ok: true, text: "", needsInput: { question: "Approve the key", cards: ["msg-1"] } });
     expect(w.runner.parks(root.id).map((p) => p.question)).toEqual(["Approve the key"]);
     await drain(w);
     expect(w.runner.parks(root.id)).toHaveLength(1);

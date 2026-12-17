@@ -118,9 +118,6 @@ export interface Assignment {
   finishedAt?: number;
   /** What the assignee last said or how it ended (at most 12 000 characters). */
   result: string;
-  /** What the harness observed of the turn (commands, files, tool counts),
-   * attached to the report as evidence. Never model text. */
-  evidence?: TurnEvidence;
   /** The report reached the requester's conversation. */
   reportedAt?: number;
   deliveredAt?: number;
@@ -153,10 +150,7 @@ export interface Assignment {
 export type Answerer = { kind: "bot"; botId: string };
 
 export interface TurnEvidence {
-  commands?: number;
-  filesChanged?: string[];
   toolCalls?: number;
-  summary?: string;
   /** Tool calls of this execution that returned ok. */
   okToolCalls?: number;
   /** The tool error texts of this execution, oldest first, at most 3, each clipped to 200 chars. */

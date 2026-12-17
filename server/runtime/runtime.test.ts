@@ -815,8 +815,8 @@ describe("Runtime: a root's later executions (every turn a root)", () => {
     const w = world((_a, input) => input.turn === "continued" && input.continuation?.note === "Cap 1."
       ? { kind: "continue", text: "second half", note: "Cap 2.", handoffPath: "/h/2.md" } : undefined);
     const root = w.runtime.begin(beginReq());
-    w.runtime.end(root.id, { ok: true, text: "first half", continue: { note: "Cap 1.", handoffPath: "/h/1.md" }, evidence: { commands: 2 } });
-    expect(w.store.get(root.id)).toMatchObject({ status: "queued", result: "first half", evidence: { commands: 2 },
+    w.runtime.end(root.id, { ok: true, text: "first half", continue: { note: "Cap 1.", handoffPath: "/h/1.md" } });
+    expect(w.store.get(root.id)).toMatchObject({ status: "queued", result: "first half",
       continuation: { note: "Cap 1.", handoffPath: "/h/1.md", count: 1 } });
     w.runtime.tick();
     expect(w.runner.runs[0]!.input).toMatchObject({ turn: "continued", resumed: true, continuation: { note: "Cap 1.", handoffPath: "/h/1.md" } });

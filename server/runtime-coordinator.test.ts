@@ -1164,7 +1164,6 @@ describe("RuntimeCoordinator: every turn a root (beginTurn, endTurn, answerRoot,
     expect(w.host.parks).toEqual([{ node: expect.objectContaining({ id: "gen-1", status: "waiting", cards: ["msg-1", "msg-2"] }), question: "Connect GitHub to continue" }]);
     expect(w.host.reports).toEqual([]);
     expect(w.coordinator.status("gen-1")!.inbox).toEqual([]);
-    expect(w.coordinator.status("gen-1")!.assignment.evidence).toEqual({ toolCalls: 3 });
     w.coordinator.tick();
     expect(w.host.runs).toEqual([]);
     expect(w.host.parks).toHaveLength(1);
