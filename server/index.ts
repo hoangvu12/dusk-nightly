@@ -15183,6 +15183,10 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
             requireActiveInternalCapability();
             const away = teammateAway(target.botId);
             if (away) {
+              const relayed = EXTERNAL || (!call.answers && (fresh || mode === "consult")) ? undefined : await questionRouting.relay({ sender: internalSender, senderThreadId: address.threadId,
+                senderNode: coordinator.node(internalCapability.roomHandoffId ?? generation), target: away, message: call.message, ...(call.answers ? { answers: call.answers } : {}),
+                ...(call.thread !== "standing" ? { threadId: call.thread } : {}), ...(internalCapability.delegatedThisTurn ? { sentThisTurn: internalCapability.delegatedThisTurn } : {}) });
+              if (relayed) { if (relayed.outcome === "failed") refused.push(relayed.detail); receipts.push(relayed); continue; }
               const opened = await teammates.open(away, internalSender, address.threadId, call.thread, call.title, mode === "notify");
               requireActiveInternalCapability();
               const { node, duplicate } = coordinator.enqueue(address, generation, internalCapability.roomHandoffId, { botId: away.id, threadId: opened.threadId }, call.message, {

@@ -44,6 +44,8 @@ export interface QuestionRoutingDeps {
   request(threadId: string): string | undefined;
 }
 
+type Teammate = Pick<BotRecord, "id" | "name" | "color">;
+
 const ENDED: ReadonlySet<HandoffView["status"]> = new Set(["completed", "failed", "cancelled"]);
 
 /** A question a bot waits on: parked work (its own question, or only sign-ins), or a turn waiting on its question card. */
@@ -86,7 +88,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     return Boolean(node.cards?.length) && node.cards!.every((id) => rows.some((row) => row.id === id && row.signIn));
   };
 
-  function waitingOn(target: BotRecord): Waiting[] {
+  function waitingOn(target: Teammate): Waiting[] {
     const parked = deps.parkedFor(target.id).filter((node) => node.parentId && !node.groupId && (!node.cards?.length || signInsOnly(node)))
       .map((node) => ({ threadId: node.threadId, question: withDefault(node.question ?? "").question, node }));
     const live = store.tasks(target.id).flatMap((task) => {
@@ -110,7 +112,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
    * a question (not on a sign-in only the person can do). Otherwise, to the thread where such work is running, it is
    * handed to that running turn. Work handed out in this very turn (`sentThisTurn`) stays apart: a second assignment is its
    * own. Undefined when it goes into no work; a failed receipt when `answers` names work that no longer asks. */
-  async function relay(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: BotRecord; message: string; answers?: string;
+  async function relay(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: Teammate; message: string; answers?: string;
     threadId?: string; sentThisTurn?: ReadonlySet<string> }): Promise<PeerDeliveryReceipt | undefined> {
     const { sender, target, message } = input;
     const waiting = waitingOn(target).filter((one) => deps.mayReach(input.senderThreadId, one.threadId));
@@ -154,7 +156,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
 
   /** The sender's message, to the turn running the work it handed on: the turn reads it at its next step, and that work's one
    * result still returns once. Undefined when no such turn runs or its engine cannot take it now. */
-  async function handOn(input: { sender: BotRecord; senderThreadId: string; target: BotRecord; message: string }, running: HandoffView | undefined): Promise<PeerDeliveryReceipt | undefined> {
+  async function handOn(input: { sender: BotRecord; senderThreadId: string; target: Teammate; message: string }, running: HandoffView | undefined): Promise<PeerDeliveryReceipt | undefined> {
     const { sender, target, message } = input;
     if (!running || !(await deps.steer(running.threadId, composeAddition(running.id, sender.name, message, running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf)))) return undefined;
     store.appendMessage(running.threadId, { role: "user", kind: "text", text: escapeNotes(message), peerAsk: { botId: sender.id, name: sender.name }, aside: true, steered: true });

@@ -59,6 +59,9 @@ export function answerableInWords(card: OptionCardData | undefined): card is Opt
   return !questions || (questions.length === 1 && !questions[0]!.multiSelect && questions[0]!.custom !== false);
 }
 
+export const openQuestion = (rows: readonly Message[]): Message | undefined => rows.findLast((message) =>
+  message.card?.requestId?.startsWith(OPEN_QUESTION) === true && answerableInWords(message.card));
+
 const carriesAttachments = (text: string): boolean => {
   const { images, files } = splitTranscriptAttachments(text);
   return images.length > 0 || files.length > 0;
@@ -196,8 +199,7 @@ export function createAskCards(deps: AskCardsDeps) {
     store.patchMessage(node.threadId, card.id, { card: { ...card.card, answeredBy: { kind: "bot", name: answerer }, answeredText: node.answer?.trim() ?? "" } });
   }
 
-  const openQuestionIn = (threadId: string): Message | undefined => store.messagesFor(threadId).findLast((message) =>
-    message.card?.requestId?.startsWith(OPEN_QUESTION) === true && answerableInWords(message.card));
+  const openQuestionIn = (threadId: string): Message | undefined => openQuestion(store.messagesFor(threadId));
 
   /** The person's own words answered the teammate parked in this conversation: its card says what they answered. */
   function answeredInWords(threadId: string, text: string): void {

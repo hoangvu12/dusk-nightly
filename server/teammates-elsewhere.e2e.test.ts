@@ -11,7 +11,7 @@ const SOUL = "Always sign off as the archivist 5d1e.";
 
 type Turn = { botId: string; threadId: string; planKey?: string; system: string; prompt: unknown; evidence: Array<{ step?: unknown; response?: { result?: { content: Array<{ text: string }>; isError?: boolean } } }> };
 type Bot = { id: string; threadId: string; name: string; deviceOffline?: boolean };
-type Entry = { key: string; match: string[]; repeat?: boolean; steps?: unknown[]; reply?: string };
+type Entry = { key: string; match: string[]; repeat?: boolean; steps?: unknown[]; reply?: string; gateFile?: string };
 
 let linked: LinkedServers;
 let serverA: LinkedServer;
@@ -45,10 +45,10 @@ const turns = (server: LinkedServer): Turn[] => existsSync(`${server.planPath}.e
 const turn = (server: LinkedServer, key: string) => turns(server).find((one) => one.planKey === key);
 const replies = (one: Turn) => one.evidence.flatMap((entry) => entry.step && entry.response?.result ? [{ text: entry.response.result.content.map((part) => part.text).join("\n"), error: entry.response.result.isError === true }] : []);
 
-async function say(server: LinkedServer, bot: Bot, text: string, key: string): Promise<Turn> {
+async function say(server: LinkedServer, bot: Bot, text: string, key: string, untilIdle = true): Promise<Turn> {
   expect((await api(server, "POST", `/api/bots/${bot.id}/messages`, { text })).status).toBeLessThan(300);
   await vi.waitFor(() => { if (!turn(server, key)) throw new Error(`${bot.name} has not taken the ${key} turn`); }, POLL);
-  await runControlDusk(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "60", "--url", server.url]);
+  if (untilIdle) await runControlDusk(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "60", "--url", server.url]);
   return turn(server, key)!;
 }
 
@@ -115,6 +115,29 @@ describe("teammates on another Device", () => {
     await vi.waitFor(() => { if (!turn(serverA, "back-again")) throw new Error("the Planner was not resumed with the follow-up's result"); }, POLL);
     expect(ownTurnText(turn(serverA, "back-again")!.prompt)).toContain("The margins are wide 1c8d.");
   }, 240_000);
+
+  it("answers the question its work there waits on, and that work carries on with the answer in its thread", async () => {
+    const gate = `${serverB.planPath}.asked`;
+    script(serverB, archivist,
+      { key: "ask", match: ["Find the ledger 3a9d."], gateFile: gate, reply: "NEEDS INPUT: Which ledger year 7f2c?" },
+      { key: "answered", match: ["The 2025 ledger 0d3b."], reply: "The 2025 ledger has 40 lines 6c6c." });
+    script(serverA, planner,
+      { key: "ask-hand", match: ["Find the ledger over 5f1a"], steps: [{ arguments: { bot_ids: [archivist.id], message: "Find the ledger 3a9d.", thread: "new", title: "Ledger find" } }], reply: "Handed over." },
+      { key: "answer-back", match: ["The 2025 ledger has 40 lines 6c6c."], reply: "Archivist found 40 lines." });
+    const handed = JSON.parse(replies(await say(serverA, planner, "Find the ledger over 5f1a", "ask-hand", false))[0]!.text) as { receipts: Array<{ requestId: string; threadId: string }> };
+    const { requestId, threadId } = handed.receipts[0]!;
+    script(serverA, planner, { key: "answer", match: ["Which ledger year 7f2c?"], steps: [{ arguments: { bot_ids: [archivist.id], message: "The 2025 ledger 0d3b.", answers: requestId } }], reply: "Answered." });
+    writeFileSync(gate, "");
+
+    await vi.waitFor(() => { if (!turn(serverA, "answer")) throw new Error("the Planner was not asked the Archivist's question"); }, POLL);
+    expect(JSON.parse(replies(turn(serverA, "answer")!)[0]!.text).receipts[0]).toMatchObject({ outcome: "injected", requestId, detail: expect.stringContaining('answered its question "Which ledger year 7f2c?"') });
+    await vi.waitFor(() => { if (!turn(serverB, "answered")) throw new Error("the answer did not reach the Archivist's work"); }, POLL);
+    expect(turn(serverB, "ask")).toMatchObject({ botId: archivist.id, threadId });
+    expect(turn(serverB, "answered")).toMatchObject({ botId: archivist.id, threadId });
+    const cards = ((await api(serverB, "GET", `/api/threads/${threadId}/messages?limit=200`)).messages as Array<{ card?: { subtitle?: string; answeredText?: string } }>).flatMap((one) => one.card ? [one.card] : []);
+    expect(cards).toContainEqual(expect.objectContaining({ subtitle: "Which ledger year 7f2c?", answeredText: "The 2025 ledger 0d3b." }));
+    await vi.waitFor(() => { if (!turn(serverA, "answer-back")) throw new Error("the Planner was not resumed with the answered work's result"); }, POLL);
+  }, 180_000);
 
   it("keeps a bot set to talk only to certain bots to those, on any Device", async () => {
     script(serverA, narrow,
