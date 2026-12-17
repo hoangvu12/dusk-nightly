@@ -101,5 +101,5 @@ export function createThreadMessages({ link, store, families, threadBusy, drainQ
     return { status: 200, body: sent };
   }
 
-  return { send };
+  return { send, label };
 }

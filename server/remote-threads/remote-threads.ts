@@ -24,6 +24,7 @@ import { PASS, type RouteHandler } from "../routes/table.ts";
 import { remoteParent, remoteScope, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
 import { createPersonas, hostedBot, type HostedBot, type PersonasDeps } from "./persona.ts";
 import { createThreadMessages } from "./thread-messages.ts";
+import { createWorkerThreads, type WorkerThreadsDeps } from "./worker-threads.ts";
 
 const REDELIVER_MS = 10_000;
 const STATES_TIMEOUT_MS = 3_000;
@@ -92,6 +93,7 @@ export interface RemoteThreadsDeps {
   awaitingAnswer(threadId: string): boolean;
   drainQueue(): void;
   roomReply(groupId: string, threadId: string, botId: string, text: string): boolean;
+  workers: Pick<WorkerThreadsDeps, "state" | "openQuestion" | "answer" | "steer" | "queue" | "stop">;
 }
 
 const load = (file: string): Saved => readSavedStateOrEmpty(file, savedSchema, savedSchema.parse({}));
@@ -367,6 +369,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
   }
 
   const messages = createThreadMessages({ ...deps, families: saved });
+  const workers = createWorkerThreads({ ...deps.workers, link, store, families: saved });
   const internalRoutes = (scope: {
     from: BotRecord; fromThreadId: string; origin: () => WorkOrigin;
     ownsThread: (botId: string, threadId: string) => boolean; startRefusal: () => string | null;
@@ -374,12 +377,23 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
   }): RouteHandler =>
     async ({ req, res, path, method, json, readBody }) => {
       const messaging = path === "/api/internal/thread-messages";
-      if (path !== "/api/internal/remote-threads" && !messaging) return PASS;
+      const working = path === "/api/internal/worker-threads";
+      if (path !== "/api/internal/remote-threads" && !messaging && !working) return PASS;
       if (!scope.ownsThread(scope.from.id, scope.fromThreadId)) return json(res, 403, { error: "source conversation does not belong to sender" });
-      if (messaging) {
+      if (messaging || working) {
         if (method !== "POST") return PASS;
-        const sent = await messages.send(scope.from, scope.fromThreadId, scope.origin(), await readBody(req, 200_000));
-        return json(res, sent.status, sent.body);
+        const body = await readBody(req, 200_000);
+        const label = messages.label(scope.from.id, scope.fromThreadId);
+        const acted = await workers.act(scope.from, scope.fromThreadId, label, scope.origin(), messaging ? { ...body, action: "message" } : body);
+        if (acted.status === 200 && messaging && "label" in acted.body) {
+          store.appendMessage(scope.fromThreadId, {
+            role: "bot", kind: "activity",
+            tool: { name: serverLine(conversationLanguage(scope.fromThreadId), "server.threadMessages.sent", { thread: acted.body.label, device: acted.body.device }), ok: true },
+          });
+        }
+        if (acted.status !== 403 || !messaging) return json(res, acted.status, acted.body);
+        const sent = await messages.send(scope.from, scope.fromThreadId, scope.origin(), body);
+        return json(res, sent.status === 403 ? acted.status : sent.status, sent.status === 403 ? acted.body : sent.body);
       }
       if (method === "GET") return json(res, 200, { threads: await list(scope.from) });
       if (method !== "POST") return PASS;

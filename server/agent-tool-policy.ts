@@ -20,6 +20,7 @@ export const READ_ONLY_AGENT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "list_team_library",
   "set_status",
   "send_message",
+  "read_thread",
 ]);
 
 /** The reviewed reads that reach past this workspace (X, the research catalog, a decision or extraction model): they
