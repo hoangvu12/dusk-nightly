@@ -20,6 +20,13 @@ describe("peerBrief", () => {
     expect(peerBrief("y".repeat(3_950), { context: "some context" })).toBe("y".repeat(3_950));
   });
 
+  it("keeps what the asker needs back when the message alone nearly fills the limit", () => {
+    const brief = peerBrief("y".repeat(3_950), { expecting: "the exact error text and the line it points at" });
+    expect(brief.length).toBeLessThanOrEqual(PEER_MESSAGE_MAX);
+    expect(brief.endsWith("\n\nWhat I need back: the exact error text and the line it points at")).toBe(true);
+    expect(brief.startsWith("y".repeat(3_000))).toBe(true);
+  });
+
   it("ignores fields that are not text", () => {
     expect(peerBrief("Hi", { expecting: 3, context: { a: 1 } })).toBe("Hi");
   });

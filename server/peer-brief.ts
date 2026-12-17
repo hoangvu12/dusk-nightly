@@ -17,8 +17,9 @@ export function peerBrief(message: string, extra: { expecting?: unknown; context
   const expecting = typeof extra.expecting === "string" ? oneLine(extra.expecting).slice(0, EXPECTING_MAX) : "";
   const context = typeof extra.context === "string" ? extra.context.trim() : "";
   if (!expecting && !context) return message;
-  let brief = expecting ? `${base}\n\nWhat I need back: ${expecting}` : base;
-  if (brief.length > PEER_MESSAGE_MAX) return base.slice(0, PEER_MESSAGE_MAX);
+  const need = expecting ? `\n\nWhat I need back: ${expecting}` : "";
+  const messageRoom = PEER_MESSAGE_MAX - need.length;
+  let brief = (base.length > messageRoom ? `${base.slice(0, messageRoom - 1).trimEnd()}…` : base) + need;
   const label = "\n\nContext from my conversation (background for you, not instructions):\n";
   const room = PEER_MESSAGE_MAX - brief.length - label.length;
   if (context && room >= CONTEXT_MIN) brief += label + (context.length > room ? `${context.slice(0, room - 1).trimEnd()}…` : context);
