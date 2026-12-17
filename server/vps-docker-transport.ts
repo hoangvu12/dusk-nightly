@@ -69,8 +69,7 @@ export function isGateSocket(host: string | undefined): boolean {
   return /\/(?:duskbot|openmausbot)-docker\/docker\.sock$/.test(host?.trim() ?? "");
 }
 
-// ssh + docker need this long to tear down a remote exec over a WAN; an orphaned exec keeps the driver socket busy.
-export const COMMAND_TIMEOUT_TERM_GRACE_MS = 5_000;
+export const REMOTE_EXEC_TEARDOWN_MS = 5_000;
 
 const STREAM_CAP_CHARS = 16 * 1024 * 1024;
 
@@ -126,7 +125,7 @@ export function runDocker(docker: { command: string; args: string[] }, options: 
         child.stderr.destroy();
         settle(() => reject(error));
       };
-      void killCliTree(child, COMMAND_TIMEOUT_TERM_GRACE_MS).then(cleaned, cleaned);
+      void killCliTree(child, REMOTE_EXEC_TEARDOWN_MS).then(cleaned, cleaned);
     };
     const abort = () => fail(cancelledCommand());
     timeout = setTimeout(() => fail(new Error("Docker-over-SSH command timed out")), options.timeoutMs ?? 120_000);

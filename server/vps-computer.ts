@@ -40,7 +40,7 @@ import { augmentedPath } from "./env-path.ts";
 import { sshForConnection, sshHostOf, vpsDockerCommand } from "./vps-ssh.ts"; import { awaitsFirstStart, prepareHostForDesktop } from "./computer-hosts.ts";
 import { boxChromeExecArgs, boxChromeRelay, forwardViewer, isThisServerVps } from "./vps-local.ts";
 import { sshViewer } from "./vps-viewer.ts";
-import { cancelledCommand, COMMAND_TIMEOUT_TERM_GRACE_MS, dockerUnreachableProblem, gateDockerHost, retryTransient, runDocker } from "./vps-docker-transport.ts";
+import { cancelledCommand, REMOTE_EXEC_TEARDOWN_MS, dockerUnreachableProblem, gateDockerHost, retryTransient, runDocker } from "./vps-docker-transport.ts";
 import { loadEnvironmentId } from "./environment.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { MANAGED_VPS_CONTAINER_NAME, VPS_CONTAINER_LABEL, VPS_MANAGED_LABEL, isRenamedManagedCopy } from "./vps-managed-names.ts";
@@ -57,7 +57,7 @@ function vpsEnvironmentId(): string {
   return vpsEnvironmentIdCache;
 }
 // killCliTree also waits up to one second for the forced group exit.
-const COMMAND_TIMEOUT_KILL_GRACE_MS = COMMAND_TIMEOUT_TERM_GRACE_MS + 1_000;
+const COMMAND_TIMEOUT_KILL_GRACE_MS = REMOTE_EXEC_TEARDOWN_MS + 1_000;
 
 const CONTAINER_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]+$/;
 const CONTAINER_ID = /^[a-f0-9]{12,64}$/i;

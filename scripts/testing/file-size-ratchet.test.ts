@@ -37,9 +37,6 @@ const LINES: Record<string, number> = {
   // Raised again on 2026-11-16 to get the main gate green for release 0.2.13 while agents are still editing these
   // files: the numbers in this block are the sizes then plus a small margin, and the four files below joined the list
   // (browser-live, the viewers core, message-db and setup-import arrived over 1,000 lines). Same rules: never grow.
-  // Raised again on 2026-12-17 to the sizes then, same reason: several agents are fixing the nightly's CI in these
-  // files at once. store, Sidebar, index, main and wire grew with the one-owner work; ComputerPanel, ChatView and codex
-  // had grown with the fork's queue before it; preload and agents-catalog crossed 1,000 lines and joined the list.
   "server/index.ts": 16977,
   "electron/main.mjs": 3817,
   "src/state/store.tsx": 3450,
