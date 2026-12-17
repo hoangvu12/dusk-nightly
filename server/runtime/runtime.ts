@@ -43,7 +43,6 @@ export const PARENT_NOT_ACTIVE = "parent_not_active: a helper can only be starte
 
 const defaultClock: Clock = { now: () => Date.now(), monotonic: () => performance.now() };
 
-/** `interruption`: a resume for a teammate's question while other work is still out; the node's restart note waits for its real resume. */
 interface LiveTurn { controller: AbortController; interruption: boolean }
 
 type TerminalStatus = "completed" | "failed" | "cancelled";

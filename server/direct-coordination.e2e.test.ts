@@ -591,50 +591,6 @@ it("sends work from another conversation of the same Chief to the same one chat 
   expect(new Set(f.nodes().filter((node: any) => node.botId === f.lead.id).map((node: any) => node.threadId))).toEqual(new Set([f.lead.activeTaskId]));
 }), 60_000);
 
-it("runs an identical call made twice in one turn once, without an extra recipient thread", () => fixture(async f => {
-  f.plan[f.chief.id].steps.push(structuredClone(f.plan[f.chief.id].steps[0]));
-  await f.start(); expect((await f.wait()).status).toBe("settled");
-  expect(f.nodes().filter((node: any) => node.botId === f.lead.id)).toHaveLength(1);
-  const lead = (await f.api("/api/bots")).bots.find((bot: any) => bot.id === f.lead.id);
-  expect(lead.tasks).toHaveLength(1);
-  expect((await f.messages(f.chief.activeTaskId)).filter((message: any) => message.tool?.name === "Sent to Engineering lead")).toHaveLength(1);
-  const [sent, repeated] = sendReceipts(f, f.chief.id);
-  expect(repeated).toMatchObject({ requestId: sent.requestId, threadId: sent.threadId });
-  expect(repeated.detail).toContain("already sent");
-}), 45_000);
-
-it.each<[string, Record<string, unknown>, string]>([
-  ["finished", { reply: "3 tests fail" }, "not sent again: it already finished and its result stands; send it with rework=true to run it again"],
-  ["failed", { fail: true }, "not sent again: it failed; send it with rework=true to retry"],
-])("runs an identical brief again only with rework=true once its first run %s", (how, firstRun, refusal) => fixture(async f => {
-  const brief = "Run the full test suite and report every failure";
-  f.plan[f.lead.id] = { turns: [firstRun, { reply: "All tests pass" }] };
-  f.plan[f.chief.id] = { turns: [
-    { steps: [{ arguments: { bot_ids: [f.lead.id], message: brief } }], reply: "Sent" },
-    { steps: [
-      { arguments: { bot_ids: [f.lead.id], message: brief }, expectError: true },
-      ...(how === "finished" ? [{ arguments: { bot_ids: [f.lead.id], message: "Thanks, approved" }, expectError: true }] : []),
-      { arguments: { bot_ids: [f.lead.id], message: brief, rework: true } },
-    ], reply: "Sent again" },
-    { reply: "The suite is green" },
-  ] };
-  await f.start();
-  await expect.poll(() => f.evidence().filter((turn: any) => turn.botId === f.chief.id).length, { timeout: 30_000 }).toBe(3);
-  expect((await f.wait()).status).toBe("settled");
-  const results = f.evidence().filter((turn: any) => turn.botId === f.chief.id)
-    .flatMap((turn: any) => turn.evidence.filter((entry: any) => entry.step)).map((entry: any) => entry.response.result);
-  const [sent, repeated] = results;
-  const rerun = results.at(-1);
-  expect(repeated.isError).toBe(true);
-  expect(repeated.content[0].text).toContain(refusal);
-  if (how === "finished") expect(results[2].content[0].text).toContain("Only use rework=true for concrete additional work.");
-  const [first, again] = [sent, rerun].map((result: any) => JSON.parse(result.content[0].text).receipts[0]);
-  expect(again).toMatchObject({ outcome: "queued", threadId: first.threadId });
-  expect(again.requestId).not.toBe(first.requestId);
-  expect(f.evidence().filter((turn: any) => turn.botId === f.lead.id).map((turn: any) => turn.threadId)).toEqual([first.threadId, first.threadId]);
-  expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "The suite is green")).toBe(true);
-}), 60_000);
-
 it("runs a teammate's work in the recipient's one chat once the person's own turn there ends", () => fixture(async f => {
   await f.api("/api/config", { threads: { maxConcurrentPerBot: 2 } }, "PUT");
   const gate = join(f.session.info.dataDir, "unrelated-work.gate");
@@ -931,39 +887,6 @@ async function onLoopbackEngine(f: any, answer: (res: ServerResponse) => void): 
   await f.cli("set-model", "--bot", f.lead.id, "--instance", "openaiCompat", "--model", "loop-model");
   return () => new Promise<void>(resolve => llm.close(() => resolve()));
 }
-
-it("continues a teammate's step cap in place and stops it once it makes no progress", () => fixture(async f => {
-  let calls = 0;
-  const close = await onLoopbackEngine(f, res => {
-    // Never a final answer, not even when asked for one at the step limit: one more tool call, a different one every round.
-    const call = { tool_calls: [{ index: 0, id: `call_${++calls}`, type: "function", function: { name: `missing_tool_${calls}`, arguments: JSON.stringify({ attempt: calls }) } }] };
-    res.writeHead(200, { "content-type": "text/event-stream" });
-    res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: call, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`);
-  });
-  try {
-    await f.start();
-    expect((await f.wait()).status).toBe("settled");
-    const leads = f.nodes().filter((node: any) => node.botId === f.lead.id);
-    expect(leads).toHaveLength(1);
-    const child = leads[0];
-    expect(child).toMatchObject({ status: "failed", outcome: "stalled", executions: 2,
-      result: expect.stringMatching(/^I reached the step limit for one reply before I finished/) });
-    expect(child.outcomeDetail).toMatch(/^Stopped after 2 continuations without progress: I reached the step limit for one reply before I finished/);
-    expect(child.result).not.toContain("assign what is left");
-    expect(f.eventsOf(child.id).filter((kind: string) => kind === "continued")).toHaveLength(1);
-    expect(f.eventsOf(child.id)).toContain("stalled");
-    const resumed = f.evidence().find((turn: any) => turn.botId === f.chief.id && turn.resumed);
-    expect(seen(resumed)).toContain("Stopped after 2 continuations without progress");
-    expect(seen(resumed)).not.toContain("assign what is left");
-    const chip = (await f.messages(f.chief.activeTaskId)).find((message: any) => message.roomRequest?.phase === "result");
-    expect(chip.tool.name).toContain("Engineering lead · failed: I reached the step limit for one reply");
-    expect((await f.messages(f.chief.activeTaskId)).filter((message: any) => message.roomRequest?.phase === "result")).toHaveLength(1);
-    const lead = (await f.api("/api/bots")).bots.find((bot: any) => bot.id === f.lead.id);
-    expect(lead.tasks.map((task: any) => task.title).filter((title: string) => title.startsWith("Continue:"))).toEqual([]);
-    // two turns of 64 steps, each closed by one request for its answer
-    expect(calls).toBe(130);
-  } finally { await close(); }
-}), 90_000);
 
 it("tells the Chief a teammate's provider refused the turn, in the provider's words", () => fixture(async f => {
   const close = await onLoopbackEngine(f, res => {

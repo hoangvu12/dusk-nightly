@@ -443,7 +443,7 @@ describe("coordinate_bots on a teammate", () => {
     }
   }, 90_000);
 
-  it("sends through the threads route to the peer's one chat, refuses inaccessible peers and oversized batches, and does not duplicate a retried request", async () => {
+  it("sends through the threads route to the peer's one chat, refuses inaccessible peers and oversized batches, and sends a retried request to the same chat as a new request", async () => {
     const pm = await createBot("Pam", "gated");
     const near = await createBot("Near", "gated");
     const far = await createBot("Far", "gated");
@@ -474,7 +474,7 @@ describe("coordinate_bots on a teammate", () => {
       expect((await botState(near.id)).tasks).toHaveLength(1);
       const first = await coordinated(token, near.id, "Check it.");
       const retry = await send([near.id]);
-      expect(retry.body.receipts).toEqual([expect.objectContaining({ requestId: first.id, threadId: near.threadId, detail: expect.stringContaining("already sent") })]);
+      expect(retry.body.receipts).toEqual([expect.objectContaining({ requestId: expect.not.stringMatching(first.id), threadId: near.threadId })]);
       expect((await botState(near.id)).tasks).toHaveLength(1);
       release(job);
       await expect.poll(() => handoffs().find(node => node.threadId === job)?.status, { timeout: 15_000 }).toBe("completed");

@@ -11,7 +11,7 @@ import { CHAT_CARD_TOOL_DEFINITIONS } from "./agents-chat-card-tools.ts";
 import { APP_SETTINGS_TOOL_DEFINITIONS } from "./agents-app-settings-tool.ts"; import { AI_KEY_TOOL_DEFINITIONS } from "./agents-ai-key-tool.ts"; import { BOT_SETUP_TOOL_DEFINITIONS, BOT_SETUP_TOOL_NAMES } from "./agents-skill-tools.ts"; import { MANAGE_TOOL_DEFINITIONS } from "./agents-manage-tool.ts";
 import { MESSENGER_TOOL_DEFINITION } from "./agents-messenger-tool.ts";
 import { DEVS_TOOL_DEFINITIONS } from "./agents-devs-tools.ts"; import { DEVICE_TOOL_DEFINITIONS } from "./agents-device-tools.ts";
-import { HELPER_TOOL_DEFINITIONS } from "./agents-helper-tools.ts"; import { ASSIGNMENT_CONTROL_DEFINITION } from "./agents-assignments.ts";
+import { HELPER_TOOL_DEFINITIONS } from "./agents-helper-tools.ts"; import { ASSIGNMENT_CONTROL_DEFINITION } from "./agents-assignments.ts"; import { SUBMIT_OUTPUT_DEFINITION } from "./agents-submit-output.ts";
 import { USAGE_LIMITS_TOOL_DEFINITION } from "./agents-usage-tool.ts";
 import { CHECKLIST_TOOL_DEFINITION } from "./agents-checklist-tool.ts";
 import { REACT_TOOL, REACT_TOOL_DEFINITION } from "./agents-react-tool.ts";
@@ -253,38 +253,32 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "coordinate_bots",
-    description: "The one way to hand work on: ask dusk bot teammates a question or assign them work. In a room it defaults to this room. Where work you gave is still open, it reaches the turn running it; a question that work waits on takes answers. Give 1-4 bot_ids, teammate ids as list_bots or your roster prints them; a unique teammate name also resolves: they see only what you send them (give context) and use their own model, tools and permissions. Each one's end wakes you; read it with assignment_status, and until then never say what they found. Don't wait on it or poll it (assignment_status, sleep, watchers). consult true asks a question the teammate answers from what it knows, acting on nothing; reply \"none\" is a one-way notice nothing comes back from. Include exact file paths, constraints and what must be verified (done_when). Once read, resolve tradeoffs, verify the requested outcome and request concrete corrections with rework true if necessary before giving one final answer. Never give work that needs running to a teammate list_bots shows cannot run code. Every new review or re-check is a new request, never a message to the finished one. Never repeat a refused call unchanged.",
+    description: "The one way to hand work on: ask dusk bot teammates a question or assign them work. In a room it defaults to this room. Where work you gave is still open, it reaches the turn running it; a question that work waits on takes answers. Give 1-4 bot_ids (ids or unique names): they see only what you send them (give context) and use their own model, tools and permissions. Each one's end wakes you; read it with assignment_status, and until then never say what they found. Don't poll it (assignment_status, sleep, watchers). Include exact file paths, constraints and what must be verified (done_when). Once read, check the outcome and send concrete corrections with rework true before your one final answer. Never give work that needs running to a teammate list_bots shows cannot run code. Every new review or re-check is a new request, never a message to the finished one. Never repeat a refused call unchanged.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       group_id: { type: "string", description: "Optional room id from list_room_targets." },
       bot_ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 4, uniqueItems: true },
       message: { type: "string", minLength: 1, maxLength: PEER_MESSAGE_MAX, description: "Question or task for these teammates, standing alone: the goal, what is already done or found, and what you need back. message, expecting and context together may run to 120,000 characters; nothing is cut. Send separate requests when responsibilities differ." },
-      reason: { type: "string", maxLength: 200, description: "Optional one line for the person about why this goes to them (shown as a chip)." },
+      reason: { type: "string", maxLength: 200, description: "Optional: why, for the person (shown as a chip)." },
       rework: { type: "boolean", description: "True to send finished or failed work again." },
       thread: { type: "string", description: "standing (default), new, or a threadId from your receipts or list_threads." },
       title: { type: "string", maxLength: 80, description: "With thread \"new\": its short sidebar name." }, in_my_folder: { type: "boolean", description: "Default true." },
-      isolation: { type: "string", enum: ["shared", "worktree"], description: "shared (default): your folder. worktree: a new git worktree and branch from your commit, for a PR per teammate; uncommitted edits stay out." },
-      reply: { type: "string", enum: ["resume", "none"], description: "resume (default) or none: a one-way notice; nothing comes back." },
-      consult: { type: "boolean", description: "True for a question, not work." },
-      done_when: { type: "string", maxLength: 1000, description: "Optional: what must be true for this to count as done, in one or two sentences; the teammate is held to it." },
+      isolation: { type: "string", enum: ["shared", "worktree"], description: "shared (default) or worktree: a new git worktree and branch from your commit; uncommitted edits stay out." },
+      reply: { type: "string", enum: ["resume", "none"], description: "resume (default): its end wakes you. none: a one-way notice; nothing comes back." },
+      consult: { type: "boolean", description: "True for a question it answers from what it knows, acting on nothing; not for work." },
+      done_when: { type: "string", maxLength: 1000, description: "Optional: what must be true to count as done; the teammate is held to it." },
       expecting: { type: "string", maxLength: 300, description: "Optional: what you need back." },
       context: { type: "string", maxLength: PEER_MESSAGE_MAX, description: "Optional: facts from this chat they need, in your words." },
-      answers: { type: "string", description: "Only to answer a teammate's question instead of sending work: the assignment id its question note names. message is the answer." },
+      answers: { type: "string", description: "To answer a teammate's question instead: the assignment id its question names; message is the answer." },
       mode: { type: "string", enum: ["async", "wait"], description: "Default 'async'. 'wait' (at most 45 s) only if this turn needs the result. A question or approval ends the wait. A timeout does not cancel the teammates." },
-      output_schema: { type: "object", additionalProperties: true, description: "Optional JSON Schema its result must match, read as output from assignment_status." },
+      output_schema: { type: "object", additionalProperties: true, description: "Optional JSON Schema its result must match." },
     }, required: ["bot_ids", "message"] },
   },
-  {
-    name: "submit_output",
-    description: "When your assignment gave an output schema, return your result: json is JSON text matching it. If rejected, fix what it names and call again.",
-    inputSchema: { type: "object", additionalProperties: false, properties: {
-      json: { type: "string", maxLength: 200000 },
-    }, required: ["json"] },
-  },
+  SUBMIT_OUTPUT_DEFINITION,
   {
     name: "assignment_status",
-    description: "One assignment you handed out (id from a coordinate_bots receipt, a wake or a list_threads row), or, with no id, everything this conversation still waits on. Don't call it on a running assignment before its end wakes you. Gives workState (working, waiting_for_children, result_available), hasPendingQuestion, and an ended one's full report; reading that marks it delivered. A standing external runtime long-polls it with wait_ms instead of being woken.",
+    description: "How a hand-off you gave is going: one assignment (id from a coordinate_bots receipt, a wake or a list_threads row), or, with no id, everything this conversation still waits on. Don't call it on a running assignment before its end wakes you. Gives workState (working, waiting_for_children, result_available), hasPendingQuestion, and an ended one's full report; reading that marks it delivered.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
-      id: { type: "string", description: "The assignment id (a coordinate_bots receipt's requestId, or a delegation id from list_threads). Omit to list every outstanding assignment of this conversation." },
+      id: { type: "string", description: "Omit to list everything still waited on." },
       wait_ms: { type: "integer", minimum: 0, description: "Only for a standing external runtime: hold the answer up to this many milliseconds (at most 240000) for the assignment to settle. Omit inside a turn." },
     } },
   },

@@ -103,12 +103,11 @@ async function scenario(test: (f: any) => Promise<void>) {
   }
 }
 
-it("Q1 takes Clive's later reply to Mira's thread as the answer to the question her work waits on, not as new work", () => scenario(async (f) => {
+it("Q1 takes Clive's later answers reply as the answer to the question Mira's work waits on, not as new work", () => scenario(async (f) => {
   await f.askMeFirst();
   f.script(f.clive.id,
     { key: "C0", match: ["Q1-JOB"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "Q1-BRIEF: tag the release and report the tag." } }], reply: "C0: Mira is tagging it." },
     { key: "C-ASKED", match: [QUESTION_FROM_MIRA, "which repository?"], reply: "C-ASKED: Mira asks which repository; I asked you." },
-    { key: "C-REPLY", match: ["Q1-SAG"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "the main one" } }], reply: "C-REPLY: passed on." },
     { key: "C1", match: [SETTLED], reply: "Q1-FINAL: the release is tagged." });
   f.script(f.mira.id,
     { key: "M2", match: ["Q1-BRIEF", "@Clive answered"], reply: "Q1-RESULT: tagged v1.2.0 in the main repository." },
@@ -118,6 +117,7 @@ it("Q1 takes Clive's later reply to Mira's thread as the answer to the question 
   await expect.poll(async () => await f.said(f.job, "C-ASKED") === 1 && f.roots()[0]?.status === "waiting", { timeout: 30_000 }).toBe(true);
   const work = f.children()[0].assignee.destination.threadId as string;
 
+  f.script(f.clive.id, { key: "C-REPLY", match: ["Q1-SAG"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "the main one", answers: f.children()[0].id } }], reply: "C-REPLY: passed on." });
   await f.say(f.clive.id, f.job, "Q1-SAG: tell Mira it is the main one.");
   await expect.poll(() => f.keys(f.mira.id), { timeout: 30_000 }).toEqual(["M1", "M2"]);
   expect(f.told("M2")).toContain('@Clive answered: "the main one".');
@@ -134,12 +134,11 @@ it("Q1 takes Clive's later reply to Mira's thread as the answer to the question 
   expect((await f.messages(f.job)).filter((message: any) => message.tool?.name === "Answered Mira's question")).toHaveLength(1);
 }), hostTimeout(90_000));
 
-it("Q2 takes Clive's reply to Mira's thread as the answer to the card her ask tool waits on, and her turn carries on with it", () => scenario(async (f) => {
+it("Q2 takes Clive's answers reply as the answer to the card Mira's ask tool waits on, and her turn carries on with it", () => scenario(async (f) => {
   await f.askMeFirst();
   const question = "Should the fix cover only the footer text?";
   f.script(f.clive.id,
     { key: "C0", match: ["Q2-JOB"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "Q2-BRIEF: apply the fix to the pricing page." } }], reply: "C0: Mira is on it." },
-    { key: "C-REPLY", match: ["Q2-SAG"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "Only the footer text" } }], reply: "C-REPLY: passed on." },
     { key: "C1", match: [SETTLED], reply: "Q2-FINAL: the fix is in." });
   f.script(f.mira.id, { key: "M1", match: ["Q2-BRIEF"], timeoutMs: 90_000,
     steps: [{ server: "dusk", tool: "ask_user", arguments: { question, choices: ["Only the footer text", "The footer and the welcome text"] }, capture: { answer: "([\\s\\S]+)" } }],
@@ -149,6 +148,7 @@ it("Q2 takes Clive's reply to Mira's thread as the answer to the card her ask to
   const work = f.children()[0].assignee.destination.threadId as string;
   await expect.poll(async () => (await f.messages(work)).some((message: any) => message.card?.subtitle === question && !message.card.answered), { timeout: 30_000 }).toBe(true);
 
+  f.script(f.clive.id, { key: "C-REPLY", match: ["Q2-SAG"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "Only the footer text", answers: f.children()[0].id } }], reply: "C-REPLY: passed on." });
   await f.say(f.clive.id, f.job, "Q2-SAG: tell Mira only the footer text.");
   await expect.poll(() => f.keys(f.clive.id), { timeout: 30_000 }).toEqual(["C0", "C-REPLY"]);
   expect(f.given("C-REPLY"), "Clive's next turn hears what Mira asks").toContain("stopped on its question in that teammate's thread");

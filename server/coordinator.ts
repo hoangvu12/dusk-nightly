@@ -56,7 +56,6 @@ export interface HandoffView {
   mode: Mode;
   /** resume: the requester is woken; poll: it reads its inbox; none: nothing comes back. */
   reply: Reply;
-  /** The approval level the work runs at, never above its requester's. */
   level: Level;
   outcome?: Outcome;
   outcomeDetail?: string;
@@ -178,14 +177,12 @@ export interface Coordinator {
   enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
     options?: HandoffOptions): HandoffView;
   status(id: string): StatusView | undefined;
-  /** The ended assignment's report for its requester; reading it during the requester's turn marks it delivered, so no wake is sent for it. */
   report(id: string): string | undefined;
   submitOutput(id: string, json: string): string | undefined;
   /** Every assignment this conversation was given that was open at `since` or began after, with all handed out under it; rows oldest first. */
   job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] };
   /** Undelivered inbox items for a polling requester, marked delivered. */
   poll(owner: Owner): { items: StatusView["inbox"]; assignments: HandoffView[] };
-  /** The requester's running turn got these settled results in a tool result: they resume nothing. */
   delivered(ids: readonly string[]): void;
   /** Non-terminal work the conversation in this thread is waiting on, rooms included. */
   outstandingFor(threadId: string): HandoffView[];

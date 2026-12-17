@@ -130,17 +130,17 @@ export function createAssignmentControl(deps: AssignmentControlDeps) {
     const { node, helper } = found;
     const who = `@${peerName(helper)}`;
     if (node.status !== "running") {
-      if (node.question) return { status: 409, error: `${who} waits on a question on ${node.id}: "${node.question}". Nothing was sent. Answer it with coordinate_bots answers "${node.id}"; never guess an answer.` };
+      if (node.question) return { status: 409, error: `${who} is blocked on a question on ${node.id}: "${node.question}". Nothing was sent. Read it with assignment_status id "${node.id}": it says who answers it. Never guess an answer.` };
       return { status: 409, error: `${who} runs no turn on ${node.id} now (${statusWord(node)}): nothing was sent. New work for it is a new coordinate_bots.` };
     }
     if (input.mode === "restart") {
       if (!deps.restart(node.id, composeRestart(node.id, asker.sender.name, input.message, node.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf))) return { status: 409, error: `${who}'s turn on ${node.id} ended meanwhile: nothing was sent.` };
-      return { status: 200, text: `Stopped ${who}'s turn on ${node.id}; it starts again with your message. Its one result still returns to you.` };
+      return { status: 200, text: `Stopped ${who}'s turn on ${node.id}; it starts again with your message. Its end still wakes you.` };
     }
     if (!(await deps.steer(asker.sender, asker.threadId, node, input.message))) {
       return { status: 409, error: `${who}'s engine cannot take a message mid-turn now: nothing was sent. Use action "restart", or let its result come back.` };
     }
-    return { status: 200, text: `Handed to ${who}'s running turn on ${node.id}; it reads it between tool calls. Its one result still returns to you.` };
+    return { status: 200, text: `Handed to ${who}'s running turn on ${node.id}; it reads it between tool calls. Its end still wakes you.` };
   }
 
   function cancel(asker: Asker, input: { id: string; reason?: string }): ControlResult {

@@ -2,7 +2,6 @@ import type { ControlResult } from "../host/assignment-control.ts";
 import type { BotRecord } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
-/** Only dispatch inside the internal capability gate. */
 export function createAssignmentControlRoute(deps: {
   from: BotRecord;
   fromThreadId: string;

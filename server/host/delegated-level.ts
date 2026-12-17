@@ -1,6 +1,5 @@
 // A Chief of Staff's level flows down every hop of the work it hands out, a teammate's teammate too, in threads and in
-// rooms alike: each hand-off resolves the nearest Chief conversation up its chain (docs/approval-levels.md). No hand-off
-// runs above the level of the turn that asked for it.
+// rooms alike: each hand-off resolves the nearest Chief conversation up its chain (docs/approval-levels.md).
 import { approvalModeWidens, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { delegatedApprovalMode } from "../auto-approve.ts";
 import { chiefLevel } from "../chief-level.ts";
@@ -8,8 +7,6 @@ import type { HandoffView, RoomAddress } from "../coordinator.ts";
 import { askerCap } from "../runtime/level.ts";
 import type { BotRecord, Store } from "../store.ts";
 
-/** A conversation that hands work on, and the node its turn runs: its parents lead up the chain, and its level caps the
- * work it hands out. */
 export type Hop = Pick<HandoffView, "botId" | "threadId" | "parentId"> & Partial<Pick<HandoffView, "level">>;
 
 export interface DelegatedLevelDeps {

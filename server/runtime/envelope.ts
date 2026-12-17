@@ -164,8 +164,7 @@ export function composeReport(a: Assignment, names: EnvelopeNames): string {
     lines.push(`It ended on a question the person has not answered${question ? `: "${question}"` : ""}.`);
   }
   if (a.outcome === "expired") lines.push("The wait on the person ran out: nothing was approved and nothing ran.");
-  if (a.output !== undefined) lines.push(`It returned the result your output_schema asked for: read it as \`output\` with assignment_status id "${id}".`);
-  else if (a.outcome === "no_output") lines.push("It did not return a result: its turns ended with none accepted against your output_schema.");
+  if (a.outcome === "no_output") lines.push("It did not return a result: its turns ended with none accepted against your output_schema.");
   lines.push(a.result ? `What ${assignee} said: ${JSON.stringify(escapeEnvelope(a.result))}` : `${assignee} sent no text back.`);
   return lines.join("\n");
 }

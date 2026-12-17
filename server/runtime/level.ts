@@ -27,8 +27,6 @@ function engineCap(inherited: Level, driverKind: string | undefined): Level {
   return "ask";
 }
 
-/** A helper never runs above the turn that asked for it: a wider level comes down to the asker's, or the most of it the
- * helper's engine takes. */
 export function askerCap(level: Level, asker: Level | undefined, driverKind: string | undefined): Level {
   if (asker === undefined || !approvalModeWidens(asker, level)) return level;
   return engineRuns(asker, driverKind) ? asker : engineCap(asker, driverKind);

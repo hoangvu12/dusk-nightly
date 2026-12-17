@@ -1736,7 +1736,7 @@ describe("RuntimeCoordinator: a result asked for as data", () => {
   const schema = { type: "object", properties: { passed: { type: "boolean" } }, required: ["passed"], additionalProperties: false };
   const sendWithSchema = (w: World) => {
     begun(w, chief, "gen-1");
-    return w.coordinator.enqueue(chief, "gen-1", undefined, builder, "Run the tests", { outputSchema: schema }).node;
+    return w.coordinator.enqueue(chief, "gen-1", undefined, builder, "Run the tests", { outputSchema: schema });
   };
 
   it("tells the teammate the schema, turns down what does not fit, keeps what does and reads it back", async () => {
@@ -1757,7 +1757,7 @@ describe("RuntimeCoordinator: a result asked for as data", () => {
     expect(w.coordinator.status(node.id)?.assignment).toMatchObject({ status: "completed", output: { passed: true } });
     ended(w, "gen-1");
     w.coordinator.tick();
-    expect(w.host.runs[1]!.text).toContain(`read it as \`output\` with assignment_status id "${node.id}"`);
+    expect(w.host.runs[1]!.text).toContain(`assignment ${node.id}. Read it with assignment_status "${node.id}".`);
   });
 
   it("sends a teammate that ends without a result back for it twice, then fails the assignment", async () => {

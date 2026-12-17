@@ -9,7 +9,7 @@ const BOTS = new Map([["lead", bot("lead", "Lead")], ["coder", bot("coder", "Cod
 
 const node = (id: string, botId: string, threadId: string, patch: Partial<HandoffView> = {}): HandoffView => ({
   id, rootId: "root-1", threadId, botId, key: id, text: "", createdAt: 0, status: "running", result: "", reported: false, executions: 1,
-  approvalGranted: false, kind: "assignment", restarts: 0, mode: "work", reply: "resume", ...patch,
+  approvalGranted: false, kind: "assignment", restarts: 0, mode: "work", reply: "resume", level: "auto", ...patch,
 });
 const text = (i: number, role: "user" | "bot", said: string): Message => ({ id: `m${i}`, role, kind: "text", text: said }) as Message;
 
@@ -86,7 +86,7 @@ describe("assignment_control steer and restart", () => {
     expect(calls.steered).toEqual(["work-1:Use v2"]);
     expect(calls.restarted).toEqual([expect.stringMatching(/^work-1:.*restart of assignment work-1[\s\S]*"Start over"/)]);
     expect(await control.send(lead, { id: "work-4", message: "More", mode: "steer" })).toMatchObject({ status: 409, error: expect.stringContaining("new coordinate_bots") });
-    expect(await control.send(lead, { id: "work-5", message: "main", mode: "steer" })).toMatchObject({ status: 409, error: expect.stringContaining('answers "work-5"') });
+    expect(await control.send(lead, { id: "work-5", message: "main", mode: "steer" })).toMatchObject({ status: 409, error: expect.stringContaining('assignment_status id "work-5"') });
     expect(calls.steered).toHaveLength(1);
   });
 

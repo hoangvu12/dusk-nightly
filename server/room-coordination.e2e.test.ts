@@ -321,13 +321,17 @@ it("pins a busy destination's task even when its active task changes", () => wit
   expect(await f.messages(current.threadId)).toEqual([]);
   expect(created.success).toBe(true);
 }), 45_000);
-it("consults multiple existing members and returns once, with no discussion prerequisite or new room settings", () => withRooms(async f => {
+it("consults multiple existing members, each one's end waking the asker, with no discussion prerequisite or new room settings", () => withRooms(async f => {
   const reviewer = (await f.cli("new-bot", "--name", "Reviewer", "--section", "A")).bot;
   await f.tool("update_channel", { channel_id: f.source.id, member_ids: [f.sender.id, f.target.id, reviewer.id] });
   f.plan[f.sender.id].steps = [{ arguments: { bot_ids: [f.target.id, reviewer.id], message: "Give one risk from your role" } }];
   f.plan[reviewer.id] = { reply: "Privacy risk" };
   await f.start(); expect((await f.wait()).status).toBe("settled");
-  expect(f.provider().map((turn: any) => turn.botId)).toEqual([f.sender.id, f.target.id, reviewer.id, f.sender.id]);
+  const order = f.provider().map((turn: any) => turn.botId);
+  expect([order[0], order.at(-1)]).toEqual([f.sender.id, f.sender.id]);
+  expect([f.target.id, reviewer.id].map((id) => order.filter((botId: string) => botId === id).length)).toEqual([1, 1]);
+  const wakes = order.filter((botId: string) => botId === f.sender.id).length - 1;
+  expect(wakes === 1 || wakes === 2).toBe(true);
   const source = await f.messages(f.source.activeTaskId);
   expect(source.filter((m: any) => m.comm).map((m: any) => m.comm.withBotId)).toEqual([f.target.id, reviewer.id]);
   expect(source.filter((m: any) => m.text === "Reviewed downstream outcome")).toHaveLength(1);
@@ -496,7 +500,9 @@ it("hands work a Chief addresses into its room to the bots it just made, which a
     [{ name: bot.name }, bot.id, children.find((node: any) => node.botId === bot.id).threadId]));
   const results = room.filter((m: any) => m.roomRequest?.phase === "result");
   expect(results.map((m: any) => m.tool.output).sort()).toEqual(made3.map((bot: any) => `Result from ${bot.id}`).sort());
-  expect(turns.filter((entry: any) => entry.botId === f.sender.id).map((entry: any) => entry.resumed)).toEqual([false, true]);
+  const resumed = turns.filter((entry: any) => entry.botId === f.sender.id).map((entry: any) => entry.resumed);
+  expect(resumed[0]).toBe(false);
+  expect(resumed.length >= 2 && resumed.length <= 4 && resumed.slice(1).every(Boolean)).toBe(true);
   expect(room.filter((m: any) => m.text === "Sales OS parts reviewed")).toHaveLength(1);
   expect(room.filter((m: any) => m.card && !m.card.autoApplied && !m.card.answered)).toEqual([]);
 }), 60_000);

@@ -1,5 +1,3 @@
-// Relayed text changes custody, not authorship: every bot's message says which bot sent it.
-
 import { LEGACY } from "../electron/legacy-names.mjs";
 import { z } from "zod";
 import { redactSecretsInText } from "../shared/redact.ts";

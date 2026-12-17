@@ -1025,7 +1025,6 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
         const shown = (await bot(solo.id)).messages.filter((m: any) => m.role === "bot" && (m.kind === "text" || m.tool?.ok === false));
         const answered = shown.findIndex((m: any) => m.kind === "text" && summary.test(m.text ?? ""));
         expect(shown.slice(0, answered).filter((m: any) => m.tool?.errorRef)).toEqual([]);
-        // a turn with no successful step is not stopped by any strike: it keeps going in place until it answers
         await waitUntil(async () => rows().some((node) => node.botId === solo.id && !node.parentId && node.executions >= 3), 90_000, "the capped chat stopped continuing");
         expect(rows().filter((node) => node.botId === solo.id && node.status === "failed")).toEqual([]);
         expect((await bot(solo.id)).messages.filter((m: any) => m.kind === "activity" && /Stopped after 64 steps/.test(m.tool?.name ?? ""))).toEqual([]);

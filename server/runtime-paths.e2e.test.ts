@@ -221,6 +221,7 @@ it("R3w a short wait returns the answer in the tool result, and the asker is not
   expect(asked.status, JSON.stringify(asked.body)).toBe(200);
   expect(asked.body).toMatchObject({ waitTimedOut: false, message: "Every teammate finished: each result is in results, and nothing more comes back for them.",
     results: [{ botId: f.peer.id, status: "completed", result: "R3W-ANSWER: port 4242." }] });
+  expect(asked.body.next).toBeUndefined();
 
   f.open("r3w-owner");
   await expect.poll(() => f.roots()[0]?.status, { timeout: 30_000 }).toBe("completed");
@@ -242,11 +243,12 @@ it("R3t a wait that times out leaves the teammate running, and its result still 
   expect(asked.status, JSON.stringify(asked.body)).toBe(200);
   expect(asked.body).toMatchObject({ waitTimedOut: true, results: [{ botId: f.peer.id, status: expect.stringMatching(/^(queued|running)$/) }] });
   expect(asked.body.message).not.toContain("Every teammate finished");
+  expect(asked.body.next).toContain("Completion wakes this conversation.");
 
   f.open("r3t-owner");
   f.open("r3t-peer");
   await expect.poll(() => f.turns(f.owner.id).map((record: any) => [record.planKey, record.resumed]), { timeout: 45_000 }).toEqual([["O0", false], ["O1", true]]);
-  expect(f.told(f.turn("O1"))).toContain("R3T-ANSWER: port 4242");
+  expect(f.told(f.turn("O1"))).toContain(`finished assignment ${asked.body.results[0].id}${SETTLED}`);
 }), hostTimeout(120_000));
 
 it("R4 a one-way notice opens a notify child in the peer's own chat and never resumes the sender", () => scenario(async (f) => {

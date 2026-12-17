@@ -46,8 +46,6 @@ export const owed = (children: readonly Assignment[]): Assignment[] => awaited(c
  * the rest of the work moves on while the person acts on it. Another card park waits on its card. */
 export const asking = (a: Assignment): boolean => a.status === "needs_input" && (!(a.cards && a.cards.length > 0) || a.level === "full");
 
-/** A one-way notice from the turn running `parent` back into the conversation that handed it that work with reply none:
- * nothing returns from such work on its own, so this is the only way its answer gets back. */
 export const answersSender = (parent: Assignment | undefined, mode: Mode, target: { botId: string; threadId: string; groupId?: string | undefined }): boolean =>
   mode === "notify" && parent?.reply === "none" && parent.requester.botId === target.botId && parent.requester.threadId === target.threadId
   && parent.assignee.destination.groupId === undefined && target.groupId === undefined;

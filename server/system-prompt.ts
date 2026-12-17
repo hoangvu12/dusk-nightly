@@ -364,5 +364,5 @@ export function mentionPrompt(tagged: ReadonlyArray<{ id: string; name: string }
   if (!tagged.length) return "";
   return ` The user tagged ${tagged
     .map((t) => `@${t.name} (bot_id ${t.id})`)
-    .join(" and ")} in their message. If they assigned independent work, use coordinate_bots and finish your turn without waiting; for a question, use coordinate_bots with consult: true; the answer resumes you.`;
+    .join(" and ")} in their message. If they assigned independent work, use coordinate_bots; each teammate's end wakes you to read it. For a quick question, use coordinate_bots with consult: true, and mode "wait" if this turn needs the answer.`;
 }

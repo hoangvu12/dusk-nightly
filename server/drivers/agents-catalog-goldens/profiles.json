@@ -1,14 +1,16 @@
 {
   "default": {
-    "bytes": 90042,
-    "sha256": "826a980193d3a5a4c5dbdd82a1531d0a1bebd9a3792322a71bf0a3bb56659334",
+    "bytes": 90023,
+    "sha256": "d66ff7232776df06e9c8ccccfda5caf7789961b273a833d4ee71decb10057d08",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -75,15 +77,17 @@
     ]
   },
   "voice": {
-    "bytes": 90820,
-    "sha256": "06071a52fe3a602b18a446ba972292b6afbb9bb0271e7a07eaea7d59c8fb40e4",
+    "bytes": 90801,
+    "sha256": "241cd58aeffd3bfa287fd10e8c4cda66206d75bcba88b61c712f134622c77311",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -151,15 +155,17 @@
     ]
   },
   "skills": {
-    "bytes": 93278,
-    "sha256": "3c7f01a4a270fef1a18a8b7b99d192591ed2873aa04905c373a57bbfd0772211",
+    "bytes": 93259,
+    "sha256": "abac0917bccf8b05c2d0c6990ec03ef2078434580023811e9c6cb52566ad3b1e",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -228,15 +234,17 @@
     ]
   },
   "skills+voice": {
-    "bytes": 94056,
-    "sha256": "9664bf1564871bc844700d1ec26d5c109cdbeafe44da756b1b247425bc322ce4",
+    "bytes": 94037,
+    "sha256": "acc814aadd7f71fdff2fe33d587d36fae75aa10c9cc6ee5ea2c94f1cf54fbc97",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -306,15 +314,17 @@
     ]
   },
   "non-chief": {
-    "bytes": 81761,
-    "sha256": "a66f4b4e8efa3c68c22d47e5de68e64b0a9bb30fb35ddbe61f4075e341546853",
+    "bytes": 81742,
+    "sha256": "cb38df94569faa5849ad3afd3a8fa19d09f3e102d930600658f7d97a34005a73",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -376,15 +386,17 @@
     ]
   },
   "voice+non-chief": {
-    "bytes": 82539,
-    "sha256": "ae439a9fbfd2285276d2e23ff4c53253df651f0b25eb81ab50d39abf0d1f7e4f",
+    "bytes": 82520,
+    "sha256": "7765c976ddb2be19cf65d3f4f5918421191d4b533db6dee7cc9105810c7e2f38",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -447,15 +459,17 @@
     ]
   },
   "skills+non-chief": {
-    "bytes": 84997,
-    "sha256": "ec9ca4d38bc0084c60f9dd731d2c0f4dc08b9eb53c704ee0a3a84e3f39ceae39",
+    "bytes": 84978,
+    "sha256": "4cf71d26034552e78be9b8524d39252a8bc39b156c2a06c06407fb560b682fb5",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -519,15 +533,17 @@
     ]
   },
   "skills+voice+non-chief": {
-    "bytes": 85775,
-    "sha256": "bc3ef0c4d3de59e0d0a7ff05742ec1fb0660dff52be03ac9327c42b86d6d5c99",
+    "bytes": 85756,
+    "sha256": "d07824d4869753b60726cba66add7215a5efa72ff54483b38326886ea92240cc",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -592,15 +608,17 @@
     ]
   },
   "skills+voice+cloud-home": {
-    "bytes": 92948,
-    "sha256": "c59217056801eabb08d72dee4293b7424630ac69ca43b31ff7942de792bb1741",
+    "bytes": 92929,
+    "sha256": "f8b1607458110f9079d79cea8e2d0e3eeca9fc8979cb22b573f506b68b5cb408",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -669,15 +687,17 @@
     ]
   },
   "skills+voice+non-chief+cloud-home": {
-    "bytes": 84667,
-    "sha256": "e9f3fe60691ce5d726220e529fde2df12165e7e9741521c192b9c038e1d89175",
+    "bytes": 84648,
+    "sha256": "8fae8f41eda6a6f7fe8d948b94fe79729b6858bde6377a3aa840e0a5a9727381",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -741,15 +761,17 @@
     ]
   },
   "skills+voice+x": {
-    "bytes": 102925,
-    "sha256": "7a3736b0db6be73d8d7f34cf843ad419f834c37e5dbc153458162bf300dec094",
+    "bytes": 102906,
+    "sha256": "19a3d5c253b588ec89c0bb751587a44159e5ca0232fcee0b3f3417e1776f5c0d",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -828,15 +850,17 @@
     ]
   },
   "skills+voice+x+team": {
-    "bytes": 103341,
-    "sha256": "599cd69d92b474a529df20e44fc31ec83e52ff5896a071e151100566570de25a",
+    "bytes": 103322,
+    "sha256": "8fe83f2e3c6cd206950c7be84916ce4249f9c82bcf5bb369469866f11eb9fbd1",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -916,15 +940,17 @@
     ]
   },
   "skills+skill-reader": {
-    "bytes": 93694,
-    "sha256": "5fb497d9d653e3b49e2eb7771a6bdb50c9fefb4b35d2c62c944756cfbcd890ae",
+    "bytes": 93675,
+    "sha256": "65903cbfc0a7c75f6c26d47fc8fc57c9ba4e6bff02a8c5d551ca9f6761feffcd",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -994,15 +1020,17 @@
     ]
   },
   "default+legacy-switches": {
-    "bytes": 90042,
-    "sha256": "826a980193d3a5a4c5dbdd82a1531d0a1bebd9a3792322a71bf0a3bb56659334",
+    "bytes": 90023,
+    "sha256": "d66ff7232776df06e9c8ccccfda5caf7789961b273a833d4ee71decb10057d08",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -1069,15 +1097,17 @@
     ]
   },
   "default+dusk": {
-    "bytes": 90693,
-    "sha256": "5399139f0ed0c35c5db6d68ca1742f1e09f7f592493a9b1f7a1372f8b94566fc",
+    "bytes": 90674,
+    "sha256": "16fc283643da241e178acbfcae5887e15ec9b3f9a2d2b1f078ac6b48c9ad58de",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -1146,15 +1176,17 @@
     ]
   },
   "skills+voice+dusk": {
-    "bytes": 94707,
-    "sha256": "9a934a25bddfc688f31b751242acffbcfdf61e9483cd760d129fc933d60299bb",
+    "bytes": 94688,
+    "sha256": "9805e81e429b8104318b10adae982cacd3dbb9ea41b51b1db0b2c68aae4a7732",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -1226,15 +1258,17 @@
     ]
   },
   "default+no-computer-pick": {
-    "bytes": 88601,
-    "sha256": "bd1611d49c480da538d78fc21780f011dda78e061b9d8c2c95131e69ffa6024e",
+    "bytes": 88582,
+    "sha256": "317094d3d2bf6ec2cac04b124f575752abf85f6a6d68885cfff0cf53e9584c37",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -1300,15 +1334,17 @@
     ]
   },
   "default+room": {
-    "bytes": 73575,
-    "sha256": "0d371efbe19ab5abebb5a70ebbdd09c2145c9d886917b14370e9adbab82c75be",
+    "bytes": 73556,
+    "sha256": "ddfa3a831069cc7faa8516b3c94216aba15fa5c71ca863daf57135c50e5d563b",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",
@@ -1361,15 +1397,17 @@
     ]
   },
   "non-chief+room": {
-    "bytes": 65294,
-    "sha256": "15c7a6b9ffb533704c4676c90d84eb2c9e3c5d7b69ce642c2da5eb6b8789aad6",
+    "bytes": 65275,
+    "sha256": "7ab6d155a71421bc53a81de955168ff2774c39a28f49bc5b47801376f65efd73",
     "tools": [
       "set_status",
       "send_message",
       "tool_result_read",
       "list_room_targets",
       "coordinate_bots",
+      "submit_output",
       "assignment_status",
+      "assignment_control",
       "list_bots",
       "usage_limits",
       "checklist",

@@ -645,7 +645,6 @@ export class RuntimeCoordinator implements Coordinator {
       .find(o => share(this.project(o), mine));
   }
 
-  /** Waits for the request `firstId` to be answered and ends with that answer. Undefined when it ends without one: this request is then worked on as usual. */
   private async joinAnswer(a: Assignment, firstId: string, signal: AbortSignal): Promise<RunResult | undefined> {
     this.log(`${a.id} joins ${firstId}: the same request to ${a.assignee.botId}`);
     // One listener for the whole wait, however long the first takes.

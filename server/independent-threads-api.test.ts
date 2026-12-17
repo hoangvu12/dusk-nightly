@@ -313,8 +313,7 @@ describe("independent bot tasks through the isolated control surface", () => {
       await expect.poll(() => handoff()?.status, { timeout: 20_000 }).toBe("failed");
     }
     const woken = async () => JSON.stringify((await dump(models[0])).prompt);
-    await expect.poll(woken, { timeout: 20_000 }).toContain("[From @Delegated Peer (bot) · report on assignment");
-    expect(await woken()).toContain("nobody answered the approval for “Bash: npm run release-check” in time, so it did not run. Do not report it as done; it needs the person's approval.");
+    await expect.poll(woken, { timeout: 20_000 }).toContain(`@Delegated Peer ${ending === "finish" ? "finished" : "failed"} assignment ${requestId}. Read it with assignment_status`);
   }, 60_000);
 
   it("tells a room's coordinator that a member's approval went unanswered, so the step did not run", async () => {

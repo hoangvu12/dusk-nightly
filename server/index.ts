@@ -15250,7 +15250,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         const waitIds = mode === "wait" && result.status < 300 ? (result.body.receipts as PeerDeliveryReceipt[]).flatMap(r => r.outcome !== "failed" && r.requestId ? [r.requestId] : []) : [];
         if (waitIds.length) {
           const waited = await waitForHelpers(waitIds, (id) => { requireActiveInternalCapability(); return coordinator.status(id)?.assignment; });
-          if (waited.finished) { coordinator.delivered(waitIds); result.body.message = ALL_DELIVERED; }
+          if (waited.finished) { coordinator.delivered(waitIds); result.body.message = ALL_DELIVERED; delete result.body.next; }
           Object.assign(result.body, { results: waited.rows.map(shape), waitTimedOut: waited.timedOut });
         }
         return json(res, result.status, result.body);

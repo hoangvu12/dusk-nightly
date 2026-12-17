@@ -5,8 +5,6 @@ import { launchVerificationServer, runControlDusk } from "../scripts/control-dus
 import { handleToolCall, request } from "../scripts/mcp-server.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 
-// A led group, end to end on the real server with the scripted engine: the person's line reaches the leader alone, the
-// leader hands two members work that runs side by side, results come back over as many rounds as it takes, and it wraps up.
 it("runs a group like a department: person to leader, two members in parallel, results back, more rounds, wrap-up", async () => {
   const session = await launchVerificationServer(process.env, undefined, undefined, undefined, { scripted: true });
   const env = { DUSK_URL: session.info.url };

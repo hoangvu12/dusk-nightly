@@ -121,7 +121,6 @@ export interface Assignment {
   /** The report reached the requester's conversation. */
   reportedAt?: number;
   deliveredAt?: number;
-  /** Sent again as a correction, a re-check or a retry of finished work. */
   rework: boolean;
   /** While parked: the exact question for the person. */
   /** Its reply only acknowledged: its requester takes no turn for it (status-reply.ts). */

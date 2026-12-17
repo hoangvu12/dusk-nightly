@@ -455,8 +455,9 @@ describe("assignment_status", () => {
 
   it("shows a helper's open question the asker answers, and how: answer it from the task or the user's instructions, otherwise ask the user", async () => {
     const result = await status({ botName: "Scout", status: "needs_input", question: "CSV or Excel?", asksYou: true, result: "" });
-    expect(result.text.split("\n").slice(0, 2)).toEqual([
+    expect(result.text.split("\n").slice(0, 3)).toEqual([
       "Assignment as_7f3k → @Scout: waiting on your answer to its question",
+      "workState: working. hasPendingQuestion: yes.",
       'It is blocked on a question for you: "CSV or Excel?". Answer it with coordinate_bots answers "as_7f3k" when the answer follows from the task or the user\'s instructions; otherwise ask the user, then answer it. Never guess an answer.',
     ]);
   });

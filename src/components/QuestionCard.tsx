@@ -236,7 +236,6 @@ export function QuestionCard({
   );
 }
 
-/** A bot answers the question instead of the person, or did: it blocks nothing, and the person may still give their own answer. */
 export const decidedByBot = (card: NonNullable<Message["card"]>): boolean => !card.dismissed && !card.expired && !card.stopped
   && ((card.answered === undefined && card.decider !== undefined) || (card.answered === "answer" && card.answeredBy?.kind === "bot"));
 

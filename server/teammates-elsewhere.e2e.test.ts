@@ -115,7 +115,7 @@ describe("teammates on another Device", () => {
 
     await vi.waitFor(() => { if (!turn(serverA, "back")) throw new Error("the Planner was not resumed with the result"); }, POLL);
     expect(turn(serverA, "back")!.threadId).toBe(planner.threadId);
-    expect(ownTurnText(turn(serverA, "back")!.prompt)).toContain("The ledger has 12 lines 9b3f.");
+    expect(ownTurnText(turn(serverA, "back")!.prompt)).toMatch(/@Archivist finished assignment \S+\. Read it with assignment_status/);
 
     await runControlDusk(["wait", "--bot", planner.id, "--task", planner.threadId, "--timeout", "60", "--url", serverA.url]);
     plans.get(serverA)![planner.id]!.script.find((entry) => entry.key === "follow")!.steps = [{ arguments: { bot_ids: [archivist.id], message: "And the margins 6e2a.", thread: threadId } }];
@@ -124,7 +124,7 @@ describe("teammates on another Device", () => {
     await vi.waitFor(() => { if (!turn(serverB, "margins")) throw new Error("the follow-up did not reach the Archivist"); }, POLL);
     expect(turn(serverB, "margins")).toMatchObject({ botId: archivist.id, threadId });
     await vi.waitFor(() => { if (!turn(serverA, "back-again")) throw new Error("the Planner was not resumed with the follow-up's result"); }, POLL);
-    expect(ownTurnText(turn(serverA, "back-again")!.prompt)).toContain("The margins are wide 1c8d.");
+    expect(ownTurnText(turn(serverA, "back-again")!.prompt)).toMatch(/@Archivist finished assignment \S+\. Read it with assignment_status/);
   }, 240_000);
 
   it("answers the question its work there waits on, and that work carries on with the answer in its thread", async () => {
@@ -137,7 +137,7 @@ describe("teammates on another Device", () => {
       { key: "answer-back", match: ["The 2025 ledger has 40 lines 6c6c."], reply: "Archivist found 40 lines." });
     const handed = JSON.parse(replies(await say(serverA, planner, "Find the ledger over 5f1a", "ask-hand", false))[0]!.text) as { receipts: Array<{ requestId: string; threadId: string }> };
     const { requestId, threadId } = handed.receipts[0]!;
-    script(serverA, planner, { key: "answer", match: ["Which ledger year 7f2c?"], steps: [{ arguments: { bot_ids: [archivist.id], message: "The 2025 ledger 0d3b.", answers: requestId } }], reply: "Answered." });
+    script(serverA, planner, { key: "answer", match: [`Assignment ${requestId} (@Archivist) is blocked on a question`], steps: [{ arguments: { bot_ids: [archivist.id], message: "The 2025 ledger 0d3b.", answers: requestId } }], reply: "Answered." });
     writeFileSync(gate, "");
 
     await vi.waitFor(() => { if (!turn(serverA, "answer")) throw new Error("the Planner was not asked the Archivist's question"); }, POLL);
