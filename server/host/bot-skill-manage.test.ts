@@ -21,7 +21,7 @@ const OWNER_TURN: ControlTurn = {
 };
 
 function call(sender: RosterMember, bots: RosterMember[], body: unknown, turn: ControlTurn = OWNER_TURN) {
-  const manage = createBotSkillManage({ bots: () => bots, refusal: (_bot, _thread, writesInstructions) => ownerControlRefusal({ ...turn, writesInstructions: Boolean(writesInstructions) }) });
+  const manage = createBotSkillManage({ bots: () => bots, ownerControl: (_bot, _thread, writesInstructions) => ownerControlRefusal({ ...turn, writesInstructions: Boolean(writesInstructions) }) });
   let answer: { status: number; body: Record<string, unknown> } | null = null;
   const json = ((_res: ServerResponse, status: number, payload: unknown) => {
     answer = { status, body: payload as Record<string, unknown> };
@@ -41,12 +41,12 @@ describe("manage_bot_skills: which turns may change another bot's skills", () =>
     ] as const) expect(ownerControlRefusal({ ...OWNER_TURN, ...over })).toBe(refusal);
   });
 
-  it("targets another bot of the same owner, never itself, another owner's bot, or one off its peers list", () => {
+  it("targets itself or another bot of the same owner, never another owner's bot or one off its peers list", () => {
     const chief = { id: id("chief"), name: "Chief", chiefOfStaff: true };
     const writer = { id: id("writer"), name: "Content Writer" };
     expect(skillTarget([chief, writer], chief, writer.id)).toMatchObject({ ok: true, target: { id: writer.id } });
     expect(skillTarget([chief, writer], chief, "Content Writer")).toMatchObject({ ok: true, target: { id: writer.id } });
-    expect(skillTarget([chief, writer], chief, chief.id)).toMatchObject({ ok: false, status: 400 });
+    for (const self of [chief.id, "Chief", undefined]) expect(skillTarget([chief, writer], chief, self)).toMatchObject({ ok: true, target: { id: chief.id } });
 
     const mine = { id: id("mine"), name: "Mine", createdBy: "a@example.test" };
     const theirs = { id: id("theirs"), name: "Theirs", createdBy: "b@example.test" };
@@ -115,7 +115,7 @@ describe("manage_bot_skills: the internal route", () => {
   });
 
   it("passes other paths through untouched", async () => {
-    const manage = createBotSkillManage<RosterMember>({ bots: () => [], refusal: () => null });
+    const manage = createBotSkillManage<RosterMember>({ bots: () => [], ownerControl: () => null });
     const result = await manage.internal({ method: "POST", path: "/api/internal/other", res: {} as ServerResponse, json: (() => {}) as never, botId: "x", threadId: "t", readBody: async () => ({}) });
     expect(result).toBe(PASS);
   });

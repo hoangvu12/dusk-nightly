@@ -1,5 +1,3 @@
-// Tools that change another bot's setup for the person. The server decides whether this turn and that bot may; a room
-// never can, so a room's catalog leaves them out.
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
@@ -22,7 +20,7 @@ export async function callBotSetupTool(_name: string, args: Json, context: ToolC
 export const BOT_SETUP_TOOL_DEFINITIONS = [
   {
     name: "manage_bot_skills",
-    description: "On the person's ask: list, install (a SKILL.md as skill_md, or copy own_skill) or enable/disable a skill of ANOTHER of their bots.",
+    description: "On the person's ask: list, install (a SKILL.md as skill_md, or copy own_skill) or enable/disable a skill of any of their bots; omit for_bot_id for your own.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -33,7 +31,7 @@ export const BOT_SETUP_TOOL_DEFINITIONS = [
         own_skill: { type: "string" },
         name: { type: "string" },
       },
-      required: ["action", "for_bot_id"],
+      required: ["action"],
     },
   },
 ];

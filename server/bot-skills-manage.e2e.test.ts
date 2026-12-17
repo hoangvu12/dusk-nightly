@@ -8,7 +8,7 @@ import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const SKILL = (name: string) => `---\nname: ${name}\ndescription: Writes a blog post in the house style.\n---\n\n# ${name}\n\nWrite it plainly.\n`;
 
-it("a SKILL.md put in a bot's skills folder shows in its Skills list, and another bot of the owner's installs and switches skills on for it", async () => {
+it("a SKILL.md put in a bot's skills folder shows in its Skills list, another bot of the owner's installs and switches skills on for it, and a bot manages its own", async () => {
   const gates = mkdtempSync(join(tmpdir(), "dusk-bot-skills-gates-"));
   const gate = join(gates, "finish");
   const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate, FAKE_CLAUDE_DUMP_DIR: gates });
@@ -44,7 +44,12 @@ it("a SKILL.md put in a bot's skills folder shows in its Skills list, and anothe
     expect(await skills()).toEqual([{ name: "blog-writer", enabled: true }, { name: "seo-check", enabled: true }]);
     const listed = await api("POST", "/api/internal/bot-skills", { action: "list", forBotId: writer.id }, 200, token);
     expect(listed.text).toContain("seo-check (on)");
-    await api("POST", "/api/internal/bot-skills", { action: "list", forBotId: chief.id }, 400, token);
+    await api("POST", "/api/internal/bot-skills", { action: "install", forBotId: "Clive", skillMd: SKILL("seo-check") }, 200, token);
+    await api("POST", "/api/internal/bot-skills", { action: "install", skillMd: SKILL("chief-notes") }, 200, token);
+    await api("POST", "/api/internal/bot-skills", { action: "disable", forBotId: chief.id, name: "seo-check" }, 200, token);
+    const own = await api("POST", "/api/internal/bot-skills", { action: "list" }, 200, token);
+    expect(own.text).toContain("chief-notes (on)");
+    expect(own.text).toContain("seo-check (off)");
     await api("POST", "/api/internal/bot-skills", { action: "install", forBotId: "nobody-here", skillMd: SKILL("x-skill") }, 404, token);
 
     writeFileSync(gate, "finish");
