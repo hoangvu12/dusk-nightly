@@ -8,12 +8,14 @@ import { randomUuid } from "@/lib/random-uuid";
 import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
 import {
-  UI_INPUTS, UI_ROOT_SCOPE, uiButtonLabel, uiButtonLink, uiChildIds, uiChildren, uiFailedCheck, uiHeading, uiInputWrite, uiString, type UiCardPayload, type UiComponent, type UiScope,
+  UI_INPUTS, UI_ROOT_SCOPE, uiAccessibleLabel, uiButtonLabel, uiButtonLink, uiChildIds, uiChildren, uiFailedCheck, uiHeading, uiInputWrite, uiString, type UiCardPayload, type UiComponent, type UiScope,
 } from "../../../shared/ui-card";
 import { ASK_CARD_LIFT, ASK_CARD_RING } from "../AskCard";
 import { formCloseCls, GrokDialog } from "../ui/GrokDialog";
 import { SegmentedTabs } from "../ui/SegmentedTabs";
+import { WIDGET_BUTTON, WIDGET_BUTTON_LOOK } from "../widget/WidgetControls";
 import { WIDGET_ROW } from "../widget/WidgetNodes";
+import { ALIGN, CAPTION_SIZE, JUSTIFY, TEXT_SIZE, TITLE_SIZE } from "../widget/widget-style";
 import { UiCardInput, type UiInputPlace } from "./UiCardInputs";
 import { UiAudioPlayer, UiBadge, UiCodeBlock, UiDivider, UiIcon, UiImage, UiMarkdown, UiProgress, UiVideo } from "./UiCardDisplay";
 import { UiChart, UiTable } from "./UiCardData";
@@ -21,30 +23,20 @@ import { UiChart, UiTable } from "./UiCardData";
 const SURFACE = `w-full overflow-hidden rounded-[24px] ${ASK_CARD_RING} ${ASK_CARD_LIFT}`;
 
 const TEXT: Record<string, string> = {
-  body: "text-[14px] leading-5 text-ink",
-  caption: "text-[12px] leading-4 text-ink-tertiary",
+  body: `${TEXT_SIZE.md![0]} text-ink`,
+  caption: `${CAPTION_SIZE.sm![0]} text-ink-tertiary`,
 };
 
-const HEADING: Record<number, string> = {
-  1: "text-[24px] leading-8 tracking-[-0.02em]",
-  2: "text-[20px] leading-7 tracking-[-0.01em]",
-  3: "text-[17px] leading-6 tracking-[-0.01em]",
-  4: "text-[15px] leading-[22px] tracking-[-0.01em]",
-  5: "text-[15px] leading-[22px] tracking-[-0.01em]",
-};
+const HEADING_SIZE: Record<number, string> = { 1: "xl", 2: "lg", 3: "md", 4: "sm", 5: "sm" };
+const headingSize = (level: number) => TITLE_SIZE[HEADING_SIZE[level]!]![0];
 
-const JUSTIFY: Record<string, string> = {
-  start: "justify-start", center: "justify-center", end: "justify-end", spaceBetween: "justify-between", spaceAround: "justify-around", spaceEvenly: "justify-evenly", stretch: "justify-stretch",
+const JUSTIFY_KEY: Record<string, string> = {
+  start: "start", center: "center", end: "end", spaceBetween: "between", spaceAround: "around", spaceEvenly: "evenly", stretch: "stretch",
 };
-const ALIGN: Record<string, string> = { start: "items-start", center: "items-center", end: "items-end", stretch: "items-stretch" };
+const justify = (value: unknown) => JUSTIFY[JUSTIFY_KEY[String(value ?? "start")]!];
 
-const BUTTON =
-  "inline-flex h-9 max-w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 text-[14px] font-medium leading-5 transition-[background-color,color,opacity] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-45 aria-busy:opacity-100";
-const BUTTON_LOOK: Record<string, string> = {
-  primary: "bg-ink text-app enabled:hover:bg-[color-mix(in_srgb,var(--color-ink)_88.5%,var(--color-menu))]",
-  default: "bg-ink/[0.07] text-ink enabled:hover:bg-ink/[0.12]",
-  borderless: "px-2.5 text-ink-secondary enabled:hover:bg-ink/[0.07] enabled:hover:text-ink",
-};
+const BUTTON_LOOK_KEY: Record<string, string> = { primary: "primary", default: "secondary", borderless: "quiet" };
+const buttonLook = (variant: unknown) => WIDGET_BUTTON_LOOK[BUTTON_LOOK_KEY[String(variant ?? "default")] ?? "secondary"];
 
 interface Tap extends UiInputPlace {
   components: ReadonlyMap<string, UiComponent>;
@@ -59,12 +51,6 @@ type Place = { id: string; scope: UiScope; at: Tap };
 
 const weighted = (component: UiComponent): CSSProperties | undefined =>
   typeof component.weight === "number" ? { flex: `${component.weight} 1 0%`, minWidth: 0 } : undefined;
-
-const accessibleLabel = (component: UiComponent): string | undefined => {
-  const accessibility = component["@accessibility"];
-  const label = accessibility && typeof accessibility === "object" && !Array.isArray(accessibility) ? accessibility.label : undefined;
-  return typeof label === "string" ? label : undefined;
-};
 
 const tapKey = (id: string, scope: UiScope) => `${id}@${scope.path}`;
 
@@ -84,7 +70,7 @@ function UiNode({ id, scope, at, opens }: Place & { opens?: () => void }): React
           role={heading.level ? "heading" : undefined}
           aria-level={heading.level}
           style={style}
-          className={cn("min-w-0 whitespace-pre-wrap break-words", heading.level ? `${HEADING[heading.level]} font-semibold text-ink` : TEXT[String(component.variant ?? "body")] ?? TEXT.body)}
+          className={cn("min-w-0 whitespace-pre-wrap break-words", heading.level ? `${headingSize(heading.level)} font-semibold text-ink` : TEXT[String(component.variant ?? "body")] ?? TEXT.body)}
         >
           {heading.text}
         </div>
@@ -92,13 +78,13 @@ function UiNode({ id, scope, at, opens }: Place & { opens?: () => void }): React
     }
     case "Row":
       return (
-        <div data-ui-component={id} style={style} className={cn("flex min-w-0 flex-wrap gap-2", JUSTIFY[String(component.justify ?? "start")], ALIGN[String(component.align ?? "stretch")])}>
+        <div data-ui-component={id} style={style} className={cn("flex min-w-0 flex-wrap gap-2", justify(component.justify), ALIGN[String(component.align ?? "stretch")])}>
           {kids()}
         </div>
       );
     case "Column":
       return (
-        <div data-ui-component={id} style={style} className={cn("flex min-w-0 flex-col gap-2", JUSTIFY[String(component.justify ?? "start")], ALIGN[String(component.align ?? "stretch")])}>
+        <div data-ui-component={id} style={style} className={cn("flex min-w-0 flex-col gap-2", justify(component.justify), ALIGN[String(component.align ?? "stretch")])}>
           {kids()}
         </div>
       );
@@ -118,13 +104,13 @@ function UiNode({ id, scope, at, opens }: Place & { opens?: () => void }): React
           style={style}
           disabled={at.card.done || at.pending !== undefined}
           aria-busy={busy || undefined}
-          aria-label={accessibleLabel(component)}
+          aria-label={label}
           onClick={(event) => {
             if (!opens) return void at.tap(id, scope);
             event.currentTarget.focus();
             opens();
           }}
-          className={cn(BUTTON, "@max-[400px]/uicard:min-w-0 @max-[400px]/uicard:flex-auto", BUTTON_LOOK[String(component.variant ?? "default")] ?? BUTTON_LOOK.default)}
+          className={cn(WIDGET_BUTTON, "@max-[400px]/uicard:min-w-0 @max-[400px]/uicard:flex-auto", buttonLook(component.variant))}
         >
           {busy && <LoaderCircle aria-hidden="true" size={14} className="shrink-0 animate-spin" />}
           <span dir="auto" className="min-w-0 truncate">{label}</span>
@@ -168,7 +154,7 @@ function UiNode({ id, scope, at, opens }: Place & { opens?: () => void }): React
     case "CodeBlock":
       return <UiCodeBlock component={component} style={style} />;
     case "Table":
-      return <UiTable component={component} scope={scope} data={at.card.dataModel} name={accessibleLabel(component)} style={style} />;
+      return <UiTable component={component} scope={scope} data={at.card.dataModel} name={uiAccessibleLabel(component)} style={style} />;
     case "Chart":
       return <UiChart component={component} scope={scope} data={at.card.dataModel} style={style} />;
     default:
@@ -186,7 +172,7 @@ function UiTabs({ id, scope, at }: Place) {
         tabs={tabs.map((tab, index) => ({ value: String(index), label: tab.title }))}
         value={chosen}
         onChange={setChosen}
-        label={accessibleLabel(component) ?? tabs.map((tab) => tab.title).join(", ")}
+        label={uiAccessibleLabel(component) ?? tabs.map((tab) => tab.title).join(", ")}
         className="w-max max-w-full overflow-x-auto rounded-full bg-inset p-1 [scrollbar-width:none]"
       />
       {tabs.map((tab, index) => (
@@ -262,7 +248,7 @@ function UiCarousel({ id, scope, at }: Place) {
     go(current + step);
   };
   return (
-    <div data-ui-component={id} role="region" aria-roledescription={t("uiCard.carousel.role")} aria-label={accessibleLabel(component)} style={weighted(component)} onKeyDown={keys} className="flex min-w-0 flex-col gap-2.5">
+    <div data-ui-component={id} role="region" aria-roledescription={t("uiCard.carousel.role")} aria-label={uiAccessibleLabel(component)} style={weighted(component)} onKeyDown={keys} className="flex min-w-0 flex-col gap-2.5">
       <div ref={track} data-carousel-track="" tabIndex={0} onScroll={follow} className="relative flex snap-x snap-mandatory gap-3 overflow-x-auto rounded-2xl outline-none [scrollbar-width:none] focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-scrollbar]:hidden">
         {slides.map((slide, index) => (
           <div key={`${slide.id}-${slide.scope.path}-${index}`} role="group" aria-roledescription={t("uiCard.carousel.slideRole")} aria-label={t("uiCard.carousel.slide", { index: index + 1, count: slides.length })} className="flex min-w-0 shrink-0 basis-4/5 snap-start flex-col">
@@ -300,6 +286,26 @@ export function UiCardMessage({ botId, threadId, message }: { botId: string; thr
 
 const SAVE_AFTER_MS = 400;
 
+type Entry = { componentId: string; scope: UiScope; value: JsonValue };
+
+const latestCard = (error: unknown): Message | undefined =>
+  error instanceof ApiError && isRecord(error.body?.message) ? error.body.message as unknown as Message : undefined;
+
+const boundPath = (card: UiCardPayload, componentId: string): unknown => {
+  const input = card.components.find((component) => component.id === componentId && UI_INPUTS.has(component.component));
+  return input && isRecord(input.value) ? input.value["@path"] : undefined;
+};
+
+const stillBound = (from: UiCardPayload, to: UiCardPayload, entries: readonly Entry[]) =>
+  entries.every(({ componentId }) => boundPath(from, componentId) !== undefined && boundPath(to, componentId) === boundPath(from, componentId));
+
+const entered = (card: UiCardPayload, entries: readonly Entry[]): UiCardPayload => ({
+  ...card,
+  dataModel: entries.reduce((data, { componentId, scope, value }) => {
+    const written = uiInputWrite({ components: card.components, dataModel: data }, { componentId, value, ...(scope.path ? { scope: scope.path } : {}) });
+    return written.ok ? written.value : data;
+  }, card.dataModel),
+});
 
 function UiCard({ botId, threadId, messageId, card: stored, name, notice, onStale }: {
   botId: string; threadId?: string; messageId: string; card: UiCardPayload; name?: string; notice?: string; onStale(refusal: { version: number; text: string }): void;
@@ -318,15 +324,15 @@ function UiCard({ botId, threadId, messageId, card: stored, name, notice, onStal
   const sending = useRef(false);
   const turnSeen = useRef(false);
   const mounted = useRef(true);
-  const unsaved = useRef(new Map<string, { componentId: string; scope: UiScope; value: JsonValue }>());
+  const unsaved = useRef(new Map<string, Entry>());
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const saved = useRef<Promise<string | undefined>>(Promise.resolve(undefined));
 
+  const owner = threadId ?? bot?.threadId;
   const failed = (error: unknown) => {
-    const latest = error instanceof ApiError && isRecord(error.body?.message) ? error.body.message as unknown as Message : undefined;
+    const latest = latestCard(error);
     const refused = typeof (error as { status?: unknown } | null)?.status === "number";
     const failure = refused && error instanceof Error && error.message ? friendlyError(error) : t("widget.sendFailed");
-    const owner = threadId ?? bot?.threadId;
     if (latest?.ui && owner) {
       onStale({ version: latest.ui.version, text: failure });
       dispatch({ type: "messagePatched", threadId: owner, message: latest });
@@ -338,17 +344,28 @@ function UiCard({ botId, threadId, messageId, card: stored, name, notice, onStal
     clearTimeout(timer.current);
     const entries = [...unsaved.current.values()];
     unsaved.current.clear();
+    const write = ({ componentId, scope, value }: Entry, version: number) => api(`/api/bots/${botId}/ui-input`, {
+      method: "POST",
+      body: JSON.stringify({ threadId, uiInput: { messageId, componentId, version, value, ...(scope.path ? { scope: scope.path } : {}) } }),
+    });
     saved.current = saved.current.then(async () => {
-      for (const { componentId, scope, value } of entries) {
+      let rebased: { message: Message; ui: UiCardPayload; entries: Entry[] } | undefined;
+      for (const [index, entry] of entries.entries()) {
         try {
-          await api(`/api/bots/${botId}/ui-input`, {
-            method: "POST",
-            body: JSON.stringify({ threadId, uiInput: { messageId, componentId, version: stored.version, value, ...(scope.path ? { scope: scope.path } : {}) } }),
-          });
+          await write(entry, rebased?.ui.version ?? stored.version);
         } catch (error) {
-          return failed(error);
+          const latest = latestCard(error);
+          const rest = entries.slice(index);
+          if (rebased || !latest?.ui || !stillBound(stored, latest.ui, rest)) return failed(error);
+          rebased = { message: latest, ui: latest.ui, entries: rest };
+          try {
+            await write(entry, latest.ui.version);
+          } catch (again) {
+            return failed(again);
+          }
         }
       }
+      if (rebased && owner) dispatch({ type: "messagePatched", threadId: owner, message: { ...rebased.message, ui: entered(rebased.ui, rebased.entries) } });
       return undefined;
     });
     void saved.current.then((failure) => { if (failure && mounted.current) setProblem(failure); });
@@ -390,8 +407,8 @@ function UiCard({ botId, threadId, messageId, card: stored, name, notice, onStal
     setProblem(unmet && (unmet.message ?? t("uiCard.checkFailed")));
     if (unmet) return false;
     const link = uiButtonLink(card, button, scope);
-    if (link !== undefined) {
-      if (link) void openExternalLink(link);
+    if (link) {
+      if ("opens" in link) void openExternalLink(link.opens);
       return true;
     }
     sending.current = true;

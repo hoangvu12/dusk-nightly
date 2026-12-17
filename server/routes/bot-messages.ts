@@ -196,8 +196,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
   const ownerReview = (auth: RequestAuth, req: IncomingMessage) => auth.kind === "loopback"
     ? DESKTOP_MANAGED || auth.trust !== "service" && Boolean(req.headers.origin) && !store.bots.some((bot) => bot.busy || activeGroupTurnForBot(bot.id))
     : auth.scopes.includes("admin");
-  /** widget -> sendId of a press on its way in: a second tap before acceptance must not send a second answer. */
-  const pressesInFlight = new Map<string, string | undefined>();
+  const sendIdOfPressInFlight = new Map<string, string | undefined>();
   const appMessageRate = new AppMessageRate();
   const route: RouteHandler = async (ctx) => {
     const { req, res, path, method, auth, json, readBody } = ctx;
@@ -212,8 +211,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         return json(res, 400, { error: "body must be a JSON object" });
       }
       const tapped = body.uiAction !== undefined && body.uiAction !== null;
-      const pressed = tapped || (body.widgetAction !== undefined && body.widgetAction !== null);
-      if (tapped && body.widgetAction !== undefined && body.widgetAction !== null) return json(res, 400, { error: "send widgetAction or uiAction, not both" });
+      const widgetPressed = body.widgetAction !== undefined && body.widgetAction !== null;
+      const pressed = tapped || widgetPressed;
+      if (tapped && widgetPressed) return json(res, 400, { error: "send widgetAction or uiAction, not both" });
       if (guarded && pressed) return json(res, 400, { error: "guarded sends cannot answer a widget" });
       const fromAnApp = body.appMessage !== undefined && body.appMessage !== null;
       if (guarded && fromAnApp) return json(res, 400, { error: "guarded sends cannot speak for an app" });
@@ -341,8 +341,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         : tap && target ? { ...target, cardAction: tap.action }
         : appSent && target ? { ...target, appMessage: { title: appSent.title, origin: appSent.origin } }
           : relayed && target ? { ...target, reactedWith: relayed } : target;
-      const pressKey = press?.settles ? `${threadId}:${press.messageId}` : undefined;
-      if (pressKey && pressesInFlight.has(pressKey) && !(sendId && pressesInFlight.get(pressKey) === sendId)) {
+      const answering = press?.settles ? press : tap;
+      const pressKey = answering ? `${threadId}:${answering.messageId}` : undefined;
+      if (pressKey && sendIdOfPressInFlight.has(pressKey) && !(sendId && sendIdOfPressInFlight.get(pressKey) === sendId)) {
         return json(res, 409, { error: "That answer is already on its way." });
       }
       const dataContext = onCard || appSent ? undefined : parseDataContext(body.dataContext);
@@ -391,7 +392,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // paired session or the desktop capability proves a person and lifts the webhook block.
       const personPresent = auth.kind === "session" || DESKTOP_MANAGED;
       if (personPresent && sendId && !guarded && !onCard && !appSent) noteTypedSend(threadId, sendId, text);
-      if (pressKey) pressesInFlight.set(pressKey, sendId);
+      if (pressKey) sendIdOfPressInFlight.set(pressKey, sendId);
       try {
         const receipt = await acceptDirectSend({
           botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext, ...(app ? { app } : {}),
@@ -407,7 +408,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         if (error instanceof DirectSendRefused) return json(res, error.status, error.body);
         throw error;
       } finally {
-        if (pressKey) pressesInFlight.delete(pressKey);
+        if (pressKey) sendIdOfPressInFlight.delete(pressKey);
       }
     }
 

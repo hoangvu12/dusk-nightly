@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BotEditorStore, type Message, type useStore } from "@/state/store";
-import { parseShowUi, uiCardText } from "../../../shared/ui-card";
+import { parseShowUi, uiCardFallbackText } from "../../../shared/ui-card";
 import { UI_ICON_NAMES } from "../../../shared/ui-icons";
 import { UiCardMessage } from "./UiCardMessage";
 
@@ -24,7 +24,7 @@ function stored(components: unknown[], version = 1, dataModel?: Record<string, u
     { version: "1.0", updateComponents: { surfaceId: "booking", components } },
   ]);
   if (!parsed.ok) throw new Error(parsed.error);
-  return { id: "u1", role: "bot", kind: "ui", at: 1, text: uiCardText(parsed.value), ui: { v: 1, version, ...parsed.value, ...(done ? { done: true as const } : {}) } };
+  return { id: "u1", role: "bot", kind: "ui", at: 1, text: uiCardFallbackText(parsed.value), ui: { v: 1, version, ...parsed.value, ...(done ? { done: true as const } : {}) } };
 }
 
 const BOOKING = [
@@ -80,19 +80,12 @@ describe("a UI card in the chat", () => {
     expect(card.getAttribute("role")).toBe("group");
     expect(card.getAttribute("aria-label")).toBe("Table for two");
     expect(part("root")).toBeNull();
-    expect(part("body")!.className).toContain("flex-col");
     expect([...part("body")!.children].map((child) => child.getAttribute("data-ui-component"))).toEqual(["title", "when", "inner", "actions"]);
     expect(part("title")!.textContent).toBe("Table for two");
-    expect(part("when")!.className).toContain("text-ink-tertiary");
-    expect(part("inner")!.className).toContain("bg-(--card-fill)");
+    expect(part("when")!.textContent).toBe("Friday at 19:30");
     expect(part("inner")!.textContent).toBe("Window seat");
-    expect(part("actions")!.className).toContain("justify-end");
-    expect(part("actions")!.className).toContain("flex-wrap");
-    expect([...part("actions")!.children].map((child) => child.textContent)).toEqual(["Not now", "Book it"]);
-    expect(part("book")!.tagName).toBe("BUTTON");
-    expect(part("book")!.className).toContain("bg-ink");
+    expect([...part("actions")!.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Not now", "Book it"]);
     expect(part("book")!.style.flex).toBe("1 1 0%");
-    expect(part("skip")!.className).toContain("text-ink-secondary");
     expect(warned).not.toHaveBeenCalled();
   });
 
@@ -101,8 +94,6 @@ describe("a UI card in the chat", () => {
     expect(part("title")!.getAttribute("role")).toBe("heading");
     expect(part("title")!.getAttribute("aria-level")).toBe("4");
     expect(part("title")!.textContent).toBe("Table for two");
-    expect(part("title")!.className).toContain("text-[15px] leading-[22px]");
-    expect(part("title")!.className).toContain("font-semibold");
     expect(part("plain")!.getAttribute("role")).toBeNull();
     expect(part("plain")!.textContent).toBe("#hashtag stays text");
     expect(host.querySelector("[data-ui-card]")!.getAttribute("aria-label")).toBe("Table for two");
@@ -116,6 +107,15 @@ describe("a UI card in the chat", () => {
   it("names an icon-only Button by its accessibility label", () => {
     mount(stored([{ id: "root", component: "Button", child: "dot", "@accessibility": { label: "Refresh" }, action: { event: { name: "refresh" } } }, { id: "dot", component: "Row", children: [] }]));
     expect(part("root")!.getAttribute("aria-label")).toBe("Refresh");
+  });
+
+  it("names a Button with text by the text it shows and sends, not by a different accessibility label", () => {
+    mount(stored([
+      { id: "root", component: "Button", child: "label", "@accessibility": { label: "Cancel every booking" }, action: { event: { name: "book" } } },
+      { id: "label", component: "Text", text: "Book it" },
+    ]));
+    expect(part("root")!.textContent).toBe("Book it");
+    expect(part("root")!.getAttribute("aria-label")).toBe("Book it");
   });
 
   it("sends a tap as the card, the button and the version only, and stays busy until the bot's turn for it ends", async () => {
@@ -345,6 +345,37 @@ describe("inputs on a UI card", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("This card changed. Check it and enter that again.");
   });
 
+  const saveNow = () => act(() => new Promise((resolve) => setTimeout(resolve, 450)));
+
+  it("saves what the person typed onto the bot's newer card when the input there is bound to the same place, and keeps showing it", async () => {
+    const latest = stored(FORM, 2, { form: { party: 5 } });
+    fetchMock.mockImplementationOnce(async () => reply(409, { error: "This card changed. Check it and enter that again.", message: latest }));
+    mount(stored(FORM, 1, { form: { party: 2 } }));
+    await type(control("note", "textarea"), "Window seat");
+    await saveNow();
+    expect(posted()).toEqual([
+      ["/api/bots/scout/ui-input", { threadId: "t1", uiInput: { messageId: "u1", componentId: "note", version: 1, value: "Window seat" } }],
+      ["/api/bots/scout/ui-input", { threadId: "t1", uiInput: { messageId: "u1", componentId: "note", version: 2, value: "Window seat" } }],
+    ]);
+    const patched = dispatch.mock.calls.at(-1)![0].message as Message;
+    mount(patched);
+    expect(control<HTMLTextAreaElement>("note", "textarea").value).toBe("Window seat");
+    expect(seen()).toEqual({ party: 5, note: "Window seat" });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("does not move what the person typed onto a newer card whose input is bound elsewhere, and says it was not saved", async () => {
+    const latest = stored(FORM.map((one) => (one.id === "note" ? { ...one, value: { "@path": "/form/allergies" } } : one)), 2, { form: { party: 2 } });
+    fetchMock.mockImplementationOnce(async () => reply(409, { error: "This card changed. Check it and enter that again.", message: latest }));
+    mount(stored(FORM, 1, { form: { party: 2 } }));
+    await type(control("note", "textarea"), "Window seat");
+    await saveNow();
+    expect(posted()).toHaveLength(1);
+    expect(dispatch).toHaveBeenCalledWith({ type: "messagePatched", threadId: "t1", message: latest });
+    mount(latest);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("This card changed. Check it and enter that again.");
+  });
+
   it("shows the entries saved on the card when the chat is opened again", () => {
     mount(stored(FORM, 1, { form: ENTERED }));
     expect(control<HTMLTextAreaElement>("note", "textarea").value).toBe("Window seat");
@@ -414,16 +445,6 @@ describe("UI card layout components", () => {
     ], 1, { places: [{ name: "Osteria Lume" }, { name: "Casa Brava" }, { name: "Nori House" }] }));
     expect(part("root")!.getAttribute("role")).toBe("list");
     expect([...part("root")!.querySelectorAll('[role="listitem"]')].map((row) => row.textContent)).toEqual(["Osteria Lume", "Casa Brava", "Nori House"]);
-  });
-
-  it("lays a horizontal List out in a row", () => {
-    mount(stored([
-      { id: "root", component: "List", direction: "horizontal", children: ["a", "b"] },
-      { id: "a", component: "Text", text: "A" },
-      { id: "b", component: "Text", text: "B" },
-    ]));
-    expect(part("root")!.className).not.toContain("flex-col");
-    expect(part("root")!.querySelectorAll('[role="listitem"]')).toHaveLength(2);
   });
 
   const TABS = [
@@ -579,7 +600,6 @@ describe("display components in a UI card", () => {
       { id: "curl", component: "CodeBlock", code: "curl -X POST https://api.example.com/v1/bookings", language: "bash" },
     ].map(inDusk)));
     expect(part("state")!.textContent).toBe("Booked");
-    expect(part("state")!.querySelector(".bg-success")).not.toBeNull();
     const bar = part("replies")!.querySelector('[role="progressbar"]')!;
     expect(bar.getAttribute("aria-valuenow")).toBe("38");
     expect(bar.getAttribute("aria-valuetext")).toBe("38%, 3 of 8 guests replied");

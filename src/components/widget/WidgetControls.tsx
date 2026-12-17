@@ -63,11 +63,11 @@ export function WidgetGlyph({ name, size = 16, className }: { name: unknown; siz
 }
 
 
-const BUTTON =
+export const WIDGET_BUTTON =
   "inline-flex h-9 max-w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 text-[14px] font-medium leading-5 transition-[background-color,color,filter,opacity] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-45 aria-busy:opacity-100";
 
 /** inset-ring, never ring-inset: this theme has a colour named `inset`, so ring-inset also paints the ring in it. */
-const BUTTON_LOOK: Record<string, string> = {
+export const WIDGET_BUTTON_LOOK: Record<string, string> = {
   primary: "bg-ink text-app enabled:hover:bg-[color-mix(in_srgb,var(--color-ink)_88.5%,var(--color-menu))]",
   secondary: "bg-ink/[0.07] text-ink enabled:hover:bg-ink/[0.12]",
   outline: "bg-composer text-ink inset-ring inset-ring-transparent enabled:hover:bg-raised-hover",
@@ -112,7 +112,7 @@ export function WidgetButton({ actionRef, label, look, iconStart, iconEnd, block
         event.stopPropagation();
         form.press(actionRef);
       }}
-      className={cn(BUTTON, BUTTON_LOOK[look] ?? BUTTON_LOOK.secondary, block && "flex w-full", !label && "w-9 px-0")}
+      className={cn(WIDGET_BUTTON, WIDGET_BUTTON_LOOK[look] ?? WIDGET_BUTTON_LOOK.secondary, block && "flex w-full", !label && "w-9 px-0")}
     >
       {pending ? <LoaderCircle aria-hidden="true" size={14} className="shrink-0 animate-spin" />
         : sent ? <Check aria-hidden="true" size={14} className="shrink-0" />

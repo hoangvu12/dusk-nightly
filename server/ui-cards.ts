@@ -1,5 +1,5 @@
 import { isRecord, type JsonValue } from "../shared/json.ts";
-import { parseShowUi, parseUiUpdate, uiCardAction, uiCardText, uiInputWrite, UI_CARD_LIMITS, type UiCard, type UiCardAction, type UiCardPayload, type UiComponent } from "../shared/ui-card.ts";
+import { parseShowUi, parseUiUpdate, uiCardAction, uiCardFallbackText, uiInputWrite, UI_CARD_LIMITS, type UiCard, type UiCardAction, type UiCardPayload, type UiComponent } from "../shared/ui-card.ts";
 import type { AgentCardStore } from "./chat-widgets.ts";
 import { isSecretName, mask, redactSecretsInText } from "./redact.ts";
 import { conversationLanguage, serverLine } from "./server-lines.ts";
@@ -32,7 +32,7 @@ function stored(card: UiCard, version: number, done: boolean, threadId: string):
   const { dataModel, ...shown } = card;
   const scrubbed = { ...shown, components: shown.components.map(redactComponent), ...(dataModel !== undefined ? { dataModel: redact(dataModel, true) } : {}) };
   return {
-    text: uiCardText(scrubbed) || serverLine(conversationLanguage(threadId), "server.uiCard.fallback"),
+    text: uiCardFallbackText(scrubbed) || serverLine(conversationLanguage(threadId), "server.uiCard.fallback"),
     ui: { v: 1, version, ...scrubbed, ...(done ? { done: true as const } : {}) },
     masked: JSON.stringify(scrubbed) !== JSON.stringify(card),
   };
@@ -57,8 +57,8 @@ export function showUiCard(args: {
     args.authored?.(message.id);
     return { ok: true, messageId: message.id, version: 1, ...(card.masked ? { masked: true as const } : {}) };
   }
-  const existing = store.messagesFor(threadId).find((message) => message.id === input.card_id && message.kind === "ui")?.ui;
-  if (!existing || existing.deleted) return { ok: false, status: 404, error: NO_SUCH_CARD };
+  const existing = shownCard(store, threadId, input.card_id)?.ui;
+  if (!existing) return { ok: false, status: 404, error: NO_SUCH_CARD };
   const parsed = parseUiUpdate(existing, input.messages);
   const deleting = parsed.ok && parsed.value === "deleted";
   if (existing.done && !deleting) return { ok: false, status: 409, error: "That card is done and can no longer change. Show a new card with show_ui." };
@@ -80,46 +80,53 @@ export function showUiCard(args: {
   return { ok: true, messageId: patched.id, version, ...(card.masked ? { masked: true as const } : {}) };
 }
 
-export type UiCardTap =
-  | { ok: true; messageId: string; text: string; action: UiCardAction }
-  | { ok: false; status: 400 | 404 | 409; error: string; latest?: Message };
+type UiCardRefusal = { ok: false; status: 400 | 404 | 409; error: string; latest?: Message };
+
+type CardMessage = Message & { ui: UiCardPayload };
+
+function shownCard(store: Pick<AgentCardStore, "messagesFor">, threadId: string, messageId: unknown): CardMessage | undefined {
+  const message = store.messagesFor(threadId).find((one) => one.id === messageId && one.kind === "ui");
+  return message?.ui && !message.ui.deleted ? message as CardMessage : undefined;
+}
+
+function liveCardRequest(store: Pick<AgentCardStore, "messagesFor">, threadId: string, request: Record<string, unknown>, malformed: string, changed: string):
+  { ok: true; messageId: string; componentId: string; scope?: string; card: UiCardPayload } | UiCardRefusal {
+  const { messageId, componentId, version, scope, ...rest } = request;
+  if (Object.keys(rest).length || typeof messageId !== "string" || !/^[\w-]+$/.test(messageId) ||
+      typeof componentId !== "string" || typeof version !== "number" || !Number.isSafeInteger(version) ||
+      (scope !== undefined && (typeof scope !== "string" || !scope.startsWith("/")))) {
+    return { ok: false, status: 400, error: malformed };
+  }
+  const latest = shownCard(store, threadId, messageId);
+  if (!latest) return { ok: false, status: 404, error: "That card is not in this conversation." };
+  if (version !== latest.ui.version) return { ok: false, status: 409, error: changed, latest };
+  if (latest.ui.done) return { ok: false, status: 409, error: "This card is done." };
+  return { ok: true, messageId, componentId, ...(scope !== undefined ? { scope } : {}), card: latest.ui };
+}
+
+export type UiCardTap = { ok: true; messageId: string; text: string; action: UiCardAction } | UiCardRefusal;
 
 const BAD_TAP = "uiAction must be {messageId, componentId, version, scope?}.";
 
 export function prepareUiCardTap(store: Pick<AgentCardStore, "messagesFor">, threadId: string, uiAction: unknown): UiCardTap {
   if (!isRecord(uiAction)) return { ok: false, status: 400, error: BAD_TAP };
-  const { messageId, componentId, version, scope, ...rest } = uiAction;
-  if (Object.keys(rest).length || typeof messageId !== "string" || !/^[\w-]+$/.test(messageId) ||
-      typeof componentId !== "string" || typeof version !== "number" || !Number.isSafeInteger(version) ||
-      (scope !== undefined && (typeof scope !== "string" || !scope.startsWith("/")))) {
-    return { ok: false, status: 400, error: BAD_TAP };
-  }
-  const latest = store.messagesFor(threadId).find((message) => message.id === messageId && message.kind === "ui");
-  const card = latest?.ui;
-  if (!card || card.deleted) return { ok: false, status: 404, error: "That card is not in this conversation." };
-  if (version !== card.version) return { ok: false, status: 409, error: "This card changed. Check it and tap again.", latest };
-  if (card.done) return { ok: false, status: 409, error: "This card is done." };
+  const live = liveCardRequest(store, threadId, uiAction, BAD_TAP, "This card changed. Check it and tap again.");
+  if (!live.ok) return live;
+  const { messageId, componentId, scope, card } = live;
   const tapped = uiCardAction(card, { cardId: messageId, componentId, ...(scope !== undefined ? { scope } : {}) }, new Date());
   if (!tapped) return { ok: false, status: 404, error: "That button is not on this card." };
-  return { ok: true, messageId, text: tapped.label, action: tapped.action };
+  if (tapped.label.length > UI_CARD_LIMITS.label) return { ok: false, status: 400, error: "This button's label is too long to send. Shorten what you entered." };
+  return { ok: true, messageId, text: tapped.text, action: tapped.action };
 }
-
-export type UiInputWrite = { ok: true } | { ok: false; status: 400 | 404 | 409; error: string; latest?: Message };
 
 const BAD_INPUT = "uiInput must be {messageId, componentId, version, scope?, value}.";
 
-export function writeUiCardInput(store: Pick<AgentCardStore, "messagesFor" | "patchMessage">, threadId: string, uiInput: unknown): UiInputWrite {
-  if (!isRecord(uiInput)) return { ok: false, status: 400, error: BAD_INPUT };
-  const { messageId, componentId, version, scope, value, ...rest } = uiInput;
-  if (Object.keys(rest).length || typeof messageId !== "string" || typeof componentId !== "string" || typeof version !== "number" ||
-      !("value" in uiInput) || (scope !== undefined && (typeof scope !== "string" || !scope.startsWith("/")))) {
-    return { ok: false, status: 400, error: BAD_INPUT };
-  }
-  const latest = store.messagesFor(threadId).find((message) => message.id === messageId && message.kind === "ui");
-  const card = latest?.ui;
-  if (!card || card.deleted) return { ok: false, status: 404, error: "That card is not in this conversation." };
-  if (version !== card.version) return { ok: false, status: 409, error: "This card changed. Check it and enter that again.", latest };
-  if (card.done) return { ok: false, status: 409, error: "This card is done." };
+export function writeUiCardInput(store: Pick<AgentCardStore, "messagesFor" | "patchMessage">, threadId: string, uiInput: unknown): { ok: true } | UiCardRefusal {
+  if (!isRecord(uiInput) || !("value" in uiInput)) return { ok: false, status: 400, error: BAD_INPUT };
+  const { value, ...request } = uiInput;
+  const live = liveCardRequest(store, threadId, request, BAD_INPUT, "This card changed. Check it and enter that again.");
+  if (!live.ok) return live;
+  const { messageId, componentId, scope, card } = live;
   const written = uiInputWrite(card, { componentId, value, ...(scope !== undefined ? { scope } : {}) });
   if (!written.ok) return { ok: false, status: 400, error: written.error };
   const ui = { ...card, dataModel: written.value };

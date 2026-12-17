@@ -20,18 +20,27 @@ export interface VoiceNoteAttachment {
 const SPEEDS = [1, 1.5, 2] as const;
 const BAR_COUNT = 56;
 
-/** A steady pattern of bar heights for one note, the same each time it draws: decoration, not the audio's own levels. */
-function waveform(seed: string): string[] {
+export function decorativeBars(seed: string, count: number, height: (level: number) => number): string[] {
   let hash = 2166136261;
   for (const char of seed) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
-  return Array.from({ length: BAR_COUNT }, (_, index) => {
+  return Array.from({ length: count }, (_, index) => {
     hash = Math.imul(hash ^ (index + 1), 16777619);
     const level = ((hash >>> 0) % 1000) / 1000;
-    return `${Math.round(4 + level * level * 20)}px`;
+    return `${Math.round(height(level))}px`;
   });
 }
 
-function clock(seconds: number): string {
+export function Waveform({ bars, progress, className }: { bars: readonly string[]; progress: number; className?: string }) {
+  return (
+    <span aria-hidden="true" className={cn("flex h-full w-full items-center justify-between gap-px", className)}>
+      {bars.map((height, index) => (
+        <span key={index} className={cn("w-[1.5px] rounded-full", index / bars.length < progress ? "bg-ink/[0.56]" : "bg-ink/[0.2]")} style={{ height }} />
+      ))}
+    </span>
+  );
+}
+
+export function clock(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
   const whole = Math.floor(seconds);
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
@@ -56,7 +65,7 @@ export function VoiceNoteBubble({
   const [time, setTime] = useState(0);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(1);
-  const bars = useMemo(() => waveform(attachment.path), [attachment.path]);
+  const bars = useMemo(() => decorativeBars(attachment.path, BAR_COUNT, (level) => 4 + level * level * 20), [attachment.path]);
   const transcript = attachment.text?.trim() ?? "";
   const onLiveCall = isLiveCallRunning(useLiveMedia().phase);
 
@@ -148,11 +157,7 @@ export function VoiceNoteBubble({
           </button>
         </div>
         <div className="relative flex h-8 min-w-0 flex-1 items-center">
-          <span aria-hidden="true" className="flex h-full w-full items-center justify-between gap-px">
-            {bars.map((height, index) => (
-              <span key={index} className={cn("w-[1.5px] rounded-full", index / bars.length < progress ? "bg-ink/[0.56]" : "bg-ink/[0.2]")} style={{ height }} />
-            ))}
-          </span>
+          <Waveform bars={bars} progress={progress} />
           <input
             type="range"
             aria-label={t("chat.voiceNote.seek")}

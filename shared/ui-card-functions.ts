@@ -63,14 +63,12 @@ function indexProblem(call: Record<string, unknown>): Problem {
   return args.offset === undefined || (typeof args.offset === "number" && Number.isInteger(args.offset)) ? undefined : "@index offset must be a whole number";
 }
 
-/** Why a bound value (a data binding or a function call) is not one this card can use, if it is not. `catalog` is the
- * surface's catalog, which a call without its own catalogId resolves against. */
-export function uiBoundProblem(value: Record<string, unknown>, catalog: string | undefined, depth = 0): Problem {
+export function uiBoundProblem(value: Record<string, unknown>, surfaceCatalog: string | undefined, depth = 0): Problem {
   if ("@path" in value) {
     if (Object.keys(value).length !== 1) return "a data binding is {\"@path\": path} and nothing else";
     return typeof value["@path"] === "string" ? undefined : "@path must be a string";
   }
-  return callProblem(value, catalog, false, depth);
+  return callProblem(value, surfaceCatalog, false, depth);
 }
 
 const bound = (value: unknown): value is Record<string, unknown> => isRecord(value) && ("@path" in value || "@call" in value);
@@ -131,8 +129,8 @@ function callProblem(call: Record<string, unknown>, catalog: string | undefined,
   }
   if (name === "formatString" && typeof args.value === "string") {
     const parsed = uiTemplate(args.value);
-    if (typeof parsed === "string") return `formatString args.value ${parsed}`;
-    for (const part of parsed) {
+    if ("problem" in parsed) return `formatString args.value ${parsed.problem}`;
+    for (const part of parsed.parts) {
       if (typeof part === "string") continue;
       const problem = typeof part["@path"] === "string" ? uiPointerProblem(part["@path"]) : uiBoundProblem(part, resolved, depth + 1);
       if (problem) return `formatString args.value ${problem}`;
@@ -141,7 +139,6 @@ function callProblem(call: Record<string, unknown>, catalog: string | undefined,
   return undefined;
 }
 
-/** Why a Button's {"functionCall": ...} action is not one this card can run, if it is not. */
 export function uiPressCallProblem(call: unknown, catalog: string | undefined): Problem {
   if (!isRecord(call)) return "functionCall must be {\"@call\": name, args}";
   if (call["@call"] !== "openUrl") return "a functionCall action can only run openUrl; to tell the bot, use {event:{name}}";
@@ -243,9 +240,7 @@ function operand(scanner: Scanner, depth: number): JsonValue {
   return { "@call": word, args };
 }
 
-/** A formatString template as its plain text and its `${...}` parts, each a data binding or a function call; or why it
- * does not parse. */
-export function uiTemplate(text: string): TemplatePart[] | string {
+export function uiTemplate(text: string): { parts: TemplatePart[] } | { problem: string } {
   const scanner = new Scanner(text);
   const parts: TemplatePart[] = [];
   let plainText = "";
@@ -265,11 +260,11 @@ export function uiTemplate(text: string): TemplatePart[] | string {
       }
     }
   } catch (error) {
-    if (error instanceof TemplateError) return error.message;
+    if (error instanceof TemplateError) return { problem: error.message };
     throw error;
   }
   parts.push(plainText);
-  return parts.filter((part) => part !== "");
+  return { parts: parts.filter((part) => part !== "") };
 }
 
 export interface UiEvaluation {
@@ -348,8 +343,7 @@ function filtered(items: JsonValue | undefined, field: string, operator: unknown
   return items.filter((item) => (operator === "notEquals" ? !equal(item) : equal(item)));
 }
 
-/** Runs a function call the way the renderer does. A call never has a side effect here: openUrl runs only from a press. */
-export function uiCall(call: Record<string, JsonValue>, at: UiEvaluation): JsonValue | undefined {
+export function uiEvaluate(call: Record<string, JsonValue>, at: UiEvaluation): JsonValue | undefined {
   const args = isRecord(call.args) ? call.args : {};
   const arg = (key: string) => at.value(args[key]);
   switch (call["@call"]) {
@@ -376,7 +370,7 @@ export function uiCall(call: Record<string, JsonValue>, at: UiEvaluation): JsonV
     }
     case "formatString": {
       const template = uiTemplate(uiText(arg("value")));
-      return typeof template === "string" ? "" : template.map((part) => (typeof part === "string" ? part : uiText(at.value(part)))).join("");
+      return "problem" in template ? "" : template.parts.map((part) => (typeof part === "string" ? part : uiText(at.value(part)))).join("");
     }
     case "formatNumber": {
       const amount = numeric(arg("value"));

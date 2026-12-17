@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WIDGET_SAMPLES } from "../../shared/widget-samples.ts";
 import { createAgentCard } from "../chat-widgets.ts";
+import { showUiCard, writeUiCardInput } from "../ui-cards.ts";
 import { DATA_DIR } from "../config.ts";
 import type { ModelSelection } from "../contracts.ts";
 import { json, readBody } from "../harness/http.ts";
@@ -554,6 +555,50 @@ describe("POST /api/bots/:id/messages with widgetAction", () => {
     expect((await post({ threadId, text: "Hold off until Monday", replyToId: widgetId })).status).toBe(202);
     expect(sent().map((message) => [message.text, message.replyToId])).toEqual([["Hello", undefined], ["Hold off until Monday", widgetId]]);
     expect(state.accepted.map((input) => input.replyTo?.id)).toEqual([undefined, widgetId]);
+  });
+});
+
+describe("POST /api/bots/:id/messages with uiAction", () => {
+  const NOTE_CARD = [
+    { version: "1.0", createSurface: { surfaceId: "note", catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json", dataModel: { note: "Send it" } } },
+    { version: "1.0", updateComponents: { surfaceId: "note", components: [
+      { id: "root", component: "Column", children: ["note", "send"] },
+      { id: "note", component: "TextField", label: "Note", value: { "@path": "/note" } },
+      { id: "send_label", component: "Text", text: { "@path": "/note" } },
+      { id: "send", component: "Button", child: "send_label", action: { event: { name: "send" } } },
+    ] } },
+  ];
+  const cardFixture = async () => {
+    const setup = await fixture({ resolveReplyTarget: (thread: string, id: string): Message | undefined => setup.store.messagesFor(thread).find((message) => message.id === id) });
+    const shown = showUiCard({ store: setup.store, threadId: setup.threadId, input: { messages: NOTE_CARD } });
+    if (!shown.ok) throw new Error(shown.error);
+    const tap = { messageId: shown.messageId, componentId: "send", version: 1 };
+    return { ...setup, cardId: shown.messageId, tap };
+  };
+
+  it("lets only one tap on a card through while the first is still on its way, and both when they are one tap", async () => {
+    const { threadId, state, post, sent, tap } = await cardFixture();
+    let release = () => {};
+    state.hold = new Promise<void>((done) => { release = done; });
+    const first = post({ threadId, sendId: SEND, uiAction: tap });
+    await vi.waitFor(() => expect(state.accepted).toHaveLength(1));
+    expect(await post({ threadId, sendId: OTHER_SEND, uiAction: tap })).toEqual({ status: 409, body: { error: "That answer is already on its way." } });
+    expect(await post({ threadId, uiAction: tap })).toEqual({ status: 409, body: { error: "That answer is already on its way." } });
+    const same = post({ threadId, sendId: SEND, uiAction: tap });
+    await vi.waitFor(() => expect(state.accepted).toHaveLength(2));
+    release();
+    const [one, two] = await Promise.all([first, same]);
+    expect([one.status, two.status]).toEqual([202, 202]);
+    expect(two.body.message.id).toBe(one.body.message.id);
+    expect(sent().map((message) => message.text)).toEqual(["Send it\nNote: Send it"]);
+    expect((await post({ threadId, sendId: OTHER_SEND, uiAction: tap })).status).toBe(202);
+  });
+
+  it("refuses a tap whose label grew past what the button shows from what the person entered, and sends nothing", async () => {
+    const { store, threadId, cardId, post, sent, tap } = await cardFixture();
+    expect(writeUiCardInput(store, threadId, { messageId: cardId, componentId: "note", version: 1, value: "x".repeat(81) })).toEqual({ ok: true });
+    expect(await post({ threadId, sendId: SEND, uiAction: tap })).toEqual({ status: 400, body: { error: "This button's label is too long to send. Shorten what you entered." } });
+    expect(sent()).toEqual([]);
   });
 });
 

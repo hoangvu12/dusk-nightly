@@ -8,6 +8,7 @@ import { ChatMarkdown } from "../ChatMarkdown";
 import { CodeBlock } from "../CodeBlock";
 import { WidgetBadge, WidgetImage, WidgetProgress } from "../widget/WidgetContent";
 import { useWidgetForm, WidgetFormProvider } from "../widget/WidgetControls";
+import { clock, decorativeBars, Waveform } from "../VoiceNoteBubble";
 
 const text = (component: UiComponent, field: string): string | undefined =>
   typeof component[field] === "string" ? component[field] : undefined;
@@ -109,12 +110,6 @@ export function UiImage({ component, style, allowed, allow }: { component: UiCom
   );
 }
 
-function clock(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
-  const whole = Math.floor(seconds);
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
-}
-
 function useMediaLoadedOnPlay<T extends HTMLMediaElement>() {
   const ref = useRef<T>(null);
   const [playing, setPlaying] = useState(false);
@@ -192,21 +187,11 @@ export function UiVideo({ component, style, imagesAllowed }: { component: UiComp
 
 const BARS = 36;
 
-function waveform(seed: string): string[] {
-  let hash = 2166136261;
-  for (const char of seed) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
-  return Array.from({ length: BARS }, (_, index) => {
-    hash = Math.imul(hash ^ (index + 1), 16777619);
-    const level = ((hash >>> 0) % 1000) / 1000;
-    return `${Math.round(10 + level * 14)}px`;
-  });
-}
-
 export function UiAudioPlayer({ component, style }: { component: UiComponent; style?: CSSProperties }) {
   const media = useMediaLoadedOnPlay<HTMLAudioElement>();
   const url = String(component.url);
   const name = text(component, "description");
-  const bars = useMemo(() => waveform(url), [url]);
+  const bars = useMemo(() => decorativeBars(url, BARS, (level) => 10 + level * 14), [url]);
   const progress = media.duration ? media.time / media.duration : 0;
   const label = media.playing
     ? name ? t("uiCard.media.pauseNamed", { name }) : t("uiCard.media.pause")
@@ -228,11 +213,7 @@ export function UiAudioPlayer({ component, style }: { component: UiComponent; st
         <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px] text-danger">{t("uiCard.audio.failed")}</span>
       ) : (
         <span className="relative me-2.5 flex h-8 min-w-0 flex-1 items-center">
-          <span aria-hidden="true" className="flex h-full w-full items-center justify-between gap-px overflow-hidden">
-            {bars.map((height, index) => (
-              <span key={index} className={cn("w-[1.5px] shrink-0 rounded-full", index / bars.length < progress ? "bg-ink/[0.56]" : "bg-ink/[0.2]")} style={{ height }} />
-            ))}
-          </span>
+          <Waveform bars={bars} progress={progress} className="overflow-hidden" />
           <input
             type="range"
             aria-label={t("uiCard.media.seek")}

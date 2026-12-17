@@ -1,9 +1,11 @@
 import { isRecord, type JsonObject, type JsonValue } from "./json.ts";
-import { UI_CATALOGS, UI_DUSK_CATALOG, uiBoundProblem, uiCall, uiPointerProblem, uiPressCallProblem, uiText, uiTruthy } from "./ui-card-functions.ts";
+import { UI_CATALOGS, UI_DUSK_CATALOG, uiBoundProblem, uiEvaluate, uiPointerProblem, uiPressCallProblem, uiText, uiTruthy } from "./ui-card-functions.ts";
 import { UI_ICON_NAMES } from "./ui-icons.ts";
 import { WIDGET_LIMITS } from "./widget.ts";
 
-export const UI_CARD_LIMITS = { bytes: WIDGET_LIMITS.bytes, nodes: WIDGET_LIMITS.nodes, depth: WIDGET_LIMITS.depth, text: WIDGET_LIMITS.text, fallback: WIDGET_LIMITS.fallback };
+export const UI_CARD_LIMITS = {
+  bytes: WIDGET_LIMITS.bytes, nodes: WIDGET_LIMITS.nodes, depth: WIDGET_LIMITS.depth, text: WIDGET_LIMITS.text, fallback: WIDGET_LIMITS.fallback, label: WIDGET_LIMITS.label,
+};
 
 /** One A2UI v1.0 component as the bot wrote it: `id`, `component` and that component's fields. */
 export type UiComponent = { id: string; component: string } & { [field: string]: JsonValue };
@@ -338,7 +340,7 @@ function updateDataModel(data: JsonValue | undefined, path: string, valueOrRemov
 export function uiValue(value: JsonValue | undefined, scope: UiScope, data: JsonValue | undefined): JsonValue | undefined {
   if (!isRecord(value)) return value;
   if (typeof value["@path"] === "string") return uiRead(data, value["@path"], scope);
-  if (typeof value["@call"] === "string") return uiCall(value, { value: (inner) => uiValue(inner, scope, data), ...(scope.index !== undefined ? { index: scope.index } : {}) });
+  if (typeof value["@call"] === "string") return uiEvaluate(value, { value: (inner) => uiValue(inner, scope, data), ...(scope.index !== undefined ? { index: scope.index } : {}) });
   return value;
 }
 
@@ -360,8 +362,6 @@ export interface UiPlace {
   scope: UiScope;
 }
 
-/** The children a component draws: its own child ids in its scope, or its template once for each item of the array at the
- * template's path. */
 export function uiChildren(component: UiComponent, scope: UiScope, data: JsonValue | undefined): UiPlace[] {
   const { children } = component;
   if (isRecord(children) && typeof children.componentId === "string" && typeof children.path === "string") {
@@ -411,7 +411,7 @@ function bindingsOf(component: Record<string, unknown>): Array<{ field: string; 
 }
 
 function inputProblem(raw: Record<string, unknown>, name: string): Problem {
-  if (raw.label === undefined && !accessibleLabel(raw as UiComponent)) return `a ${name} needs a label or an @accessibility label`;
+  if (raw.label === undefined && !uiAccessibleLabel(raw as UiComponent)) return `a ${name} needs a label or an @accessibility label`;
   if (name === "DateTimeInput" && raw.enableDate !== true && raw.enableTime !== true) return "a DateTimeInput needs enableDate, enableTime or both";
   const { max } = raw;
   const min = name === "Slider" ? raw.min ?? 0 : raw.min;
@@ -531,8 +531,10 @@ function treeProblem(components: ReadonlyMap<string, UiComponent>, dataModel: Js
     drawn += 1;
     if (drawn > UI_CARD_LIMITS.nodes) return `the card draws more than ${UI_CARD_LIMITS.nodes} components; the limit is ${UI_CARD_LIMITS.nodes}.`;
     if (depth > UI_CARD_LIMITS.depth) return `the card nests deeper than ${UI_CARD_LIMITS.depth} levels.`;
-    if (component.component === "Button" && !uiButtonLabel(card, component, scope)) {
-      return `component "${component.id}": a Button needs a Text inside it or an @accessibility label.`;
+    const label = component.component === "Button" ? uiButtonLabel(card, component, scope) : undefined;
+    if (label === "") return `component "${component.id}": a Button needs a Text inside it or an @accessibility label.`;
+    if (label && label.length > UI_CARD_LIMITS.label) {
+      return `component "${component.id}": a Button's label is ${label.length} characters; the limit is ${UI_CARD_LIMITS.label}, as the button shows it on one line and sends it as the person's request.`;
     }
   }
   return undefined;
@@ -670,14 +672,13 @@ function textsDrawn(card: CardData, from?: UiPlace): string[] {
   });
 }
 
-function accessibleLabel(component: UiComponent): string | undefined {
+export function uiAccessibleLabel(component: UiComponent): string | undefined {
   const label = isRecord(component["@accessibility"]) ? component["@accessibility"].label : undefined;
   return typeof label === "string" && label.trim() ? label.trim() : undefined;
 }
 
-/** What a Button shows where it is drawn: the Text inside it, or its accessibility label when it shows none. */
 export function uiButtonLabel(card: CardData, button: UiComponent, scope: UiScope = UI_ROOT_SCOPE): string {
-  return textsDrawn(card, { id: button.id, scope }).join(" ") || accessibleLabel(button) || "";
+  return textsDrawn(card, { id: button.id, scope }).join(" ") || uiAccessibleLabel(button) || "";
 }
 
 /** The first of a Button's @checks that fails where it is drawn, with the message A2UI says to show for it, if any. */
@@ -694,16 +695,14 @@ export function uiFailedCheck(card: CardData, button: UiComponent, scope: UiScop
   return undefined;
 }
 
-/** Where a Button whose action is openUrl goes, if it is one: the address when it is http or https, else "". */
-export function uiButtonLink(card: CardData, button: UiComponent, scope: UiScope): string | undefined {
+export function uiButtonLink(card: CardData, button: UiComponent, scope: UiScope): { opens: string } | { blocked: true } | undefined {
   const call = isRecord(button.action) && isRecord(button.action.functionCall) ? button.action.functionCall : undefined;
   if (!call || !isRecord(call.args)) return undefined;
   const url = uiString(call.args.url, scope, card.dataModel);
-  return /^https?:\/\/\S+$/i.test(url) ? url : "";
+  return /^https?:\/\/\S+$/i.test(url) ? { opens: url } : { blocked: true };
 }
 
-/** The card as plain lines, for clients that cannot draw it and for the bot's history. */
-export function uiCardText(card: UiCard): string {
+export function uiCardFallbackText(card: UiCard): string {
   const text = textsDrawn(card).join("\n");
   return text.length <= UI_CARD_LIMITS.fallback ? text : `${text.slice(0, UI_CARD_LIMITS.fallback - 1).trimEnd()}…`;
 }
@@ -722,11 +721,40 @@ export interface UiCardAction {
   dataModel?: JsonValue;
 }
 
-export function uiCardAction(card: UiCardPayload, tap: { cardId: string; componentId: string; scope?: string }, at: Date): { action: UiCardAction; label: string } | undefined {
+function enteredText(component: UiComponent, value: JsonValue | undefined, scope: UiScope, data: JsonValue | undefined): string {
+  switch (component.component) {
+    case "TextField":
+      if (typeof value !== "string") return "";
+      return component.variant === "longText" ? value.trim() : value.trim().replace(/\s+/g, " ");
+    case "CheckBox":
+      return value === true ? "yes" : "";
+    case "ChoicePicker": {
+      const options = Array.isArray(component.options) ? component.options.flatMap((option) => (isRecord(option) ? [option] : [])) : [];
+      const picked = Array.isArray(value) ? options.filter((option) => value.includes(option.value as JsonValue)) : [];
+      return picked.map((option) => uiString(option.label as JsonValue, scope, data)).join(", ");
+    }
+    case "DateTimeInput":
+      return typeof value === "string" ? value.replace("T", " ") : "";
+    default:
+      return typeof value === "number" ? String(value) : "";
+  }
+}
+
+function enteredLines(card: CardData): string[] {
+  return [...uiDrawn(card)].flatMap(({ component, scope }) => {
+    if (!UI_INPUTS.has(component.component)) return [];
+    const entered = enteredText(component, uiInputValue(card, component, scope), scope, card.dataModel);
+    const name = uiString(component.label, scope, card.dataModel).trim() || uiAccessibleLabel(component);
+    return entered && name ? [`${name}: ${entered}`] : [];
+  });
+}
+
+export function uiCardAction(card: UiCardPayload, tap: { cardId: string; componentId: string; scope?: string }, at: Date): { action: UiCardAction; label: string; text: string } | undefined {
   const place = [...uiDrawn(card)].find(({ component, scope }) => component.id === tap.componentId && component.component === "Button" && scope.path === (tap.scope ?? ""));
   const event = isRecord(place?.component.action) && isRecord(place.component.action.event) ? place.component.action.event : undefined;
   if (!place || !event || typeof event.name !== "string") return undefined;
   const context = isRecord(event.context) ? event.context : {};
+  const label = uiButtonLabel(card, place.component, place.scope);
   return {
     action: {
       name: event.name,
@@ -738,7 +766,8 @@ export function uiCardAction(card: UiCardPayload, tap: { cardId: string; compone
       version: card.version,
       ...(card.sendDataModel ? { dataModel: card.dataModel ?? {} } : {}),
     },
-    label: uiButtonLabel(card, place.component, place.scope),
+    label,
+    text: [label, ...enteredLines(card)].join("\n"),
   };
 }
 

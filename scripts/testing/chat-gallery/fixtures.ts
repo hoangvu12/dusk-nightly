@@ -4,7 +4,7 @@ import type { Message } from "../../../src/state/store";
 import { CUSTOM_SECRET_TARGET } from "../../../shared/credential-request";
 import { WIDGET_SAMPLES } from "../../../shared/widget-samples";
 import { parseWidgetInput, widgetToText, type WidgetPayload } from "../../../shared/widget";
-import { parseShowUi, uiCardText, type UiCardPayload } from "../../../shared/ui-card";
+import { parseShowUi, uiCardAction, uiCardFallbackText, type UiCardPayload } from "../../../shared/ui-card";
 import { UI_BASIC_CATALOG, UI_DUSK_CATALOG } from "../../../shared/ui-card-functions";
 import { ADVANCED_SCENARIOS } from "./advanced-fixtures";
 import type { ChatArtifactCard } from "../../../shared/artifacts";
@@ -84,7 +84,7 @@ function uiCard(components: unknown[], state: Pick<UiCardPayload, "version" | "d
     { version: "1.0", updateComponents: { surfaceId: "booking", components } },
   ]);
   if (!parsed.ok) throw new Error(parsed.error);
-  return row("ui", { text: state.deleted ? "" : uiCardText(parsed.value), ui: { v: 1, ...parsed.value, ...state, ...(state.deleted ? { components: [] } : {}) } });
+  return row("ui", { text: state.deleted ? "" : uiCardFallbackText(parsed.value), ui: { v: 1, ...parsed.value, ...state, ...(state.deleted ? { components: [] } : {}) } });
 }
 
 const BOOKING_FORM = [
@@ -108,6 +108,13 @@ const BOOKING_FORM = [
   { id: "book", component: "Button", child: "book_label", variant: "primary", action: { event: { name: "book_table" } } },
 ];
 const BOOKING_PICKED = { booking: { date: "2026-12-18", time: "19:30", party: 2 } };
+const BOOKING_SENT = { booking: { ...BOOKING_PICKED.booking, note: "Window seat if possible. One of us is vegetarian.", texts: true } };
+
+function tapped(card: Message, componentId: string, dataModel: UiCardPayload["dataModel"]): Message {
+  const sent = uiCardAction({ ...card.ui!, dataModel }, { cardId: card.id, componentId }, new Date(base));
+  if (!sent) throw new Error(`no button ${componentId} on ${card.id}`);
+  return user(sent.text);
+}
 const replaced = (list: Array<{ id: string }>, gone: string[], changes: Array<{ id: string }>) =>
   [...list.filter((one) => !gone.includes(one.id) && !changes.some((change) => change.id === one.id)), ...changes];
 const BOOKED = replaced(BOOKING_FORM, ["holds", "skip", "skip_label"], [
@@ -448,17 +455,20 @@ const RAW_SCENARIOS: GalleryScenario[] = [
   {
     id: "ui-card-inputs",
     title: "UI cards: a booking form and a preferences card being filled in, and one done",
-    messages: () => [
-      user("Can you book us a table at Osteria Lume on Friday? Two of us, around half seven."),
-      bot("Sure. They have tables for 2 on Friday from 18:00 to 21:30. I picked 19:30, change anything you like and tap Book table."),
-      uiCard(BOOKING_FORM, { version: 1 }, { catalogId: UI_DUSK_CATALOG, dataModel: BOOKING_PICKED }),
-      user("Also remember how we like to eat out."),
-      bot("Tell me here and I will keep it for next time."),
-      uiCard(PREFERENCES, { version: 1 }, { dataModel: { likes: { seating: ["out"], budget: 45, extras: ["cake"], course: ["soup"] } } }),
-      user("Book table"),
-      bot("Booked. Osteria Lume has you down for Friday at 19:30."),
-      uiCard(BOOKED, { version: 2, done: true }, { catalogId: UI_DUSK_CATALOG, dataModel: { booking: { ...BOOKING_PICKED.booking, note: "Window seat if possible. One of us is vegetarian.", texts: true } } }),
-    ],
+    messages: () => {
+      const form = uiCard(BOOKING_FORM, { version: 1 }, { catalogId: UI_DUSK_CATALOG, dataModel: BOOKING_PICKED });
+      return [
+        user("Can you book us a table at Osteria Lume on Friday? Two of us, around half seven."),
+        bot("Sure. They have tables for 2 on Friday from 18:00 to 21:30. I picked 19:30, change anything you like and tap Book table."),
+        form,
+        user("Also remember how we like to eat out."),
+        bot("Tell me here and I will keep it for next time."),
+        uiCard(PREFERENCES, { version: 1 }, { dataModel: { likes: { seating: ["out"], budget: 45, extras: ["cake"], course: ["soup"] } } }),
+        tapped(form, "book", BOOKING_SENT),
+        bot("Booked. Osteria Lume has you down for Friday at 19:30."),
+        uiCard(BOOKED, { version: 2, done: true }, { catalogId: UI_DUSK_CATALOG, dataModel: BOOKING_SENT }),
+      ];
+    },
   },
   {
     id: "ui-card-components",

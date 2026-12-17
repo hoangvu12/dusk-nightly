@@ -246,6 +246,17 @@ describe("parseShowUi with card data", () => {
       .toBe('component "root": tabs[0] has an unknown field "icon".');
   });
 
+  it("refuses a Button label longer than the button can show on its line, written or drawn from card data", () => {
+    const button = (label: unknown) => [{ id: "root", component: "Button", child: "label", action: { event: { name: "go" } } }, { id: "label", component: "Text", text: label }];
+    expect(parseShowUi(card(button("x".repeat(80)))).ok).toBe(true);
+    expect(refusal(card(button("x".repeat(81)))))
+      .toBe('component "root": a Button\'s label is 81 characters; the limit is 80, as the button shows it on one line and sends it as the person\'s request.');
+    expect(refusal([
+      { version: "1.0", createSurface: { surfaceId: "booking", catalogId: BASIC, dataModel: { go: "y".repeat(120) } } },
+      { version: "1.0", updateComponents: { surfaceId: "booking", components: button({ "@path": "/go" }) } },
+    ])).toMatch(/^component "root": a Button's label is 120 characters; the limit is 80/);
+  });
+
   it("finds a tapped Button inside a Modal and inside a tab for its card action", () => {
     const parsed = parseShowUi(card([
       { id: "root", component: "Tabs", tabs: [{ title: "Booking", child: "cancel" }, { title: "Extras", child: "wine" }] },
@@ -340,6 +351,26 @@ describe("parseShowUi with inputs", () => {
   it("names a ChoicePicker option value used twice", () => {
     expect(refusal(form(swap("seating", { options: [{ label: "Inside", value: "in" }, { label: "In", value: "in" }] }))))
       .toBe('component "seating": options has the value "in" twice.');
+  });
+
+  it("words a tap as the button's label, then each input the person filled by its label, leaving out what is empty or unticked", () => {
+    const withButton = [
+      { ...FORM[0], children: [...(FORM[0]!.children as string[]), "book"] }, ...FORM.slice(1),
+      { id: "book_label", component: "Text", text: "Book table" },
+      { id: "book", component: "Button", child: "book_label", action: { event: { name: "book" } } },
+    ];
+    const parsed = parseShowUi([
+      { version: "1.0", createSurface: { surfaceId: "booking", catalogId: BASIC, dataModel: { form: { party: 2, note: "  Window\n seat ", texts: false, seating: ["out"], when: "2026-12-18T19:30" } } } },
+      { version: "1.0", updateComponents: { surfaceId: "booking", components: withButton } },
+    ]);
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(uiCardAction({ v: 1, version: 1, ...parsed.value }, { cardId: "m1", componentId: "book" }, new Date(0))?.text).toBe([
+      "Book table",
+      "Note for the restaurant: Window\n seat",
+      "Seating: Terrace",
+      "When: 2026-12-18 19:30",
+      "Party size: 2",
+    ].join("\n"));
   });
 });
 
