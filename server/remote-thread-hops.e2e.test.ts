@@ -59,6 +59,40 @@ describe("a thread on another Device that starts a thread on a third", () => {
     const hopC = /thread id: ([\w-]+)/.exec(started(serverA, "hop-b", "Hop C"))![1]!;
     await expect.poll(async () => (await lines(serverA, hopB)).some((line) => line.role === "user" && line.text === `#Hop C on laptop-c finished [thread id: ${hopC}]:\n\nHop C done.`), { timeout: 60_000 }).toBe(true);
     await expect.poll(() => turns(serverA).some((one) => one.planKey === "back" && one.threadId === hopB), { timeout: 60_000 }).toBe(true);
+    await expect.poll(async () => (await lines(desktopD, bot.threadId)).some((line) => line.role === "user" && line.text === `#Hop B on server-a finished [thread id: ${hopB}]:\n\nRead a thread's result.`), { timeout: 60_000 }).toBe(true);
+    await runControlDusk(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "60", "--url", desktopD.url]);
     expect([...turns(desktopD), ...turns(serverA), ...turns(laptopC)].some((one) => one.unplanned)).toBe(false);
+  }, 240_000);
+
+  it("started back on the bot's own Device, runs there as the bot itself, is listed under the thread that started it, and its result comes back there", async () => {
+    plan(desktopD, [
+      { key: "hop-back", match: ["HOP BACK"], steps: [open("Hop B2", "server-a")], reply: "Started Hop B2." },
+      { key: "hop-d", match: ["Research Hop D"], reply: "Hop D done." }, back,
+    ]);
+    plan(serverA, [{ key: "hop-b2", match: ["Research Hop B2"], steps: [open("Hop D", "desktop-d")], reply: "Started Hop D." }, back]);
+    await runControlDusk(["send", "--bot", bot.id, "--task", bot.threadId, "--text", "HOP BACK: research this here, by way of Server A", "--url", desktopD.url]);
+
+    await expect.poll(() => started(serverA, "hop-b2", "Hop D"), { timeout: 60_000 }).toMatch(/^Started thread #Hop D on desktop-d /);
+    const hopB2 = turn(serverA, "hop-b2")!.threadId!;
+    const hopD = /thread id: ([\w-]+)/.exec(started(serverA, "hop-b2", "Hop D"))![1]!;
+    await expect.poll(() => turn(desktopD, "hop-d"), { timeout: 60_000 }).toBeDefined();
+    const ran = turn(desktopD, "hop-d")!;
+    expect(ran).toMatchObject({ botId: bot.id, threadId: hopD });
+    expect(ran.system).toContain(SOUL);
+    expect(ran.system).not.toContain("This thread runs on this device for you");
+
+    const own = ((await (await fetch(`${desktopD.url}/api/bots?messages=0`, { headers: { "x-dusk-own-only": "1" } })).json()) as { bots: Array<{ id: string; tasks: Array<{ threadId: string; hostedOn?: string; parent?: { threadId: string } }> }> })
+      .bots.find((one) => one.id === bot.id)!.tasks.find((task) => task.threadId === hopD);
+    expect(own).toMatchObject({ parent: { threadId: hopB2 } });
+    expect(own?.hostedOn).toBeUndefined();
+    const hopBLines = ((await (await fetch(`${serverA.url}/api/threads/${hopB2}/messages?limit=200`)).json()) as { messages: Array<{ threadRef?: { threadId: string; device?: string } }> }).messages;
+    expect(hopBLines.map((line) => line.threadRef).filter(Boolean)).toEqual([expect.objectContaining({ threadId: hopD, device: "desktop-d" })]);
+
+    await expect.poll(async () => (await lines(serverA, hopB2)).some((line) => line.role === "user" && line.text === `#Hop D on desktop-d finished [thread id: ${hopD}]:\n\nHop D done.`), { timeout: 60_000 }).toBe(true);
+    await expect.poll(() => turns(serverA).some((one) => one.planKey === "back" && one.threadId === hopB2), { timeout: 60_000 }).toBe(true);
+    await expect.poll(async () => (await lines(desktopD, bot.threadId)).some((line) => line.text?.startsWith("#Hop B2 on server-a finished")), { timeout: 60_000 }).toBe(true);
+    await runControlDusk(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "60", "--url", desktopD.url]);
+    expect((await lines(desktopD, bot.threadId)).filter((line) => line.text?.includes("Hop D done."))).toEqual([]);
+    expect([...turns(desktopD), ...turns(serverA)].some((one) => one.unplanned)).toBe(false);
   }, 240_000);
 });

@@ -76,7 +76,7 @@ type Opened = { state: "running" } | { state: "queued"; position: number } | { s
 export interface RemoteThreadsDeps {
   dataDir: string;
   link: DeviceLink;
-  store: Pick<Store, "bots" | "bot" | "ownBot" | "hostThreads" | "patchBot" | "deleteBot" | "botByThread" | "groupByThread" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
+  store: Pick<Store, "bots" | "bot" | "ownBot" | "createTask" | "hostThreads" | "patchBot" | "deleteBot" | "botByThread" | "groupByThread" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
   skills: PersonasDeps["skills"];
   mcp: PersonasDeps["mcp"];
   indexedTitle(threadId: string): string | undefined;
@@ -152,7 +152,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     };
     writeFileAtomicIfChanged(file, `${JSON.stringify({ started: saved.started, hosted: saved.hosted.map(withTask), kept: saved.kept.map(withTask) }, null, 2)}\n`);
   };
-  const hosted = new Map(saved.hosted.map((record) => [record.threadId, record]));
+  const hosted = new Map(saved.hosted.filter((record) => !store.ownBot(record.bot.botId)).map((record) => [record.threadId, record]));
   const hostedFor = (threadId: string) => hosted.get(threadId)?.bot ?? saved.kept.find((record) => record.threadId === threadId)?.bot;
 
   store.hostThreads({
@@ -245,19 +245,23 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     if (!picked.ok) throw new DeviceLinkError(400, picked.error);
     const bot = { ownerDeviceId: input.ownerDeviceId ?? caller.id, botId: input.botId };
     const createdAt = Date.now();
-    const task: TaskRecord = {
+    const own = store.ownBot(input.botId);
+    const task: TaskRecord | null = own ? store.createTask(own.id, input.title, false, undefined, undefined, undefined, picked.selection, undefined, false, true) : {
       threadId: newId(), title: threadTitleFrom(input.title), createdAt, updatedAt: createdAt, resumeCursors: {}, modelSelection: picked.selection,
       approvalMode: input.approvalMode, autoApprove: input.approvalMode === "auto", alwaysAllow: [], unread: false, activity: "idle", busy: false,
     };
+    if (!task) throw new DeviceLinkError(409, "That bot is no longer on its device.");
     const record: HostedRemoteThread = {
       threadId: task.threadId, bot, botName: input.botName, title: task.title, parentDeviceId: caller.id, ...(input.plain ? { plain: true } : {}), toolScope: input.toolScope,
       computerAllowed: input.computerAllowed, parent: input.parent, depth: input.depth, startedAt: createdAt,
     };
     saved.hosted.push(record);
-    hosted.set(task.threadId, record);
     unsettled.add(task.threadId);
-    hostedBotRecord(bot, input.botName, task);
-    store.patchTask(bot.botId, task.threadId, { parent: { botId: input.parent.botId, threadId: input.parent.threadId } });
+    if (!own) {
+      hosted.set(task.threadId, record);
+      hostedBotRecord(bot, input.botName, task);
+    }
+    store.patchTask(bot.botId, task.threadId, { parent: { botId: input.parent.botId, threadId: input.parent.threadId }, approvalMode: input.approvalMode, autoApprove: input.approvalMode === "auto" });
     const opened = await deps.openThread(bot.botId, task.threadId, input.message, input.origin, { botId: input.botId, name: input.botName });
     if (opened.state === "failed") {
       record.reported = { messageId: "not-started", ok: false, result: opened.error, delivered: true };
@@ -405,6 +409,6 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
 
   const hosts = (botId: string) => asBots.has(botId);
   const hostedBots = () => [...asBots.values()];
-  const hostedDepth = (threadId: string) => hosted.get(threadId)?.depth;
+  const hostedDepth = (threadId: string) => saved.hosted.find((record) => record.threadId === threadId)?.depth;
   return { internalRoutes, personas, routes, slotOwner, toolScope, hostedFor, hostedDepth, hosts, hostedBots, keepUnder };
 }

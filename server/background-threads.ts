@@ -43,7 +43,7 @@ export function createBackgroundReports(deps: BackgroundReportDeps) {
   const apart = (threadId: string): { bot: BotRecord; task: TaskRecord } | null => {
     const bot = store.botByThread(threadId);
     const task = bot && !bot.hidden ? store.taskByThread(bot.id, threadId) : undefined;
-    return bot && task?.background && !task.routineRunId && !task.openedBy?.roomLane && !openedOnItself(bot, task) && deps.mayReport(threadId) ? { bot, task } : null;
+    return bot && task?.background && !task.routineRunId && !task.openedBy?.roomLane && !task.parent && !openedOnItself(bot, task) && deps.mayReport(threadId) ? { bot, task } : null;
   };
 
   const targetOf = (bot: BotRecord, task: TaskRecord): Target | null => {
