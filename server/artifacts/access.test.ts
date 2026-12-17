@@ -4,28 +4,36 @@ import { applyIncludedArtifactsMessage, artifactsAvailable, artifactsEnabled, HO
 
 const HOME = { adminOrigin: "https://admin.test", machineId: "cloud-1", bootstrapSecret: "s".repeat(43) };
 afterEach(() => {
-  applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null });
+  applyIncludedArtifactsMessage(SIGNED_OUT);
   noteHomeOffered(true);
 });
 
+const SIGNED_IN = { type: "duskbot:included-artifacts", access: { url: "https://artifacts.test",
+  token: `dusk_ar_${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url")}.${"s".repeat(86)}` } };
+const SIGNED_OUT = { type: "duskbot:included-artifacts", access: null };
+
 describe("the Artifacts switch", () => {
-  it("is on by default, and DUSK_ARTIFACTS=0 is the off switch", () => {
+  it("is on for a signed-in desktop by default, and DUSK_ARTIFACTS=0 is the off switch", () => {
     expect(artifactsEnabled({})).toBe(true);
     expect(artifactsEnabled({ DUSK_ARTIFACTS: "1" })).toBe(true);
     expect(artifactsEnabled({ DUSK_ARTIFACTS: "0" })).toBe(false);
+    applyIncludedArtifactsMessage(SIGNED_IN);
     expect(artifactsAvailable(null, {})).toBe(true);
     expect(artifactsAvailable(null, { DUSK_ARTIFACTS: "0" })).toBe(false);
   });
 
-  it("hides Artifacts on a desktop whose account service offers none, and shows them again when one is handed over", () => {
-    applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null, offered: false });
+  it("offers no Artifacts on a server signed in to no dusk account, or whose account service offers none", () => {
     expect(artifactsAvailable(null, {})).toBe(false);
-    // signed out is not "not offered": the tool still tells the person to sign in
-    applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null });
+    applyIncludedArtifactsMessage({ ...SIGNED_OUT, offered: false });
+    expect(artifactsAvailable(null, {})).toBe(false);
+    applyIncludedArtifactsMessage(SIGNED_IN);
     expect(artifactsAvailable(null, {})).toBe(true);
+    applyIncludedArtifactsMessage(SIGNED_OUT);
+    expect(artifactsAvailable(null, {})).toBe(false);
   });
 
   it("keeps Artifacts hidden on a Cloud home while the account service offers none, until an answer says otherwise", () => {
+    expect(artifactsAvailable(HOME, {})).toBe(true);
     noteHomeOffered(false);
     expect(artifactsAvailable(HOME, {})).toBe(false);
     noteHomeOffered(false);
@@ -34,15 +42,17 @@ describe("the Artifacts switch", () => {
     expect(artifactsAvailable(HOME, {})).toBe(true);
   });
 
-  it("tells the apps when the desktop's account service starts or stops offering Artifacts, and only then", () => {
+  it("tells the apps when signing in or out, or the account service, shows or hides Artifacts, and only then", () => {
     let changes = 0;
     const off = onArtifactsOfferChange(() => { changes++; });
     try {
-      applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null, offered: false });
+      applyIncludedArtifactsMessage({ ...SIGNED_OUT, offered: false });
+      expect(changes).toBe(0);
+      applyIncludedArtifactsMessage(SIGNED_IN);
       expect(changes).toBe(1);
-      applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null, offered: false });
+      applyIncludedArtifactsMessage(SIGNED_IN);
       expect(changes).toBe(1);
-      applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null });
+      applyIncludedArtifactsMessage(SIGNED_OUT);
       expect(changes).toBe(2);
       noteHomeOffered(false);
       noteHomeOffered(true);
@@ -88,18 +98,13 @@ describe("the Artifacts switch", () => {
     expect(changes).toBe(2);
   });
 
-  it("sends every app the config again when a desktop's account service stops or starts offering Artifacts", () => {
+  it("sends every app the config again when a desktop signs in to or out of its dusk account", () => {
     const frames: Array<Record<string, unknown>> = [];
-    let offered = true;
-    const off = onArtifactsOfferChange(() => { offered = artifactsAvailable(null, {}); });
     createArtifacts({ cloudHome: null, botName: () => "Nova", post: () => null, offerChanged: resendConfig((frame) => frames.push(frame), () => ({ features: { artifacts: artifactsAvailable(null, {}) } })) });
-    try {
-      applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null, offered: false });
-      expect(frames).toEqual([{ kind: "config", features: { artifacts: false } }]);
-      expect(offered).toBe(false);
-      applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null });
-      expect(frames.at(-1)).toEqual({ kind: "config", features: { artifacts: true } });
-      expect(frames).toHaveLength(2);
-    } finally { off(); }
+    applyIncludedArtifactsMessage(SIGNED_IN);
+    expect(frames).toEqual([{ kind: "config", features: { artifacts: true } }]);
+    applyIncludedArtifactsMessage({ ...SIGNED_OUT, offered: false });
+    expect(frames.at(-1)).toEqual({ kind: "config", features: { artifacts: false } });
+    expect(frames).toHaveLength(2);
   });
 });

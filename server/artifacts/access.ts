@@ -70,18 +70,15 @@ const changeListeners = new Set<() => void>();
 export type DesktopRefresh = "answered" | "failed" | "timeout";
 let desktopWaiters: Array<(outcome: DesktopRefresh) => void> = [];
 
-// one process is either a Cloud home or not, so one flag answers for both
-const offState = () => homeNotOffered || (!desktop && desktopNotOffered);
 function changing(apply: () => void): void {
-  const before = offState();
+  const [homeWasOffered, wasSignedIn] = [!homeNotOffered, desktop !== null];
   apply();
-  if (offState() === before) return;
+  if (!homeNotOffered === homeWasOffered && (desktop !== null) === wasSignedIn) return;
   for (const listener of changeListeners) {
     try { listener(); } catch (error) { console.warn(`artifacts: could not tell the apps they changed: ${error instanceof Error ? error.message : String(error)}`); }
   }
 }
 
-/** Called when the account service's answer flips whether artifacts are offered here, so the apps can show or hide them. */
 export function onArtifactsOfferChange(listener: () => void): () => void {
   changeListeners.add(listener);
   return () => changeListeners.delete(listener);
@@ -137,10 +134,8 @@ export function artifactsNotOffered(home: unknown): boolean {
   return home ? homeNotOffered : !desktop && desktopNotOffered;
 }
 
-/** Artifacts are switched on here and the account service has not said it offers none: the bot gets the tools and the
- * apps show the pane and card. Signed out still counts as on, so the tool can tell the person to sign in. */
 export function artifactsAvailable(home: unknown, env: NodeJS.ProcessEnv = process.env): boolean {
-  return artifactsEnabled(env) && !artifactsNotOffered(home);
+  return artifactsEnabled(env) && (home ? !homeNotOffered : desktop !== null);
 }
 
 /** A Cloud home's own credential, else a self-hosted server's link, else a signed-in desktop's; null when this server is

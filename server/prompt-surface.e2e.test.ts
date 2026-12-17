@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
+import { signedInArtifactsAccess } from "./testing/fake-artifacts.ts";
 
 const SNAPSHOT = join(import.meta.dirname, "prompt-surface", "personal-chat.txt");
 const BUDGET_CHARS = 34_500;
@@ -22,7 +23,8 @@ function normalise(system: string, dataDir: string, scratch: string): string {
 
 async function renderPrompt(artifacts: "0" | "1"): Promise<string> {
   const scratch = mkdtempSync(join(tmpdir(), "dusk-prompt-surface-"));
-  const fixture = await launchVerificationServer({ ...process.env, TZ: "Asia/Kolkata", DUSK_ARTIFACTS: artifacts },undefined, undefined, undefined, { scripted: true });
+  const signedIn = artifacts === "1" ? { DUSK_TEST_DESKTOP_ARTIFACTS_ACCESS: signedInArtifactsAccess() } : {};
+  const fixture = await launchVerificationServer({ ...process.env, TZ: "Asia/Kolkata", DUSK_ARTIFACTS: artifacts, ...signedIn }, undefined, undefined, undefined, { scripted: true });
   const planPath = join(fixture.info.dataDir, "room-plan.json");
   const evidence = () => existsSync(`${planPath}.evidence.jsonl`)
     ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))

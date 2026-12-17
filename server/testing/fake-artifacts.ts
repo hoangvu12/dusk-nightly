@@ -100,3 +100,6 @@ export function fakeArtifactsService(options: { base?: string; publicKey?: KeyOb
 export function fakeArtifactToken(sub: string, expSeconds: number): string {
   return `dusk_ar_${Buffer.from(JSON.stringify({ v: 1, sub, aud: "artifacts", scope: ["bot:write"], src: "desktop", iat: expSeconds - 3600, exp: expSeconds, jti: "t" })).toString("base64url")}.${"A".repeat(86)}`;
 }
+
+export const signedInArtifactsAccess = (): string =>
+  JSON.stringify({ url: "https://artifacts.test", token: fakeArtifactToken("test-account", Math.floor(Date.now() / 1000) + 86_400) });
