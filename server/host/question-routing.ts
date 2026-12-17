@@ -138,8 +138,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
           detail: `${target.name} already had two answers from bots and asked again, so "${pick.question}" now waits on the person where it was asked. Tell them in one line what is blocked and what they can do` }) : refused();
       }
       if (node.cards?.length) deps.settleSignIns(node);
-      const asked = store.messagesFor(node.threadId).find((row) => row.card?.requestId?.startsWith(`needs-input-${node.id}-`) && !row.inbox
-        && (!row.card.answered || (row.card.answeredBy?.kind === "bot" && row.card.answeredText === undefined)));
+      const asked = store.messagesFor(node.threadId).find((row) => row.card?.requestId?.startsWith(`needs-input-${node.id}-`) && !row.inbox && !row.card.answered);
       if (asked?.card) store.patchMessage(node.threadId, asked.id, { card: { ...asked.card, answered: "answer", answeredText: message, answeredBy: { kind: "bot", name: sender.name } } });
     }
     store.appendMessage(input.senderThreadId, { role: "bot", kind: "activity", from: { botId: sender.id, name: sender.name, color: sender.color },

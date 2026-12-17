@@ -13,7 +13,7 @@ const ENGINE = `const dir = process.env.FAKE_CLAUDE_FIXTURE_DIR;
 process.env.FAKE_CLAUDE_ROOM_PLAN = dir + "/room-plan.json";`;
 const TOKEN = `ops_fake-team-${randomBytes(8).toString("hex")}`;
 
-type Card = { requestId?: string; requestType?: string; subtitle?: string; options?: string[]; answered?: string; answeredText?: string; dismissed?: boolean;
+type Card = { requestId?: string; requestType?: string; subtitle?: string; options?: string[]; answered?: string; answeredText?: string; dismissed?: boolean; decider?: string;
   answeredBy?: { kind: string; name?: string } };
 type Row = { id: string; role: string; kind: string; at: number; text?: string; card?: Card; tool?: { name: string }; signIn?: { site: string; answeredInChat?: boolean };
   inbox?: { kind: string } };
@@ -118,7 +118,8 @@ describe("Just do it: nothing a bot can settle reaches the person", () => {
     const refused = turns(fuchs.id).find((turn) => turn.planKey === "JD1-L-ASKED") as unknown as { evidence: unknown };
     expect(JSON.stringify(refused.evidence), "the unnamed message was refused").toContain("Never guess an answer");
     expect(keys(dachs.id, "JD1"), "Dachs stays blocked: nothing guessed for it").toEqual(["JD1-B"]);
-    expect(await card(), "the card says Fuchs decides, and waits on nobody").toMatchObject({ subtitle: "CSV oder Excel?", answered: "answer", answeredBy: { kind: "bot", name: "Fuchs" } });
+    expect(await card(), "the card stays open, waiting on Fuchs, not on Marco").toMatchObject({ subtitle: "CSV oder Excel?", decider: "Fuchs" });
+    expect((await card()).answered, "nothing answered it yet").toBeUndefined();
 
     const tasksBefore = ((await bots()).find((bot) => bot.id === dachs.id)!.tasks ?? []).length;
     script(fuchs.id, { key: "JD1-RELAY", match: ["JD1-SAG"], steps: [{ arguments: { bot_ids: [dachs.id], message: "Excel, die Tabelle geht an die Buchhaltung.", answers: asked } }], reply: "JD1-RELAY: weitergegeben." });
@@ -128,7 +129,7 @@ describe("Just do it: nothing a bot can settle reaches the person", () => {
     expect(told(dachs.id, "JD1-B2")).toContain('@Fuchs answered: \\"Excel, die Tabelle geht an die Buchhaltung.\\"');
     expect(told(fuchs.id, "JD1-L-DONE")).toContain("wie Fuchs entschieden hat");
     expect(((await bots()).find((bot) => bot.id === dachs.id)!.tasks ?? []).length, "no new thread was opened for it").toBe(tasksBefore);
-    expect(await card()).toMatchObject({ answeredText: "Excel, die Tabelle geht an die Buchhaltung.", answeredBy: { kind: "bot", name: "Fuchs" } });
+    expect(await card()).toMatchObject({ answered: "answer", answeredText: "Excel, die Tabelle geht an die Buchhaltung.", answeredBy: { kind: "bot", name: "Fuchs" } });
     expect((await messages(inbox)).some((line) => line.tool?.name === "Answered Dachs's question")).toBe(true);
     expect((await messages(work)).some((line) => line.text?.includes("NEEDS INPUT")), "no raw NEEDS INPUT line").toBe(false);
     const since = (await notes()).slice(0, (await notes()).length - before);

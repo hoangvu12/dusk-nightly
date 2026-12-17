@@ -236,17 +236,17 @@ export function QuestionCard({
   );
 }
 
-/** A bot answered the question instead of the person: it blocks nothing, and the person may still give their own answer. */
-export const decidedByBot = (card: NonNullable<Message["card"]>): boolean =>
-  card.answeredBy?.kind === "bot" && card.answered === "answer" && !card.dismissed && !card.expired && !card.stopped;
+/** A bot answers the question instead of the person, or did: it blocks nothing, and the person may still give their own answer. */
+export const decidedByBot = (card: NonNullable<Message["card"]>): boolean => !card.dismissed && !card.expired && !card.stopped
+  && ((card.answered === undefined && card.decider !== undefined) || (card.answered === "answer" && card.answeredBy?.kind === "bot"));
 
 function DecidedQuestion({ threadId, asker, card, questions }: { threadId: string; asker?: Asker; card: NonNullable<Message["card"]>; questions: readonly AskQuestion[] }) {
   const { dispatch } = useStore();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "failed">("idle");
-  const name = card.answeredBy?.kind === "bot" ? card.answeredBy.name : "";
-  const picked = card.answeredText;
+  const name = card.answeredBy?.kind === "bot" ? card.answeredBy.name : card.decider ?? "";
+  const picked = card.answered ? card.answeredText : undefined;
   const question = questions[0]!.question;
   const send = (text: string) => {
     if (!card.requestId) return;

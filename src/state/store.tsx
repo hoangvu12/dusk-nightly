@@ -106,6 +106,7 @@ export interface OptionCardData extends Pick<WireOptionCard, "fixedOptions" | "w
   answered?: string;
   answeredText?: string;
   answeredBy?: CardAnswerer;
+  decider?: string;
   pendingAnswer?: string;
   dismissed?: boolean;
   requestId?: string;

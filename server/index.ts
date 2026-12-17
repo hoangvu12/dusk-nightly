@@ -4203,7 +4203,7 @@ const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoor
         return teammates.run(away, node, store.bot(parent.botId)!, parent.threadId, composed.text, actingPeople.handedOrigin(root.origin ?? OUTSIDE, node.id), signal);
       }
       const group = node.groupId ? store.group(node.groupId) : undefined;
-      const bot = store.bot(node.botId)!; if (node.answeredBy) askCards.decided(node, store.bot(node.answeredBy.botId)?.name ?? bot.name);
+      const bot = store.bot(node.botId)!;
       if (!node.parentId && !group && !resumed) return runRootTurn(node, bot, signal, composed);
       if (!node.parentId && group && !resumed) return runRoomRootTurn(node, group, bot, signal, composed);
       const parent = node.parentId ? coordinator.node(node.parentId) : undefined;

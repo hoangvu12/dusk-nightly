@@ -723,6 +723,8 @@ export interface OptionCardData extends WaitCardField, AccessRequestCardField, O
   dismissed?: boolean;
   /** Who settled the card, when a person or service answered it. */
   answeredBy?: CardAnswerer;
+  /** The bot that answers this question; until it or the person answers, the card waits on that bot, not the person. */
+  decider?: string;
   /** Present when this card is a live provider ask (approval/question). */
   requestId?: string;
   /** permission cards: the tool being requested. */

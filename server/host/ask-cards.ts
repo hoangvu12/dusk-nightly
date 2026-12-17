@@ -162,7 +162,7 @@ export function createAskCards(deps: AskCardsDeps) {
     if (node.decide) {
       const parent = node.parentId ? deps.node(node.parentId) : undefined;
       const decider = parent ? store.bot(parent.botId) : undefined;
-      questionCard(node, question, { answered: "answer", answeredBy: { kind: "bot", name: decider?.name ?? bot.name } });
+      questionCard(node, question, { decider: decider?.name ?? bot.name });
       return;
     }
     const parent = node.parentId ? deps.node(node.parentId) : undefined;
@@ -194,13 +194,6 @@ export function createAskCards(deps: AskCardsDeps) {
     const room = node.groupId ? store.group(node.groupId) : undefined;
     notify(buildNotification(asksWithCard ? "question" : "delegation-settled", bot, node.threadId, withDefault(question).question,
       { avatarUrl: own?.avatarUrl, ...(room ? { group: { id: room.id, name: room.name } } : {}) }));
-  }
-
-  function decided(node: HandoffView, answerer: string): void {
-    const card = store.messagesFor(node.threadId).find((message) => message.card?.requestId?.startsWith(`${OPEN_QUESTION}${node.id}-`)
-      && message.card.answeredBy?.kind === "bot" && message.card.answeredText === undefined);
-    if (!card?.card) return;
-    store.patchMessage(node.threadId, card.id, { card: { ...card.card, answeredBy: { kind: "bot", name: answerer }, answeredText: node.answer?.trim() ?? "" } });
   }
 
   const openQuestionIn = (threadId: string): Message | undefined => openQuestion(store.messagesFor(threadId));
@@ -253,9 +246,9 @@ export function createAskCards(deps: AskCardsDeps) {
     for (const message of askersLines(node)) {
       const card = message.card;
       if (!card?.requestId || !(card.requestId.startsWith(`${OPEN_QUESTION}${node.id}-`) || (message.at >= node.createdAt && ownQuestionCard(message)))) continue;
-      const deciding = card.answeredBy?.kind === "bot" && card.answeredText === undefined;
+      const deciding = card.decider !== undefined && !card.answered;
       if ((!deciding && liveCardKind(card) === null) || deps.live(node.threadId, card.requestId)) continue;
-      const { answeredBy: _decider, ...rest } = card;
+      const { decider: _decider, ...rest } = card;
       store.patchMessage(node.threadId, message.id, { card: node.outcome === "expired" ? { ...rest, expired: true }
         : { ...rest, answered: "unavailable", dismissed: true, ...(node.outcome === "stopped" ? { stopped: true } : {}) } });
     }
@@ -304,5 +297,5 @@ export function createAskCards(deps: AskCardsDeps) {
     questionCard({ id: `${botId}-${turnId}`, threadId, botId, executions: 1, createdAt: reply.at, startedAt: reply.at } as HandoffView, question);
   }
 
-  return { park, decided, closed, askedAgain, movedOn, answerParked, answeredInWords, typed, ownQuestion, showWaitingOnPersonChip, settleWaitingOnPersonChips };
+  return { park, closed, askedAgain, movedOn, answerParked, answeredInWords, typed, ownQuestion, showWaitingOnPersonChip, settleWaitingOnPersonChips };
 }

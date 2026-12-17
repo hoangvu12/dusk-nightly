@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { personWait } from "../../shared/person-wait.ts";
 import type { HandoffView } from "../coordinator.ts";
 import type { Notification } from "../notify.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -161,24 +162,21 @@ describe("a teammate's NEEDS INPUT question", () => {
 });
 
 describe("at Full access a teammate's question goes to its requester", () => {
-  it("shows who decides, in place of the line, with no chip and no notification, and then what was picked and by whom", () => {
+  it("shows who decides, in place of the line, open and waiting on that bot, not on the person: no chip, notification or inbox line", () => {
     const w = world({ inboxThread: "inbox" });
     w.say("work", `Checked.\nNEEDS INPUT: CSV or Excel?`);
     const node = w.node({ decide: true, question: "CSV or Excel?" });
     w.cards.park(node, "CSV or Excel?");
     const card = () => w.rows("work").find((row) => row.card)!.card!;
     expect(w.rows("work")[0]!.text).toBe("Checked.");
-    expect(card()).toMatchObject({ subtitle: "CSV or Excel?", options: [], answered: "answer", answeredBy: { kind: "bot", name: "Scout" } });
-    expect(card().answeredText).toBeUndefined();
+    expect(card()).toMatchObject({ subtitle: "CSV or Excel?", options: [], decider: "Scout" });
+    expect(card().answered).toBeUndefined();
+    expect(card().answeredBy).toBeUndefined();
+    expect(personWait(w.rows("work").find((row) => row.card)!), "nothing waits on the person").toBeNull();
     expect(w.rows("inbox")).toEqual([]);
     expect(w.notified).toEqual([]);
     w.cards.park(node, "CSV or Excel?", true);
     expect(w.rows("work").filter((row) => row.card)).toHaveLength(1);
-
-    w.cards.decided({ ...node, status: "queued", answer: "CSV", answeredBy: { kind: "bot", botId: "ledger" } }, "Ledger");
-    expect(card()).toMatchObject({ answered: "answer", answeredText: "CSV", answeredBy: { kind: "bot", name: "Ledger" } });
-    w.cards.closed({ ...node, status: "completed", outcome: "done" });
-    expect(card(), "a decided question stays decided").toMatchObject({ answered: "answer", answeredText: "CSV" });
   });
 
   it("closes a question its requester was still deciding when the work ends without it", () => {
@@ -189,7 +187,7 @@ describe("at Full access a teammate's question goes to its requester", () => {
     w.cards.closed({ ...node, status: "cancelled", outcome: "stopped" });
     const card = w.rows("work").find((row) => row.card)!.card!;
     expect(card).toMatchObject({ answered: "unavailable", dismissed: true, stopped: true });
-    expect(card.answeredBy).toBeUndefined();
+    expect(card.decider).toBeUndefined();
   });
 
   it("offers the default a person's question names as a one-tap choice", () => {

@@ -13,7 +13,7 @@ export type LiveCardKind = "approval" | "review" | "question";
  * "question": a provider question. An expired proposal is settled: nothing
  * can answer it any more. */
 export function liveCardKind(card: OptionCardData | undefined): LiveCardKind | null {
-  if (!card?.requestId || card.answered || card.dismissed || card.expired) return null;
+  if (!card?.requestId || card.answered || card.decider || card.dismissed || card.expired) return null;
   if (card.skillRequest || card.routineRequest || card.profileRequest || card.modelRequest || card.teamSetupRequest || card.mcpRequest || card.quotaSwitch ||
     card.purchase || card.outboundRequest?.purchase || (card.tool && isPurchaseTool(card.tool))) {
     return "review";
