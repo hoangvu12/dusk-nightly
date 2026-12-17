@@ -12,6 +12,7 @@ import { createTeamVpsFixture } from "../scripts/testing/team-vps-fixture.ts";
 import { openSse } from "./testing/sse.ts";
 import { vpsContainerName } from "./vps-computer.ts";
 import { agentsEnv } from "./testing/mounted-mcp.ts";
+import { askMountedComputer } from "./testing/mounted-computer.ts";
 
 async function harness(options: Parameters<typeof createTeamVpsFixture>[0] & { host?: boolean } = {}) {
   const { host, ...vpsOptions } = options;
@@ -256,26 +257,23 @@ it.skipIf(process.platform === "win32")("provisions a missing shared VPS only af
   } finally { await h.close(); }
 }, 60_000);
 
-it.skipIf(process.platform === "win32")("never wakes a bot's own VPS computer for a plain reply, only after the bot selects it", async () => {
+it.skipIf(process.platform === "win32")("never wakes a bot's own VPS computer for a plain reply or a selection, only at its first computer call", async () => {
   const h = await harness({ missingInitially: true });
   try {
     expect((await h.api("PUT", "/api/config", { vps: { sshAlias: "fixture-vps", mode: "per-bot", autoStart: true } })).status).toBe(200);
     for (const name of ["Lazy own desktop one", "Lazy own desktop two"]) {
       const before = readFileSync(h.vps.calls, "utf8").length;
+      const runs = () => readFileSync(h.vps.calls, "utf8").slice(before).trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as string[]).filter(args => args.includes("run"));
       const bot = (await h.api("POST", "/api/bots", { name })).body.bot;
       expect((await h.api("POST", `/api/bots/${bot.id}/messages`, { text: "Just say hello" })).status).toBe(202);
       const first = await h.launched(bot.threadId);
-      expect(first.mcpConfig.mcpServers.computer).toBeUndefined();
-      expect(readFileSync(h.vps.calls, "utf8").slice(before)).not.toMatch(/"(?:run|start)"/);
       const token = agentsEnv(first.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
-      expect((await h.api("POST", "/api/internal/computer/select", { surface: "cloud" }, token)).body).toMatchObject({ status: "pending" });
-      // it starts while this turn is still ending, not after: the continuation joins that same start
-      await expect.poll(() => readFileSync(h.vps.calls, "utf8").slice(before).includes('"run"'), { timeout: 10_000 }).toBe(true);
-      h.release(first.pid);
-      const second = await h.launched(bot.threadId, turn => Boolean(turn.mcpConfig.mcpServers.computer));
-      const calls = readFileSync(h.vps.calls, "utf8").slice(before).trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as string[]);
-      expect(calls.filter(args => args.includes("run"))).toHaveLength(1);
-      h.release(second.pid); await h.idle(bot.id, bot.threadId);
+      expect((await h.api("POST", "/api/internal/computer/select", { surface: "cloud" }, token)).body).toMatchObject({ status: "ready" });
+      expect(readFileSync(h.vps.calls, "utf8").slice(before)).not.toMatch(/"(?:run|start)"/);
+      const used = await askMountedComputer(first.mcpConfig.mcpServers.computer, "tools/call", { name: "get_screen_size", arguments: {} });
+      expect(used.result, JSON.stringify(used)).toBeTruthy();
+      expect(runs()).toHaveLength(1);
+      h.release(first.pid); await h.idle(bot.id, bot.threadId);
     }
   } finally { await h.close(); }
 }, 90_000);

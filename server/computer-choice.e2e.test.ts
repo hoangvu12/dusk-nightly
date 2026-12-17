@@ -94,8 +94,11 @@ describe("Auto picks the owner's SSH box first and E2B when it can't, and select
     expect(sandboxesOf(bot.id), "a turn that needs no screen creates no sandbox").toHaveLength(0);
 
     const before = fake.sshdConnections();
-    const picked = resultJson(await selectComputerAnswer(bot, bot.threadId, "Open the booking site on your own screen", [{ server: "agents", tool: "select_computer", arguments: { surface: "cloud" } }]));
-    expect(picked).toMatchObject({ status: "pending", surface: "cloud" });
+    const picked = resultJson(await selectComputerAnswer(bot, bot.threadId, "Open the booking site on your own screen", [
+      { server: "agents", tool: "select_computer", arguments: { surface: "cloud" } },
+      { server: "computer", tool: "get_screen_size", arguments: {} },
+    ]));
+    expect(picked).toMatchObject({ status: "ready", surface: "cloud" });
     await expect.poll(() => sandboxesOf(bot.id).length, { timeout: 60_000 }).toBe(1);
     await expect.poll(() => notes(bot.threadId), { timeout: 30_000 }).toContain("Studio box can't be reached, so this bot's desktop runs on E2B instead.");
     await expect.poll(() => fake.sshdConnections(), { timeout: 30_000, message: "the Desktop's Docker commands went to the sandbox" }).toBeGreaterThan(before);
