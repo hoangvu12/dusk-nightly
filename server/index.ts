@@ -4203,7 +4203,7 @@ const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoor
         return teammates.run(away, node, store.bot(parent.botId)!, parent.threadId, composed.text, actingPeople.handedOrigin(root.origin ?? OUTSIDE, node.id), signal);
       }
       const group = node.groupId ? store.group(node.groupId) : undefined;
-      const bot = store.bot(node.botId)!; if (node.answeredBy) askCards.decided(node, (node.answeredBy.kind === "bot" ? store.bot(node.answeredBy.botId)?.name : undefined) ?? bot.name);
+      const bot = store.bot(node.botId)!; if (node.answeredBy) askCards.decided(node, store.bot(node.answeredBy.botId)?.name ?? bot.name);
       if (!node.parentId && !group && !resumed) return runRootTurn(node, bot, signal, composed);
       if (!node.parentId && group && !resumed) return runRoomRootTurn(node, group, bot, signal, composed);
       const parent = node.parentId ? coordinator.node(node.parentId) : undefined;
@@ -15171,7 +15171,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
       const shape = (a: Row) => ({
         id: a.id, botId: a.assignee.botId, botName: store.bot(a.assignee.botId)?.name ?? a.assignee.botId, status: a.status,
         ...(a.outcome !== undefined ? { outcome: a.outcome } : {}), ...(a.outcomeDetail !== undefined ? { outcomeDetail: a.outcomeDetail } : {}),
-        result: a.result, ...(a.question !== undefined ? { question: a.question } : {}), mode: a.mode, reply: a.reply, ...queuedWaiting(a.id),
+        result: a.result, ...(a.question !== undefined ? { question: a.question } : {}), ...(a.decide ? { asksYou: true } : {}), mode: a.mode, reply: a.reply, ...queuedWaiting(a.id),
         createdAt: a.createdAt, ...(a.startedAt !== undefined ? { startedAt: a.startedAt } : {}), ...(a.finishedAt !== undefined ? { finishedAt: a.finishedAt } : {}),
       });
       if (method === "GET" && path === "/api/internal/assignment-status") {

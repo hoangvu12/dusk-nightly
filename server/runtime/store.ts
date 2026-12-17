@@ -71,9 +71,10 @@ const assignmentSchema = z.object({
   deliveredAt: z.number().optional(),
   rework: z.boolean(),
   question: z.string().optional(),
-  decide: z.object({ default: z.string().optional() }).optional(),
+  decide: z.union([z.literal(true), z.object({}).transform(() => true as const)]).optional(),
   answer: z.string().optional(),
-  answeredBy: z.discriminatedUnion("kind", [z.object({ kind: z.literal("bot"), botId: z.string().min(1) }), z.object({ kind: z.literal("default") })]).optional(),
+  answeredBy: z.discriminatedUnion("kind", [z.object({ kind: z.literal("bot"), botId: z.string().min(1) }), z.object({ kind: z.literal("default") })]).optional()
+    .transform((by) => by?.kind === "bot" ? by : undefined),
   // The schema strips any field it does not name: every optional Assignment field must be listed here.
   cards: z.array(z.string()).optional(),
   continuation: z.object({ note: z.string(), handoffPath: z.string().optional(), count: z.number().int().nonnegative() }).optional(),

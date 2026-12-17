@@ -59,7 +59,7 @@ export interface HandoffView {
   outcomeDetail?: string;
   question?: string;
   /** Parked at Full access on a question its requester answers, not the person (`Assignment.decide`). */
-  decide?: { default?: string };
+  decide?: true;
   /** The answer its next turn carries, and who gave it when the person did not. */
   answer?: string;
   answeredBy?: Answerer;

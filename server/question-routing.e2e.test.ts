@@ -1,10 +1,3 @@
-// Who answers a teammate's question, end to end on a Team Cloud (docs/runtime-contract.md §2, docs/team-cloud.md):
-// Marco's Chief Fuchs, whose chat is his inbox, hands work to Dachs and Otter. At Full access ("Just do it", every
-// bot's default) nothing a bot can settle reaches Marco: Dachs's question goes to Fuchs, and Dachs goes on with its
-// default when Fuchs sends no answer; only a sign-in, which only Marco can do, reaches him, once, while the rest of the
-// work moves on. On "Ask me first" a question waits for Marco however long it takes: an answer he gives through Fuchs
-// settles it, a restart neither drops nor posts it again, and a question whose turn is gone leaves Needs you and his
-// inbox. The engine is the scripted synthetic Claude CLI, so this proves where things land, not a model's judgement.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -105,54 +98,45 @@ afterAll(async () => {
 });
 
 describe("Just do it: nothing a bot can settle reaches the person", () => {
-  it("hands Dachs's question to Fuchs, and with no answer from Fuchs Dachs goes on with its default and says so: no card, notification or inbox line for Marco", async () => {
+  it("wakes Fuchs with a pointer to Dachs's question, refuses a message that does not name it, and carries Dachs on with Fuchs's answer: nothing reaches Marco", async () => {
     script(fuchs.id, handOn("JD1", dachs, "JD1-BRIEF: Exportiere den Monatsbericht."), done("JD1"),
-      { key: "JD1-L-ASKED", match: ["yours to answer", "JD1-JOB"], reply: "JD1-L-ASKED: keine Vorgabe von mir." });
+      { key: "JD1-L-ASKED", match: ["yours to answer", "JD1-JOB"], steps: [{ arguments: { bot_ids: [dachs.id], message: "Excel." } }], reply: "JD1-L-ASKED: frage Marco." });
     script(dachs.id,
-      { key: "JD1-B2", match: ["JD1-BRIEF", "Nobody was asked"], reply: "JD1-B2: Als CSV exportiert; CSV war die Vorgabe, niemand wurde gefragt." },
-      { key: "JD1-B", match: ["JD1-BRIEF"], reply: "Zwei Formate gehen.\nNEEDS INPUT: CSV oder Excel?\nDefault: CSV" });
+      { key: "JD1-B2", match: ["JD1-BRIEF", "@Fuchs answered"], reply: "JD1-B2: Als Excel exportiert, wie Fuchs entschieden hat." },
+      { key: "JD1-B", match: ["JD1-BRIEF"], reply: "Zwei Formate gehen.\nNEEDS INPUT: CSV oder Excel?" });
     const before = (await notes()).length;
     await say(fuchs, inbox, "JD1-JOB: Lass Dachs den Monatsbericht exportieren.");
-    await until(async () => (await messages(inbox)).some((line) => line.text === "JD1-L-DONE: fertig."), 90_000);
-
-    expect(keys(fuchs.id, "JD1"), "Fuchs hears the question once, then the result").toEqual(["JD1-L", "JD1-L-ASKED", "JD1-L-DONE"]);
-    expect(told(fuchs.id, "JD1-L-ASKED")).toContain('It asks: \\"CSV oder Excel?\\". Its default: \\"CSV\\".');
-    expect(told(fuchs.id, "JD1-L-ASKED")).toContain("is not asked: answer it yourself from what you know, by sending your answer to @Dachs with coordinate_bots");
-    expect(told(dachs.id, "JD1-B"), "Dachs was told to decide, and whom to hand a real choice to").toMatch(/At this level do not stop to ask .*the question and `Default:` your pick, and @Fuchs decides/);
-    expect(told(dachs.id, "JD1-B2")).toContain('Nobody was asked, at this level: go on with your default, \\"CSV\\", and say in one plain line what you chose.');
-    expect(told(fuchs.id, "JD1-L-DONE")).toContain("CSV war die Vorgabe");
+    await until(() => keys(fuchs.id, "JD1").includes("JD1-L-ASKED"), 90_000);
+    await until(idle);
 
     const work = (await workThread())!;
-    const decided = (await messages(work)).find((line) => line.card?.requestId?.startsWith("needs-input-"));
-    expect(decided?.card, "the card says what was picked, and by whom, and waits on nobody").toMatchObject({ subtitle: "CSV oder Excel?", answered: "answer", answeredText: "CSV", answeredBy: { kind: "bot", name: "Dachs" } });
+    const card = () => messages(work).then((rows) => rows.find((line) => line.card?.requestId?.startsWith("needs-input-"))!.card!);
+    const asked = (await card()).requestId!.slice("needs-input-".length).replace(/-\d+$/, "");
+    expect(told(fuchs.id, "JD1-L-ASKED")).toContain(`is blocked on a question and cannot continue until it is answered. Read it with assignment_status id \\"${asked}\\".`);
+    expect(told(fuchs.id, "JD1-L-ASKED")).toContain(", then answer it. Never guess an answer.");
+    expect(told(dachs.id, "JD1-B"), "Dachs was told whom a real question goes to").toMatch(/At this level do not stop to ask .*the question: @Fuchs answers it, or asks /);
+    const refused = turns(fuchs.id).find((turn) => turn.planKey === "JD1-L-ASKED") as unknown as { evidence: unknown };
+    expect(JSON.stringify(refused.evidence), "the unnamed message was refused").toContain("Never guess an answer");
+    expect(keys(dachs.id, "JD1"), "Dachs stays blocked: nothing guessed for it").toEqual(["JD1-B"]);
+    expect(await card(), "the card says Fuchs decides, and waits on nobody").toMatchObject({ subtitle: "CSV oder Excel?", answered: "answer", answeredBy: { kind: "bot", name: "Fuchs" } });
+
+    const tasksBefore = ((await bots()).find((bot) => bot.id === dachs.id)!.tasks ?? []).length;
+    script(fuchs.id, { key: "JD1-RELAY", match: ["JD1-SAG"], steps: [{ arguments: { bot_ids: [dachs.id], message: "Excel, die Tabelle geht an die Buchhaltung.", answers: asked } }], reply: "JD1-RELAY: weitergegeben." });
+    await say(fuchs, inbox, "JD1-SAG: Excel, die Tabelle geht an die Buchhaltung.");
+    await until(async () => (await messages(inbox)).some((line) => line.text === "JD1-L-DONE: fertig."), 90_000);
+    expect(keys(dachs.id, "JD1")).toEqual(["JD1-B", "JD1-B2"]);
+    expect(told(dachs.id, "JD1-B2")).toContain('@Fuchs answered: \\"Excel, die Tabelle geht an die Buchhaltung.\\"');
+    expect(told(fuchs.id, "JD1-L-DONE")).toContain("wie Fuchs entschieden hat");
+    expect(((await bots()).find((bot) => bot.id === dachs.id)!.tasks ?? []).length, "no new thread was opened for it").toBe(tasksBefore);
+    expect(await card()).toMatchObject({ answeredText: "Excel, die Tabelle geht an die Buchhaltung.", answeredBy: { kind: "bot", name: "Fuchs" } });
+    expect((await messages(inbox)).some((line) => line.tool?.name === "Answered Dachs's question")).toBe(true);
     expect((await messages(work)).some((line) => line.text?.includes("NEEDS INPUT")), "no raw NEEDS INPUT line").toBe(false);
     const since = (await notes()).slice(0, (await notes()).length - before);
     expect(since.filter((note) => note.kind === "question" || note.kind === "approval"), "no question reached Marco").toEqual([]);
     expect((await inboxRows()).filter((row) => row.tab === "needs-you")).toEqual([]);
     expect((await needsYou()).filter((item) => item.kind === "question")).toEqual([]);
     await until(idle);
-  }, hostTimeout(150_000));
-
-  it("takes Fuchs's own answer, sent to Dachs with coordinate_bots, as the answer: no new work, and Dachs's card says Fuchs picked it", async () => {
-    const tasksBefore = ((await bots()).find((bot) => bot.id === dachs.id)!.tasks ?? []).length;
-    script(fuchs.id, handOn("JD2", dachs, "JD2-BRIEF: Exportiere den Quartalsbericht."), done("JD2"),
-      { key: "JD2-L-ASKED", match: ["yours to answer", "JD2-JOB"], steps: [{ arguments: { bot_ids: [dachs.id], message: "Excel, die Tabelle geht an die Buchhaltung." } }], reply: "JD2-L-ASKED: Excel gewählt." });
-    script(dachs.id,
-      { key: "JD2-B2", match: ["JD2-BRIEF", "@Fuchs answered"], reply: "JD2-B2: Als Excel exportiert, wie Fuchs entschieden hat." },
-      { key: "JD2-B", match: ["JD2-BRIEF"], reply: "NEEDS INPUT: CSV oder Excel?\nDefault: CSV" });
-    await say(fuchs, inbox, "JD2-JOB: Lass Dachs den Quartalsbericht exportieren.");
-    await until(async () => (await messages(inbox)).some((line) => line.text === "JD2-L-DONE: fertig."), 90_000);
-
-    expect(keys(dachs.id, "JD2")).toEqual(["JD2-B", "JD2-B2"]);
-    expect(told(dachs.id, "JD2-B2")).toContain('@Fuchs answered: \\"Excel, die Tabelle geht an die Buchhaltung.\\"');
-    const relayed = turns(fuchs.id).find((turn) => turn.planKey === "JD2-L-ASKED") as unknown as { evidence: Array<{ response?: { result?: { content?: Array<{ text?: string }> } } }> };
-    expect(JSON.stringify(relayed.evidence), "the receipt says the message answered the question").toContain("answered its question");
-    expect(((await bots()).find((bot) => bot.id === dachs.id)!.tasks ?? []).length, "no new thread was opened for it").toBe(tasksBefore);
-    const card = (await messages((await workThread())!)).findLast((line) => line.card?.requestId?.startsWith("needs-input-"))!.card!;
-    expect(card).toMatchObject({ answeredText: "Excel, die Tabelle geht an die Buchhaltung.", answeredBy: { kind: "bot", name: "Fuchs" } });
-    expect((await messages(inbox)).some((line) => line.tool?.name === "Answered Dachs's question")).toBe(true);
-    await until(idle);
-  }, hostTimeout(150_000));
+  }, hostTimeout(180_000));
 
   it("asks Marco only for the sign-in he alone can do, once, while Otter's part finishes and Fuchs carries on; his line in Dachs's chat carries Dachs on", async () => {
     script(fuchs.id,

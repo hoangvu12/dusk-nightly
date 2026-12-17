@@ -224,16 +224,20 @@ describe("runtime store: request marks", () => {
     expect(() => store.get("bad")).toThrow(/does not match the record schema/);
   });
 
-  it("round-trips a question its requester decides and who answered it, and refuses an answerer it does not know", () => {
+  it("round-trips a question its requester decides and who answered it, reads an earlier build's default as no answerer, and refuses one it does not know", () => {
     const store = open();
     const root = assignment("root", { status: "running" });
     store.insert(root, { kind: "enqueued", at: 1_000 });
-    const parked = child("parked", root, { status: "needs_input", question: "CSV or Excel?", decide: { default: "CSV" } });
-    const open2 = child("open", root, { status: "needs_input", question: "Which format?", decide: {} });
+    const parked = child("parked", root, { status: "needs_input", question: "CSV or Excel?", decide: true });
     const relayed = child("relayed", root, { answer: "Excel", answeredBy: { kind: "bot", botId: "chief" } });
-    const defaulted = child("defaulted", root, { answer: "CSV", answeredBy: { kind: "default" } });
-    for (const row of [parked, open2, relayed, defaulted]) store.insert(row, { kind: "enqueued", at: 2_000 });
-    for (const row of [parked, open2, relayed, defaulted]) expect(store.get(row.id)).toEqual(row);
+    for (const row of [parked, relayed]) store.insert(row, { kind: "enqueued", at: 2_000 });
+    for (const row of [parked, relayed]) expect(store.get(row.id)).toEqual(row);
+    const earlier = child("earlier", root, { status: "needs_input", question: "CSV or Excel?", decide: { default: "CSV" } as unknown as true });
+    const defaulted = child("defaulted", root, { answer: "CSV", answeredBy: { kind: "default" } as unknown as Assignment["answeredBy"] });
+    for (const row of [earlier, defaulted]) store.insert(row, { kind: "enqueued", at: 2_500 });
+    expect(store.get("earlier")).toMatchObject({ status: "needs_input", decide: true });
+    expect(store.get("defaulted")?.answeredBy).toBeUndefined();
+    expect(store.get("defaulted")?.answer).toBe("CSV");
     store.insert(child("bad", root, { answeredBy: { kind: "someone" } as unknown as Assignment["answeredBy"] }), { kind: "enqueued", at: 3_000 });
     expect(() => store.get("bad")).toThrow(/does not match the record schema/);
   });

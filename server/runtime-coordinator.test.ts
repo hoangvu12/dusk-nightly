@@ -1574,7 +1574,7 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     return { host, coordinator, logs: [], advance: (ms: number) => { at += ms; } } as World & { advance(ms: number): void };
   }
   const asks = (text: string): Script => (node, turn) =>
-    node.botId === "builder" && !/answered|Nobody was asked/.test(turn) ? { ok: true, text } : undefined;
+    node.botId === "builder" && !/answered/.test(turn) ? { ok: true, text } : undefined;
 
   it("keeps a question for the person waiting past 30 minutes, and days, on the server's own limits; the late answer still carries the work on", async () => {
     const w = clocked(asks("Checked the export.\nNEEDS INPUT: Which region should I deploy to?"));
@@ -1595,24 +1595,24 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     expect(w.coordinator.node(node.id)?.status).toBe("completed");
   });
 
-  it("at Full access hands the question to its requester, and goes on with the asker's default when the requester sends no answer", async () => {
-    const w = world(asks("Two formats would work.\nNEEDS INPUT: CSV or Excel?\nDefault: CSV"));
+  it("at Full access wakes its requester with a pointer to the question, and the asker waits for an answer when the requester sends none", async () => {
+    const w = world(asks("Two formats would work.\nNEEDS INPUT: CSV or Excel?"));
     w.host.levels.builder = { level: "full" };
     w.host.levels.chief = { level: "full" };
     const { node } = send(w, chief, "gen-1", undefined, builder, "Export the report");
     ended(w, "gen-1");
     w.coordinator.tick(); await flush();
-    expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting", decide: { default: "CSV" } });
-    expect(w.host.parks.map(p => p.node.decide)).toEqual([{ default: "CSV" }]);
+    expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting", decide: true });
+    expect(w.host.parks.map(p => p.node.decide)).toEqual([true]);
     w.coordinator.tick(); await flush();
     const resume = w.host.runs.find(run => run.node.id === "gen-1")!;
-    expect(resume.text).toContain(`[From @builder (bot) · question on assignment ${node.id}: yours to answer · information only]\nIt asks: "CSV or Excel?". Its default: "CSV".`);
+    expect(resume.text).toContain(`[From @builder (bot) · question on assignment ${node.id}: yours to answer · information only]\nAssignment ${node.id} (@builder) is blocked on a question and cannot continue until it is answered. Read it with assignment_status id "${node.id}".`);
+    expect(resume.text).toContain("otherwise ask Milind, then answer it. Never guess an answer.");
     expect(resume.text).not.toContain("waiting on Milind");
     w.coordinator.tick(); await flush();
-    const answered = w.host.runs.filter(run => run.node.id === node.id).at(-1)!;
-    expect(answered.node).toMatchObject({ answer: "CSV", answeredBy: { kind: "default" } });
-    expect(answered.text).toContain('Nobody was asked, at this level: go on with your default, "CSV", and say in one plain line what you chose.');
-    expect(w.coordinator.node(node.id)?.status).toBe("completed");
+    expect(w.host.runs.filter(run => run.node.id === node.id)).toHaveLength(1);
+    expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting", decide: true });
+    expect(w.coordinator.node(node.id)?.answer).toBeUndefined();
   });
 
   it("at Full access keeps a question about which of the person's accounts to use for the person, not its requester", async () => {
@@ -1631,8 +1631,8 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     expect(resume.text).not.toContain("yours to answer");
   });
 
-  it("takes the requester's answer passed on by name over the default, and says which bot gave it", async () => {
-    const w = world(asks("NEEDS INPUT: CSV or Excel?\nDefault: CSV"));
+  it("takes the requester's answer passed on by name, and says which bot gave it", async () => {
+    const w = world(asks("NEEDS INPUT: CSV or Excel?"));
     w.host.levels.builder = { level: "full" };
     w.host.levels.chief = { level: "full" };
     const { node } = send(w, chief, "gen-1", undefined, builder, "Export the report");
@@ -1653,7 +1653,7 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     ended(w, "gen-1");
     for (let round = 0; round < 3; round += 1) {
       w.coordinator.tick(); await flush();
-      expect(w.coordinator.node(node.id)?.decide, `round ${round}`).toEqual({});
+      expect(w.coordinator.node(node.id)?.decide, `round ${round}`).toBe(true);
       expect(w.coordinator.answerNode(node.id, "I can't give you one either; try again.", { kind: "bot", botId: "chief" })).toBe(true);
     }
   });
@@ -1677,7 +1677,7 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
   });
 
   it("leaves a question whose words stayed in one person's private chat to that person at Full access", async () => {
-    const w = world((node, turn) => node.botId === "builder" && !/answered|Nobody was asked/.test(turn)
+    const w = world((node, turn) => node.botId === "builder" && !/answered/.test(turn)
       ? { ok: true, text: "NEEDS INPUT: builder has a question for Ada, in builder's chat with Ada.", privateQuestion: true } : undefined);
     w.host.levels.builder = { level: "full" };
     w.host.levels.chief = { level: "full" };

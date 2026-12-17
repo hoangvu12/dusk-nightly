@@ -1271,36 +1271,36 @@ describe("Runtime: at Full access a question is its requester's to answer, and o
   const full = (botId: string, parentId: string, patch: Partial<EnqueueRequest> = {}) =>
     toBot(botId, parentId, `Build it, ${botId}`, { levels: { own: "full" }, ...patch });
   const decides: Script = (a, input) => a.assignee.botId === "builder" && input.answer === undefined
-    ? { kind: "needs_input", question: "CSV or Excel?\nDefault: CSV", decide: { default: "CSV" } } : undefined;
+    ? { kind: "needs_input", question: "CSV or Excel?", decide: true } : undefined;
 
-  it("resumes the requester with the question; unanswered when that turn ends, the asker goes on with its default", async () => {
+  it("resumes the requester once with the question; unanswered when that turn ends, the asker stays blocked until someone answers", async () => {
     const w = world(decides);
     const root = w.runtime.begin(beginReq({ level: "full" }));
     const builder = ok(w.runtime.enqueue(full("builder", root.id)));
     w.runtime.end(root.id, { ok: true, text: "Handed out" });
     w.runtime.tick(); await flush();
-    expect(w.store.get(builder.id)).toMatchObject({ status: "needs_input", level: "full", decide: { default: "CSV" } });
-    expect(w.runner.parks.map(p => p.a.decide)).toEqual([{ default: "CSV" }]);
+    expect(w.store.get(builder.id)).toMatchObject({ status: "needs_input", level: "full", decide: true });
+    expect(w.runner.parks.map(p => p.a.decide)).toEqual([true]);
 
     w.runtime.tick();
     expect(runsOf(w, root.id).map(r => r.input.asked?.map(a => a.id))).toEqual([[builder.id]]);
     await flush();
-    expect(w.store.get(builder.id)).toMatchObject({ status: "queued", answer: "CSV", answeredBy: { kind: "default" } });
-    expect(w.store.get(builder.id)?.decide).toBeUndefined();
-    expect(w.store.events(builder.id).map(e => e.detail)).toContain("queued: answered with its default");
+    expect(w.store.get(builder.id)).toMatchObject({ status: "needs_input", decide: true });
+    expect(w.store.get(builder.id)?.answer).toBeUndefined();
+    expect(w.store.get(root.id)?.status).toBe("waiting");
+    w.runtime.tick(); await flush();
+    expect(runsOf(w, root.id)).toHaveLength(1);
+    expect(runsOf(w, builder.id)).toHaveLength(1);
 
+    expect(w.runtime.answer(builder.id, "Excel", { kind: "bot", botId: "chief" })).toBe(true);
     w.runtime.tick(); await flush();
-    expect(runsOf(w, builder.id).at(-1)?.input).toMatchObject({ turn: "answered", answer: "CSV" });
-    expect(runsOf(w, builder.id).at(-1)?.input.envelope).toContain('Nobody was asked, at this level: go on with your default, "CSV", and say in one plain line what you chose.');
-    expect(w.store.get(builder.id)).toMatchObject({ status: "completed" });
-    expect(w.store.get(builder.id)?.answeredBy).toBeUndefined();
+    expect(runsOf(w, builder.id).at(-1)?.input).toMatchObject({ turn: "answered", answer: "Excel" });
     w.runtime.tick(); await flush();
-    expect(runsOf(w, root.id).at(-1)?.input.settled?.map(a => a.id)).toEqual([builder.id]);
     expect(w.store.get(root.id)?.status).toBe("completed");
     invariants(w);
   });
 
-  it("takes the requester's own answer, given while its turn carries the question, over the default", async () => {
+  it("takes the requester's own answer, given while its turn carries the question", async () => {
     const w = world((a, input) => a.assignee.botId === "chief" && input.asked?.length ? "hold" : decides(a, input));
     const root = w.runtime.begin(beginReq({ level: "full" }));
     const builder = ok(w.runtime.enqueue(full("builder", root.id)));
@@ -1317,26 +1317,26 @@ describe("Runtime: at Full access a question is its requester's to answer, and o
     invariants(w);
   });
 
-  it("goes on with the default at once when nothing would take a turn for it: a one-way notice, or a poll root", async () => {
+  it("puts the question to the person when no requester turn would take it: a one-way notice, or a poll root", async () => {
     const w = world(decides);
     const root = w.runtime.begin(beginReq({ level: "full" }));
     const notice = ok(w.runtime.enqueue(full("builder", root.id, { mode: "notify", reply: "none" })));
     w.runtime.end(root.id, { ok: true, text: "Told the builder" });
     w.runtime.tick(); await flush();
-    expect(w.store.get(notice.id)).toMatchObject({ answeredBy: { kind: "default" }, answer: "CSV" });
-    w.runtime.tick(); await flush();
-    expect(w.store.get(notice.id)?.status).toBe("completed");
+    expect(w.store.get(notice.id)).toMatchObject({ status: "needs_input", question: "CSV or Excel?" });
+    expect(w.store.get(notice.id)?.decide).toBeUndefined();
 
     const v = world(decides);
     const polled = v.runtime.begin(beginReq({ reply: "poll", requester: { kind: "external_runtime", runId: "run-1" } }));
     const child = ok(v.runtime.enqueue(full("builder", polled.id)));
     v.runtime.end(polled.id, { ok: true, text: "" });
     v.runtime.tick(); await flush();
-    expect(v.store.get(child.id)).toMatchObject({ status: "queued", answeredBy: { kind: "default" } });
+    expect(v.store.get(child.id)).toMatchObject({ status: "needs_input" });
+    expect(v.store.get(child.id)?.decide).toBeUndefined();
     invariants(w); invariants(v);
   });
 
-  it("goes on with the default when the requester's carrying turn is cut by a restart after handing out more work", async () => {
+  it("keeps the question open when the requester's carrying turn is cut by a restart after handing out more work", async () => {
     const store = openRuntimeStore(":memory:");
     const first = world((a, input) => a.assignee.botId === "chief" && input.asked?.length ? "hold" : a.assignee.botId === "tester" ? "hold" : decides(a, input), {}, store);
     const root = first.runtime.begin(beginReq({ level: "full" }));
@@ -1350,7 +1350,8 @@ describe("Runtime: at Full access a question is its requester's to answer, and o
 
     const second = world(() => "hold", {}, store);
     expect(store.get(root.id)).toMatchObject({ status: "waiting", restart: "cut" });
-    expect(store.get(builder.id)).toMatchObject({ status: "queued", answeredBy: { kind: "default" }, answer: "CSV" });
+    expect(store.get(builder.id)).toMatchObject({ status: "needs_input", decide: true });
+    expect(store.get(builder.id)?.answer).toBeUndefined();
     expect(second.runner.parks.map(p => p.a.id)).toEqual([builder.id]);
   });
 

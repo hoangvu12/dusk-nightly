@@ -74,12 +74,12 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
 }
 
 describe("at Full access a question asked with an ask tool", () => {
-  it("is not asked in work the person started and a bot handed on: the bot takes its default or hands the choice to its requester", () => {
+  it("is not asked in work the person started and a bot handed on: the bot takes its default or hands the question to its requester", () => {
     const w = world();
     w.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
     expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "CSV or Excel?" }))
       .toBe("Not asked: at this level nobody is interrupted. Take the sensible default yourself, carry on, and say in one plain line what you chose. "
-        + "If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @Fuchs decides.");
+        + "If you truly cannot choose, end your turn with NEEDS INPUT: and the question: @Fuchs answers it, or asks the person.");
   });
 
   it("still reaches the person when only they can give it, below Full access, in their own chat, in work an outside event started, and in work in their private chat", () => {
@@ -156,21 +156,17 @@ describe("an answer passed on by another bot", () => {
     expect(w.rows("inbox").map((row) => row.tool?.name)).toEqual(["Answered Dachs's question"]);
   });
 
-  it("answers the question the sender's own turn was resumed with, without naming it", async () => {
+  it("refuses a message that does not name the question, from the turn resumed with it or to the thread the work waits in, and says how to answer it", async () => {
     const w = world();
     const node = parked(w);
-    const turn = { id: "root", carrying: [node.id] } as HandoffView;
-    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: turn, target: DACHS, message: "Excel" })).toMatchObject({ outcome: "injected" });
-    expect(w.answeredNodes.map((one) => one.text)).toEqual(["Excel"]);
-  });
-
-  it("takes the requester's message to the thread its earlier work waits in as the answer, in a later turn and unnamed", async () => {
-    const w = world();
-    const node = parked(w);
-    const receipt = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: { id: "root-2" } as HandoffView, target: DACHS, message: "Kurz und freundlich", threadId: "work" });
-    expect(receipt).toMatchObject({ outcome: "injected", threadId: "work", requestId: node.id });
-    expect(w.answeredNodes).toEqual([{ id: node.id, text: "Kurz und freundlich", by: { kind: "bot", botId: "fuchs" } }]);
-    expect(w.rows("work")[0]!.card).toMatchObject({ answered: "answer", answeredText: "Kurz und freundlich", answeredBy: { kind: "bot", name: "Fuchs" } });
+    const blocked = `nothing was sent: Dachs is waiting on a question on assignment ${node.id}, and a message cannot reach it. Read the question with assignment_status id "${node.id}". `
+      + `Answer it with coordinate_bots answers "${node.id}" only when the answer follows from the user's instructions; otherwise ask the user. Never guess an answer`;
+    const resumed = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: { id: "root", carrying: [node.id] } as HandoffView, target: DACHS, message: "Excel" });
+    expect(resumed).toMatchObject({ botId: "dachs", outcome: "failed", threadId: "work", requestId: node.id, detail: blocked });
+    const later = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: { id: "root-2" } as HandoffView, target: DACHS, message: "Kurz und freundlich", threadId: "work" });
+    expect(later).toMatchObject({ outcome: "failed", detail: blocked });
+    expect(w.answeredNodes).toEqual([]);
+    expect(w.rows("work")[0]!.card!.answered).toBeUndefined();
   });
 
   it("takes nothing for an answer sent to another thread, by a bot that did not hand the work on, in the turn that handed it out, or once its requester ended", async () => {
@@ -213,12 +209,14 @@ describe("an answer passed on by another bot", () => {
     expect(w.rows("work")[0]!.card?.answered).toBeUndefined();
   });
 
-  it("answers the question card the turn of the requester's earlier work waits on, from a later turn, unnamed", async () => {
+  it("refuses an unnamed message to the thread where the requester's earlier work waits on its question card", async () => {
     const w = world({ live: ["req-1"] });
     w.node({ id: "as_live", status: "running" });
     w.store.appendMessage("work", { role: "bot", kind: "options", text: "Soll ich?", card: { title: "Your bot has a question", subtitle: "Soll ich?", options: ["Ja", "Nein"], requestId: "req-1", requestType: "question" } });
-    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Ja", threadId: "work" })).toMatchObject({ outcome: "injected", requestId: "as_live" });
-    expect(w.answeredLive).toEqual([{ threadId: "work", requestId: "req-1", text: "@Fuchs answered: Ja" }]);
+    const receipt = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Ja", threadId: "work" });
+    expect(receipt).toMatchObject({ outcome: "failed", requestId: "as_live" });
+    expect(receipt?.detail).toContain('Answer it with coordinate_bots answers "as_live"');
+    expect(w.answeredLive).toEqual([]);
     expect(w.steered).toEqual([]);
   });
 

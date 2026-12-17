@@ -126,13 +126,9 @@ export interface Assignment {
   /** Its reply only acknowledged: its requester takes no turn for it (status-reply.ts). */
   statusOnly?: boolean;
   question?: string;
-  /** While parked under Full access ("Just do it"): the question is its requester's to answer, never the person's.
-   * Still unanswered when the requester's turn that carries it ends, the assignee goes on with `default`, or with its
-   * own pick when it named none. */
-  decide?: { default?: string };
+  decide?: true;
   /** The answer, harness-quoted, carried into the next turn. */
   answer?: string;
-  /** Who gave `answer` when the person did not: a bot that passed one on or decided it, or nobody (the default). */
   answeredBy?: Answerer;
   /** While parked on the person's cards (a root): the ids of the cards the
    * turn left open; the answer arrives when the person acts on them. */
@@ -150,7 +146,7 @@ export interface Assignment {
   version: 1;
 }
 
-export type Answerer = { kind: "bot"; botId: string } | { kind: "default" };
+export type Answerer = { kind: "bot"; botId: string };
 
 export interface TurnEvidence {
   commands?: number;
@@ -245,7 +241,7 @@ export type RunResult =
   /** statusOnly: nothing in `text` for the requester to do (status-reply.ts). */
   | { kind: "completed"; text: string; evidence?: TurnEvidence; statusOnly?: boolean }
   | { kind: "failed"; outcome: Exclude<Outcome, "done" | "needs_input">; text: string; evidence?: TurnEvidence }
-  | { kind: "needs_input"; question: string; cards?: string[]; decide?: { default?: string }; evidence?: TurnEvidence }
+  | { kind: "needs_input"; question: string; cards?: string[]; decide?: true; evidence?: TurnEvidence }
   /** The turn stopped short (a step cap, a seat it could not get) and the
    * same node continues in place with its next execution. */
   | { kind: "continue"; text: string; note: string; handoffPath?: string; evidence?: TurnEvidence };

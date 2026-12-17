@@ -14,10 +14,9 @@ describe("a person's own work", () => {
     expect(first({ roomLine: () => true })).toBe(true);
   });
 
-  it("is a turn going on from what they answered on a card, not what a bot or a default answered", () => {
+  it("is a turn going on from what they answered on a card, not what a bot answered", () => {
     expect(first({ running: () => [node({ answer: "the password is saved" })] })).toBe(true);
     expect(first({ running: () => [node({ answer: "Tuesday", answeredBy: { kind: "bot", botId: "b" } })] })).toBe(false);
-    expect(first({ running: () => [node({ answer: "Tuesday", answeredBy: { kind: "default" } })] })).toBe(false);
   });
 
   it("is a turn going on from a line of theirs, unless a bot drives it", () => {

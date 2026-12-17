@@ -447,3 +447,23 @@ describe("request_sign_in after the person already answered", () => {
     expect(signInBefore({ messageId: "m1", site: "example.com" }, "example.com")).toBeNull();
   });
 });
+
+describe("assignment_status", () => {
+  const status = (assignment: Record<string, unknown>) => callTool("assignment_status", { id: "as_7f3k" }, context({
+    client: { api: async () => ({}), apiResponse: async () => ({ ok: true, status: 200, body: { assignment } }) },
+  }));
+
+  it("shows a helper's open question the asker answers, and how: answer it from the task or the user's instructions, otherwise ask the user", async () => {
+    const result = await status({ botName: "Scout", status: "needs_input", question: "CSV or Excel?", asksYou: true, result: "" });
+    expect(result.text.split("\n").slice(0, 2)).toEqual([
+      "Assignment as_7f3k → @Scout: waiting on your answer to its question",
+      'It is blocked on a question for you: "CSV or Excel?". Answer it with coordinate_bots answers "as_7f3k" when the answer follows from the task or the user\'s instructions; otherwise ask the user, then answer it. Never guess an answer.',
+    ]);
+  });
+
+  it("shows a question that waits on the person as theirs", async () => {
+    const result = await status({ botName: "Scout", status: "needs_input", question: "Which of your accounts?", result: "" });
+    expect(result.text).toContain("as_7f3k → @Scout: waiting on the person");
+    expect(result.text).toContain('It is parked on a question for the person: "Which of your accounts?".');
+  });
+});

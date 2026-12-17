@@ -17,7 +17,7 @@ export interface PeerDeliveryReceipt {
 }
 
 // Detail can carry peer- or provider-authored text: flattened and clipped like a roster entry.
-const DETAIL_MAX = 200;
+const DETAIL_MAX = 500;
 
 export function peerDeliveryReceipt(receipt: PeerDeliveryReceipt): PeerDeliveryReceipt {
   return {

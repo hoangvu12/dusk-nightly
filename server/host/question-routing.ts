@@ -68,7 +68,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     if (!node) return ownChoice(input.asked) ? ownersChoice(input) : undefined;
     const requester = node?.parentId ? deps.node(node.parentId) : undefined;
     if (!node || !requester || node.origin?.kind === "outside" || deps.keptPrivate(node, requester)) return undefined;
-    return `Not asked: at this level nobody is interrupted. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @${store.bot(requester.botId)?.name ?? "your requester"} decides.`;
+    return `Not asked: at this level nobody is interrupted. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT: and the question: @${store.bot(requester.botId)?.name ?? "your requester"} answers it, or asks the person.`;
   }
 
   const decided = new Map<string, string>();
@@ -106,12 +106,6 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     return requester?.botId === senderId && !requester.groupId && !ENDED.has(requester.status);
   };
 
-  /** A bot's message goes into work the target already has instead of becoming new work. It answers a teammate's question
-   * when it says so (`answers`: the assignment id the question's note names), when the sender's own turn was resumed with
-   * that question, or when it goes to the thread (`threadId`) where work the sender handed on in an earlier turn waits on
-   * a question (not on a sign-in only the person can do). Otherwise, to the thread where such work is running, it is
-   * handed to that running turn. Work handed out in this very turn (`sentThisTurn`) stays apart: a second assignment is its
-   * own. Undefined when it goes into no work; a failed receipt when `answers` names work that no longer asks. */
   async function relay(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: Teammate; message: string; answers?: string;
     threadId?: string; sentThisTurn?: ReadonlySet<string> }): Promise<PeerDeliveryReceipt | undefined> {
     const { sender, target, message } = input;
@@ -131,6 +125,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
         detail: `only the person can answer "${pick.question}": it waits on them where it was asked, and a teammate's answer doesn't settle it. Tell them where it is if they ask` });
     }
     if (!pick) return refused() ?? await handOn(input, deps.active().find((node) => node.botId === target.id && node.status === "running" && ownWork(node)));
+    if (input.answers === undefined) return questionBlocksSend(target, pick.node!);
     const by: Answerer = { kind: "bot", botId: sender.id };
     if (pick.card) {
       if (!(await deps.answerLive(pick.threadId, pick.card.card!.requestId!, `@${sender.name} answered: ${message}`))) return refused();
@@ -152,6 +147,11 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       threadRef: { botId: target.id, threadId: pick.threadId, title: store.taskByThread(target.id, pick.threadId)?.title ?? target.name } });
     return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "injected", threadId: pick.threadId, ...(pick.node ? { requestId: pick.node.id } : {}),
       detail: `answered its question "${pick.question}"; it carries on with your answer, and its result returns to whoever handed it that work` });
+  }
+
+  function questionBlocksSend(target: Teammate, node: HandoffView): PeerDeliveryReceipt {
+    return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId: node.threadId, requestId: node.id,
+      detail: `nothing was sent: ${target.name} is waiting on a question on assignment ${node.id}, and a message cannot reach it. Read the question with assignment_status id "${node.id}". Answer it with coordinate_bots answers "${node.id}" only when the answer follows from the user's instructions; otherwise ask the user. Never guess an answer` });
   }
 
   /** The sender's message, to the turn running the work it handed on: the turn reads it at its next step, and that work's one

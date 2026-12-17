@@ -196,8 +196,6 @@ export function createAskCards(deps: AskCardsDeps) {
       { avatarUrl: own?.avatarUrl, ...(room ? { group: { id: room.id, name: room.name } } : {}) }));
   }
 
-  /** A question its requester decided, or that went on with its asker's default: its card says what was picked, and by
-   * whom; the person can still change it. */
   function decided(node: HandoffView, answerer: string): void {
     const card = store.messagesFor(node.threadId).find((message) => message.card?.requestId?.startsWith(`${OPEN_QUESTION}${node.id}-`)
       && message.card.answeredBy?.kind === "bot" && message.card.answeredText === undefined);

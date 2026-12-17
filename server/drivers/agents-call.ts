@@ -105,7 +105,8 @@ function assignmentLine(a: Json): string {
   const outcome = typeof a.outcome === "string" && a.outcome && a.outcome !== "done" && a.outcome !== status ? ` (${a.outcome})` : "";
   const detail = typeof a.outcomeDetail === "string" && a.outcomeDetail.trim() ? `: ${a.outcomeDetail.trim()}`
     : typeof a.waiting === "string" && a.waiting ? `: ${a.waiting}` : "";
-  return `${id} → ${who}: ${STATUS_WORDS[status] ?? status}${outcome}${detail}`;
+  const words = status === "needs_input" && a.asksYou === true ? "waiting on your answer to its question" : STATUS_WORDS[status] ?? status;
+  return `${id} → ${who}: ${words}${outcome}${detail}`;
 }
 
 function workState(status: unknown): string {
@@ -120,7 +121,9 @@ function renderAssignmentStatus(r: Json, id: string): string {
   const pending = a.status === "needs_input";
   const lines = [`Assignment ${assignmentLine(a)}`, `workState: ${state}. hasPendingQuestion: ${pending ? "yes" : "no"}.`];
   const question = typeof a.question === "string" ? a.question.trim() : "";
-  if (question && (pending || a.outcome === "needs_input")) {
+  if (question && pending && a.asksYou === true) {
+    lines.push(`It is blocked on a question for you: ${JSON.stringify(question)}. Answer it with coordinate_bots answers "${id}" when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it. Never guess an answer.`);
+  } else if (question && (pending || a.outcome === "needs_input")) {
     lines.push(`It is parked on a question for the person: ${JSON.stringify(question)}. Nothing moves until the person answers it in that thread; tell them and do not keep checking.`);
   }
   const report = typeof r.report === "string" ? r.report.trim() : "";

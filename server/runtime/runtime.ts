@@ -93,7 +93,6 @@ export class Runtime {
           continue;
         }
         if (n.status !== "running") continue;
-        const carried = n.carrying ?? [];
         const handedOut = childrenSince(this.store, n).length > 0;
         const outward = handedOut ? [] : this.outwardOf(n);
         if (handedOut) {
@@ -112,7 +111,6 @@ export class Runtime {
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: `${n.status}: rerun ${n.restarts}` });
           this.touch(n);
         }
-        if (n.restart !== "rerun") this.decideCarried(carried);
         const parent = n.parentId ? this.store.get(n.parentId) : undefined;
         if (parent && !isTerminal(parent) && !parent.restart) {
           parent.restart = "teammates";
@@ -397,12 +395,8 @@ export class Runtime {
     }
   }
 
-  /** `live`: the handle of the dispatched turn ending; a host turn begun with begin() has none. A question this turn
-   * carried for its requester to decide, and left unanswered, goes on with its default. */
   private finishTurn(n: Assignment, result: RunResult, live?: LiveTurn): void {
-    const carried = n.carrying ?? [];
     this.settleTurn(n, result.kind === "failed" ? { ...result, text: plainComputerFailure(result.text) } : result, live);
-    this.decideCarried(carried);
   }
 
   private settleTurn(n: Assignment, result: RunResult, live?: LiveTurn): void {
@@ -431,12 +425,10 @@ export class Runtime {
     if (result.kind === "needs_input") {
       n.status = "needs_input"; n.question = clip(result.question, BRIEF_MAX); n.lastActivityAt = now;
       if (result.cards?.length) n.cards = result.cards; else delete n.cards;
-      const choice = result.decide?.default?.trim();
-      if (result.decide && n.parentId && !n.cards) n.decide = choice ? { default: clip(choice, BRIEF_MAX) } : {}; else delete n.decide;
+      if (result.decide && n.parentId && !n.cards && this.decidable(n)) n.decide = true; else delete n.decide;
       this.store.update(n, { kind: "parked", at: now, detail: `needs_input${n.decide ? " (its requester decides)" : ""}: ${clip(result.question, DETAIL_MAX)}` });
       this.touch(n);
       this.safe("park", () => this.runner.park(n, n.question ?? ""));
-      if (n.decide && !this.decidable(n)) { this.decideDefault(n); return; }
       if (n.parentId) this.wake(n, "needs_input");
       return;
     }
@@ -482,7 +474,7 @@ export class Runtime {
     if (by) n.answeredBy = by; else delete n.answeredBy;
     const root = n.parentId ? this.store.get(n.rootId) : undefined;
     this.store.transaction(() => {
-      this.store.update(n, { kind: "answered", at: now, detail: `queued: answered${by ? by.kind === "bot" ? ` by ${by.botId}` : " with its default" : ""}` });
+      this.store.update(n, { kind: "answered", at: now, detail: `queued: answered${by ? ` by ${by.botId}` : ""}` });
       if (root && !isTerminal(root)) { root.lastActivityAt = now; this.store.update(root); }
     });
     this.touch(n, ...root ? [root] : []);
@@ -696,17 +688,6 @@ export class Runtime {
   private decidable(n: Assignment): boolean {
     const parent = n.parentId ? this.store.get(n.parentId) : undefined;
     return n.reply !== "none" && parent !== undefined && !isTerminal(parent) && !(!parent.parentId && parent.reply === "poll");
-  }
-
-  private decideDefault(n: Assignment): void {
-    if (n.status === "needs_input" && n.decide) this.answer(n.id, n.decide.default ?? "", { kind: "default" });
-  }
-
-  private decideCarried(ids: readonly string[]): void {
-    for (const id of ids) {
-      const child = this.store.get(id);
-      if (child) this.decideDefault(child);
-    }
   }
 
   private outwardOf(n: Assignment): string[] {

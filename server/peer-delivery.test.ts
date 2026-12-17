@@ -24,9 +24,8 @@ describe("peerDeliveryReceipt", () => {
   });
 
   it("clips a runaway detail and never emits an empty one", () => {
-    const long = peerDeliveryReceipt({ botId: "b", outcome: "queued", detail: "x".repeat(500) });
-    expect(long.detail.length).toBeLessThanOrEqual(200);
-    expect(long.detail.endsWith("…")).toBe(true);
+    const long = peerDeliveryReceipt({ botId: "b", outcome: "queued", detail: "x".repeat(800) });
+    expect(long.detail).toBe(`${"x".repeat(499)}…`);
     const empty = peerDeliveryReceipt({ botId: "b", outcome: "queued", detail: "  \n " });
     expect(empty.detail).toBe("no detail recorded");
   });
