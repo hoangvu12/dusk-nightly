@@ -627,3 +627,134 @@ describe("display components in a UI card", () => {
     expect(part("root")!.textContent).toBe("This video is no longer available");
   });
 });
+
+describe("functions on a UI card", () => {
+  const call = (name: string, args: Record<string, unknown>) => ({ "@call": name, args });
+  const shown = (text: unknown, data: Record<string, unknown>) => {
+    mount(stored([{ id: "root", component: "Text", text }], 1, data));
+    return part("root")!.textContent;
+  };
+
+  it.each<[string, unknown, Record<string, unknown>, string]>([
+    ["formatString", call("formatString", { value: "Table for ${/party} at ${formatDate(value: ${/when}, format: 'h:mm a')}, not \\${this}" }), { party: 2, when: "2026-12-18T19:30" }, "Table for 2 at 7:30 PM, not ${this}"],
+    ["formatNumber", call("formatNumber", { value: { "@path": "/tokens" }, decimals: 1 }), { tokens: 182040 }, "182,040.0"],
+    ["formatNumber without grouping", call("formatNumber", { value: 182040, grouping: false }), {}, "182040"],
+    ["formatCurrency", call("formatCurrency", { value: { "@path": "/cost" }, currency: "usd" }), { cost: 25.99 }, "$25.99"],
+    ["formatDate", call("formatDate", { value: { "@path": "/when" }, format: "EEEE, d MMMM yyyy HH:mm" }), { when: "2026-12-18T19:30" }, "Friday, 18 December 2026 19:30"],
+    ["pluralize", call("pluralize", { value: { "@path": "/count" }, one: "1 guest", other: call("formatString", { value: "${/count} guests" }) }), { count: 3 }, "3 guests"],
+    ["pluralize with zero", call("pluralize", { value: { "@path": "/count" }, zero: "No guests yet", one: "1 guest", other: "guests" }), { count: 0 }, "No guests yet"],
+  ])("shows %s", (_, text, data, expected) => {
+    expect(shown(text, data)).toBe(expected);
+  });
+
+  const checked = async (condition: unknown, version: number, data: Record<string, unknown>) => {
+    mount(stored([
+      { id: "root", component: "Column", children: ["go"] },
+      { id: "go_label", component: "Text", text: "Go" },
+      { id: "go", component: "Button", child: "go_label", action: { event: { name: "go" } }, "@checks": [{ condition, message: "Not yet." }] },
+    ], version, data));
+    await tap("go");
+    return fetchMock.mock.calls.length ? "sent" : host.querySelector('[role="alert"]')?.textContent;
+  };
+  const required = (path: string) => call("required", { value: { "@path": path } });
+
+  it.each<[string, unknown, Record<string, unknown>, Record<string, unknown>]>([
+    ["required", required("/name"), { name: "Ana" }, { name: "" }],
+    ["regex", call("regex", { value: { "@path": "/phone" }, pattern: "^\\d{10}$" }), { phone: "0612345678" }, { phone: "06123" }],
+    ["length", call("length", { value: { "@path": "/code" }, min: 4, max: 6 }), { code: "LUME" }, { code: "LU" }],
+    ["numeric", call("numeric", { value: { "@path": "/party" }, min: 1, max: 8 }), { party: 2 }, { party: 9 }],
+    ["email", call("email", { value: { "@path": "/email" } }), { email: "ana@example.com" }, { email: "ana@example" }],
+    ["and", call("and", { values: [required("/name"), required("/email")] }), { name: "Ana", email: "a@b.co" }, { name: "Ana" }],
+    ["or", call("or", { values: [required("/email"), required("/phone")] }), { phone: "0612345678" }, {}],
+    ["not", call("not", { value: required("/declined") }), {}, { declined: "yes" }],
+  ])("runs a %s check on a Button: it sends when the check passes and shows the check's message when it fails", async (_, condition, passing, failing) => {
+    expect(await checked(condition, 1, failing)).toBe("Not yet.");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await checked(condition, 2, passing)).toBe("sent");
+  });
+
+  const type = (element: HTMLInputElement, value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const actionsSent = () => fetchMock.mock.calls.filter(([path]) => path.endsWith("/messages"));
+
+  it("shows why a Button's required or email check fails and sends nothing until the entry is fixed", async () => {
+    mount(stored([
+      { id: "root", component: "Column", children: ["email", "send"] },
+      { id: "email", component: "TextField", label: "Email", value: { "@path": "/email" } },
+      { id: "send_label", component: "Text", text: "Send the menu" },
+      { id: "send", component: "Button", child: "send_label", action: { event: { name: "send_menu" } }, "@checks": [
+        { condition: required("/email"), message: "Enter your email." },
+        { condition: call("email", { value: { "@path": "/email" } }), message: "That email does not look right." },
+      ] },
+    ], 1, { email: "" }));
+    await tap("send");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Enter your email.");
+    const field = part("email")!.querySelector("input")!;
+    await type(field, "ana@example");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    await tap("send");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("That email does not look right.");
+    expect(actionsSent()).toEqual([]);
+    await type(field, "ana@example.com");
+    await tap("send");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(actionsSent().map(([, init]) => JSON.parse(String(init?.body)).uiAction)).toEqual([{ messageId: "u1", componentId: "send", version: 1 }]);
+  });
+
+  it("says a failed check needs fixing when the check has no message of its own", async () => {
+    mount(stored([
+      { id: "root", component: "Button", child: "label", action: { event: { name: "go" } }, "@checks": [{ condition: required("/name") }] },
+      { id: "label", component: "Text", text: "Go" },
+    ], 2, {}));
+    await tap("root");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Check what you entered and try again.");
+  });
+
+  const RUNS = [
+    { day: "Dec 11", engine: "Claude", task: "Inbox digest" },
+    { day: "Dec 12", engine: "Codex", task: "Fix flaky test suite" },
+    { day: "Dec 13", engine: "Pi", task: "Price watch: headphones" },
+    { day: "Dec 14", engine: "Claude", task: "Refactor billing module" },
+  ];
+  const filteredTable = (picker: Record<string, unknown>, operator: string) => [
+    { id: "root", component: "Column", children: ["pick", "runs"] },
+    { id: "pick", ...picker },
+    { id: "runs", component: "Table", columns: [{ header: "Day", field: "day" }, { header: "Task", field: "task" }],
+      rows: call("filter", { array: { "@path": "/runs" }, field: picker.component === "TextField" ? "task" : "engine", operator, value: { "@path": "/pick" } }) },
+  ];
+  const tasks = () => [...part("runs")!.querySelectorAll("tbody tr")].map((row) => row.children[1]!.textContent);
+
+  it("narrows a Table at once when a ChoicePicker bound to its filter changes, with no card action sent", async () => {
+    mount(stored(filteredTable({ component: "ChoicePicker", label: "Engine", variant: "multipleSelection", displayStyle: "chips",
+      options: [{ label: "Claude", value: "Claude" }, { label: "Codex", value: "Codex" }, { label: "Pi", value: "Pi" }], value: { "@path": "/pick" } }, "equals"), 1, { pick: [], runs: RUNS }, false, DUSK));
+    expect(tasks()).toEqual(["Inbox digest", "Fix flaky test suite", "Price watch: headphones", "Refactor billing module"]);
+    await act(() => part("pick")!.querySelector<HTMLInputElement>('input[value="Claude"]')!.click());
+    expect(tasks()).toEqual(["Inbox digest", "Refactor billing module"]);
+    await act(() => part("pick")!.querySelector<HTMLInputElement>('input[value="Pi"]')!.click());
+    expect(tasks()).toEqual(["Inbox digest", "Price watch: headphones", "Refactor billing module"]);
+    expect(actionsSent()).toEqual([]);
+  });
+
+  it("narrows a Table as the person types in a search field bound to a contains filter", async () => {
+    mount(stored(filteredTable({ component: "TextField", label: "Search runs", value: { "@path": "/pick" } }, "contains"), 1, { pick: "", runs: RUNS }, false, DUSK));
+    await type(part("pick")!.querySelector("input")!, "fix");
+    expect(tasks()).toEqual(["Fix flaky test suite"]);
+    await type(part("pick")!.querySelector("input")!, "zzz");
+    expect(part("runs")!.textContent).toContain("This table has no data rows.");
+    expect(actionsSent()).toEqual([]);
+  });
+
+  it("opens an openUrl Button's address on a press and sends no card action", async () => {
+    const opened = vi.spyOn(window, "open").mockReturnValue(null);
+    mount(stored([
+      { id: "root", component: "Button", child: "label", action: { functionCall: call("openUrl", { url: { "@path": "/menu" } }) } },
+      { id: "label", component: "Text", text: "See the menu" },
+    ], 1, { menu: "https://example.com/menu" }));
+    await tap("root");
+    expect(opened).toHaveBeenCalledWith("https://example.com/menu", "_blank", "noopener,noreferrer");
+    expect(fetchMock).not.toHaveBeenCalled();
+    opened.mockRestore();
+  });
+});

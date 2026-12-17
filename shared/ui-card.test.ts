@@ -342,3 +342,57 @@ describe("parseShowUi with inputs", () => {
       .toBe('component "seating": options has the value "in" twice.');
   });
 });
+
+describe("parseShowUi with functions", () => {
+  const text = (value: unknown, catalogId = BASIC) => [
+    { version: "1.0", createSurface: { surfaceId: "s", catalogId, dataModel: { runs: [] } } },
+    { version: "1.0", updateComponents: { surfaceId: "s", components: [{ id: "root", component: "Text", text: value }] } },
+  ];
+  const button = (extra: Record<string, unknown>) => card([
+    { id: "root", component: "Button", child: "label", action: { event: { name: "go" } }, ...extra },
+    { id: "label", component: "Text", text: "Go" },
+  ]);
+  const FUNCTIONS = "required, regex, length, numeric, email, formatString, formatNumber, formatCurrency, formatDate, pluralize, openUrl, and, or, not, and from dusk's catalog filter";
+
+  it("names an unknown function, in a field or inside a formatString", () => {
+    expect(refusal(text({ "@call": "upper", args: { value: "x" } }))).toBe(`component "root": text unknown function "upper". This card can call ${FUNCTIONS}.`);
+    expect(refusal(text({ "@call": "formatString", args: { value: "Hi ${upper(value: ${/name})}" } })))
+      .toBe(`component "root": text formatString args.value unknown function "upper". This card can call ${FUNCTIONS}.`);
+  });
+
+  it("names a function's missing or unknown argument", () => {
+    expect(refusal(text({ "@call": "formatCurrency", args: { value: 3 } }))).toBe('component "root": text formatCurrency needs args.currency.');
+    expect(refusal(text({ "@call": "formatNumber", args: { value: 3, places: 2 } }))).toBe('component "root": text formatNumber has no argument "places".');
+  });
+
+  it("refuses a regex outside A2UI's dialect or one that could run for a very long time", () => {
+    const regex = (pattern: string) => button({ "@checks": [{ condition: { "@call": "regex", args: { value: { "@path": "/code" }, pattern } } }] });
+    expect(parseShowUi(regex("^[a-z]+@[a-z]+\\.com$")).ok).toBe(true);
+    expect(parseShowUi(regex("^(?=.*\\d).{8,}$")).ok).toBe(true);
+    expect(refusal(regex("(a+)+$"))).toBe('component "root": @checks[0].condition regex args.pattern could run for a very long time: it repeats a part that already repeats without limit.');
+    expect(refusal(regex("(a|ab)*c"))).toMatch(/could run for a very long time: it repeats a choice/);
+    expect(refusal(regex("\\d+\\s*\\d+"))).toMatch(/could run for a very long time: two parts next to each other/);
+    expect(refusal(regex("(\\w)\\1"))).toMatch(/A2UI regex dialect does not allow: backreferences/);
+  });
+
+  it("takes filter only from dusk's catalog", () => {
+    const filter = { "@call": "filter", args: { array: { "@path": "/runs" }, field: "engine", operator: "equals", value: "Claude" } };
+    expect(refusal(text(filter))).toBe(`component "root": text "filter" is in dusk's catalog; set catalogId on createSurface, or catalogId on this call, to ${DUSK}.`);
+    expect(parseShowUi(text(filter, DUSK)).ok).toBe(true);
+    expect(refusal(text({ ...filter, args: { ...filter.args, operator: "sortBy" } }, DUSK))).toBe('component "root": text filter args.operator must be one of equals, notEquals, contains.');
+  });
+
+  it("runs openUrl only from a Button's press", () => {
+    expect(refusal(text({ "@call": "openUrl", args: { url: "https://example.com" } })))
+      .toBe('component "root": text openUrl runs only when the person presses a Button: action {"functionCall": {"@call": "openUrl", ...}}.');
+    expect(parseShowUi(button({ action: { functionCall: { "@call": "openUrl", args: { url: "https://example.com/menu" } } } })).ok).toBe(true);
+    expect(refusal(button({ action: { functionCall: { "@call": "openUrl", args: { url: "file:///etc/passwd" } } } })))
+      .toBe('component "root": action openUrl args.url must be an http:// or https:// address, a data binding or a function call.');
+  });
+
+  it("takes @checks on a Button and points checks on an input to the Button", () => {
+    expect(parseShowUi(button({ "@checks": [{ condition: { "@call": "required", args: { value: { "@path": "/name" } } }, message: "Enter a name." }] })).ok).toBe(true);
+    expect(refusal(card([{ id: "root", component: "CheckBox", label: "Terms", value: { "@path": "/terms" }, "@checks": [{ condition: { "@path": "/terms" } }] }])))
+      .toBe('component "root": @checks is only for a Button for now; put the checks on the Button that sends what the person entered.');
+  });
+});

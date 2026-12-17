@@ -5,8 +5,11 @@ import { isRecord, type JsonValue } from "../../../shared/json";
 import { cn } from "@/lib/cn";
 import { friendlyError } from "@/lib/plain-error";
 import { randomUuid } from "@/lib/random-uuid";
+import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
-import { UI_INPUTS, UI_ROOT_SCOPE, uiButtonLabel, uiChildIds, uiChildren, uiHeading, uiInputWrite, uiString, type UiCardPayload, type UiComponent, type UiScope } from "../../../shared/ui-card";
+import {
+  UI_INPUTS, UI_ROOT_SCOPE, uiButtonLabel, uiButtonLink, uiChildIds, uiChildren, uiFailedCheck, uiHeading, uiInputWrite, uiString, type UiCardPayload, type UiComponent, type UiScope,
+} from "../../../shared/ui-card";
 import { ASK_CARD_LIFT, ASK_CARD_RING } from "../AskCard";
 import { formCloseCls, GrokDialog } from "../ui/GrokDialog";
 import { SegmentedTabs } from "../ui/SegmentedTabs";
@@ -47,7 +50,7 @@ interface Tap extends UiInputPlace {
   components: ReadonlyMap<string, UiComponent>;
   card: UiCardPayload;
   pending?: string;
-  tap(componentId: string, scope: UiScope): void;
+  tap(componentId: string, scope: UiScope): boolean;
   imagesAllowed: boolean;
   allowImages(): void;
 }
@@ -117,7 +120,7 @@ function UiNode({ id, scope, at, opens }: Place & { opens?: () => void }): React
           aria-busy={busy || undefined}
           aria-label={accessibleLabel(component)}
           onClick={(event) => {
-            if (!opens) return at.tap(id, scope);
+            if (!opens) return void at.tap(id, scope);
             event.currentTarget.focus();
             opens();
           }}
@@ -200,7 +203,14 @@ function UiModal({ id, scope, at }: Place) {
   const trigger = String(component.trigger);
   const [open, setOpen] = useState(false);
   const button = at.components.get(trigger);
-  const inside: Tap = { ...at, tap: (componentId, where) => { setOpen(false); at.tap(componentId, where); } };
+  const inside: Tap = {
+    ...at,
+    tap: (componentId, where) => {
+      const went = at.tap(componentId, where);
+      if (went) setOpen(false);
+      return went;
+    },
+  };
   useEffect(() => {
     if (!open) return;
     // a browser's default for a press on the scrim blurs whatever the closing dialog handed focus back to
@@ -355,6 +365,7 @@ function UiCard({ botId, threadId, messageId, card: stored, name, notice, onStal
   }, []);
 
   const enter = (componentId: string, scope: UiScope, value: JsonValue) => {
+    setProblem(undefined);
     setDataModel((data) => {
       const written = uiInputWrite({ components: stored.components, dataModel: data }, { componentId, value, ...(scope.path ? { scope: scope.path } : {}) });
       return written.ok ? written.value : data;
@@ -373,11 +384,19 @@ function UiCard({ botId, threadId, messageId, card: stored, name, notice, onStal
   }, [botBusy, pending, accepted]);
 
   const tap = (componentId: string, scope: UiScope) => {
-    if (sending.current) return;
+    if (sending.current) return false;
+    const button = components.get(componentId)!;
+    const unmet = uiFailedCheck(card, button, scope);
+    setProblem(unmet && (unmet.message ?? t("uiCard.checkFailed")));
+    if (unmet) return false;
+    const link = uiButtonLink(card, button, scope);
+    if (link !== undefined) {
+      if (link) void openExternalLink(link);
+      return true;
+    }
     sending.current = true;
     turnSeen.current = false;
     setPending(tapKey(componentId, scope));
-    setProblem(undefined);
     void save().then((saveFailure) => saveFailure ?? api(`/api/bots/${botId}/messages`, {
       method: "POST",
       body: JSON.stringify({ threadId, sendId: randomUuid(), uiAction: { messageId, componentId, version: card.version, ...(scope.path ? { scope: scope.path } : {}) } }),
@@ -391,6 +410,7 @@ function UiCard({ botId, threadId, messageId, card: stored, name, notice, onStal
       setPending(undefined);
       setProblem(failure);
     });
+    return true;
   };
 
   const root = components.get("root");

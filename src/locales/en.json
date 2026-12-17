@@ -7026,6 +7026,7 @@
   "uiCard.more": "One more",
   "uiCard.date": "Date for {label}",
   "uiCard.time": "Time for {label}",
+  "uiCard.checkFailed": "Check what you entered and try again.",
   "widget.days.everyDay": "Every day",
   "widget.days.weekdays": "Weekdays",
   "widget.days.weekends": "Weekends",

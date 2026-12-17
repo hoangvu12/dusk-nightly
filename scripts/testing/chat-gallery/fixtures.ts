@@ -4,7 +4,8 @@ import type { Message } from "../../../src/state/store";
 import { CUSTOM_SECRET_TARGET } from "../../../shared/credential-request";
 import { WIDGET_SAMPLES } from "../../../shared/widget-samples";
 import { parseWidgetInput, widgetToText, type WidgetPayload } from "../../../shared/widget";
-import { parseShowUi, UI_BASIC_CATALOG, UI_DUSK_CATALOG, uiCardText, type UiCardPayload } from "../../../shared/ui-card";
+import { parseShowUi, uiCardText, type UiCardPayload } from "../../../shared/ui-card";
+import { UI_BASIC_CATALOG, UI_DUSK_CATALOG } from "../../../shared/ui-card-functions";
 import { ADVANCED_SCENARIOS } from "./advanced-fixtures";
 import type { ChatArtifactCard } from "../../../shared/artifacts";
 
@@ -115,6 +116,44 @@ const PREFERENCES = [
   { id: "course", component: "ChoicePicker", label: "Usual first course", options: [{ label: "Antipasti", value: "antipasti" }, { label: "Soup", value: "soup" }, { label: "Salad", value: "salad" }], value: { "@path": "/likes/course" } },
   { id: "send_label", component: "Text", text: "Save" },
   { id: "send", component: "Button", child: "send_label", variant: "primary", action: { event: { name: "save" } } },
+];
+
+const RUNS_BY_ENGINE = [
+  { id: "root", component: "Card", child: "body" },
+  { id: "body", component: "Column", children: ["title", "limit", "engine", "runs"] },
+  { id: "title", component: "Text", text: "#### Runs this week" },
+  { id: "limit", component: "Text", variant: "caption", text: { "@call": "formatString", args: {
+    value: "${formatCurrency(value: ${/used}, currency: 'USD')} of ${formatCurrency(value: ${/limit}, currency: 'USD', decimals: 0)} used this month",
+  } } },
+  { id: "engine", component: "ChoicePicker", label: "Engine", variant: "multipleSelection", displayStyle: "chips",
+    options: [{ label: "Claude", value: "Claude" }, { label: "Codex", value: "Codex" }, { label: "Pi", value: "Pi" }], value: { "@path": "/engine" } },
+  { id: "runs", component: "Table", "@accessibility": { label: "Runs this week" },
+    columns: [{ header: "Day", field: "day" }, { header: "Engine", field: "engine" }, { header: "Task", field: "task" }, { header: "Cost", field: "cost", align: "end" }],
+    rows: { "@call": "filter", args: { array: { "@path": "/runs" }, field: "engine", operator: "equals", value: { "@path": "/engine" } } } },
+];
+const RUNS_THIS_WEEK = {
+  used: 186.4, limit: 300, engine: [],
+  runs: [
+    { day: "Dec 11", engine: "Claude", task: "Inbox digest", cost: "$2.10" },
+    { day: "Dec 11", engine: "Pi", task: "Price watch: headphones", cost: "$0.18" },
+    { day: "Dec 12", engine: "Claude", task: "Refactor billing module", cost: "$7.40" },
+    { day: "Dec 12", engine: "Codex", task: "Fix flaky test suite", cost: "$3.20" },
+    { day: "Dec 13", engine: "Codex", task: "Move config to env", cost: "$4.15" },
+    { day: "Dec 14", engine: "Claude", task: "Weekly report", cost: "$5.59" },
+  ],
+};
+
+const MENU_BY_EMAIL = [
+  { id: "root", component: "Card", child: "body" },
+  { id: "body", component: "Column", children: ["title", "email", "actions"] },
+  { id: "title", component: "Text", text: "#### Get the Osteria Lume menu" },
+  { id: "email", component: "TextField", label: "Email", placeholder: "you@example.com", value: { "@path": "/email" } },
+  { id: "actions", component: "Row", justify: "end", children: ["send"] },
+  { id: "send_label", component: "Text", text: "Send the menu" },
+  { id: "send", component: "Button", child: "send_label", variant: "primary", action: { event: { name: "send_menu" } }, "@checks": [
+    { condition: { "@call": "required", args: { value: { "@path": "/email" } } }, message: "Enter the email to send it to." },
+    { condition: { "@call": "email", args: { value: { "@path": "/email" } } }, message: "That email does not look complete. Check the part after the @." },
+  ] },
 ];
 
 const secret = (overrides: Partial<NonNullable<Message["secret"]>> = {}): NonNullable<Message["secret"]> => ({
@@ -330,6 +369,18 @@ const RAW_SCENARIOS: GalleryScenario[] = [
       user("Book table"),
       bot("Booked. Osteria Lume has you down for Friday at 19:30."),
       uiCard(BOOKING_FORM, { version: 2, done: true }, { catalogId: UI_DUSK_CATALOG, dataModel: { booking: { ...BOOKING_PICKED.booking, note: "Window seat if possible", texts: true } } }),
+    ],
+  },
+  {
+    id: "ui-card-functions",
+    title: "UI cards: a filter chip narrowing a table, and a Button whose email check fails",
+    messages: () => [
+      user("How much have my bots used this week?"),
+      bot("Here are this week's runs. Tap an engine to narrow the table down."),
+      uiCard(RUNS_BY_ENGINE, { version: 1 }, { catalogId: UI_DUSK_CATALOG, dataModel: RUNS_THIS_WEEK }),
+      user("Can Osteria Lume send me their menu?"),
+      bot("They can email it. Put in your address and tap Send the menu."),
+      uiCard(MENU_BY_EMAIL, { version: 1 }, { dataModel: { email: "ana@example" } }),
     ],
   },
   {
