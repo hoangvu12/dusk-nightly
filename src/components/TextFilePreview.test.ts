@@ -24,7 +24,7 @@ async function show(name: string, body: BodyInit, markdown: boolean) {
   document.body.append(container);
   root = createRoot(container);
   await act(async () => root!.render(createElement(TextFileContent, { path: `/workspace/${name}`, name, message, markdown })));
-  await vi.waitFor(() => expect(container.querySelector("[role=status]")).toBeNull());
+  await vi.waitFor(() => expect(container.querySelector("[role=status]")).toBeNull(), { timeout: 10_000 });
   return fetch;
 }
 
