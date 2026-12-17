@@ -286,6 +286,20 @@ export class LoginStore {
     this.write(Object.keys(grants).length ? { ...rest, onePasswordGrants: grants } : rest);
   }
 
+  handOver(from: string, to: string): void {
+    const data = this.read();
+    const holds = (bots: LoginBots): bots is string[] => bots !== "all" && bots.includes(from);
+    const moved = (bots: LoginBots) => holds(bots) ? [...new Set(bots.map((bot) => bot === from ? to : bot))] : bots;
+    const grants = data.onePasswordGrants;
+    if (!data.logins.some((login) => holds(login.bots)) && !Object.values(grants ?? {}).some(holds)) return;
+    const at = this.now();
+    this.write({
+      ...data,
+      logins: data.logins.map((login) => holds(login.bots) ? { ...login, bots: moved(login.bots), updatedAt: at } : login),
+      ...(grants ? { onePasswordGrants: Object.fromEntries(Object.entries(grants).map(([vault, bots]) => [vault, moved(bots)])) } : {}),
+    });
+  }
+
   secretValues(): string[] {
     const data = this.read();
     return [

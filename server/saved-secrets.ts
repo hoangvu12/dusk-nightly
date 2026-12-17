@@ -334,6 +334,15 @@ export class SavedSecretStore {
     this.write({ ...data, secrets });
   }
 
+  handOver(from: string, to: string): void {
+    if (!this.ready()) return;
+    const data = this.read();
+    if (!data.secrets.some((record) => record.bots.includes(from))) return;
+    const at = this.now();
+    this.write({ ...data, secrets: data.secrets.map((record) => record.bots.includes(from)
+      ? { ...record, bots: [...new Set(record.bots.map((bot) => bot === from ? to : bot))], updatedAt: at } : record) });
+  }
+
   /** Every value, for held-secret redaction; nothing while the key is unknown. */
   secretValues(): string[] {
     if (!this.ready()) return [];

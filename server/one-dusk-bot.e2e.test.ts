@@ -34,24 +34,31 @@ const texts = async (server: LinkedServer, botId: string, threadId: string) => (
 const devices = async (server: LinkedServer): Promise<Array<{ id: string; online: boolean }>> => (await api(server, "GET", "/api/devices")).body.devices;
 const failedMoves = (server: LinkedServer) => readFileSync(server.logPath, "utf8").split("\n").filter((line) => line.startsWith("device move: ") && line.includes(" did not move to "));
 
+const homeOutsideBefore = process.env.DUSK_VERIFY_HOME_OUTSIDE;
+
 beforeAll(async () => {
+  process.env.DUSK_VERIFY_HOME_OUTSIDE = "1";
   linked = await launchLinkedServers(["home", "laptop-c", "server-a"]);
   [home, laptopC, serverA] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
 }, 120_000);
 
 afterAll(async () => {
   await linked?.close();
+  if (homeOutsideBefore === undefined) delete process.env.DUSK_VERIFY_HOME_OUTSIDE;
+  else process.env.DUSK_VERIFY_HOME_OUTSIDE = homeOutsideBefore;
 }, 60_000);
 
 describe("one dusk bot, on Home", () => {
   let oldThread: string;
   let homeDusk: string;
 
-  it("keeps an old Device's dusk bot chats under Home's dusk bot, readable from every app, and removes that bot", async () => {
+  it("keeps an old Device's dusk bot chats, saved secrets and logins under Home's dusk bot, readable from every app, and removes that bot", async () => {
     const serverADusk = (await ownRecords(serverA)).find((bot) => bot.defaultBot)!;
     oldThread = serverADusk.threadId;
     expect((await api(serverA, "POST", `/api/bots/${serverADusk.id}/messages`, { text: OLD_CHAT, threadId: oldThread })).status).toBeLessThan(300);
     await expect.poll(() => texts(serverA, serverADusk.id, oldThread), POLL).toContain(OLD_CHAT);
+    expect((await api(serverA, "POST", "/api/saved-secrets", { label: "Shop API key", bots: [serverADusk.id], value: "fake-shop-key-7c2e" })).status).toBe(200);
+    expect((await api(serverA, "POST", "/api/logins", { site: "example.com", username: "owner", password: "fake-password-5d1a", bots: [serverADusk.id] })).status).toBe(201);
     homeDusk = (await ownRecords(home)).find((bot) => bot.defaultBot)!.id;
 
     expect((await api(home, "PUT", "/api/home", { home: home.id })).status).toBe(200);
@@ -62,6 +69,8 @@ describe("one dusk bot, on Home", () => {
         .toMatchObject({ hostedOn: serverA.id, archivedAt: expect.any(Number) });
       expect(await opened(server, homeDusk, oldThread)).toMatchObject({ bot: { id: homeDusk, threadId: oldThread }, texts: expect.arrayContaining([OLD_CHAT]) });
     }
+    expect((await api(home, "GET", "/api/saved-secrets")).body.secrets).toMatchObject([{ label: "Shop API key", bots: [homeDusk] }]);
+    expect((await api(home, "GET", "/api/logins")).body.logins).toMatchObject([{ username: "owner", bots: [homeDusk] }]);
   }, 120_000);
 
   it("leaves a fresh Device joining Home with no dusk bot of its own, also after a restart", async () => {

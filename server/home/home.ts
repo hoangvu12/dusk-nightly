@@ -39,7 +39,7 @@ export const savedHome = (dataDir: string): string | null => load(join(dataDir, 
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export function startHome(deps: { dataDir: string; link: DeviceLink; docs: SharedDoc[]; tookOver?(previousHome: string): Promise<void>; now?(): number }): { routes: RouteHandler; state(): HomeState; home(): string | null; chosenAt(): number } {
+export function startHome(deps: { dataDir: string; link: DeviceLink; docs: SharedDoc[]; tookOver?(previousHome: string): Promise<void>; now?(): number }): { routes: RouteHandler; state(): HomeState; home(): string | null; chosenAt(): number; holdsForHome(): boolean } {
   const { link, docs } = deps;
   const now = deps.now ?? Date.now;
   const file = join(deps.dataDir, "home.json");
@@ -231,6 +231,7 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
     state: () => ({ home: state.home, isHome: isHome() }),
     home: () => state.home,
     chosenAt: () => state.at,
+    holdsForHome: () => docs.some((doc) => doc.handToHome?.heldHere()),
     routes: async ({ req, res, path, method, json, readBody }) => {
       if (path !== "/api/home") return PASS;
       if (method === "GET") return json(res, 200, view());
