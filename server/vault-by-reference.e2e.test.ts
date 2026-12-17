@@ -74,6 +74,26 @@ describe.skipIf(process.platform === "win32")("The Vault by reference", () => {
     }
   }, 90_000);
 
+  it("types a saved password into the browser by placeholder: the field gets it, and the bot's result shows it masked", async () => {
+    browser.page.field("#password").value = "";
+    const bot = (await api(laptopC, "/api/bots", { method: "POST", body: { name: "Typist" } })).body.bot;
+    expect((await api(laptopC, `/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "browser", browserProfile: "guest" } })).status).toBe(200);
+    writeFileSync(laptopC.planPath, JSON.stringify({ [bot.id]: { turns: [{ steps: [
+      { tool: "use_secret", arguments: { name: "example.com", field: "password" }, capture: { password: "(⟦dusk:[A-Z0-9_]+:[0-9a-f]{16}⟧)" } },
+      { server: "browser", tool: "agent_browser_eval", arguments: { script: "document.querySelector('#password').value = '{{password}}'" } },
+    ], reply: "Typed." }] } }));
+
+    await runControlDusk(["send", "--bot", bot.id, "--task", bot.threadId, "--text", "Type my example.com password.", "--url", laptopC.url]);
+    await expect.poll(() => evidence(laptopC).length, { timeout: 30_000 }).toBe(2);
+    expect(browser.page.field("#password").value).toBe(PASSWORD);
+    const typed = evidence(laptopC)[1].evidence.find((entry: any) => entry.step?.tool === "agent_browser_eval");
+    expect(JSON.stringify(typed.response)).toContain("••••••");
+    expect(JSON.stringify(typed.response)).not.toContain(PASSWORD);
+    const transcript = JSON.stringify((await api(laptopC, `/api/threads/${bot.threadId}/messages?limit=200`)).body);
+    expect(transcript).toContain("🔑 Typist used example.com login on laptop-c");
+    expect(transcript).not.toContain(PASSWORD);
+  }, 90_000);
+
   it("reads no login or secret on another Device while Home is stopped", async () => {
     await home.stop();
     await expect.poll(async () => (await api<HomeView>(laptopC, "/api/home")).body.reachable, { timeout: 20_000 }).toBe(false);
