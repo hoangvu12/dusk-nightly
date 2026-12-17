@@ -3,6 +3,7 @@
 //   FAKE_PI_MODE  happy (default) | tooluse | priced | priced-stop | permission | interleave | question-select | question-input
 //     | turn-error | no-models | exit-early | compaction | compaction-recovery
 //     | compaction-recovery-upstream | prompt-reject | omp-chunk
+//     | command (its bash tool runs FAKE_PI_COMMAND_FILE's command, read again each turn)
 //     | session-slow (answers new_session after FAKE_PI_SESSION_DELAY_MS, default 800, and dumps {sessionReplied})
 //   FAKE_PI_MODELS  provider/model pairs (default "ollama-cloud/glm-5.2,openai/gpt-4o")
 //   FAKE_PI_DUMP  path to append {argv, env} JSON to
@@ -10,6 +11,7 @@
 //   FAKE_PI_STEER_REFUSE  answer a steer with an explicit success:false
 //   FAKE_PI_STEER_OUT_OF_ORDER  hold the first steer until a second arrives, then refuse the first and accept the second
 
+import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
 const mode = process.env.FAKE_PI_MODE ?? "happy";
@@ -183,6 +185,20 @@ const streamCompactionRecoveryUpstreamTurn = () => {
     send({ type: "agent_end", willRetry: false });
     send({ type: "agent_settled" });
   }, 30);
+};
+
+const streamCommandTurn = () => {
+  const command = readFileSync(process.env.FAKE_PI_COMMAND_FILE ?? "", "utf8").trim();
+  send({ type: "agent_start" });
+  send({ type: "turn_start" });
+  send({ type: "tool_execution_start", toolCallId: "call_1", toolName: "bash", args: { command } });
+  const ran = spawnSync("/bin/sh", ["-c", command], { encoding: "utf8", timeout: 30_000 });
+  send({ type: "tool_execution_end", toolCallId: "call_1", toolName: "bash", isError: ran.status !== 0, result: { content: [{ type: "text", text: `${ran.stdout ?? ""}${ran.stderr ?? ""}` }] } });
+  send({ type: "turn_end", message: { stopReason: "toolUse", usage: { input: 5, output: 1 } }, usage: { input: 5, output: 1 } });
+  send({ type: "turn_start" });
+  send({ type: "message_update", usage: { input: 0, output: 0 }, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "done" } });
+  send({ type: "turn_end", message: { stopReason: "end_turn", usage: { input: 12, output: 2 } }, usage: { input: 12, output: 2 } });
+  send({ type: "agent_end" });
 };
 
 const streamToolTurn = () => {
@@ -377,6 +393,7 @@ function handle(cmd: any) {
       }
       send({ type: "response", command: "prompt", success: true });
       if (mode === "tooluse") streamToolTurn();
+      else if (mode === "command") streamCommandTurn();
       else if (mode === "priced") streamPricedTurn();
       else if (mode === "priced-stop") startPricedToolTurn();
       else if (mode === "permission") streamPermissionTurn();

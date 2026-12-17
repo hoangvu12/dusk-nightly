@@ -20,7 +20,8 @@
 //   FAKE_CODEX_DUMP  path for {pid, argv, env, calls, decision}
 //   FAKE_CODEX_ACTION_LOG  early-tool-timeout/error: append an action before turn/start times out or fails
 //   FAKE_CODEX_ECHO_INPUT  "1": echo turn/start's input back as a userMessage item, as codex-cli 0.164.0 does
-//   FAKE_CODEX_COMMAND  the happy turn's one call, this command (default: "ls -la" and a web search);
+//   FAKE_CODEX_COMMAND  the happy turn's one call, this command (default: "ls -la" and a web search); FAKE_CODEX_COMMAND_FILE
+//     the same, read again each turn; FAKE_CODEX_RUN_COMMAND "1": runs it with sh -c and reports its output;
 //     FAKE_CODEX_COMMAND_OUTPUT  JSON chunks it prints as item/commandExecution/outputDelta notifications, one every
 //     FAKE_CODEX_COMMAND_OUTPUT_MS (default all at once); FAKE_CODEX_COMMAND_GATE  the turn finishes once this file exists
 //   FAKE_CODEX_PATCH_BYTES  each turn first writes web/index.html by apply_patch, streamed as two
@@ -66,7 +67,7 @@
 //     later, and the dump records mcpReadyAtTurnStart
 //   FAKE_CODEX_ROLLOUT  rollout path thread/start and thread/resume report as `thread.path`; each happy turn appends a
 //     namespace-less function_call for retry_thread and codex's "unsupported call: retry_thread" output to it
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 
 const mode = process.env.FAKE_CODEX_MODE ?? "happy";
@@ -937,8 +938,14 @@ process.stdin.on("data", (chunk) => {
               "-Command",
               `"Get-Content -Raw -LiteralPath 'C:\\Users\\Ada\\workspaces\\${"very-long-folder\\".repeat(8)}NOTES.md'"`,
             ].join(" ")
-          : process.env.FAKE_CODEX_COMMAND || "ls -la";
+          : (process.env.FAKE_CODEX_COMMAND_FILE ? readFileSync(process.env.FAKE_CODEX_COMMAND_FILE, "utf8").trim() : process.env.FAKE_CODEX_COMMAND) || "ls -la";
         notify("item/started", { item: { id: "i1", type: "commandExecution", command } });
+        if (process.env.FAKE_CODEX_RUN_COMMAND === "1") {
+          const ran = spawnSync("/bin/sh", ["-c", command], { encoding: "utf8", timeout: 30_000 });
+          const output = `${ran.stdout ?? ""}${ran.stderr ?? ""}`;
+          notify("item/commandExecution/outputDelta", { itemId: "i1", delta: output });
+          notify("item/completed", { item: { id: "i1", type: "commandExecution", command, status: "completed", aggregatedOutput: output, exitCode: ran.status } });
+        }
         const printed = JSON.parse(process.env.FAKE_CODEX_COMMAND_OUTPUT ?? "[]") as string[];
         const every = Number(process.env.FAKE_CODEX_COMMAND_OUTPUT_MS) || 0;
         printed.forEach((delta, index) => {
@@ -946,7 +953,7 @@ process.stdin.on("data", (chunk) => {
           if (every > 0) setTimeout(print, every * (index + 1));
           else print();
         });
-        if (!process.env.FAKE_CODEX_COMMAND) notify("item/started", { item: { id: "w1", type: "webSearch", query: "dusk bot" } });
+        if (!process.env.FAKE_CODEX_COMMAND && !process.env.FAKE_CODEX_COMMAND_FILE) notify("item/started", { item: { id: "w1", type: "webSearch", query: "dusk bot" } });
         const reviewOnce = process.env.FAKE_CODEX_REVIEW_ONCE_FILE;
         if (process.env.FAKE_CODEX_REVIEW_EVENTS && (!reviewOnce || !existsSync(reviewOnce))) {
           if (reviewOnce) writeFileSync(reviewOnce, "1");
