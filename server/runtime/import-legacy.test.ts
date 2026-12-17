@@ -107,7 +107,7 @@ describe("importLegacyDelegations", () => {
       origin: { kind: "person", source: "chat", ref: "chief-chat", quote: "Ship it" },
       requester: { kind: "bot_turn", botId: "chief", threadId: "chief-chat" },
       assignee: { botId: "chief", destination: { kind: "standing_thread", threadId: "chief-chat" } },
-      budgets: { since: NOW, requests: 0, executions: 0, wakes: 0 }, createdAt: T0 + 10, lastActivityAt: NOW, level: "ask", levelSource: "own" });
+      createdAt: T0 + 10, lastActivityAt: NOW, level: "ask", levelSource: "own" });
     expect(store.events("legacy-chief-chat").map((e) => e.kind)).toEqual(["enqueued", "started", "waiting"]);
     expect(store.get("task-1")).toMatchObject({ status: "queued", depth: 1, parentId: "legacy-chief-chat", rootId: "legacy-chief-chat", brief: "Build it",
       mode: "work", reply: "resume", approved: true, executions: 0, createdAt: T0 + 10, lastActivityAt: NOW, level: "ask", levelSource: "own",

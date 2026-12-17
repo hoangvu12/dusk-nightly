@@ -13,7 +13,6 @@ import type { Answerer, Assignment, EndResult, Origin, Owner, Reply, Requester, 
 import { sameRequest } from "./same-request.ts";
 
 const WRONG_SPEAKER = "The handoff belongs to a different room speaker";
-const ALREADY_COMPLETED = "This agent already completed your assignment. Do not send acknowledgements or approvals as new work. Finish with your decision; results return automatically. Only use rework=true for concrete additional work.";
 /** A stop with no other cause is the person's own. */
 const STOPPED_BY_USER = "Stopped by user";
 /** How long a person's stop holds against the same request coming back. */
@@ -105,19 +104,8 @@ function announcingWrites(store: RuntimeStore, wrote: () => void): RuntimeStore 
     markDelivered: announced(store.markDelivered), prune: announced(store.prune) };
 }
 
-/** A request back to a bot that waits on the asker's answer would leave each waiting on the other, as two bots did on a real
- * day, each then working the same problem with its own plan. The waiting request's words are not repeated: it may come from
- * another person's private chat. */
-const crossed = (asker: string, request: Assignment): string => `@${asker} is already waiting on you: it handed you a request (assignment ${
-  request.id}), and ${request.status === "queued" ? "that has not reached you yet" : request.status === "running" ? "you are answering it in another conversation now"
-  : "you have not finished it yet"}. Asking @${asker} for something now would leave each of you waiting on the other, so this was not sent. Answer the person here from what you know; @${
-  asker}'s request reaches you in its own thread, and your answer there goes back to it. Once @${asker} has that answer, you can ask it again.`;
-
 /** How often a request that joined another looks at it. */
 const JOIN_POLL_MS = 1_000;
-/** A teammate that asks again after its requester already answered this often goes to the person: two bots that can't
- * unblock each other would otherwise trade the same question forever. */
-const MAX_REQUESTER_ANSWERS = 2;
 const JOINED_NOTE = "Another teammate asked this a moment ago, so it was answered once, for both of you:";
 
 export class RuntimeCoordinator implements Coordinator {
@@ -218,13 +206,8 @@ export class RuntimeCoordinator implements Coordinator {
     const parent = parentId ? this.store.get(parentId) : this.store.get(generation);
     if (!parent || parent.status !== "running") throw new Error(PARENT_NOT_ACTIVE);
     if (!sameSpeaker(parent, source)) throw new Error(WRONG_SPEAKER);
-    const kind: HandoffView["kind"] = target.groupId !== undefined && target.groupId === source.groupId ? "assignment" : "work";
     const root = path(this.store, parent)[0]!;
     if (this.stoppedFor(root, target.botId)) throw new Error(STOPPED_AGAIN);
-    if (mode === "work" && !rework && this.store.children(parent.id).some(c => c.mode === "work" && kindOf(c.assignee.destination.groupId, parent) === kind &&
-      c.assignee.destination.groupId === target.groupId && c.assignee.botId === target.botId && c.status === "completed")) throw new Error(ALREADY_COMPLETED);
-    const waiting = mode === "notify" || target.groupId !== undefined ? undefined : this.waitingOn(source.botId, target.botId);
-    if (waiting) throw new Error(crossed(this.host.names(this.project(waiting.request), this.project(waiting.parent)).requester, waiting.request));
     const wanted: Reply = mode === "notify" ? "none" : options.reply ?? "resume";
     const reply: Reply = wanted === "none" ? "none" : root.reply === "poll" ? "poll" : wanted;
     const requester: Requester = { kind: "bot_turn", botId: parent.assignee.botId, threadId: parent.assignee.destination.threadId,
@@ -337,7 +320,6 @@ export class RuntimeCoordinator implements Coordinator {
     this.ready();
     const a = this.store.get(id);
     if (!a || a.status !== "needs_input") return false;
-    if (by?.kind === "bot" && a.decide === undefined && this.requesterAnswers(id) >= MAX_REQUESTER_ANSWERS) return false;
     return this.runtime.answer(id, text, by);
   }
 
@@ -592,14 +574,9 @@ export class RuntimeCoordinator implements Coordinator {
     const question = root ? undefined : needsInputQuestion(result.text);
     if (question === undefined) return { kind: "completed", text: result.text, ...(await this.statusOnly(a, parent, input.turn, result, signal) ? { statusOnly: true } : {}), ...evidence(result) };
     const named = withDefault(question);
-    const decide = requesterDecides(a) && !result.privateQuestion && !personOnly(named.question) && this.requesterAnswers(a.id) < MAX_REQUESTER_ANSWERS
+    const decide = requesterDecides(a) && !result.privateQuestion && !personOnly(named.question)
       ? { decide: named.default ? { default: named.default } : {} } : {};
     return { kind: "needs_input", question, ...decide, ...evidence(result) };
-  }
-
-  /** How many of this assignment's questions a bot answered rather than the person. */
-  private requesterAnswers(id: string): number {
-    return this.store.events(id).filter(event => event.kind === "answered" && event.detail?.startsWith("queued: answered by ")).length;
   }
 
   private live(): Assignment[] {
@@ -639,16 +616,6 @@ export class RuntimeCoordinator implements Coordinator {
       if (!first || isTerminal(first)) return undefined;
       await Promise.race([stopped, new Promise<void>(resolve => setTimeout(resolve, JOIN_POLL_MS))]);
     }
-  }
-
-  /** Direct work `asker` handed to `botId` and still waits on: an open request whose requesting turn is still open. */
-  private waitingOn(botId: string, asker: string): { request: Assignment; parent: Assignment } | undefined {
-    for (const request of this.live()) {
-      if (request.assignee.botId !== botId || request.requester.botId !== asker || request.reply === "none" || request.assignee.destination.groupId !== undefined) continue;
-      const parent = request.parentId ? this.store.get(request.parentId) : undefined;
-      if (parent && !isTerminal(parent)) return { request, parent };
-    }
-    return undefined;
   }
 
   private parkedIn(threadId: string): Assignment | undefined {

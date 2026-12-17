@@ -226,22 +226,6 @@ it("returns a provider failure to the sender and resumes it to handle the failur
   expect(source.some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
 }), 45_000);
 
-it("receipts a retried duplicate of a failed hand-off as failed, not queued behind a resume that never comes", () => withRooms(async f => {
-  f.plan[f.target.id].fail = true;
-  f.plan[f.sender.id].resumeSteps = [{ arguments: f.plan[f.sender.id].steps[0].arguments, expectError: true }];
-  await f.start(); expect((await f.wait()).status).toBe("settled");
-  expect(f.provider().map((turn: any) => turn.botId)).toEqual([f.sender.id, f.target.id, f.sender.id]);
-  const [assigned, retried] = f.provider().filter((turn: any) => turn.botId === f.sender.id);
-  expect(assigned.resumed).toBe(false);
-  const first = JSON.parse(assigned.evidence.find((entry: any) => entry.step).response.result.content[0].text);
-  expect(first.receipts[0]).toMatchObject({ botId: f.target.id, outcome: "queued" });
-  expect(retried.resumed).toBe(true);
-  const retry = retried.evidence.find((entry: any) => entry.step).response.result;
-  expect(retry.isError).toBe(true);
-  expect(retry.content[0].text).toContain("not sent again: it failed; send it with rework=true to retry");
-  expect(f.handoffs()).toHaveLength(1);
-}), 45_000);
-
 it("keeps a busy recipient queued and rejects revoked peer access before dispatch", () => withRooms(async f => {
   f.plan[f.target.id].delayMs = 2000;
   f.savePlan();
@@ -435,19 +419,6 @@ it("resolves a unique teammate name in a bot_ids slot, and refuses an ambiguous 
   expect(refused).toContain(`(id ${twin.id})`);
   expect(refused).toContain("Send it again with the id of the one you mean.");
 }), 60_000);
-
-it("does not repeat a shared brief or rerun recipients on an identical tool retry", () => withRooms(async f => {
-  const reviewer = (await f.cli("new-bot", "--name", "Reviewer", "--section", "A")).bot;
-  await f.tool("update_channel", { channel_id: f.source.id, member_ids: [f.sender.id, f.target.id, reviewer.id] });
-  const args = { bot_ids: [f.target.id, reviewer.id], message: "Review the release checklist" };
-  f.plan[f.sender.id].steps = [{ arguments: args }, { arguments: args }];
-  f.plan[reviewer.id] = { reply: "Release checklist reviewed" };
-  await f.start(); expect((await f.wait()).status).toBe("settled");
-  const requests = (await f.messages(f.source.activeTaskId)).filter((m: any) => m.roomRequest?.phase === "request");
-  expect(requests).toHaveLength(1);
-  expect(requests[0].text).toBe("@Engineer @Reviewer Review the release checklist");
-  expect(f.provider().map((turn: any) => turn.botId)).toEqual([f.sender.id, f.target.id, reviewer.id, f.sender.id]);
-}), 45_000);
 
 it("keeps genuinely different room briefs separate", () => withRooms(async f => {
   const reviewer = (await f.cli("new-bot", "--name", "Reviewer", "--section", "A")).bot;

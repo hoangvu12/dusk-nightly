@@ -612,7 +612,7 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
   );
 
   it(
-    "never quotes a routine's prompt as the user's request, and refuses the resumed turn's repeat work to a finished teammate without rework",
+    "never quotes a routine's prompt as the user's request, and takes the resumed turn's next task to the finished teammate as new work",
     async () => {
       await hideAll();
       const helper = await named("Helper", { modelSelection: HELPER });
@@ -622,22 +622,18 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       let askerBot: any;
       await waitUntil(async () => {
         askerBot = await bot(asker.id);
-        return !askerBot.busy && Boolean(lastText(askerBot.messages)?.text?.startsWith("delegated again:"));
-      }, 45_000, "the resumed source never tried to hand on its second task");
+        return !askerBot.busy && assignments(helper.id, asker.id).length === 2 && assignments(helper.id, asker.id).every((a: any) => a.status === "completed");
+      }, 45_000, "the resumed source's second task never finished");
 
       const [work] = assignments(helper.id, asker.id);
       expect(work).toMatchObject({ status: "completed", text: "delegated task", result: "hello from fake acp" });
       const inbound = (await threadMessages(work.threadId)).filter((m: any) => m.roomRequest?.phase === "request" && m.from?.botId === asker.id);
-      expect(inbound).toHaveLength(1);
-      expect(inbound[0].text).toContain("delegated task");
+      expect(inbound.map((m: any) => m.text)).toEqual([expect.stringContaining("delegated task"), expect.stringContaining("second delegated task")]);
       const envelope = helperPrompt();
-      expect(envelope).toContain(`[From @Asker (bot) · assignment ${work.id} · `);
       expect(envelope).toContain("A routine run started this work");
       expect(envelope).not.toMatch(/ROUTINE_LINEAGE|asked: "|outside content/);
-      expect(lastText(askerBot.messages).text).toContain("This agent already completed your assignment");
-      expect(assignments(helper.id, asker.id)).toHaveLength(1);
-      expect((await runState(run.id)).status).toBe("completed");
-      expect((await runState(run.id)).output).toContain("delegated again:");
+      expect(assignments(helper.id, asker.id).map((a: any) => a.text)).toEqual(["delegated task", "second delegated task"]);
+      await waitUntil(async () => (await runState(run.id)).status === "completed", 30_000, "the routine run never finished");
       expect((await bot(helper.id)).busy).toBeFalsy();
     },
     60_000,
@@ -1029,9 +1025,12 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
         const shown = (await bot(solo.id)).messages.filter((m: any) => m.role === "bot" && (m.kind === "text" || m.tool?.ok === false));
         const answered = shown.findIndex((m: any) => m.kind === "text" && summary.test(m.text ?? ""));
         expect(shown.slice(0, answered).filter((m: any) => m.tool?.errorRef)).toEqual([]);
-        // a loop with no successful step at all is continued once, then stopped as stalled; it never shows the old bare step-limit error
-        await waitUntil(async () => !(await bot(solo.id)).busy && !rows().some((node) => node.botId === solo.id && ["source", "queued", "running", "resume"].includes(node.status)), 60_000, "the capped chat never settled");
+        // a turn with no successful step is not stopped by any strike: it keeps going in place until it answers
+        await waitUntil(async () => rows().some((node) => node.botId === solo.id && !node.parentId && node.executions >= 3), 90_000, "the capped chat stopped continuing");
+        expect(rows().filter((node) => node.botId === solo.id && node.status === "failed")).toEqual([]);
         expect((await bot(solo.id)).messages.filter((m: any) => m.kind === "activity" && /Stopped after 64 steps/.test(m.tool?.name ?? ""))).toEqual([]);
+        compatAnswer = "ping";
+        await waitUntil(async () => !(await bot(solo.id)).busy && !rows().some((node) => node.botId === solo.id && ["source", "queued", "running", "resume"].includes(node.status)), 60_000, "the capped chat never settled");
       } finally {
         compatAnswer = "hang";
       }
@@ -1040,7 +1039,7 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
   );
 
   it(
-    "continues a delegated teammate's step cap in place and returns the stall to its delegator",
+    "continues a delegated teammate's step cap in place, past any strike, until it reports to its delegator",
     async () => {
       compatAnswer = "steps";
       try {
@@ -1049,20 +1048,13 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
         const asker = await named("Asker", { modelSelection: DELEGATOR });
         expect((await startRoutine(asker.id, "hey @CapHelper please pick this up")).status).toBe(201);
 
-        let failed: any;
-        await waitUntil(async () => {
-          const askerBot = await bot(asker.id);
-          failed = askerBot.messages.find((m: any) => m.kind === "activity" && m.tool?.ok === false && m.from?.botId === helper.id);
-          return Boolean(failed) && lastText(askerBot.messages)?.text === WOKE_WITH_FAILURE && !askerBot.busy;
-        }, 90_000, "the stall never reached the delegator");
-        expect(failed.tool.name).toMatch(/^CapHelper · failed: I reached the step limit for one reply before I finished/);
-        expect(failed.tool.name).not.toContain("\n");
+        await waitUntil(async () => (assignments(helper.id, asker.id)[0]?.executions ?? 0) >= 3, 90_000, "the helper stopped continuing");
+        expect(assignments(helper.id, asker.id)).toMatchObject([{ status: "running" }]);
+        compatAnswer = "ping";
+        await waitUntil(async () => ["completed", "failed"].includes(assignments(helper.id, asker.id)[0]?.status) && !(await bot(asker.id)).busy, 60_000, "the result never reached the delegator");
         const tasks = (await bot(helper.id)).tasks;
         expect(tasks.map((task: any) => task.title).filter((title: string) => title?.startsWith("Continue:"))).toEqual([]);
-        const handed = assignments(helper.id, asker.id);
-        expect(handed).toHaveLength(1);
-        expect(handed[0]).toMatchObject({ status: "failed", outcome: "stalled", executions: 2 });
-        expect(handed[0]!.outcomeDetail).toMatch(/^Stopped after 2 continuations without progress: I reached the step limit for one reply/);
+        expect(assignments(helper.id, asker.id)).toHaveLength(1);
       } finally {
         compatAnswer = "hang";
       }
