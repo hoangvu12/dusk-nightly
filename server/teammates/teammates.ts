@@ -34,10 +34,11 @@ export const teammateState = linkRoute("teammate-state",
   z.object({ nodeId: z.string().min(1) }),
   z.union([z.object({ state: z.literal("running") }), outcome.extend({ state: z.literal("done") })]));
 export const teammateStop = linkRoute("teammate-stop", z.object({ nodeId: z.string().min(1) }), z.object({}));
+export const teammateAnswered = linkRoute("teammate-answered", z.object({ nodeId: z.string().min(1), answer: z.string() }), z.object({}));
 
 const savedRun = z.object({
   nodeId: z.string(), caller: z.string(), botId: z.string(), threadId: z.string(), since: z.string().optional(),
-  carried, at: z.number(), done: outcome.optional(),
+  carried, at: z.number(), done: outcome.optional(), asked: z.string().optional(), answeredHere: z.boolean().optional(),
 });
 type Run = z.infer<typeof savedRun>;
 
@@ -55,11 +56,12 @@ export interface TeammatesDeps {
   dataDir: string;
   link: DeviceLink;
   rows(): ListedRow[];
-  store: Pick<Store, "ownBot" | "taskByThread" | "createTask" | "workThread" | "activePath" | "messagesFor" | "patchMessage">;
+  store: Pick<Store, "ownBot" | "taskByThread" | "createTask" | "workThread" | "activePath" | "messagesFor" | "patchMessage" | "onChange">;
   start(botId: string, threadId: string, text: string, origin: WorkOrigin, asker: { botId: string; name: string }): Promise<Opened>;
   unsettled(botId: string, threadId: string): boolean;
   stop(botId: string, threadId: string): Promise<void>;
   progress(threadId: string): void;
+  answered(nodeId: string, answer: string, deviceId: string): boolean;
 }
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
@@ -159,6 +161,11 @@ export function createTeammates(deps: TeammatesDeps) {
     if (store.taskByThread(target.id, input.threadId)?.openedBy?.botId !== input.from.botId) throw new DeviceLinkError(403, `That thread is not one ${input.from.name} opened on ${target.name}.`);
     const known = runs.get(input.nodeId);
     if (known && !known.done) return {};
+    if (known?.asked && known.answeredHere) {
+      Object.assign(known, { done: undefined, since: known.asked, asked: undefined, answeredHere: undefined, at: Date.now() });
+      save();
+      return {};
+    }
     const record: Run = { nodeId: input.nodeId, caller: caller.id, botId: target.id, threadId: input.threadId, since: store.activePath(input.threadId).at(-1)?.id, carried: input.carried, at: Date.now() };
     runs.set(record.nodeId, record);
     const asked = input.answer === undefined ? undefined : openQuestion(store.messagesFor(input.threadId));
@@ -181,9 +188,10 @@ export function createTeammates(deps: TeammatesDeps) {
       if (deps.unsettled(record.botId, record.threadId)) return { state: "running" as const };
       const path = store.activePath(record.threadId);
       const after = record.since ? path.slice(path.findIndex((message) => message.id === record.since) + 1) : path;
-      const asked = openQuestion(after)?.card;
+      const asked = openQuestion(after);
       const ended = lastOutcome(after);
-      record.done = asked ? { ok: true, result: `NEEDS INPUT: ${asked.subtitle || asked.title}` }
+      record.asked = asked?.id;
+      record.done = asked?.card ? { ok: true, result: `NEEDS INPUT: ${asked.card.subtitle || asked.card.title}` }
         : ended ? { ok: ended.ok, result: ended.result } : { ok: false, result: "The thread ended without a reply." };
       record.at = Date.now();
       save();
@@ -195,6 +203,24 @@ export function createTeammates(deps: TeammatesDeps) {
     const record = handedBy(nodeId, caller.id);
     if (!record.done && deps.unsettled(record.botId, record.threadId)) await deps.stop(record.botId, record.threadId);
     return {};
+  });
+
+  link.handle(teammateAnswered, async ({ nodeId, answer }, caller) => {
+    if (!deps.answered(nodeId, answer, caller.id)) throw new DeviceLinkError(404, "No work handed from here waits on that question.");
+    return {};
+  });
+
+  store.onChange(() => {
+    for (const record of runs.values()) {
+      if (!record.asked || record.answeredHere) continue;
+      const card = store.messagesFor(record.threadId).find((message) => message.id === record.asked)?.card;
+      if (card?.answered !== "answer" || card.answeredBy?.kind === "bot" || card.answeredText === undefined) continue;
+      record.answeredHere = true;
+      save();
+      link.call(record.caller, teammateAnswered, { nodeId: record.nodeId, answer: card.answeredText }).catch(() => {
+        record.answeredHere = undefined;
+      });
+    }
   });
 
   const carriedInto = (threadId: string): Used | undefined => [...runs.values()].findLast((record) => record.threadId === threadId && !record.done)?.carried;

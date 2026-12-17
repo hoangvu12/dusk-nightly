@@ -1,4 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { DevicesView } from "../shared/device-link.ts";
@@ -43,6 +45,15 @@ function script(server: LinkedServer, bot: Bot, ...entries: Entry[]): void {
 const turns = (server: LinkedServer): Turn[] => existsSync(`${server.planPath}.evidence.jsonl`)
   ? readFileSync(`${server.planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Turn) : [];
 const turn = (server: LinkedServer, key: string) => turns(server).find((one) => one.planKey === key);
+function assignment(server: LinkedServer, id: string): { status: string } | undefined {
+  const db = new DatabaseSync(join(server.dataDir, "runtime.db"), { readOnly: true });
+  try {
+    const row = db.prepare("SELECT json FROM assignments WHERE id = ?").get(id) as { json: string } | undefined;
+    return row && JSON.parse(row.json);
+  } finally {
+    db.close();
+  }
+}
 const replies = (one: Turn) => one.evidence.flatMap((entry) => entry.step && entry.response?.result ? [{ text: entry.response.result.content.map((part) => part.text).join("\n"), error: entry.response.result.isError === true }] : []);
 
 async function say(server: LinkedServer, bot: Bot, text: string, key: string, untilIdle = true): Promise<Turn> {
@@ -137,6 +148,34 @@ describe("teammates on another Device", () => {
     const cards = ((await api(serverB, "GET", `/api/threads/${threadId}/messages?limit=200`)).messages as Array<{ card?: { subtitle?: string; answeredText?: string } }>).flatMap((one) => one.card ? [one.card] : []);
     expect(cards).toContainEqual(expect.objectContaining({ subtitle: "Which ledger year 7f2c?", answeredText: "The 2025 ledger 0d3b." }));
     await vi.waitFor(() => { if (!turn(serverA, "answer-back")) throw new Error("the Planner was not resumed with the answered work's result"); }, POLL);
+  }, 180_000);
+
+  it("when the person answers that question on the other Device, the work there carries on and its result settles the assignment", async () => {
+    const gate = `${serverB.planPath}.asked-person`;
+    script(serverB, archivist,
+      { key: "ask-person", match: ["Find the payroll ledger 2c2c."], gateFile: gate, reply: "NEEDS INPUT: Which of your accounts holds the payroll ledger 8e8e?" },
+      { key: "person-answered", match: ["The family account 4b4b."], reply: "The payroll ledger has 33 lines 7a7a." });
+    script(serverA, planner,
+      { key: "person-hand", match: ["Payroll check, use a teammate 9c9c"], steps: [{ arguments: { bot_ids: [archivist.id], message: "Find the payroll ledger 2c2c.", thread: "new", title: "Payroll find" } }], reply: "Handed over." },
+      { key: "person-back", match: ["The payroll ledger has 33 lines 7a7a."], reply: "Archivist found 33 lines." });
+    const handed = JSON.parse(replies(await say(serverA, planner, "Payroll check, use a teammate 9c9c", "person-hand", false))[0]!.text) as { receipts: Array<{ threadId: string; requestId: string }> };
+    const { threadId, requestId } = handed.receipts[0]!;
+    writeFileSync(gate, "");
+    await vi.waitFor(() => { if (assignment(serverA, requestId)?.status !== "needs_input") throw new Error("the assignment on server-a does not wait on the question yet"); }, POLL);
+
+    type Card = { requestId: string; subtitle?: string; answered?: string };
+    const card = await vi.waitFor(async () => {
+      const found = ((await api(serverB, "GET", `/api/threads/${threadId}/messages?limit=200`)).messages as Array<{ card?: Card }>)
+        .find((one) => one.card?.subtitle?.includes("8e8e") && !one.card.answered)?.card;
+      if (!found) throw new Error("the Archivist's question card is not on server-b yet");
+      return found;
+    }, POLL);
+    expect((await api(serverB, "POST", `/api/threads/${threadId}/respond`, { requestId: card.requestId, behavior: "answer", message: "The family account 4b4b." })).status).toBe(200);
+
+    await vi.waitFor(() => { if (!turn(serverB, "person-answered")) throw new Error("the person's answer did not reach the Archivist's work"); }, POLL);
+    expect(turn(serverB, "person-answered")).toMatchObject({ botId: archivist.id, threadId });
+    await vi.waitFor(() => { if (!turn(serverA, "person-back")) throw new Error("the Planner was not resumed with the result of the work the person answered"); }, POLL);
+    expect(turns(serverB).filter((one) => one.botId === archivist.id && one.threadId === threadId).map((one) => one.planKey)).toEqual(["ask-person", "person-answered"]);
   }, 180_000);
 
   it("keeps a bot set to talk only to certain bots to those, on any Device", async () => {
