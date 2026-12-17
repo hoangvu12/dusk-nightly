@@ -1258,8 +1258,7 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
     const agentsLine = work.result.split("\n").find((line) => line.startsWith("agents:"));
     expect(agentsLine, work.result).toBeTruthy();
     const tools = agentsLine!.slice("agents:".length).trim().split(",");
-    expect(tools).toEqual(expect.arrayContaining(["list_bots", "coordinate_bots", "assignment_status", "list_threads"]));
-    expect(tools).not.toContain("start_thread");
+    expect(tools).toEqual(expect.arrayContaining(["list_bots", "coordinate_bots", "assignment_status", "list_threads", "start_thread"]));
     for (const alias of ["delegate_bot", "ask_bot", "send_to_bot", "check_delegation", "wait_delegation"]) expect(tools).not.toContain(alias);
     expect(work.result).not.toContain("failed:");
   }, 45_000);
