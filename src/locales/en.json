@@ -170,6 +170,7 @@
   "server.moves.connectorStayedMail": "{name} stayed on {computer} when your bots moved to my cloud, so bots here can't read or send mail through it. It keeps its accounts on {computer}, and it can't reach a mail server from here. To read and send mail from my cloud, connect your mailbox under connected apps.",
   "server.moves.connectorStayedProgram": "{name} stayed on {computer} when your bots moved to my cloud, so bots here can't use it. It needs {program}, which my cloud doesn't have.",
   "server.moves.connectorStayedHere": "{name} stayed on {computer} when your bots moved to my cloud, so bots here can't use it. It uses files or an address only {computer} has.",
+  "server.uiCard.fallback": "[UI card]",
   "server.moves.webhookMoved": "Now that I live on {place}, my webhook \"{name}\" has a new address. Open automations, choose copy address on \"{name}\", and paste it into the app that sends to it.",
   "server.teammates.sameRequest": "Another teammate asked the same a moment ago, so this gets that answer instead of a second one.",
   "server.reports.sent": "Sent to the dusk team (report {report}). The dusk team gets it by email.",

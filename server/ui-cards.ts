@@ -2,6 +2,7 @@ import { isRecord, type JsonValue } from "../shared/json.ts";
 import { parseShowUi, parseUiUpdate, uiCardAction, uiCardText, type UiCard, type UiCardAction, type UiCardPayload, type UiComponent } from "../shared/ui-card.ts";
 import type { AgentCardStore } from "./chat-widgets.ts";
 import { isSecretName, mask, redactSecretsInText } from "./redact.ts";
+import { conversationLanguage, serverLine } from "./server-lines.ts";
 import type { Message } from "./store.ts";
 
 const ROOM_REFUSAL = "UI cards are not available in rooms. Answer in text.";
@@ -27,11 +28,11 @@ export type UiCardResult =
 
 const NO_SUCH_CARD = "No UI card with that card_id in this conversation.";
 
-function stored(card: UiCard, version: number, done: boolean): { text: string; ui: UiCardPayload; masked: boolean } {
+function stored(card: UiCard, version: number, done: boolean, threadId: string): { text: string; ui: UiCardPayload; masked: boolean } {
   const { dataModel, ...shown } = card;
   const scrubbed = { ...shown, components: shown.components.map(redactComponent), ...(dataModel !== undefined ? { dataModel: redact(dataModel, true) } : {}) };
   return {
-    text: uiCardText(scrubbed) || "[UI card]",
+    text: uiCardText(scrubbed) || serverLine(conversationLanguage(threadId), "server.uiCard.fallback"),
     ui: { v: 1, version, ...scrubbed, ...(done ? { done: true as const } : {}) },
     masked: JSON.stringify(scrubbed) !== JSON.stringify(card),
   };
@@ -51,7 +52,7 @@ export function showUiCard(args: {
   if (input.card_id === undefined) {
     const parsed = parseShowUi(input.messages);
     if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
-    const card = stored(parsed.value, 1, done);
+    const card = stored(parsed.value, 1, done, threadId);
     const message = store.appendMessage(threadId, { role: "bot", kind: "ui", text: card.text, ui: card.ui });
     args.authored?.(message.id);
     return { ok: true, messageId: message.id, version: 1, ...(card.masked ? { masked: true as const } : {}) };
@@ -72,7 +73,7 @@ export function showUiCard(args: {
     return { ok: false, status: 400, error: "messages: send updateComponents to change the card, done:true to finish it, or deleteSurface to remove it." };
   }
   const version = existing.version + 1;
-  const card = stored(parsed.value, version, done);
+  const card = stored(parsed.value, version, done, threadId);
   const patched = store.patchMessage(threadId, input.card_id, { text: card.text, ui: card.ui });
   if (!patched) return { ok: false, status: 404, error: NO_SUCH_CARD };
   args.authored?.(patched.id);
