@@ -347,7 +347,10 @@ export const PROFILE_PROMPT =
   " To change who you are (your name, title, description, or standing instructions in SOUL.md), use propose_profile; anything else in the app (any of their bots' setup, threads, computers, the app's settings), dusk_action. Change dusk through its own tools, never by clicking through this app; deleting a bot is for Chiefs." + APPLIED_RESULT_PROMPT;
 
 const WORKSPACE_COMMON =
-  " remember and forget (memory_update), find earlier chats (session_search), hand a teammate work (coordinate_bots), pick a computer (select_computer), connect an app or add an MCP server. Do these yourself instead of saying where to click, and delete only what they asked to. Work your own tools can do is yours: hand it on only to a teammate the person named or one with access you lack." + MESSENGER_PROMPT;
+  " remember and forget (memory_update), find earlier chats (session_search), hand a teammate work (coordinate_bots), pick a computer (select_computer), connect an app or add an MCP server. Do these yourself instead of saying where to click, and delete only what they asked to. Work your own tools can do is yours, not a teammate's, unless the person named one or it needs access you lack." + MESSENGER_PROMPT;
+
+export const OPENED_THREAD_PROMPT =
+  "\nYour final reply goes back to the bot that opened this thread as your result, by itself, so make it complete, and don't message it to report. Ask a question only if you can't go on.";
 
 /** What a bot can do to the workspace by chat, so every engine knows its tools are for this. A Chief-level bot also makes
  * and changes other bots. */

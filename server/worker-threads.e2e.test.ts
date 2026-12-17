@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { runControlDusk } from "../scripts/control-dusk.ts";
+import { OPENED_THREAD_PROMPT } from "./system-prompt.ts";
 import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 
 type Entry = { key: string; match: string[]; repeat?: boolean; [field: string]: unknown };
 type Step = { tool?: string; arguments?: Record<string, unknown>; [field: string]: unknown };
-type Turn = { botId: string; threadId?: string; planKey?: string; unplanned?: boolean; prompt?: unknown; evidence: Array<{ step?: Step; response?: { result?: { isError?: boolean; content?: Array<{ text: string }> } } }> };
+type Turn = { botId: string; threadId?: string; planKey?: string; unplanned?: boolean; system?: string; prompt?: unknown; evidence: Array<{ step?: Step; response?: { result?: { isError?: boolean; content?: Array<{ text: string }> } } }> };
 type Line = { id: string; role: string; kind: string; text?: string; steered?: boolean; card?: { subtitle?: string; answered?: string } };
 
 let linked: LinkedServers;
@@ -142,7 +143,7 @@ describe("a bot orchestrates its workers", () => {
       await settle(desktopD, bot.id, bot.threadId);
     };
 
-    it("starts, and a message to it while it is idle starts its next turn with that text", async () => {
+    it("starts with word that its final reply is its result, and a message to it while it is idle starts its next turn with that text", async () => {
       workerSays([
         { key: "first", match: [`Get ready ${tag}.`], reply: "Ready." },
         { key: "count", match: [`Count to three ${tag}.`], reply: "1 2 3" },
@@ -150,6 +151,8 @@ describe("a bot orchestrates its workers", () => {
       const [opened] = await say(`OPEN ${tag}`, [start(`Helper ${tag}`, `Get ready ${tag}.`, device)]);
       worker = idOf(opened!.text);
       await expect.poll(() => replies(server(), bot.id, worker), { timeout: 60_000 }).toContain("Ready.");
+      expect(turnsOf(server(), `${tag}-first`).at(-1)?.system).toContain(OPENED_THREAD_PROMPT.trim());
+      expect(turnsOf(desktopD, `OPEN ${tag}`).at(-1)?.system).not.toContain(OPENED_THREAD_PROMPT.trim());
       await quiet();
 
       const [sent] = await say(`IDLE ${tag}`, [message(worker, `Count to three ${tag}.`)]);

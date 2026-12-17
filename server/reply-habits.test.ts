@@ -127,11 +127,13 @@ it("names each change a tool confirmed in the result, and none it did not", () =
   for (const quick of [false, true]) expect(replyHabitsPrompt(quick)).toContain("When you made several changes, name each one its tool confirmed");
 });
 
-it("hands separable parts to workers it starts and follows up, and keeps a first ask going when a second one arrives", () => {
+it("hands threads the work worth handing off, sends follow-ups to the same thread, and keeps a first ask going when a second one arrives", () => {
   for (const quick of [false, true]) {
     const prompt = replyHabitsPrompt(quick);
-    expect(prompt).toContain("Split parallel parts of a big job across workers (start_thread, another engine if it suits). Start all before ending your turn;");
-    expect(prompt).toContain("results resume you. Brief fully: workers never see this chat. Don't redo their work. Relay results in your words, then close_thread.");
+    expect(prompt).toContain("Give threads (start_thread) parallel parts, broad searches, research, long or noisy work (builds, tests, many files or pages) and fresh reviews; keep quick edits and back-and-forth here.");
+    expect(prompt).toContain("Brief the whole task: threads never see this chat. Start all, carry on, end your turn; results wake you, don't wait or poll. More on that job: message_thread it.");
+    expect(prompt).not.toContain("big job");
+    expect(prompt).not.toContain("close_thread");
     expect(prompt).toContain("one after another. Clicks and typing in a browser go one at a time.");
     expect(prompt).toContain("Stop researching once what you read supports the answer.");
     expect(prompt).toContain("A separate new ask does not replace the first: do both, and send each result when it is ready, opening with which ask it finishes.");
