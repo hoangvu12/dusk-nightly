@@ -209,6 +209,46 @@ it("R3 a consultation reaches a teammate without waiting, and the asker is woken
   expect(f.children()[0]).toMatchObject({ status: "completed", result: "R3-ANSWER: port 4242." });
 }), hostTimeout(120_000));
 
+it("R3w a short wait returns the answer in the tool result, and the asker is not woken for it", () => scenario(async (f) => {
+  f.script(f.owner.id, { key: "O0", match: ["R3W-ASK"], gateFile: f.gate("r3w-owner"), readyFile: f.ready("r3w-owner"), reply: "R3W-FINAL: it listens on 4242." });
+  f.script(f.peer.id, { key: "P1", match: ["R3W-QUESTION"], reply: "R3W-ANSWER: port 4242." });
+  const job = f.owner.activeTaskId;
+  await f.say(f.owner.id, job, "R3W-ASK: ask Peer which port the fixture listens on.");
+  await f.awaitReady("r3w-owner");
+  const token = await f.tokenOf(job);
+
+  const asked = await f.api("POST", "/api/internal/coordinate-bots", { botIds: [f.peer.id], message: "R3W-QUESTION: which port?", consult: true, mode: "wait" }, token);
+  expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+  expect(asked.body).toMatchObject({ waitTimedOut: false, message: "Every teammate finished: each result is in results, and nothing more comes back for them.",
+    results: [{ botId: f.peer.id, status: "completed", result: "R3W-ANSWER: port 4242." }] });
+
+  f.open("r3w-owner");
+  await expect.poll(() => f.roots()[0]?.status, { timeout: 30_000 }).toBe("completed");
+  await f.settle(2_000);
+  expect(f.turns(f.owner.id).map((record: any) => record.planKey)).toEqual(["O0"]);
+}), hostTimeout(120_000));
+
+it("R3t a wait that times out leaves the teammate running, and its result still resumes the asker", () => scenario(async (f) => {
+  f.script(f.owner.id,
+    { key: "O0", match: ["R3T-ASK"], gateFile: f.gate("r3t-owner"), readyFile: f.ready("r3t-owner"), reply: "O0: asked Peer." },
+    { key: "O1", match: [SETTLED, REPORT_FROM_PEER], reply: "R3T-FINAL: 4242." });
+  f.script(f.peer.id, { key: "P1", match: ["R3T-QUESTION"], gateFile: f.gate("r3t-peer"), readyFile: f.ready("r3t-peer"), reply: "R3T-ANSWER: port 4242." });
+  const job = f.owner.activeTaskId;
+  await f.say(f.owner.id, job, "R3T-ASK: ask Peer which port the fixture listens on.");
+  await f.awaitReady("r3t-owner");
+  const token = await f.tokenOf(job);
+
+  const asked = await f.api("POST", "/api/internal/coordinate-bots", { botIds: [f.peer.id], message: "R3T-QUESTION: which port?", consult: true, mode: "wait" }, token);
+  expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+  expect(asked.body).toMatchObject({ waitTimedOut: true, results: [{ botId: f.peer.id, status: expect.stringMatching(/^(queued|running)$/) }] });
+  expect(asked.body.message).not.toContain("Every teammate finished");
+
+  f.open("r3t-owner");
+  f.open("r3t-peer");
+  await expect.poll(() => f.turns(f.owner.id).map((record: any) => [record.planKey, record.resumed]), { timeout: 45_000 }).toEqual([["O0", false], ["O1", true]]);
+  expect(f.told(f.turn("O1"))).toContain("R3T-ANSWER: port 4242");
+}), hostTimeout(120_000));
+
 it("R4 a one-way notice opens a notify child in the peer's own chat and never resumes the sender", () => scenario(async (f) => {
   const notice = "R4-NOTICE: own the release QA from here.";
   f.script(f.owner.id, { key: "O0", match: ["R4-SEND"], gateFile: f.gate("r4-owner"), readyFile: f.ready("r4-owner"), reply: "O0: Peer has the notice." });

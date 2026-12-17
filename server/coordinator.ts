@@ -180,6 +180,8 @@ export interface Coordinator {
   job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] };
   /** Undelivered inbox items for a polling requester, marked delivered. */
   poll(owner: Owner): { items: StatusView["inbox"]; assignments: HandoffView[] };
+  /** The requester's running turn got these settled results in a tool result: they resume nothing. */
+  delivered(ids: readonly string[]): void;
   /** Non-terminal work the conversation in this thread is waiting on, rooms included. */
   outstandingFor(threadId: string): HandoffView[];
   beginTurn(req: BeginTurnRequest): HandoffView;

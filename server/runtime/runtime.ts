@@ -5,7 +5,7 @@ import { plainComputerFailure } from "../../shared/computer-unreachable.ts";
 import { composeEnvelope } from "./envelope.ts";
 import { askerCap, assignmentLevel } from "./level.ts";
 import type { RuntimeStore } from "./store.ts";
-import { asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, isTerminal, outwardDetail, ownsConversation, path, restartNote, wakeOwner } from "./tree.ts";
+import { asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, isTerminal, outwardDetail, owed, ownsConversation, path, restartNote, wakeOwner } from "./tree.ts";
 import { DEFAULT_LIMITS, type Answerer, type Assignment, type Assignee, type Clock, type EndResult, type EnqueueRequest, type EnqueueResult, type EnvelopeNames,
   type EventKind, type InboxItem, type InboxKind, type Level, type Limits, type LiveEdge, type Origin, type Outcome, type Owner,
   type Reply, type Requester, type RunInput, type RunResult, type StatusView, type TurnRunner } from "./types.ts";
@@ -444,7 +444,7 @@ export class Runtime {
     if (result.kind === "completed" && result.statusOnly) n.statusOnly = true;
     const children = this.store.children(n.id);
     const unread = new Set(this.unread(n, children).map(i => i.assignmentId));
-    if (awaited(children).some(c => !isTerminal(c) || c.reportedAt === undefined || unread.has(c.id))) {
+    if (owed(children).some(c => !isTerminal(c) || c.reportedAt === undefined || unread.has(c.id))) {
       n.status = "waiting"; n.lastActivityAt = now;
       if (root) root.lastActivityAt = now;
       this.store.transaction(() => {
@@ -672,7 +672,7 @@ export class Runtime {
   }
 
   private resumeReason(n: Assignment): "settled" | "asked" | "done" | undefined {
-    const kids = awaited(this.store.children(n.id));
+    const kids = owed(this.store.children(n.id));
     if (kids.length === 0) return undefined;
     const allIn = kids.every(c => isTerminal(c) && c.reportedAt !== undefined);
     if (!n.parentId && n.reply === "poll") return allIn ? "done" : undefined;

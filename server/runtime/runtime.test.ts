@@ -410,6 +410,30 @@ describe("Runtime: one tree, one lane", () => {
     invariants(w);
   });
 
+  it("takes no turn for results its running turn already got, and still resumes for one it did not", async () => {
+    const w = world();
+    const root = w.runtime.begin(beginReq());
+    const got = ok(w.runtime.enqueue(toBot("builder", root.id)));
+    w.runtime.tick(); await flush();
+    w.runtime.delivered([got.id]);
+    expect(w.store.inbox({ threadId: "chief-chat" }, true)).toEqual([]);
+    w.runtime.end(root.id, { ok: true, text: "The builder says it is done." });
+    w.runtime.tick(); await flush(); w.runtime.tick();
+    expect(w.runner.runs.map(r => r.a.id)).toEqual([got.id]);
+    expect(w.store.get(root.id)).toMatchObject({ status: "completed", executions: 1 });
+
+    const next = w.runtime.begin(beginReq({ id: "second" }));
+    const read = ok(w.runtime.enqueue(toBot("builder", next.id, "Check A")));
+    const owed = ok(w.runtime.enqueue(toBot("tester", next.id, "Check B", { assignee: { botId: "tester", destination: { kind: "work_thread", threadId: "tester-work" } } })));
+    w.runtime.tick(); await flush();
+    w.runtime.delivered([read.id]);
+    w.runtime.end(next.id, { ok: true, text: "Waiting on the tester." });
+    w.runtime.tick(); await flush();
+    expect(w.runner.runs.filter(r => r.a.id === next.id)).toHaveLength(1);
+    expect(w.store.get(owed.id)?.status).toBe("completed");
+    invariants(w);
+  });
+
   it("wakes the requester for a reply nobody marked, or a failure even if marked", async () => {
     for (const result of [{ kind: "completed", text: "The host is imap.example.com." }, { kind: "failed", outcome: "provider_error", text: "It broke." }] as RunResult[]) {
       const w = world(a => a.assignee.botId === "builder" ? result : undefined);

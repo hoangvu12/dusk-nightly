@@ -278,6 +278,11 @@ export class RuntimeCoordinator implements Coordinator {
     return { items: polled.items, assignments: polled.assignments.map(a => this.project(a)) };
   }
 
+  delivered(ids: readonly string[]): void {
+    this.ready();
+    this.runtime.delivered(ids);
+  }
+
   outstandingFor(threadId: string): HandoffView[] {
     this.ready();
     const live = this.live();
