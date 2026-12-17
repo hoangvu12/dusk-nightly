@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "../apps/dashboard/server/**/*.test.ts",
+    "../apps/cloud-service/**/*.test.ts",
+    "*/**/*.test.ts",
+    "../apps/companion/**/*.test.ts"
+  ]
+}

@@ -7,8 +7,12 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
 export const HEAP_MB = 4096;
-/** The two passes `pnpm typecheck` has always meant: the referenced projects, then the server's own. */
-export const STEPS = [["-b"], ["-p", "server/tsconfig.json"]];
+export const STEPS = [
+  ["-b"],
+  ["-p", "server/tsconfig.sources.json"],
+  ["-p", "server/tsconfig.tests-top.json"],
+  ["-p", "server/tsconfig.tests-nested.json"],
+];
 
 /** NODE_OPTIONS for the tsc children: `HEAP_MB`, or more when the caller asked for more. */
 export function nodeOptionsFor(existing = "") {

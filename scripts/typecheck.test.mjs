@@ -12,7 +12,7 @@ describe("the typecheck runner", () => {
     expect(nodeOptionsFor("--max-old-space-size=8192 --inspect")).toBe("--max-old-space-size=8192 --inspect");
   });
 
-  it("runs both passes, in order, with that heap", () => {
+  it("runs every pass, in order, with that heap", () => {
     const spawned = [];
     const status = typecheck({ env: {}, spawn: (file, args, options) => (spawned.push({ file, args, options }), { status: 0 }) });
     expect(status).toBe(0);
