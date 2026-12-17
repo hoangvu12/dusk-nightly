@@ -385,8 +385,8 @@ it("offers its bots the browser and cloud computers only, and tells them they ca
   }
 });
 
-it("refuses a bot still set to this computer or a Local VM, saying what is true on a Cloud home", async () => {
-  for (const computer of ["local", "vm"] as const) {
+it("answers a bot still set to this computer as on Auto, and refuses one set to a Local VM, saying what is true on a Cloud home", async () => {
+  const lastTurn = async (computer: "local" | "vm") => {
     const created = await api("POST", "/api/bots", { body: {
       name: `Earlier ${computer} fixture`, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, requireAvailableModel: true,
     } });
@@ -394,12 +394,19 @@ it("refuses a bot still set to this computer or a Local VM, saying what is true 
     const botId = created.body.bot.id;
     expect((await api("PATCH", `/api/bots/${botId}`, { body: { computer } })).status).toBe(200);
     expect((await api("POST", `/api/bots/${botId}/messages`, { body: { text: "list the files on my desktop" } })).status).toBe(202);
-    const failure = async () => {
-      const { bots } = (await api("GET", "/api/bots?messages=10")).body as { bots: Array<{ id: string; messages: Array<{ kind: string; tool?: { name: string; ok: boolean } }> }> };
-      return bots.find((bot) => bot.id === botId)?.messages.find((message) => message.kind === "activity" && message.tool?.ok === false)?.tool?.name;
+    const settled = async () => {
+      const { bots } = (await api("GET", "/api/bots?messages=10")).body as { bots: Array<{ id: string; busy?: boolean; messages: Array<{ role: string; kind: string; tool?: { name: string; ok: boolean } }> }> };
+      const bot = bots.find((entry) => entry.id === botId);
+      return bot && !bot.busy && bot.messages.some((message) => (message.role === "bot" && message.kind === "text") || message.tool?.ok === false) ? bot.messages : undefined;
     };
-    await expect.poll(failure, { timeout: 15_000 }).toBe(`error: ${cloudHomePlaceRefusal(computer)}`);
-  }
+    await expect.poll(settled, { timeout: 15_000 }).toBeTruthy();
+    return (await settled())!;
+  };
+  const onThisComputer = await lastTurn("local");
+  expect(onThisComputer.some((message) => message.role === "bot" && message.kind === "text")).toBe(true);
+  expect(onThisComputer.filter((message) => message.tool?.ok === false)).toEqual([]);
+  const onLocalVm = await lastTurn("vm");
+  expect(onLocalVm.find((message) => message.kind === "activity" && message.tool?.ok === false)?.tool?.name).toBe(`error: ${cloudHomePlaceRefusal("vm")}`);
 });
 
 it("tells the Admin's signed health read a failed turn's code, never its words, the bot's name or the request", async () => {
