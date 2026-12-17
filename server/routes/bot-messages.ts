@@ -14,6 +14,7 @@ import { admit } from "../admission.ts";
 import { dismissQuestionCard } from "../card-dismissal.ts";
 import { AppMessageRate, appContextBlock, prepareAppMessage } from "../chat-apps.ts";
 import { prepareWidgetPress, reopenCancelledPress } from "../chat-widgets.ts";
+import { prepareUiCardTap } from "../ui-cards.ts";
 import type { ModelSelection, RequestOutcome, SteerOutcome } from "../contracts.ts";
 import { parseDataContext, type DataContext } from "../data-context.ts";
 import { preparePointed } from "../pointed.ts";
@@ -210,7 +211,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json(res, 400, { error: "body must be a JSON object" });
       }
-      const pressed = body.widgetAction !== undefined && body.widgetAction !== null;
+      const tapped = body.uiAction !== undefined && body.uiAction !== null;
+      const pressed = tapped || (body.widgetAction !== undefined && body.widgetAction !== null);
+      if (tapped && body.widgetAction !== undefined && body.widgetAction !== null) return json(res, 400, { error: "send widgetAction or uiAction, not both" });
       if (guarded && pressed) return json(res, 400, { error: "guarded sends cannot answer a widget" });
       const fromAnApp = body.appMessage !== undefined && body.appMessage !== null;
       if (guarded && fromAnApp) return json(res, 400, { error: "guarded sends cannot speak for an app" });
@@ -307,8 +310,11 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const phone = fromPhone(auth);
       // A phone's send without an id gets one, so the turn it starts can be known as the phone's.
       const sendId = parseSendId(body.sendId) ?? (phone ? randomUUID() : undefined);
-      const press = pressed ? prepareWidgetPress(store, threadId, body.widgetAction, sendId) : null;
+      const press = pressed && !tapped ? prepareWidgetPress(store, threadId, body.widgetAction, sendId) : null;
       if (press && !press.ok) return json(res, press.status, { error: press.error });
+      const tap = tapped ? prepareUiCardTap(store, threadId, body.uiAction) : null;
+      if (tap && !tap.ok) return json(res, tap.status, { error: tap.error });
+      const onCard = press ?? tap;
       const answered = press ? serverPress(bot, threadId, press.messageId, press.action, auth) : null;
       if (answered === "handled") return json(res, 202, { ok: true, threadId, handled: true });
       if (answered === "refused") return json(res, 403, { error: "Only the owner or an admin can do that." });
@@ -319,26 +325,27 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (appSent && !appSent.ok) return json(res, appSent.status, { error: appSent.error });
       const pointed = pointing ? preparePointed(store, threadId, body.pointed) : null;
       if (pointed && !pointed.ok) return json(res, pointed.status, { error: pointed.error });
-      const text = press ? press.text : appSent ? appSent.text : typed;
-      const target = resolveReplyTarget(threadId, press ? press.messageId : appSent ? appSent.messageId : body.replyToId);
+      const text = onCard ? onCard.text : appSent ? appSent.text : typed;
+      const target = resolveReplyTarget(threadId, onCard ? onCard.messageId : appSent ? appSent.messageId : body.replyToId);
       if (relayed && target?.role !== "bot") return json(res, 400, { error: "a relayed reaction answers a bot's message" });
-      const passedBack = !guarded && !press && !appSent && !pointed && !referred && target ? deps.inboxReply?.(auth, threadId, target.id, text, { sendId, sender: messageSender(auth) }) : null;
+      const passedBack = !guarded && !onCard && !appSent && !pointed && !referred && target ? deps.inboxReply?.(auth, threadId, target.id, text, { sendId, sender: messageSender(auth) }) : null;
       const namesAnotherBot = resolveMentions(text, store.bots.filter((one) => one.id !== bot.id), mentions).bots.length > 0;
-      const typedAnswer = passedBack || guarded || press || appSent || pointed || referred || voiceCall || namesAnotherBot ? null
+      const typedAnswer = passedBack || guarded || onCard || appSent || pointed || referred || voiceCall || namesAnotherBot ? null
         : await deps.typedCardAnswer?.(auth, threadId, text, target, { sendId, sender: messageSender(auth) });
       const answeredBack = passedBack ?? typedAnswer;
       if (answeredBack) return json(res, answeredBack.status, answeredBack.message ? { ok: true, threadId, message: answeredBack.message } : { error: answeredBack.error });
-      if (!guarded && !press && !appSent && !relayed) deps.typedOverHeldCards?.(threadId);
+      if (!guarded && !onCard && !appSent && !relayed) deps.typedOverHeldCards?.(threadId);
       // Only a real press or reaction, or an app's own words, marks the reply; a typed reply to the same row never does, whatever its words.
       const records = press && target ? pressRecords(bot, press.action) : null;
       const replyTo: ReplyTarget | undefined = press && target ? { ...target, widgetPress: { label: press.label, action: press.action, ...(records ? { records } : {}) } }
+        : tap && target ? { ...target, cardAction: tap.action }
         : appSent && target ? { ...target, appMessage: { title: appSent.title, origin: appSent.origin } }
           : relayed && target ? { ...target, reactedWith: relayed } : target;
       const pressKey = press?.settles ? `${threadId}:${press.messageId}` : undefined;
       if (pressKey && pressesInFlight.has(pressKey) && !(sendId && pressesInFlight.get(pressKey) === sendId)) {
         return json(res, 409, { error: "That answer is already on its way." });
       }
-      const dataContext = press || appSent ? undefined : parseDataContext(body.dataContext);
+      const dataContext = onCard || appSent ? undefined : parseDataContext(body.dataContext);
       const retried = Boolean(sendId && (store.messagesFor(threadId).some((message) => message.sendId === sendId) || queuedSteeredMessage(bot.id, threadId, sendId)));
       const slot = appSent ? appMessageRate.reserve(`${threadId}:${appSent.messageId}`, sendId) : null;
       if (appSent && !slot) return json(res, 429, { error: "This app has sent too many messages. Wait a while, or type your message." });
@@ -383,13 +390,13 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // The bot's own shell reaches this route on a headless server (loopback is the owner), so only a
       // paired session or the desktop capability proves a person and lifts the webhook block.
       const personPresent = auth.kind === "session" || DESKTOP_MANAGED;
-      if (personPresent && sendId && !guarded && !press && !appSent) noteTypedSend(threadId, sendId, text);
+      if (personPresent && sendId && !guarded && !onCard && !appSent) noteTypedSend(threadId, sendId, text);
       if (pressKey) pressesInFlight.set(pressKey, sendId);
       try {
         const receipt = await acceptDirectSend({
           botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext, ...(app ? { app } : {}),
           personPresent, ...(followUp ? { followUp } : {}), ...(voiceCall ? { via: "call" as const, callId: voiceCall.callId } : {}),
-          ...(mentions?.length && !press && !appSent ? { mentions } : {}), ...(referred?.ok ? { refs: referred.refs } : {}),
+          ...(mentions?.length && !onCard && !appSent ? { mentions } : {}), ...(referred?.ok ? { refs: referred.refs } : {}),
         }, guardedStart);
         press?.settle("queueId" in receipt ? receipt.queueId : undefined);
         appContext?.deliver();

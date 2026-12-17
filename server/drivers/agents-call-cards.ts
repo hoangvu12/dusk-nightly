@@ -3,12 +3,13 @@
 import { agentsCallMember } from "../../shared/agents-tool-names.ts";
 import { parseShowHtmlInput, parseUpdateHtmlInput } from "../../shared/app.ts";
 import { parseOptionsCardInput, WATCHER_OPTIONS_CARD_BOT_ID } from "../../shared/options-card.ts";
+import { parseShowUi } from "../../shared/ui-card.ts";
 import { parseWidgetInput, widgetAdvice } from "../../shared/widget.ts";
 
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
-export const CARD_TOOL_NAMES: ReadonlySet<string> = new Set(["create_options_card", "show_widget", "show_html"]);
+export const CARD_TOOL_NAMES: ReadonlySet<string> = new Set(["create_options_card", "show_widget", "show_ui", "show_html"]);
 
 const CARD_ROUTE = "/api/internal/options-card";
 
@@ -35,6 +36,17 @@ async function callAppTool(name: "show_html" | "update_html", args: Json, contex
   };
 }
 
+async function callUiTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  const parsed = parseShowUi(args.messages);
+  if (!parsed.ok) return { text: parsed.error, isError: true };
+  const answer = await context.client.apiResponse(CARD_ROUTE, { method: "POST", body: JSON.stringify({ tool: "show_ui", messages: args.messages }) });
+  if (!answer.ok) return { text: String(answer.body.error ?? "Could not show that card."), isError: true };
+  const masked = answer.body.masked === true ? " Something in it read as a secret and was masked before it was stored. Never put secrets in a card." : "";
+  return {
+    text: `Shown as UI card ${String(answer.body.messageId ?? "")}, version ${String(answer.body.version ?? 1)}. A tap arrives as the person's next message, their own request; if they type something else instead, that is their answer. Do what does not depend on it, then end your turn.${masked}`,
+  };
+}
+
 export async function callCardTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const { api, apiResponse } = context.client;
   if (name === "create_options_card") {
@@ -52,6 +64,7 @@ export async function callCardTool(name: string, args: Json, context: ToolCallCo
     };
   }
 
+  if (name === "show_ui") return callUiTool(args, context);
   if (name === "show_html") return callAppTool(agentsCallMember(name, args) === "update_html" ? "update_html" : "show_html", args, context);
 
   const parsed = parseWidgetInput(args.widget);

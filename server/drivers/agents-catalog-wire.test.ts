@@ -80,25 +80,25 @@ const FULL = "skills+voice+x+team";
 
 /** Bytes when the budget was last set; a profile may move at most 2% either way (lower it to lock in a win). */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 79650,
-  "voice": 80428,
-  "skills": 82886,
-  "skills+voice": 83664,
-  "non-chief": 71369,
-  "voice+non-chief": 72147,
-  "skills+non-chief": 74605,
-  "skills+voice+non-chief": 75383,
-  "skills+voice+cloud-home": 82640,
-  "skills+voice+non-chief+cloud-home": 74359,
-  "skills+voice+x": 94462,
-  "skills+voice+x+team": 94878,
-  "skills+skill-reader": 83302,
-  "default+legacy-switches": 79650,
-  "default+dusk": 80301,
-  "skills+voice+dusk": 84315,
-  "default+no-computer-pick": 78255,
-  "default+room": 68139,
-  "non-chief+room": 59858,
+  "default": 83012,
+  "voice": 83790,
+  "skills": 86248,
+  "skills+voice": 87026,
+  "non-chief": 74731,
+  "voice+non-chief": 75509,
+  "skills+non-chief": 77967,
+  "skills+voice+non-chief": 78745,
+  "skills+voice+cloud-home": 85918,
+  "skills+voice+non-chief+cloud-home": 77637,
+  "skills+voice+x": 97661,
+  "skills+voice+x+team": 98077,
+  "skills+skill-reader": 86664,
+  "default+legacy-switches": 83012,
+  "default+dusk": 83663,
+  "skills+voice+dusk": 87677,
+  "default+no-computer-pick": 81571,
+  "default+room": 69100,
+  "non-chief+room": 60819,
 };
 
 const RPC_PREFIX = '{"jsonrpc":"2.0","id":1,"result":';
@@ -311,7 +311,7 @@ describe("agents proxy tools/list golden", () => {
     const names = (name: string) => toolsOf(wires[name]!).map((tool) => tool.name);
     expect(names("default+no-computer-pick")).toEqual(names("default").filter((tool) => tool !== "select_computer"));
     for (const name of ["default", "non-chief"]) {
-      expect(names(`${name}+room`).filter((tool) => tool !== "start_thread"), name).toEqual(names(name).filter((tool) => !["select_computer", "connect_ai_key", "manage_dusk", "dusk_action", "manage_bot_skills", "show_widget", "show_html", "show_products", "react", "wait_until", "list_waits", "cancel_wait", "background_job"].includes(tool)));
+      expect(names(`${name}+room`).filter((tool) => tool !== "start_thread"), name).toEqual(names(name).filter((tool) => !["select_computer", "connect_ai_key", "manage_dusk", "dusk_action", "manage_bot_skills", "show_widget", "show_html", "show_products", "show_ui", "react", "wait_until", "list_waits", "cancel_wait", "background_job"].includes(tool)));
       expect(names(`${name}+room`), name).toContain("start_thread");
     }
     for (const [name, profile] of Object.entries(PROFILES)) {

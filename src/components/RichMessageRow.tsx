@@ -9,6 +9,7 @@ import { MessageBoundary } from "./MessageBoundary";
 import { OfferCard } from "./OfferCard";
 import { WatchSuggestion } from "./WatchSuggestion";
 import { ProductsMessage } from "./ReviewCards";
+import { UiCardMessage } from "./ui-card/UiCardMessage";
 import { WidgetMessage } from "./widget/WidgetMessage";
 
 export function richRowKind(message: Message): Message["kind"] {
@@ -18,6 +19,7 @@ export function richRowKind(message: Message): Message["kind"] {
   if (message.kind === "widget" && message.products) return "widget";
   if (message.kind === "widget" && !message.widget) return "text";
   if (message.kind === "app" && !message.app) return "text";
+  if (message.kind === "ui" && !message.ui) return "text";
   return message.kind;
 }
 
@@ -36,7 +38,9 @@ export function RichMessageRow({ botId, botName, threadId, message }: { botId: s
           ? <GoalRunRow botId={botId} threadId={threadId} message={message} />
           : message.kind === "app"
             ? <AppMessage botId={botId} botName={botName} threadId={threadId} message={message} />
-            : <WidgetMessage botId={botId} threadId={threadId} message={message} />}
+            : message.kind === "ui"
+              ? <UiCardMessage botId={botId} threadId={threadId} message={message} />
+              : <WidgetMessage botId={botId} threadId={threadId} message={message} />}
     </MessageBoundary>
   );
 }

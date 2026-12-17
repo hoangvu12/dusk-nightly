@@ -1,0 +1,168 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { CircleAlert, LoaderCircle } from "../../icons";
+import { api, type Message } from "@/state/store";
+import { cn } from "@/lib/cn";
+import { friendlyError } from "@/lib/plain-error";
+import { randomUuid } from "@/lib/random-uuid";
+import { t } from "@/lib/i18n";
+import { uiButtonLabel, uiChildIds, uiHeading, type UiCardPayload, type UiComponent } from "../../../shared/ui-card";
+import { ASK_CARD_LIFT, ASK_CARD_RING } from "../AskCard";
+
+const SURFACE = `w-full overflow-hidden rounded-[24px] ${ASK_CARD_RING} ${ASK_CARD_LIFT}`;
+
+const TEXT: Record<string, string> = {
+  body: "text-[14px] leading-5 text-ink",
+  caption: "text-[12px] leading-4 text-ink-tertiary",
+};
+
+const HEADING: Record<number, string> = {
+  1: "text-[24px] leading-8 tracking-[-0.02em]",
+  2: "text-[20px] leading-7 tracking-[-0.01em]",
+  3: "text-[17px] leading-6 tracking-[-0.01em]",
+  4: "text-[15px] leading-[22px] tracking-[-0.01em]",
+  5: "text-[15px] leading-[22px] tracking-[-0.01em]",
+};
+
+const JUSTIFY: Record<string, string> = {
+  start: "justify-start", center: "justify-center", end: "justify-end", spaceBetween: "justify-between", spaceAround: "justify-around", spaceEvenly: "justify-evenly", stretch: "justify-stretch",
+};
+const ALIGN: Record<string, string> = { start: "items-start", center: "items-center", end: "items-end", stretch: "items-stretch" };
+
+const BUTTON =
+  "inline-flex h-9 max-w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 text-[14px] font-medium leading-5 transition-[background-color,color,opacity] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-45 aria-busy:opacity-100";
+const BUTTON_LOOK: Record<string, string> = {
+  primary: "bg-ink text-app enabled:hover:bg-[color-mix(in_srgb,var(--color-ink)_88.5%,var(--color-menu))]",
+  default: "bg-ink/[0.07] text-ink enabled:hover:bg-ink/[0.12]",
+  borderless: "px-2.5 text-ink-secondary enabled:hover:bg-ink/[0.07] enabled:hover:text-ink",
+};
+
+interface Tap {
+  components: ReadonlyMap<string, UiComponent>;
+  card: UiCardPayload;
+  pending?: string;
+  tap(componentId: string): void;
+}
+
+const weighted = (component: UiComponent): CSSProperties | undefined =>
+  typeof component.weight === "number" ? { flex: `${component.weight} 1 0%`, minWidth: 0 } : undefined;
+
+const accessibleLabel = (component: UiComponent): string | undefined => {
+  const accessibility = component["@accessibility"];
+  const label = accessibility && typeof accessibility === "object" && !Array.isArray(accessibility) ? accessibility.label : undefined;
+  return typeof label === "string" ? label : undefined;
+};
+
+function UiNode({ id, at }: { id: string; at: Tap }): ReactNode {
+  const component = at.components.get(id);
+  if (!component) return null;
+  const kids = () => uiChildIds(component).map((child, index) => <UiNode key={`${child}-${index}`} id={child} at={at} />);
+  const style = weighted(component);
+  switch (component.component) {
+    case "Text": {
+      const heading = uiHeading(String(component.text ?? ""));
+      return (
+        <div
+          data-ui-component={id}
+          dir="auto"
+          role={heading.level ? "heading" : undefined}
+          aria-level={heading.level}
+          style={style}
+          className={cn("min-w-0 whitespace-pre-wrap break-words", heading.level ? `${HEADING[heading.level]} font-semibold text-ink` : TEXT[String(component.variant ?? "body")] ?? TEXT.body)}
+        >
+          {heading.text}
+        </div>
+      );
+    }
+    case "Row":
+      return (
+        <div data-ui-component={id} style={style} className={cn("flex min-w-0 gap-2", JUSTIFY[String(component.justify ?? "start")], ALIGN[String(component.align ?? "stretch")])}>
+          {kids()}
+        </div>
+      );
+    case "Column":
+      return (
+        <div data-ui-component={id} style={style} className={cn("flex min-w-0 flex-col gap-2", JUSTIFY[String(component.justify ?? "start")], ALIGN[String(component.align ?? "stretch")])}>
+          {kids()}
+        </div>
+      );
+    case "Card":
+      return (
+        <div data-ui-component={id} style={style} className="flex min-w-0 flex-col rounded-2xl bg-(--card-fill) px-4 py-3.5 text-ink">
+          {kids()}
+        </div>
+      );
+    case "Button": {
+      const label = uiButtonLabel(at.card, component);
+      const busy = at.pending === id;
+      return (
+        <button
+          type="button"
+          data-ui-component={id}
+          style={style}
+          disabled={at.pending !== undefined}
+          aria-busy={busy || undefined}
+          aria-label={accessibleLabel(component)}
+          onClick={() => at.tap(id)}
+          className={cn(BUTTON, "@max-[400px]/uicard:min-w-0 @max-[400px]/uicard:flex-auto", BUTTON_LOOK[String(component.variant ?? "default")] ?? BUTTON_LOOK.default)}
+        >
+          {busy && <LoaderCircle aria-hidden="true" size={14} className="shrink-0 animate-spin" />}
+          <span dir="auto" className="min-w-0 truncate">{label}</span>
+        </button>
+      );
+    }
+    default:
+      return null;
+  }
+}
+
+export function UiCardMessage({ botId, threadId, message }: { botId: string; threadId?: string; message: Message }) {
+  if (!message.ui) return null;
+  return <UiCard key={message.ui.version} botId={botId} threadId={threadId} messageId={message.id} card={message.ui} name={message.text?.split("\n")[0]} />;
+}
+
+function UiCard({ botId, threadId, messageId, card, name }: { botId: string; threadId?: string; messageId: string; card: UiCardPayload; name?: string }) {
+  const components = useMemo(() => new Map(card.components.map((component) => [component.id, component])), [card.components]);
+  const [pending, setPending] = useState<string>();
+  const [problem, setProblem] = useState<string>();
+  const sending = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+
+  const tap = (componentId: string) => {
+    if (sending.current) return;
+    sending.current = true;
+    setPending(componentId);
+    setProblem(undefined);
+    void api(`/api/bots/${botId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ threadId, sendId: randomUuid(), uiAction: { messageId, componentId, version: card.version } }),
+    }).then(() => undefined, (error: unknown) => {
+      const refused = typeof (error as { status?: unknown } | null)?.status === "number";
+      return refused && error instanceof Error && error.message ? friendlyError(error) : t("widget.sendFailed");
+    }).then((failure) => {
+      sending.current = false;
+      if (!mounted.current) return;
+      setPending(undefined);
+      setProblem(failure);
+    });
+  };
+
+  const root = components.get("root");
+  const body = root?.component === "Card" ? uiChildIds(root)[0] ?? "root" : "root";
+  return (
+    <div role="group" aria-label={name || t("widget.aria.card")} aria-busy={pending !== undefined || undefined} data-ui-card={messageId} className="@container/uicard -mt-1 w-full max-w-[560px] text-start">
+      <div className={SURFACE}>
+        <div className="flex min-w-0 flex-col p-4">
+          <UiNode id={body} at={{ components, card, pending, tap }} />
+        </div>
+        {problem && (
+          <div role="alert" className="mx-4 flex items-start gap-2 pb-3.5 text-[13px] leading-[18px] text-danger">
+            <CircleAlert aria-hidden="true" size={14} className="mt-0.5 shrink-0" />
+            <span dir="auto" className="min-w-0 break-words">{problem}</span>
+          </div>
+        )}
+      </div>
+      <span role="status" className="sr-only">{pending !== undefined ? t("widget.sending") : ""}</span>
+    </div>
+  );
+}

@@ -11,6 +11,7 @@ import type { BotFolders } from "./pages/bundle.ts";
 import { createOptionsCard } from "./options-card.ts";
 import { isSecretName, mask, redactSecretsInText } from "./redact.ts";
 import type { Message } from "./store.ts";
+import { createUiCard } from "./ui-cards.ts";
 
 export interface AgentCardStore {
   groupByThread(threadId: string): unknown;
@@ -21,7 +22,7 @@ export interface AgentCardStore {
 
 export type AgentCardResult =
   /** `masked`: something in the widget read as a secret and was stored masked. */
-  | { ok: true; messageId: string; masked?: true }
+  | { ok: true; messageId: string; masked?: true; version?: number }
   | { ok: false; status: 400 | 403 | 404 | 409; error: string };
 
 const ROOM_REFUSAL = "Widgets are not available in rooms yet. Answer in text.";
@@ -132,6 +133,7 @@ export function createAgentCard(args: AgentCardArgs): AgentCardResult | Promise<
     args.authored?.(message.id);
     return { ok: true, messageId: message.id };
   }
+  if (input.tool === "show_ui") return createUiCard({ store, threadId, messages: input.messages, ...(args.authored ? { authored: args.authored } : {}) });
   if (input.tool !== "show_widget" && input.tool !== "update_widget") {
     return { ok: false, status: 400, error: "tool: must be show_widget or update_widget." };
   }

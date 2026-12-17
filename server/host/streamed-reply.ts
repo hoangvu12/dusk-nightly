@@ -14,7 +14,7 @@ export interface StreamedReplyDeps {
 
 export const OWED_REPLY_NOTE = "[dusk bot: you answered \"(pass)\", so the person saw nothing, but their last message asks for something. \"(pass)\" is only for a closing thanks or ok. Answer their last message now.]";
 
-const TURN_OUTPUT: ReadonlySet<Message["kind"]> = new Set(["text", "widget", "app", "options", "screen"]);
+const TURN_OUTPUT: ReadonlySet<Message["kind"]> = new Set(["text", "widget", "app", "ui", "options", "screen"]);
 
 /** The turn in this thread is a notice another bot sent (coordinate_bots reply "none"): nothing is owed back, so a
  * "(pass)" there may stay silent. */

@@ -788,6 +788,7 @@ function hiddenChatRow(message: Message, botId: string, showToolCalls: boolean, 
       return Boolean(message.helperFollowup || (settledCardGoes(message) && !showsSettledChange(message.card)));
     case "widget":
     case "app":
+    case "ui":
     case "routine.run":
       return false;
     default:
@@ -922,6 +923,7 @@ const MessagesList = memo(function MessagesList({
               return optionsCardRow({ message: m, transcript, botId, botName, botColor: bots.find((one) => one.id === m.inbox?.from.botId)?.color ?? botColor, threadId, asker: bots.find((one) => one.id === (m.inbox?.from.botId ?? botId)) });
             case "widget":
             case "app":
+            case "ui":
               return <RichMessageRow botId={botId} botName={botName} threadId={threadId} message={m} />;
             case "routine.run":
               return <RoutineRunRow message={m} botId={botId} />;

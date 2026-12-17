@@ -231,3 +231,37 @@ describe("the chat-app tools", () => {
     expect(apiResponse).toHaveBeenCalledWith("/api/internal/options-card", { method: "POST", body: JSON.stringify({ tool: "update_html", app_id: "m1", html: "<p>x</p>", title: "New" }) });
   });
 });
+
+describe("show_ui", () => {
+  const messages = [
+    { version: "1.0", createSurface: { surfaceId: "pick", catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json" } },
+    { version: "1.0", updateComponents: { surfaceId: "pick", components: [
+      { id: "root", component: "Button", child: "label", action: { event: { name: "pick" } } },
+      { id: "label", component: "Text", text: "Pick" },
+    ] } },
+  ];
+
+  it("is offered to the model, and a room turn cannot call it", () => {
+    expect(availableTools(PROFILE).map((tool) => tool.name)).toContain("show_ui");
+    expect(availableTools({ ...PROFILE, room: true }).map((tool) => tool.name)).not.toContain("show_ui");
+  });
+
+  it("posts the messages as the model wrote them and returns the card id and version", async () => {
+    const { apiResponse, context } = harness({ ok: true, status: 201, body: { messageId: "m9", version: 1 } });
+    const result = await callTool("show_ui", { messages }, context);
+    expect(apiResponse).toHaveBeenCalledWith("/api/internal/options-card", { method: "POST", body: JSON.stringify({ tool: "show_ui", messages }) });
+    expect(result.isError).toBeUndefined();
+    expect(result.text).toMatch(/^Shown as UI card m9, version 1\. /);
+  });
+
+  it("returns the validator's sentence without calling the harness", async () => {
+    const { apiResponse, context } = harness();
+    expect(await callTool("show_ui", { messages: [messages[0]] }, context)).toEqual({ text: 'no component has id "root"; the card is drawn from it.', isError: true });
+    expect(apiResponse).not.toHaveBeenCalled();
+  });
+
+  it("hands the harness's refusal to the model as an error", async () => {
+    const room = harness({ ok: false, status: 409, body: { error: "UI cards are not available in rooms. Answer in text." } });
+    expect(await callTool("show_ui", { messages }, room.context)).toEqual({ text: "UI cards are not available in rooms. Answer in text.", isError: true });
+  });
+});

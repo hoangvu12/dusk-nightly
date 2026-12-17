@@ -1,7 +1,7 @@
 {
   "default": {
-    "bytes": 80739,
-    "sha256": "3d126463ae99df6984461341bf736a881bceb94eb373cb71f8f7b37bbfc68368",
+    "bytes": 83012,
+    "sha256": "ba21a02c1e98e6c388062fe5eada0fac56b719fdf6eef54593f11823db7a4258",
     "tools": [
       "set_status",
       "send_message",
@@ -26,6 +26,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -66,8 +67,8 @@
     ]
   },
   "voice": {
-    "bytes": 81517,
-    "sha256": "b8e202f8deac60c5a034ba237f0a0b78c6b10acbe2af47694ff17bb8cb26331f",
+    "bytes": 83790,
+    "sha256": "216e28fe15d39c8afddb028f3ab89085c6ee293e184b3b8da1981a25695791c3",
     "tools": [
       "set_status",
       "send_message",
@@ -92,6 +93,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -133,8 +135,8 @@
     ]
   },
   "skills": {
-    "bytes": 83975,
-    "sha256": "f0d87f05b36e90dfb5c8903169a3a3b74574d97eed50aafee59a704695884cf8",
+    "bytes": 86248,
+    "sha256": "06d936d1103fd73015250a13cb630bb5cc99effa77d369fcfa8f7072ee669b5b",
     "tools": [
       "set_status",
       "send_message",
@@ -159,6 +161,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -201,8 +204,8 @@
     ]
   },
   "skills+voice": {
-    "bytes": 84753,
-    "sha256": "437cec5d6287eb981f066c54e61ee9c6a78614e781850be002f51d432521638a",
+    "bytes": 87026,
+    "sha256": "36a0cc4227715543cb19ccca47dd05eab43e1d33f8dbe0ecd0588e89679d8c24",
     "tools": [
       "set_status",
       "send_message",
@@ -227,6 +230,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -270,8 +274,8 @@
     ]
   },
   "non-chief": {
-    "bytes": 72458,
-    "sha256": "cdc600c0b470f0fbba879b2ad0895f482641dcf27551232c73e1ad53f3858f0b",
+    "bytes": 74731,
+    "sha256": "0d2e72481c81b9a57d2b858265edc2bb482e45527284ec1e70698d36c6983520",
     "tools": [
       "set_status",
       "send_message",
@@ -296,6 +300,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -331,8 +336,8 @@
     ]
   },
   "voice+non-chief": {
-    "bytes": 73236,
-    "sha256": "6da001a57d888055c8a8cc59bd5de2aaff9fa7e2d2599cb058c2f810125d3cc8",
+    "bytes": 75509,
+    "sha256": "a22572d879bad10d3917a3b6920a00fc6f2c520d709b95bacf914a0f2fa1d12c",
     "tools": [
       "set_status",
       "send_message",
@@ -357,6 +362,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -393,8 +399,8 @@
     ]
   },
   "skills+non-chief": {
-    "bytes": 75694,
-    "sha256": "52610d7a451f0e8dda04f00bf3b2609a575070713635c51ba4994be6d7302ef7",
+    "bytes": 77967,
+    "sha256": "b6d170a876db3104db6138ee075cacaee5439c5db36122747b9c77c578fa4fbd",
     "tools": [
       "set_status",
       "send_message",
@@ -419,6 +425,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -456,8 +463,8 @@
     ]
   },
   "skills+voice+non-chief": {
-    "bytes": 76472,
-    "sha256": "c19183303579f61efe32af01339d272ad49ac181388d0f5d8f39250336e78323",
+    "bytes": 78745,
+    "sha256": "ff35db993970a53bc9ef75e7ed37cbb9fd1242f87ba9b6a11c083afe8f8b3898",
     "tools": [
       "set_status",
       "send_message",
@@ -482,6 +489,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -520,8 +528,8 @@
     ]
   },
   "skills+voice+cloud-home": {
-    "bytes": 83645,
-    "sha256": "721229f9596309ff6ac7fcc047ffb8cd64c264e0bdf7b7622cf91ab8cd5408c4",
+    "bytes": 85918,
+    "sha256": "50aa678ddd1164ec0882646c5ae26f72af0b01f33e37de9cbbb5ee3bdf6a4e29",
     "tools": [
       "set_status",
       "send_message",
@@ -545,6 +553,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -588,8 +597,8 @@
     ]
   },
   "skills+voice+non-chief+cloud-home": {
-    "bytes": 75364,
-    "sha256": "df2759af1e274c8945d0b77f4de4b8e691a6151b8e307ef9e311591986f20a86",
+    "bytes": 77637,
+    "sha256": "3040208a89f01ce379d99eb43eda922eea619a50abb5cb3da3802a61784ad907",
     "tools": [
       "set_status",
       "send_message",
@@ -613,6 +622,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -651,8 +661,8 @@
     ]
   },
   "skills+voice+x": {
-    "bytes": 93622,
-    "sha256": "d0c6419922adb5ea7df0c9299f5bdf52d72fc92a3378987f226dd22470888195",
+    "bytes": 95895,
+    "sha256": "8838fd19f48ed547027698cae2eb06a302230246d8998c1a87c708eb0415d48a",
     "tools": [
       "set_status",
       "send_message",
@@ -681,6 +691,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -729,8 +740,8 @@
     ]
   },
   "skills+voice+x+team": {
-    "bytes": 94038,
-    "sha256": "a05f63e960309a586c39ff9c94ade35b18923b825ae83f0babd31b8cc47fb143",
+    "bytes": 96311,
+    "sha256": "7939033c0cd815c022f9c67d7ca222cbc5ab88b7e50afd68b702ab447db926b1",
     "tools": [
       "set_status",
       "send_message",
@@ -759,6 +770,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -808,8 +820,8 @@
     ]
   },
   "skills+skill-reader": {
-    "bytes": 84391,
-    "sha256": "602f8d716fff2daa470e2ebb063df3572bc179bf8a902e9a66fea4b87f9d569b",
+    "bytes": 86664,
+    "sha256": "95db5011f5660f4ff5b672d9fc08f2f56ff85aa9dd88a16439f8f5b82378ad1a",
     "tools": [
       "set_status",
       "send_message",
@@ -834,6 +846,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -877,8 +890,8 @@
     ]
   },
   "default+legacy-switches": {
-    "bytes": 80739,
-    "sha256": "3d126463ae99df6984461341bf736a881bceb94eb373cb71f8f7b37bbfc68368",
+    "bytes": 83012,
+    "sha256": "ba21a02c1e98e6c388062fe5eada0fac56b719fdf6eef54593f11823db7a4258",
     "tools": [
       "set_status",
       "send_message",
@@ -903,6 +916,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -943,8 +957,8 @@
     ]
   },
   "default+dusk": {
-    "bytes": 81390,
-    "sha256": "6303add25be865789699d8eeb2204a389e5d411cc716d236c833c5da23760bb2",
+    "bytes": 83663,
+    "sha256": "1fe4279abf887da9901f8461060777edebf5c468b96960e21dd8cf1a1eb9cf93",
     "tools": [
       "set_status",
       "send_message",
@@ -969,6 +983,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -1011,8 +1026,8 @@
     ]
   },
   "skills+voice+dusk": {
-    "bytes": 85404,
-    "sha256": "9cd6a133f41e2c8cd74d96c8bbf5c21f35e32e04a237e6453501ccdbe49fa4ee",
+    "bytes": 87677,
+    "sha256": "9824e6240124c1ee753f86c5e8ac99d9f90434c97865c3bda142aed4ae731354",
     "tools": [
       "set_status",
       "send_message",
@@ -1037,6 +1052,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
@@ -1082,8 +1098,8 @@
     ]
   },
   "default+no-computer-pick": {
-    "bytes": 79298,
-    "sha256": "86949a2dd885c7269bfe9bc649dbfda62d0aed2ffb3a684a2de1106f0df89b7a",
+    "bytes": 81571,
+    "sha256": "dd7b594d6e58bc58df75bc174dde165bf704a316d00a75fa1cba3df37421054e",
     "tools": [
       "set_status",
       "send_message",
@@ -1107,6 +1123,7 @@
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",

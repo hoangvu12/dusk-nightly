@@ -30,7 +30,7 @@ export function contextText(m: Pick<Message, "text" | "attachments" | "peerPost"
 
 /** A Live call's row (kind "call") is a record for people, never context. */
 export function isContextMessage(m: Pick<Message, "kind" | "text" | "digest" | "roomRequest" | "attachments" | "peerPost" | "webhookPost">): boolean {
-  return Boolean(((m.kind === "text" || m.kind === "widget" || m.kind === "app") && contextText(m)) || (m.kind === "digest" && m.digest) || m.kind === "compaction" || m.roomRequest?.phase === "result");
+  return Boolean(((m.kind === "text" || m.kind === "widget" || m.kind === "app" || m.kind === "ui") && contextText(m)) || (m.kind === "digest" && m.digest) || m.kind === "compaction" || m.roomRequest?.phase === "result");
 }
 
 export interface HandedState {

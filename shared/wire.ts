@@ -24,6 +24,7 @@ import type { SkillRequestCardData } from "./skill-request.ts"; import type { Ou
 import type { QuestionRequestCardData } from "./ask-question.ts";
 import type { AutomationLine, RoutineRunCardData, RoutineStartLine } from "./routine-run.ts";
 import type { WidgetPayload } from "./widget.ts";
+import type { UiCardPayload } from "./ui-card.ts";
 import type { AppFromRef, AppPayload, AppPointedRef } from "./app.ts";
 import type { GroupGoalRunCardData } from "./group-goal-run.ts";
 import type { RuntimeEvent } from "./runtime-events.ts";
@@ -476,7 +477,7 @@ export interface WireMessage extends HelperIntroField, SetupCardFields, WaitLine
   peerResume?: true; /** The bot's first line in a chat the person opened (/new, New chat): never read back by a later greeting. */ newChatGreeting?: true;
   id: string;
   role: "bot" | "user";
-  kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "digest" | "compaction" | "call" | "widget" | "app";
+  kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "digest" | "compaction" | "call" | "widget" | "app" | "ui";
   text?: string;
   digest?: TurnDigest;
   compaction?: {
@@ -503,6 +504,8 @@ export interface WireMessage extends HelperIntroField, SetupCardFields, WaitLine
   /** widget rows (kind "widget"): a bot-authored UI tree. `text` is its
    * readable fallback for clients that do not know the kind. */
   widget?: WidgetPayload;
+  /** UI card rows (kind "ui"): an A2UI v1.0 card a bot showed with show_ui. `text` is its readable fallback. */
+  ui?: UiCardPayload;
   /** widget rows the server built from records (mail, calendar, other
    * bots' work) rather than the bot: replayed to the bot only as labelled
    * data, never as its own words, and never edited by a bot. */

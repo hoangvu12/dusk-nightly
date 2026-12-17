@@ -691,6 +691,7 @@ describe("agents-proxy MCP surface", () => {
       "show_html",
       "publish_page",
       "unpublish_page",
+      "show_ui",
       "confirm_purchase",
       "show_products",
       "post_to_room",
