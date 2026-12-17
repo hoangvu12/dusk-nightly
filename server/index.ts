@@ -13344,7 +13344,7 @@ const workerThreadHost: RemoteThreadsDeps["workers"] = {
     if (threadBusy(botId, threadId)) return "running";
     return queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId) ? "queued" : "idle";
   },
-  openQuestion: (threadId) => {
+  answerableQuestion: (threadId) => {
     const card = store.messagesFor(threadId).findLast((row) => !row.inbox && answerableInWords(row.card) && askMessageByRequest.has(`${threadId}:${row.card!.requestId}`))?.card;
     return card?.requestId ? { requestId: card.requestId, question: card.subtitle || card.title } : undefined;
   },
@@ -13357,7 +13357,7 @@ const workerThreadHost: RemoteThreadsDeps["workers"] = {
   steer: async (threadId, prompt) => canSteerThread(threadId) && (await steerThread(threadId, prompt)) !== "refused",
   queue: (botId, threadId, text, options) => { queueSteeredMessage(botId, threadId, text, options); drainQueuedSends(); },
   stop: (botId, threadId) => stopThreadForPerson(botId, threadId),
-  stopped: (threadId) => workerBatches.stopped(threadId),
+  workerStopped: (threadId) => workerBatches.stopped(threadId),
 };
 const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const deviceBots = startDeviceBots({ link: deviceLink, routes: ROUTES, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, chosenHome: () => home?.home() ?? null,
   hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), threads: () => remoteThreads.hostedBots().flatMap((bot) => (wireBot(bot).tasks ?? []).filter((task) => remoteThreads.hostedFor(task.threadId)).map((task) => ({ botId: bot.id, task }))) }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; } }); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadDepth: (threadId) => threadDepthHere(threadId), engines: deviceEngines, engineContext: selectionContext, threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends, workers: workerThreadHost, results: { deliver: (threadId, ok, queue) => workerBatches.deliver(threadId, ok, queue) } }); ROUTES.push(remoteThreads.routes, deviceEngineRoutes({ engines: deviceEngines, context: selectionContext }));
@@ -13368,7 +13368,7 @@ const threadResults = createThreadResults({ store, busy: threadBusy, awaitsAnswe
   if (room) return void startGroupTurn(room.id, text, undefined, undefined, "chat", undefined, { threadId: parentThreadId, remoteParent: bot.id });
   workerBatches.deliver(task.threadId, ok, () => queueSteeredMessage(bot.id, parentThreadId, text, { peerAsk: { botId: bot.id, name: bot.name }, ...(origin ? { origin } : {}), prompt: `${text}\n\n(This is the reply of a thread you opened, not the person's words.)` }));
 } });
-const workerBatches = createWorkerBatches({ drain: drainQueuedSends, onChange: (listener) => store.onChange(listener), holdMs: TURN_STALL_MS, live: (threadId) => {
+const workerBatches = createWorkerBatches({ startQueuedTurns: drainQueuedSends, onChange: (listener) => store.onChange(listener), maxHoldMs: TURN_STALL_MS, runningOrQueued: (threadId) => {
   const owner = store.botByThread(threadId);
   if (!owner || !store.taskByThread(owner.id, threadId)) return remoteThreads.workerLive(threadId);
   const state = workerThreadHost.state(owner.id, threadId);

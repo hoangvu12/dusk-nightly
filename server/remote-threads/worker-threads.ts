@@ -38,20 +38,19 @@ export interface WorkerThreadsDeps {
   store: Pick<Store, "botByThread" | "taskByThread" | "activePath" | "appendMessage">;
   families: WorkerFamilies;
   state(botId: string, threadId: string): "running" | "queued" | "waiting-on-you" | "idle";
-  /** The question card a turn in `threadId` waits on, when words answer it. */
-  openQuestion(threadId: string): { requestId: string; question: string } | undefined;
+  answerableQuestion(threadId: string): { requestId: string; question: string } | undefined;
   answer(botId: string, threadId: string, requestId: string, text: string, by: { name: string }): Promise<boolean>;
-  /** Hands `prompt` to the turn running in `threadId` at its next step; false when its engine cannot take it now. */
   steer(threadId: string, prompt: string): Promise<boolean>;
-  /** Queues `text` for the thread's next turn, which starts now when nothing runs there. */
   queue(botId: string, threadId: string, text: string, options: { peerAsk: { botId: string; name: string }; origin?: WorkOrigin; prompt: string }): void;
   stop(botId: string, threadId: string): Promise<void>;
-  /** A thread the asker started was stopped through stop_thread. */
-  stopped(threadId: string): void;
+  workerStopped(threadId: string): void;
 }
 
 const notYours = (threadId: string) =>
   `Thread ${threadId} is not one of yours: message_thread, read_thread and stop_thread reach only the threads you started with start_thread and the threads those started.`;
+
+export const notYoursToMessage = (threadId: string) =>
+  `Thread ${threadId} is not one of yours: message_thread reaches only the threads you started with start_thread and the threads those started, and from a thread started on another device, the thread that started it and its siblings.`;
 
 const STATE_WORDS = { running: "running", queued: "queued", "waiting-on-you": "waiting on the person", idle: "not running" } as const;
 
@@ -82,8 +81,6 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
     return bot && task ? { bot, task } : undefined;
   };
 
-  /** The conversation that started `threadId`, with the Device it is on when that is another one: a thread started from
-   * another Device keeps its record there, one opened here its opener. The same links count a thread's depth. */
   function parentOf(threadId: string): Ancestor | undefined {
     const record = families.hosted.find((one) => one.threadId === threadId);
     if (record) return { deviceId: record.parentDeviceId, botId: record.parent.botId, threadId: record.parent.threadId };
@@ -92,14 +89,11 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
     return opener?.threadId && !opener.roomLane && opener.botId === thread!.bot.id ? { botId: opener.botId, threadId: opener.threadId } : undefined;
   }
 
-  /** The conversation here that started `ancestor`, a thread on another Device. */
   const startedHere = (ancestor: Ancestor): Ancestor | undefined => {
     const record = families.started.find((one) => one.threadId === ancestor.threadId && one.deviceId === ancestor.deviceId);
     return record && { botId: record.parent.botId, threadId: record.parent.threadId };
   };
 
-  /** Whether `threadId`, a thread here, hangs under a conversation of the asker's bot: on this Device for a bot here, or on
-   * the asking Device for a bot there, followed up through the Devices its threads hop across. */
   function inTree(threadId: string, asker: Asker): boolean {
     const seen = new Set<string>();
     for (let up = parentOf(threadId); up && !seen.has(`${up.deviceId ?? ""}:${up.threadId}`); ) {
@@ -110,7 +104,6 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
     return false;
   }
 
-  /** Started records here whose parent hangs in the asker's tree: the next hops toward a thread on another Device. */
   const startedUnder = (asker: Asker) => families.started.filter((record) => (asker.deviceId ? inTree(record.parent.threadId, asker) : record.parent.botId === asker.botId));
 
   async function onDevice(deviceId: string, input: Request): Promise<Done | null> {
@@ -171,7 +164,7 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
   async function message(bot: BotRecord, input: Request, where: string): Promise<string> {
     const { from } = input;
     const text = input.text!;
-    const asked = deps.openQuestion(input.threadId);
+    const asked = deps.answerableQuestion(input.threadId);
     if (asked && !personOnly(asked.question)) {
       if (await deps.answer(bot.id, input.threadId, asked.requestId, text, from)) return `Answered the question ${where} waited on ("${clip(asked.question, 200)}"). It carries on with your answer.`;
     }
@@ -202,7 +195,6 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
 
   link.handle(workerThread, (input, caller) => route(input, { botId: input.botId, deviceId: caller.id }));
 
-  /** A tool call from `from`'s turn in `fromThreadId`. */
   async function act(from: BotRecord, fromThreadId: string, label: string, origin: WorkOrigin, body: Record<string, unknown>): Promise<{ status: number; body: Done | { error: string } }> {
     const threadId = typeof body.thread_id === "string" ? body.thread_id.trim() : "";
     const action = body.action;
@@ -219,7 +211,7 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
     };
     try {
       const done = await route(input, { botId: from.id });
-      if (action === "stop") deps.stopped(threadId);
+      if (action === "stop") deps.workerStopped(threadId);
       return { status: 200, body: done };
     } catch (error) {
       if (!(error instanceof DeviceLinkError)) throw error;

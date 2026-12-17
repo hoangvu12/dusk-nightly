@@ -24,7 +24,7 @@ import { PASS, type RouteHandler } from "../routes/table.ts";
 import { remoteParent, remoteScope, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
 import { createPersonas, hostedBot, type HostedBot, type PersonasDeps } from "./persona.ts";
 import { createThreadMessages } from "./thread-messages.ts";
-import { createWorkerThreads, type WorkerThreadsDeps } from "./worker-threads.ts";
+import { createWorkerThreads, notYoursToMessage, type WorkerThreadsDeps } from "./worker-threads.ts";
 import type { WorkerBatches } from "../host/worker-batches.ts";
 
 const REDELIVER_MS = 10_000;
@@ -94,7 +94,7 @@ export interface RemoteThreadsDeps {
   awaitingAnswer(threadId: string): boolean;
   drainQueue(): void;
   roomReply(groupId: string, threadId: string, botId: string, text: string): boolean;
-  workers: Pick<WorkerThreadsDeps, "state" | "openQuestion" | "answer" | "steer" | "queue" | "stop" | "stopped">;
+  workers: Pick<WorkerThreadsDeps, "state" | "answerableQuestion" | "answer" | "steer" | "queue" | "stop" | "workerStopped">;
   results: Pick<WorkerBatches, "deliver">;
 }
 
@@ -395,7 +395,8 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
         }
         if (acted.status !== 403 || !messaging) return json(res, acted.status, acted.body);
         const sent = await messages.send(scope.from, scope.fromThreadId, scope.origin(), body);
-        return json(res, sent.status === 403 ? acted.status : sent.status, sent.status === 403 ? acted.body : sent.body);
+        const refused = sent.status === 403 || sent.status === 404;
+        return json(res, refused ? 403 : sent.status, refused ? { error: notYoursToMessage(String(body.thread_id).trim()) } : sent.body);
       }
       if (method === "GET") return json(res, 200, { threads: await list(scope.from) });
       if (method !== "POST") return PASS;

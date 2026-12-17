@@ -1,8 +1,3 @@
-// A bot hands work out to workers (threads it starts) and follows them up, on two linked servers with the scripted fake
-// engine: three workers started in one turn come back as one resume, and message_thread, read_thread and stop_thread reach a
-// worker here and one on the other Device, never a thread outside the bot's own tree. A failed worker lets the held
-// results go at once, and one stuck past the turn stall limit (one minute here) holds none past it. It proves where things land, not a
-// model's judgement.
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,7 +43,6 @@ function script(server: LinkedServer, botId: string, entries: Entry[]): void {
 const settle = (server: LinkedServer, botId: string, threadId: string) =>
   runControlDusk(["wait", "--bot", botId, "--task", threadId, "--timeout", "60", "--url", server.url]);
 
-/** One turn of a bot's own chat that calls `steps`; resolves with their results once it has settled. */
 async function say(key: string, steps: Step[], who = bot): Promise<Array<{ error: boolean; text: string }>> {
   script(desktopD, who.id, [{ key, match: [key], steps, reply: `Done ${key}.` }]);
   await settle(desktopD, who.id, who.threadId);
@@ -245,7 +239,7 @@ describe("a bot orchestrates its workers", () => {
 
     const refused = await say("TRESPASS", targets.flatMap((id) => [message(id, "Hi."), read(id), stop(id)]).map((step) => ({ ...step, expectError: true })));
     expect(refused).toEqual(targets.flatMap((id) => [
-      { error: true, text: `Couldn't send that message: ${why(id)}` },
+      { error: true, text: `Couldn't send that message: Thread ${id} is not one of yours: message_thread reaches only the threads you started with start_thread and the threads those started, and from a thread started on another device, the thread that started it and its siblings.` },
       { error: true, text: `Couldn't read that thread: ${why(id)}` },
       { error: true, text: `Couldn't stop that thread: ${why(id)}` },
     ]));

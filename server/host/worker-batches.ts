@@ -1,14 +1,8 @@
-// The workers a turn starts (threads here or on other Devices) report back together: a result waits while another worker
-// that turn started still runs, so the bot resumes once with all of them. A failed or stopped worker, or one no longer
-// running without a result (waiting on the person, closed), lets what waits go at once, and nothing waits past `holdMs`.
-
 export interface WorkerBatchesDeps {
-  /** Running or in line to run, not waiting on the person. */
-  live(workerThreadId: string): boolean;
-  /** Starts the turns the queued results wait for. */
-  drain(): void;
+  runningOrQueued(workerThreadId: string): boolean;
+  startQueuedTurns(): void;
   onChange(listener: () => void): void;
-  holdMs: number;
+  maxHoldMs: number;
 }
 
 interface Batch {
@@ -26,8 +20,8 @@ export function createWorkerBatches(deps: WorkerBatchesDeps) {
     batch.timer = undefined;
     const held = batch.held.splice(0);
     if (!batch.workers.size) batches.delete(key);
-    for (const queue of held) queue();
-    if (held.length) deps.drain();
+    for (const enqueueResult of held) enqueueResult();
+    if (held.length) deps.startQueuedTurns();
   }
 
   const keyOf = (batch: Batch) => [...batches].find(([, one]) => one === batch)![0];
@@ -38,7 +32,7 @@ export function createWorkerBatches(deps: WorkerBatchesDeps) {
     checking = true;
     setImmediate(() => {
       checking = false;
-      for (const [key, batch] of batches) if (batch.held.length && ![...batch.workers].some(deps.live)) release(key, batch);
+      for (const [key, batch] of batches) if (batch.held.length && ![...batch.workers].some(deps.runningOrQueued)) release(key, batch);
     });
   });
 
@@ -50,22 +44,20 @@ export function createWorkerBatches(deps: WorkerBatchesDeps) {
       batches.set(key, batch);
     },
 
-    /** `queue` puts the worker's result in its parent's queue; it runs now, or once the rest of its batch is in. */
-    deliver(workerThreadId: string, ok: boolean, queue: () => void): void {
+    deliver(workerThreadId: string, ok: boolean, enqueueResult: () => void): void {
       const batch = batchOf(workerThreadId);
       if (!batch) {
-        queue();
-        deps.drain();
+        enqueueResult();
+        deps.startQueuedTurns();
         return;
       }
       batch.workers.delete(workerThreadId);
-      batch.held.push(queue);
+      batch.held.push(enqueueResult);
       if (!ok || !batch.workers.size) return release(keyOf(batch), batch);
-      batch.timer ??= setTimeout(() => release(keyOf(batch), batch), deps.holdMs);
+      batch.timer ??= setTimeout(() => release(keyOf(batch), batch), deps.maxHoldMs);
       batch.timer.unref?.();
     },
 
-    /** The worker was stopped: what its batch holds goes now, and its own result when it comes. */
     stopped(workerThreadId: string): void {
       const batch = batchOf(workerThreadId);
       if (!batch) return;

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -75,7 +75,7 @@ async function engines(host: Host): Promise<void> {
   await server.stop();
   const environment = {
     FAKE_CLAUDE_TOOL_CALLS_FILE: file(`${host}-tools.json`), FAKE_CLAUDE_TOOL_RESULTS: file(`${host}-results.jsonl`),
-    FAKE_CLAUDE_RELEASE: file("release"), FAKE_CLAUDE_DUMP_DIR: file(`${host}-dumps`),
+    FAKE_CLAUDE_RELEASE: file("release"), FAKE_CLAUDE_STEER_RECEIVED: file(`${host}-steered`),
   };
   writeFileSync(join(server.dataDir, "config.json"), JSON.stringify({ language: "en", instances: { claude: { driver: "claudeAgent", displayName: "Fixture", config: { cli: FAKE_CLI }, environment } } }));
   await server.start();
@@ -87,7 +87,6 @@ beforeAll(async () => {
   [servers.desktopD, servers.serverA, servers.serverB] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
   for (const host of ["desktopD", "serverA", "serverB"] as const) {
     tools(host, []);
-    mkdirSync(file(`${host}-dumps`));
     await engines(host);
   }
   await vi.waitFor(async () => {
@@ -119,10 +118,10 @@ describe("messages between threads on different devices", () => {
     const line = `From your parent thread ${await threadLabel("desktopD", parent.threadId)} on desktop-d [thread id: ${parent.threadId}]:\n\nAlso count the folders.`;
     expect(await userLines("serverA", helpers.desktopD.id, steered)).toContain(line);
     expect(await hostedTasks("serverA").then((tasks) => tasks.find((task) => task.threadId === steered)?.busy)).toBe(true);
+    await expect.poll(() => existsSync(file("serverA-steered")), { timeout: 30_000 }).toBe(true);
     writeFileSync(file("release"), "");
     const page = (await (await fetch(`${servers.serverA.url}/api/threads/${steered}/messages?limit=200`)).json()) as { messages: Line[] };
     expect(page.messages.find((one) => one.text === line)?.peerAsk?.name).toBe(parent.name);
-    await expect.poll(() => readdirSync(file("serverA-dumps")).some((name) => readFileSync(join(file("serverA-dumps"), name), "utf8").includes("Also count the folders.")), { timeout: 30_000 }).toBe(true);
     await expect.poll(async () => (await userLines("desktopD", parent.id, parent.threadId)).filter((text) => text.startsWith(`#Steer me on server-a finished [thread id: ${steered}]`)), { timeout: 30_000 }).toHaveLength(1);
     tools("serverA", []);
     rmSync(file("release"));
@@ -179,7 +178,7 @@ describe("messages between threads on different devices", () => {
     const stranger = threadIdIn((await desktopDTurn(other, [startOn("server-a", "Stranger")]))[0]!);
     await expect.poll(async () => (await userLines("desktopD", other.id, other.threadId)).some((text) => text.startsWith("#Stranger on server-a finished")), { timeout: 30_000 }).toBe(true);
     const left = (await hostedTasks("serverA")).find((task) => task.title === "Left")!.threadId;
-    const refusal = (threadId: string) => `Couldn't send that message: Thread ${threadId} is not in this thread's family. A thread can message only its parent, the threads it started on other devices, and its siblings (the other threads its parent started there).`;
+    const refusal = (threadId: string) => `Couldn't send that message: Thread ${threadId} is not one of yours: message_thread reaches only the threads you started with start_thread and the threads those started, and from a thread started on another device, the thread that started it and its siblings.`;
 
     expect(await desktopDTurn(parent, [message(stranger, "Hi."), message(helpers.serverA.threadId, "Hi.")])).toEqual([refusal(stranger), refusal(helpers.serverA.threadId)]);
     await quiet();
