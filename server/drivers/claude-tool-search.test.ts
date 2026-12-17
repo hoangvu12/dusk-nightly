@@ -4,7 +4,16 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { removeTempDir } from "../testing/cleanup.ts";
-import { claudeToolSearchSetting, claudeToolSearchValue } from "./claude-tool-search.ts";
+import { BRIDGE_HOT_TOOL_NAMES } from "./agents-bridge.ts";
+import { AGENTS_DEFERRED_NOTE, claudeToolSearchSetting, claudeToolSearchValue } from "./claude-tool-search.ts";
+
+describe("AGENTS_DEFERRED_NOTE", () => {
+  it("names only tools that really are left out of the request", () => {
+    const named = /such as ([^)]+)\)/.exec(AGENTS_DEFERRED_NOTE)![1].split(", ");
+    expect(named.length).toBeGreaterThan(0);
+    expect(named.filter((name) => BRIDGE_HOT_TOOL_NAMES.has(name))).toEqual([]);
+  });
+});
 
 describe("claudeToolSearchValue", () => {
   it("turns unset and auto on", () => {
