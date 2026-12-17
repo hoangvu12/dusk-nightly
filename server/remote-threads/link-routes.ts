@@ -18,6 +18,7 @@ export const startRemoteThread = linkRoute("remote-thread-start",
     title: z.string().trim().min(1).max(80),
     message: z.string().trim().min(1).max(100_000),
     modelSelection,
+    engineNamed: z.boolean().default(true),
     origin: workOriginSchema,
     botId: z.string().min(1),
     ownerDeviceId: z.string().min(1).optional(),
@@ -28,7 +29,7 @@ export const startRemoteThread = linkRoute("remote-thread-start",
     computerAllowed: z.boolean(),
     depth: z.number().int().min(1).default(1),
   }),
-  z.object({ threadId: z.string(), botId: z.string(), title: z.string(), state: remoteThreadState, position: z.number().int().optional(), error: z.string().optional() }));
+  z.object({ threadId: z.string(), botId: z.string(), title: z.string(), state: remoteThreadState, position: z.number().int().optional(), error: z.string().optional(), warning: z.string().optional() }));
 
 export const reportRemoteThread = linkRoute("remote-thread-report",
   z.object({ threadId: z.string().min(1), parentThreadId: z.string().min(1), ok: z.boolean(), result: z.string() }),

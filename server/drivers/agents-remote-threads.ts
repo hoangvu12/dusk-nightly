@@ -42,11 +42,12 @@ export async function callRemoteThread(
   if (!ok) return { text: `Couldn't start that thread: ${String(body.error ?? "unknown reason")}`, isError: true };
   if (body.here === true) return { here: String(body.device) };
   const opened = `Started thread #${String(body.title)} on ${String(body.device)} [thread id: ${String(body.threadId)}].`;
-  if (body.state === "failed") return { text: `${opened} It could not start there: ${String(body.error ?? "unknown reason")}.`, isError: true };
+  const warning = typeof body.warning === "string" ? `\n${body.warning}` : "";
+  if (body.state === "failed") return { text: `${opened} It could not start there: ${String(body.error ?? "unknown reason")}.${warning}`, isError: true };
   const timing = body.state === "queued"
     ? ` This bot is running all the threads it may at once on that device, so this one waits in line (number ${Number(body.position) || 1}) and starts by itself when one ends.`
     : " It is running now.";
-  return { text: `${opened}${timing} Its result resumes you here automatically: end your turn, and do not wait for it or check on it in this turn.` };
+  return { text: `${opened}${timing} Its result resumes you here automatically: end your turn, and do not wait for it or check on it in this turn.${warning}` };
 }
 
 const STATE_WORDS: Record<string, string> = { running: "running", queued: "queued", "waiting-on-you": "waiting on the person", done: "done", failed: "failed" };

@@ -12,6 +12,8 @@ import { botMoveRefusal } from "../bot-moves.ts";
 import { newId } from "../contracts.ts";
 import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
+import type { DefaultSelectionContext } from "../default-model-selection.ts";
+import { signInWarning, threadEngine, type DeviceEngine } from "../device-engines.ts";
 import { canReach } from "../peer-roster.ts";
 import { workOrigin, workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
@@ -84,6 +86,8 @@ export interface RemoteThreadsDeps {
   sourceApprovalMode(botId: string, threadId: string): z.infer<typeof startRemoteThread.input>["approvalMode"];
   checkModel(raw: unknown): { ok: true; selection: { instanceId: string; model: string } } | { ok: false; error: string };
   threadDepth(threadId: string): number;
+  engines(): Promise<DeviceEngine[]>;
+  engineContext: DefaultSelectionContext;
   threadBusy(botId: string, threadId: string): boolean;
   awaitingAnswer(threadId: string): boolean;
   drainQueue(): void;
@@ -241,8 +245,10 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
   redeliver.unref();
 
   link.handle(startRemoteThread, async (input, caller) => {
-    const picked = deps.checkModel(input.modelSelection);
+    const engines = await deps.engines();
+    const picked = deps.checkModel(threadEngine(engines, input.modelSelection, input.engineNamed, deps.engineContext));
     if (!picked.ok) throw new DeviceLinkError(400, picked.error);
+    const warning = signInWarning(engines, picked.selection, link.name);
     const bot = { ownerDeviceId: input.ownerDeviceId ?? caller.id, botId: input.botId };
     const createdAt = Date.now();
     const own = store.ownBot(input.botId);
@@ -267,9 +273,9 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
       record.reported = { messageId: "not-started", ok: false, result: opened.error, delivered: true };
       unsettled.delete(task.threadId);
       save();
-      return { threadId: task.threadId, botId: input.botId, title: task.title, state: "failed" as const, error: opened.error };
+      return { threadId: task.threadId, botId: input.botId, title: task.title, state: "failed" as const, error: opened.error, warning };
     }
-    return { threadId: task.threadId, botId: input.botId, title: task.title, state: opened.state, ...(opened.state === "queued" ? { position: opened.position } : {}) };
+    return { threadId: task.threadId, botId: input.botId, title: task.title, state: opened.state, ...(opened.state === "queued" ? { position: opened.position } : {}), warning };
   });
 
   link.handle(reportRemoteThread, async (input, caller) => {
@@ -325,7 +331,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
       const threadId = worker === from ? fromThreadId : worker.threadId;
       const threadMode = deps.sourceApprovalMode(worker.id, threadId), botMode = approvalModeFor(worker);
       const approvalMode = approvalModeWidens(botMode, threadMode) ? botMode : threadMode;
-      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, computerAllowed: worker.computer !== "off", depth: deps.threadDepth(fromThreadId) + 1, botId: worker.id, ownerDeviceId: hosted.get(threadId)?.bot.ownerDeviceId, botName: worker.name, plain: body.plain === true, modelSelection: (body.modelSelection as { instanceId: string; model: string } | undefined) ?? { instanceId: worker.modelSelection.instanceId, model: worker.modelSelection.model } });
+      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, computerAllowed: worker.computer !== "off", depth: deps.threadDepth(fromThreadId) + 1, botId: worker.id, ownerDeviceId: hosted.get(threadId)?.bot.ownerDeviceId, botName: worker.name, plain: body.plain === true, engineNamed: body.modelSelection !== undefined, modelSelection: (body.modelSelection as { instanceId: string; model: string } | undefined) ?? { instanceId: worker.modelSelection.instanceId, model: worker.modelSelection.model } });
     } catch (error) {
       if (!(error instanceof DeviceLinkError)) throw error;
       const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;
