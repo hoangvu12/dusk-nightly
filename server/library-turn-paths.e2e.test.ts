@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { expect, it } from "vitest";
 import { launchVerificationServer } from "../scripts/control-dusk.ts";
 import { callTool, toolCallContextFromEnv } from "./drivers/agents-call.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 it("installs and updates a shared skill through bot tools, retaining readable prompt paths and refusing stale revisions", async () => {
   const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "hang" });
@@ -23,7 +24,7 @@ it("installs and updates a shared skill through bot tools, retaining readable pr
       await api("POST", `/api/bots/${bot.id}/messages`, { text: "Review the invoice and save how as a skill." });
       await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 15_000 }).toBe(true);
       const dump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
-      return { dump, context: toolCallContextFromEnv(dump.mcpConfig.mcpServers.agents.env) };
+      return { dump, context: toolCallContextFromEnv(agentsEnv(dump.mcpConfig.mcpServers.agents)) };
     };
     const stop = async (bot: typeof author) => {
       await api("POST", `/api/bots/${bot.id}/interrupt`, {});

@@ -4,7 +4,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { spawn, type ChildProcess } from "node:child_process";
-import { createInterface } from "node:readline";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,6 +12,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { cloudPairingSignature } from "./cloud-home.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { connectMcp, type McpConnection } from "./testing/mounted-mcp.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const HOST = "dusk-t-0123456789ab.fly.dev";
@@ -50,7 +50,7 @@ async function adminPairing(): Promise<string> {
 }
 const held = () => join(home, "held.json");
 let lastBusy = "";
-const proxies: ChildProcess[] = [];
+const connections: McpConnection[] = [];
 async function until(check: () => boolean | Promise<boolean>, what: string, timeout = 15_000) {
   const deadline = Date.now() + timeout;
   while (!(await check())) {
@@ -252,21 +252,18 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
 /** `dump`: this turn's own engine dump; every held engine writes the one file, so another bot's turn can replace it. */
 async function agentTools(dump: any = JSON.parse(readFileSync(held(), "utf8"))) {
   const agents = dump.mcpConfig.mcpServers.agents;
-  const proxy = spawn(agents.command, agents.args, { env: { PATH: process.env.PATH, HOME: home, ...agents.env }, stdio: ["pipe", "pipe", "pipe"] });
-  proxies.push(proxy);
-  const replies = new Map<number, (value: any) => void>();
-  createInterface({ input: proxy.stdout! }).on("line", (line) => { const msg = JSON.parse(line); replies.get(msg.id)?.(msg.result ?? msg); replies.delete(msg.id); });
-  let next = 0;
-  const request = (method: string, params: unknown): Promise<any> => new Promise((resolve) => {
-    const id = ++next; replies.set(id, resolve);
-    proxy.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-  });
+  const connection = connectMcp(agents!, { PATH: process.env.PATH, HOME: home });
+  connections.push(connection);
+  const request = async (method: string, params: unknown): Promise<any> => {
+    const reply = await connection.request(method, params);
+    return reply.result ?? reply;
+  };
   await request("initialize", { protocolVersion: "2024-11-05" });
   return (name: string, args: unknown) => request("tools/call", { name, arguments: args });
 }
 
 afterAll(async () => {
-  for (const proxy of proxies) proxy.kill();
+  await Promise.all(connections.map((connection) => connection.close()));
   await shutdown();
   if (home) await removeTempDir(home);
 });

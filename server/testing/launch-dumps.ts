@@ -4,7 +4,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export type LaunchDump = { pid: number; prompt: unknown; systemPrompt?: string; mcpConfig: { mcpServers: Record<string, any> } | null };
+import { agentsEnv } from "./mounted-mcp.ts";
+
+export type LaunchDump = { pid: number; prompt: unknown; systemPrompt?: string; mcpConfig: { mcpServers: Record<string, any> } | null; askSocket: string | null };
 
 /** Every launch dump in the folder that reads whole (one still being written is skipped; the next poll sees it). */
 export function launchDumps(dir: string): LaunchDump[] {
@@ -17,7 +19,6 @@ export function launchDumps(dir: string): LaunchDump[] {
   return dumps;
 }
 
-/** The launch whose dump contains `needle` anywhere (a bot id in its mcp config, a marker in its prompt), else null. */
 export function launchDumpHolding(dir: string, needle: string): LaunchDump | null {
-  return launchDumps(dir).find((dump) => JSON.stringify(dump).includes(needle)) ?? null;
+  return launchDumps(dir).find((dump) => JSON.stringify([dump, agentsEnv(dump.mcpConfig?.mcpServers.agents)]).includes(needle)) ?? null;
 }

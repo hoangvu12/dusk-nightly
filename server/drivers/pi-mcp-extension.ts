@@ -4,6 +4,7 @@
 import { Type, type TObjectOptions, type TSchema, type TSchemaOptions } from "typebox";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { request as httpRequest, type ClientRequest } from "node:http";
 import { allowsTool, canUseMcpServer, parseToolScope, type ToolIdentity } from "../../shared/tool-scope.ts";
 import { ASK_USER_TOOL, formatQuestionAnswers, MAX_OPTIONS, MAX_QUESTIONS, parseAskQuestions } from "../../shared/ask-question.ts";
 import { CALL_TOOL, directoryCallTarget, isDirectoryTool } from "../mcp-directory.ts";
@@ -11,8 +12,10 @@ import { REMOTE_MCP_STARTUP_MS } from "../mcp-http.ts";
 import { AGENTS_TOOL_TIMEOUT_SECONDS } from "./agents-tool-limit.ts";
 
 interface McpServerDef {
-  command: string;
+  command?: string;
   args?: string[];
+  url?: string;
+  headers?: Record<string, string>;
   env?: Record<string, string>;
   /** "local-computer" marks the user's real desktop: every tool on it is gated behind a permission card. */
   scope?: string;
@@ -88,17 +91,95 @@ const TOOL_OUTPUT_MAX_BYTES = 50 * 1024;
 const TOOL_OUTPUT_MAX_LINES = 2_000;
 const TOOL_NAME_MAX_LENGTH = 64;
 
-export class StdioMcp {
+abstract class McpClient {
+  private listDeadline: number | undefined;
+  private readonly remote: boolean;
+
+  constructor(remote: boolean) {
+    this.remote = remote;
+  }
+
+  protected abstract call(method: string, params: unknown, timeoutMs: number, signal?: AbortSignal): Promise<unknown>;
+  protected abstract notify(method: string, params?: unknown): void;
+  abstract dispose(): void;
+
+  async init(): Promise<void> {
+    const budget = this.remote ? REMOTE_MCP_STARTUP_MS : MCP_STARTUP_TIMEOUT_MS;
+    this.listDeadline = this.remote ? Date.now() + budget : undefined;
+    await this.call(
+      "initialize",
+      {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "duskbot-pi", version: "1" },
+      },
+      budget,
+    );
+    this.notify("notifications/initialized");
+  }
+
+  async listTools(): Promise<McpTool[]> {
+    const tools: McpTool[] = [];
+    const seenCursors = new Set<string>();
+    const deadline = this.listDeadline ?? Date.now() + MCP_STARTUP_TIMEOUT_MS;
+    let cursor: string | undefined;
+    for (let page = 0; page < MCP_MAX_LIST_PAGES; page += 1) {
+      const remainingMs = Math.max(1, deadline - Date.now());
+      const res = (await this.call(
+        "tools/list",
+        cursor ? { cursor } : {},
+        remainingMs,
+      )) as { tools?: unknown; nextCursor?: unknown } | undefined;
+      if (!Array.isArray(res?.tools)) throw new Error("MCP tools/list returned no tools array");
+      tools.push(...(res.tools as McpTool[]));
+      if (typeof res.nextCursor !== "string" || !res.nextCursor) return tools;
+      if (seenCursors.has(res.nextCursor)) throw new Error("MCP tools/list repeated a pagination cursor");
+      seenCursors.add(res.nextCursor);
+      cursor = res.nextCursor;
+    }
+    throw new Error(`MCP tools/list exceeded ${MCP_MAX_LIST_PAGES} pages`);
+  }
+
+  async callTool(name: string, args: unknown, signal?: AbortSignal): Promise<{ content: PiToolContent[]; isError: boolean }> {
+    const res = (await this.call(
+      "tools/call",
+      { name, arguments: args ?? {} },
+      MCP_TOOL_TIMEOUT_MS,
+      signal,
+    )) as { content?: unknown; isError?: boolean } | undefined;
+    const rawContent = Array.isArray(res?.content) ? res.content : [];
+    const text = rawContent
+      .filter((c): c is McpTextContent => Boolean(c) && (c as { type?: unknown }).type === "text")
+      .map((c) => String(c.text ?? ""))
+      .join("\n");
+    const images = rawContent
+      .filter(
+        (c): c is McpImageContent =>
+          Boolean(c) &&
+          (c as { type?: unknown }).type === "image" &&
+          typeof (c as McpImageContent).data === "string" &&
+          typeof (c as McpImageContent).mimeType === "string",
+      )
+      .map((c) => ({ type: "image" as const, data: String(c.data), mimeType: String(c.mimeType) }));
+    const unsupported = rawContent.length - rawContent.filter((c) => (c as { type?: unknown })?.type === "text").length - images.length;
+    let boundedText = truncateToolText(text || (images.length ? "" : "(empty result)"));
+    if (unsupported > 0) boundedText += `${boundedText ? "\n" : ""}[${unsupported} unsupported MCP content item(s) omitted]`;
+    return {
+      content: [...(boundedText ? [{ type: "text" as const, text: boundedText }] : []), ...images],
+      isError: Boolean(res?.isError),
+    };
+  }
+}
+
+export class StdioMcp extends McpClient {
   private child: ChildProcessWithoutNullStreams;
   private buf = "";
   private nextId = 1;
   private disposed = false;
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
-  private readonly remote: boolean;
-  private listDeadline: number | undefined;
 
-  constructor(def: McpServerDef) {
-    this.remote = def.directory === true;
+  constructor(def: McpServerDef & { command: string }) {
+    super(def.directory === true);
     this.child = spawn(def.command, def.args ?? [], {
       stdio: ["pipe", "pipe", "pipe"],
       env: { ...process.env, ...def.env },
@@ -175,7 +256,7 @@ export class StdioMcp {
     this.child.stdin.write(JSON.stringify(frame) + "\n");
   }
 
-  private call(method: string, params: unknown, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
+  protected call(method: string, params: unknown, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
     if (this.disposed) return Promise.reject(new Error("MCP client is closed"));
     if (signal?.aborted) return Promise.reject(new Error(`MCP ${method} aborted`));
 
@@ -216,76 +297,8 @@ export class StdioMcp {
     });
   }
 
-  private notify(method: string, params?: unknown): void {
+  protected notify(method: string, params?: unknown): void {
     this.write({ jsonrpc: "2.0", method, params });
-  }
-
-  async init(): Promise<void> {
-    const budget = this.remote ? REMOTE_MCP_STARTUP_MS : MCP_STARTUP_TIMEOUT_MS;
-    this.listDeadline = this.remote ? Date.now() + budget : undefined;
-    await this.call(
-      "initialize",
-      {
-        protocolVersion: "2024-11-05",
-        capabilities: {},
-        clientInfo: { name: "duskbot-pi", version: "1" },
-      },
-      budget,
-    );
-    this.notify("notifications/initialized");
-  }
-
-  async listTools(): Promise<McpTool[]> {
-    const tools: McpTool[] = [];
-    const seenCursors = new Set<string>();
-    const deadline = this.listDeadline ?? Date.now() + MCP_STARTUP_TIMEOUT_MS;
-    let cursor: string | undefined;
-    for (let page = 0; page < MCP_MAX_LIST_PAGES; page += 1) {
-      const remainingMs = Math.max(1, deadline - Date.now());
-      const res = (await this.call(
-        "tools/list",
-        cursor ? { cursor } : {},
-        remainingMs,
-      )) as { tools?: unknown; nextCursor?: unknown } | undefined;
-      if (!Array.isArray(res?.tools)) throw new Error("MCP tools/list returned no tools array");
-      tools.push(...(res.tools as McpTool[]));
-      if (typeof res.nextCursor !== "string" || !res.nextCursor) return tools;
-      if (seenCursors.has(res.nextCursor)) throw new Error("MCP tools/list repeated a pagination cursor");
-      seenCursors.add(res.nextCursor);
-      cursor = res.nextCursor;
-    }
-    throw new Error(`MCP tools/list exceeded ${MCP_MAX_LIST_PAGES} pages`);
-  }
-
-  /** Text is bounded so a remote server cannot flood the model context. */
-  async callTool(name: string, args: unknown, signal?: AbortSignal): Promise<{ content: PiToolContent[]; isError: boolean }> {
-    const res = (await this.call(
-      "tools/call",
-      { name, arguments: args ?? {} },
-      MCP_TOOL_TIMEOUT_MS,
-      signal,
-    )) as { content?: unknown; isError?: boolean } | undefined;
-    const rawContent = Array.isArray(res?.content) ? res.content : [];
-    const text = rawContent
-      .filter((c): c is McpTextContent => Boolean(c) && (c as { type?: unknown }).type === "text")
-      .map((c) => String(c.text ?? ""))
-      .join("\n");
-    const images = rawContent
-      .filter(
-        (c): c is McpImageContent =>
-          Boolean(c) &&
-          (c as { type?: unknown }).type === "image" &&
-          typeof (c as McpImageContent).data === "string" &&
-          typeof (c as McpImageContent).mimeType === "string",
-      )
-      .map((c) => ({ type: "image" as const, data: String(c.data), mimeType: String(c.mimeType) }));
-    const unsupported = rawContent.length - rawContent.filter((c) => (c as { type?: unknown })?.type === "text").length - images.length;
-    let boundedText = truncateToolText(text || (images.length ? "" : "(empty result)"));
-    if (unsupported > 0) boundedText += `${boundedText ? "\n" : ""}[${unsupported} unsupported MCP content item(s) omitted]`;
-    return {
-      content: [...(boundedText ? [{ type: "text" as const, text: boundedText }] : []), ...images],
-      isError: Boolean(res?.isError),
-    };
   }
 
   dispose(): void {
@@ -295,6 +308,83 @@ export class StdioMcp {
     try {
       this.child.kill();
     } catch {}
+  }
+}
+
+/** node:http, not fetch: fetch (undici 7) gives up after 300 s without response headers, and an agents call may wait longer. */
+export class HttpMcp extends McpClient {
+  private nextId = 1;
+  private disposed = false;
+  private readonly open = new Set<ClientRequest>();
+
+  private readonly def: { url: string; headers?: Record<string, string> };
+
+  constructor(def: { url: string; headers?: Record<string, string> }) {
+    super(false);
+    this.def = def;
+  }
+
+  protected async call(method: string, params: unknown, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
+    const reply = (await this.post({ jsonrpc: "2.0", id: this.nextId++, method, params }, timeoutMs, signal)) as
+      { result?: unknown; error?: { message?: string } } | undefined;
+    if (reply?.error) throw new Error(reply.error.message ?? "MCP error");
+    return reply?.result;
+  }
+
+  protected notify(method: string, params?: unknown): void {
+    this.post({ jsonrpc: "2.0", method, params }, MCP_STARTUP_TIMEOUT_MS).catch(() => {});
+  }
+
+  private post(frame: { jsonrpc: "2.0"; id?: number; method: string; params?: unknown }, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
+    if (this.disposed) return Promise.reject(new Error("MCP client is closed"));
+    if (signal?.aborted) return Promise.reject(new Error(`MCP ${frame.method} aborted`));
+    const body = JSON.stringify(frame);
+    return new Promise<unknown>((resolve, reject) => {
+      let settled = false;
+      const settle = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        this.open.delete(req);
+        fn();
+      };
+      const req = httpRequest(this.def.url, {
+        method: "POST",
+        headers: { ...this.def.headers, "content-type": "application/json", accept: "application/json, text/event-stream", "content-length": Buffer.byteLength(body) },
+      }, (res) => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        res.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > MCP_MAX_FRAME_BYTES) req.destroy(new Error(`MCP frame exceeded ${MCP_MAX_FRAME_BYTES} bytes`));
+          else chunks.push(chunk);
+        });
+        res.on("error", (err) => settle(() => reject(err)));
+        res.on("end", () => settle(() => {
+          if (res.statusCode === 202) return resolve(undefined);
+          if (res.statusCode !== 200) return reject(new Error(`MCP ${frame.method} answered HTTP ${res.statusCode}`));
+          try {
+            resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+          } catch {
+            reject(new Error(`MCP ${frame.method} answered with no JSON`));
+          }
+        }));
+      });
+      const onAbort = () => req.destroy(new Error(`MCP ${frame.method} aborted`));
+      const timer = setTimeout(() => req.destroy(new Error(`MCP ${frame.method} timed out after ${timeoutMs}ms`)), timeoutMs);
+      timer.unref?.();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      req.on("error", (err) => settle(() => reject(err)));
+      this.open.add(req);
+      req.end(body);
+    });
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const req of this.open) req.destroy(new Error("MCP client disposed"));
   }
 }
 
@@ -592,7 +682,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
   const identities = new Map<string, ToolIdentity>();
   const directoryTools = new Map<string, string>();
   let enforcementFailed = false;
-  const clients: StdioMcp[] = [];
+  const clients: McpClient[] = [];
   const serverEntries = Object.entries(config.mcpServers ?? {}).filter(([name]) => scope === undefined || canUseMcpServer(scope, name));
 
   if (scope !== undefined) {
@@ -656,10 +746,12 @@ export default async function (pi: PiExtensionApi): Promise<void> {
 
   const mounts = await Promise.all(
     serverEntries.map(async ([serverName, def]) => {
-      if (!def || typeof def.command !== "string" || !def.command.trim()) return { serverName };
-      let client: StdioMcp | undefined;
+      if (!def) return { serverName };
+      const { url, command } = def;
+      if (typeof url !== "string" && (typeof command !== "string" || !command.trim())) return { serverName };
+      let client: McpClient | undefined;
       try {
-        client = new StdioMcp(def);
+        client = typeof url === "string" ? new HttpMcp({ url, headers: def.headers }) : new StdioMcp({ ...def, command: command! });
         await client.init();
         return { serverName, def, client, tools: await client.listTools() };
       } catch (err) {

@@ -11,6 +11,7 @@ import { waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SETTLED = "Your downstream room requests have settled.";
@@ -86,7 +87,7 @@ async function scenario(test: (f: any) => Promise<void>) {
       await expect.poll(() => {
         try {
           const dump = JSON.parse(readFileSync(session.fixtureDumpPath, "utf8"));
-          const env = dump.mcpConfig?.mcpServers?.agents?.env;
+          const env = agentsEnv(dump.mcpConfig?.mcpServers?.agents);
           if (env?.DUSK_THREAD_ID !== threadId) return false;
           found = env.DUSK_COMMS_TOKEN;
           return Boolean(found);

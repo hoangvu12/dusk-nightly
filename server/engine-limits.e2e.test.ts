@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 it("a bot's turn reads its accounts' usage limits through its own capability, and nothing else may", async () => {
   const folder = mkdtempSync(join(tmpdir(), "dusk-engine-limits-"));
@@ -16,7 +17,7 @@ it("a bot's turn reads its accounts' usage limits through its own capability, an
     await runControlDusk(["send", "--bot", bot.id, "--task", bot.threadId, "--text", "How much Claude is left?", "--url", fixture.info.url]);
     let token = "";
     await expect.poll(() => {
-      try { token = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN; } catch { return false; }
+      try { token = agentsEnv(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN; } catch { return false; }
       return Boolean(token);
     }, { timeout: 15_000 }).toBe(true);
 

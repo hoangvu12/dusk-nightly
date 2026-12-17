@@ -1,14 +1,12 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
-import { waitForExit } from "./testing/cleanup.ts";
+import { agentsEnv, connectMcp, type McpConnection } from "./testing/mounted-mcp.ts";
 
 it("bounds a real roster, retrieves its tail, isolates owners and expires stopped capabilities", async () => {
   const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "hang" });
-  const proxies: ChildProcess[] = [];
+  const connections: McpConnection[] = [];
   const evidence: unknown[] = [];
   const cli = async (...args: string[]) => {
     const result = await runControlDusk(args, { env: { DUSK_URL: fixture.info.url } }) as any;
@@ -27,26 +25,12 @@ it("bounds a real roster, retrieves its tail, isolates owners and expires stoppe
     await cli("send", "--bot", bot.id, "--task", threadId, "--text", "Hold this isolated verification turn open.");
     await expect.poll(() => existsSync(dumpFile), { timeout: 15_000 }).toBe(true);
     const mounted = JSON.parse(readFileSync(dumpFile, "utf8")).mcpConfig.mcpServers.agents;
-    expect(mounted.env.DUSK_THREAD_ID).toBe(threadId);
-    const proxy = spawn(mounted.command, mounted.args, { cwd: process.cwd(),
-      env: { ...mounted.env, PATH: process.env.PATH, HOME: fixture.info.dataDir }, stdio: ["pipe", "pipe", "pipe"] });
-    proxies.push(proxy);
-    proxy.stderr!.resume();
-    let sequence = 0;
-    const pending = new Map<number, (value: any) => void>();
-    createInterface({ input: proxy.stdout! }).on("line", line => {
-      const message = JSON.parse(line);
-      pending.get(message.id)?.(message);
-      pending.delete(message.id);
-    });
-    const rpc = (method: string, params?: unknown): Promise<any> => new Promise((resolve, reject) => {
-      const id = ++sequence;
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Fixture MCP ${method} timed out`)); }, 10_000);
-      pending.set(id, result => { clearTimeout(timer); resolve(result); });
-      proxy.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-    });
+    expect(agentsEnv(mounted).DUSK_THREAD_ID).toBe(threadId);
+    const connection = connectMcp(mounted, { PATH: process.env.PATH, HOME: fixture.info.dataDir });
+    connections.push(connection);
+    const rpc = (method: string, params?: unknown): Promise<any> => connection.request(method, params);
     await rpc("initialize", { protocolVersion: "2024-11-05" });
-    return { token: mounted.env.DUSK_COMMS_TOKEN as string,
+    return { token: agentsEnv(mounted).DUSK_COMMS_TOKEN,
       tool: async (name: string, args = {}) => (await rpc("tools/call", { name, arguments: args })).result };
   };
   try {
@@ -103,7 +87,7 @@ it("bounds a real roster, retrieves its tail, isolates owners and expires stoppe
       "other bot refused", "spoofed thread refused", "oversize save refused", "stopped capability revoked", "next turn can read own result"] });
   } finally {
     try {
-      await Promise.all(proxies.map((proxy) => waitForExit(proxy, { signal: "SIGTERM" })));
+      await Promise.all(connections.map((connection) => connection.close()));
       const path = `${fixture.info.logPath}.tool-results.json`;
       writeFileSync(path, JSON.stringify({ url: fixture.info.url, log: fixture.info.logPath, evidence }, null, 2), { mode: 0o600 });
       console.info(`Tool-result fixture evidence: ${path}`);

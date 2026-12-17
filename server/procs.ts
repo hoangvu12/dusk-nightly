@@ -11,7 +11,7 @@ import {
 } from "node:child_process";
 import { closeSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import { botBox, type WrappedSpawn } from "./bot-box/box.ts";
 import type { BoxRequest } from "./bot-box/plan.ts";
 import { engineMemory } from "./engine-memory.ts";
@@ -451,12 +451,4 @@ export async function waitForExit(child: ChildProcess, ms: number): Promise<bool
   while (!exited() && Date.now() < deadline) await exitOrDelay(child, Math.min(250, deadline - Date.now()));
   if (!exited()) await new Promise((resolve) => setImmediate(resolve));
   return exited();
-}
-
-/** Unix socket on POSIX, named pipe on Windows (Node cannot listen on a filesystem socket path there: EACCES). */
-export function brokerSocketPath(dataDir: string, tag: string): string {
-  return process.platform === "win32"
-    // Named pipes share a global namespace that DATA_DIR cannot isolate.
-    ? `\\\\.\\pipe\\duskbot-perm-${process.pid}-${tag}`
-    : join(dataDir, `perm-${tag}.sock`);
 }

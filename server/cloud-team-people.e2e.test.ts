@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const OLIVE = { email: "olive@acme.test", role: "owner" as const };
 const ADA = { email: "ada@acme.test", role: "admin" as const };
@@ -85,7 +86,7 @@ it("lists the team's people for the @ menu and mounts message_person on a team's
   expect(people.map((person) => person.name).sort()).toEqual(["Ada", "Bob", "Carl", "Olive"]);
   script(null);
   const dump = await turn(ada, adaThread, "Hello Scout, my salary review is on Monday.");
-  expect(dump.mcpConfig.mcpServers.agents?.env?.DUSK_TEAM_PEOPLE).toBe("1");
+  expect(agentsEnv(dump.mcpConfig.mcpServers.agents)?.DUSK_TEAM_PEOPLE).toBe("1");
   expect(dump.systemPrompt).toContain('The people in Acme (the names they chose): "Bob", "Carl", "Olive" (owner).');
   expect(dump.systemPrompt).toContain("message_person");
 }, hostTimeout(90_000));

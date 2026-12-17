@@ -1,10 +1,10 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingHttpHeaders } from "node:http";
-import { connect, createServer as createNetServer, type AddressInfo, type Socket } from "node:net";
+import { connect, type AddressInfo, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, ensureDirs, instanceConfigs, NATIVE_DIR, type AppConfig } from "../config.ts";
 import { TurnAuthenticationRefusedError, type ProviderInstance } from "../contracts.ts";
@@ -12,16 +12,14 @@ import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { BACKGROUND_CALL_TIMEOUT_MS, BACKGROUND_SETTINGS, backgroundCallArgs } from "./claude-background.ts";
 import {
   autoCompactWindow,
-  brokerSocketCandidates,
   claudeCliSupports,
   claudeCliUpdate,
   claudeHookSettings,
   ClaudeDriver,
-  createPermissionBroker,
+  createAskBroker,
   GUEST_CLAUDE_PERMISSIONS,
   hookTokenFile,
   parseClaudeCliVersion,
-  permissionSocketPath,
   readClaudeAuthSettings,
   claudeCostSnapshot,
   restoredCostBase,
@@ -42,12 +40,11 @@ import { botBox } from "../bot-box/box.ts";
 import { boxUploadsDir } from "../bot-box/plan.ts";
 import { spillDir } from "../mcp-gate-config.ts";
 import { claudeRulePath } from "./engine-read-scope.ts";
+import { launchDumps } from "../testing/launch-dumps.ts";
+import { serveSessionRoutes } from "../testing/session-routes.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-claude-cli.ts");
 const dumpedPid = (dump: string): number => JSON.parse(readFileSync(dump, "utf8")).pid;
-
-/** Each must truncate to a unique 8-char tag so no two tests share a broker socket. */
-const COLLISION_THREAD_IDS = ["t-dup-1", "t-dup-2", "t-dup-3", "t-dup-4"];
 
 function connectSocket(path: string): Promise<Socket> {
   return new Promise((resolve, reject) => {
@@ -73,6 +70,19 @@ function connectSocket(path: string): Promise<Socket> {
     };
     tryConnect();
   });
+}
+
+const claimedAskPids = new Set<number>();
+async function connectAsk(dumpDir: string): Promise<Socket> {
+  let socket: string | undefined;
+  await expect.poll(() => {
+    const launch = launchDumps(dumpDir).find((dump) => dump.askSocket && !claimedAskPids.has(dump.pid));
+    if (!launch) return false;
+    claimedAskPids.add(launch.pid);
+    socket = launch.askSocket!;
+    return true;
+  }, { timeout: 10_000 }).toBe(true);
+  return connectSocket(socket!);
 }
 
 function answerQueue(conn: ReturnType<typeof connect>) {
@@ -214,17 +224,6 @@ describe("ClaudeDriver.decodeConfig", () => {
     expect(() => ClaudeDriver.decodeConfig({ [field]: value })).toThrow(new RegExp(field));
   });
 
-  it.skipIf(process.platform !== "win32")("names permission pipes per harness process", () => {
-    expect(permissionSocketPath("thread-abc")).toMatch(
-      new RegExp(`^\\\\\\\\\\.\\\\pipe\\\\duskbot-perm-${process.pid}-thre[0-9a-f]{4}$`),
-    );
-  });
-
-  it("keeps threads whose ids share a prefix on distinct sockets", () => {
-    // Only the digest separates them; Windows pipes would otherwise collide.
-    expect(permissionSocketPath("t-perm-dup-1")).not.toBe(permissionSocketPath("t-perm-dup-2"));
-  });
-
   it("advertises per-bot local CUA but rejects legacy bypass turns without a mode", async () => {
     const bypass = await ClaudeDriver.create({
       instanceId: "claude-bypass",
@@ -252,18 +251,6 @@ describe("ClaudeDriver.decodeConfig", () => {
     expect(bypass.startAuthentication).toBeTypeOf("function");
     expect(bypass.signOut).toBeTypeOf("function");
     await bypass.dispose();
-  });
-
-  it("gives each collision test a distinct broker pipe path", () => {
-    const paths = COLLISION_THREAD_IDS.map((threadId) => permissionSocketPath(threadId));
-    expect(new Set(paths).size).toBe(COLLISION_THREAD_IDS.length);
-  });
-
-  it("gives two bots distinct broker pipes even if they ever share a threadId (#1017)", () => {
-    const sharedThreadId = "t-shared-by-parent-and-child";
-    const parentPath = permissionSocketPath(sharedThreadId, "bot-chief");
-    const childPath = permissionSocketPath(sharedThreadId, "bot-cliff");
-    expect(parentPath).not.toBe(childPath);
   });
 
   it("disposes its account controller while a logout is running", async () => {
@@ -303,165 +290,24 @@ describe("ClaudeDriver.decodeConfig", () => {
     }
   }, 60_000);
 
-  it("keeps the deterministic path as the first broker candidate", () => {
-    const candidates = brokerSocketCandidates("t-candidates");
-    expect(candidates[0]).toBe(permissionSocketPath("t-candidates"));
-    if (process.platform === "win32") {
-      expect(candidates.length).toBeGreaterThan(1);
-      expect(new Set(candidates).size).toBe(candidates.length);
-    } else {
-      expect(candidates).toHaveLength(tmpdir() === "/tmp" ? 3 : 4);
-      expect(candidates[1]).toMatch(/dusk-perm-[0-9a-f]{16}\.sock$/);
-      expect(candidates[2]).toMatch(/dp-[0-9a-f]{8}\.sock$/);
-      expect(new Set(candidates).size).toBe(candidates.length);
-      expect(brokerSocketCandidates("t-candidates")[2]).not.toBe(candidates[2]);
-    }
-  });
-
-  it.skipIf(process.platform === "win32")("offers a /tmp broker path when TMPDIR is too deep for a socket", () => {
-    const saved = process.env.TMPDIR;
-    process.env.TMPDIR = `/private/tmp/${"deep-folder/".repeat(10)}`;
-    try {
-      const candidates = brokerSocketCandidates("t-deep-tmp");
-      expect(candidates.at(-1)).toMatch(/^\/tmp\/dp-[0-9a-f]{8}\.sock$/);
-      expect(Buffer.byteLength(candidates.at(-1)!)).toBeLessThan(104);
-    } finally {
-      if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved;
-    }
-  });
-
-  // Windows cannot listen on filesystem socket paths (EACCES); the fake-CLI e2e covers its pipe fallback.
-  it.skipIf(process.platform === "win32")(
-    "binds the next candidate when the first is unbindable, and asks round-trip on it",
-    async () => {
-      const dir = mkdtempSync(join(tmpdir(), "dusk-broker-fallback-"));
-      const held = join(dir, "held.sock");
-      // A directory squats the path the way a hung child holds a pipe.
-      mkdirSync(held);
-      const free = join(dir, "free.sock");
-      const asks: Array<{ id: string }> = [];
-      const broker = await createPermissionBroker({
-        socketPaths: [held, free],
-        onAsk: (ask) => asks.push(ask),
-        onResolve: () => {},
-      });
-      try {
-        expect(broker.socketPath).toBe(free);
-        const conn = connect(free);
-        await new Promise<void>((resolve, reject) => {
-          conn.on("connect", resolve);
-          conn.on("error", reject);
-        });
-        const answered = new Promise<{ behavior: string }>((resolve) => {
-          let buf = "";
-          conn.on("data", (c) => {
-            buf += c;
-            const nl = buf.indexOf("\n");
-            if (nl !== -1) resolve(JSON.parse(buf.slice(0, nl)));
-          });
-        });
-        conn.write(JSON.stringify({ t: "ask", id: "ask-fb", tool: "Bash", input: { command: "echo hi" } }) + "\n");
-        await expect.poll(() => asks.length).toBe(1);
-        expect(broker.answer("ask-fb", "allow")).toBe(true);
-        expect(await answered).toMatchObject({ behavior: "allow" });
-        conn.end();
-      } finally {
-        broker.close();
-        rmSync(dir, { recursive: true, force: true });
-      }
-    },
-  );
-
   it("denies an ask whose listener throws, instead of taking the process down", async () => {
-      const dir = mkdtempSync(join(tmpdir(), "dusk-broker-listener-"));
-      // Windows binds pipes, not socket files; both are connectable by the same client code.
-      const socketPath = process.platform === "win32"
-        ? `\\\\.\\pipe\\dusk-broker-listener-${process.pid}-${Date.now()}`
-        : join(dir, "broker.sock");
-      const resolved: Array<{ source?: string; behavior?: string }> = [];
-      const broker = await createPermissionBroker({
-        socketPaths: [socketPath],
-        onAsk: () => { throw new Error("listener failed"); },
-        onResolve: (ask) => resolved.push(ask),
-      });
-      try {
-        const conn = connect(socketPath);
-        await new Promise<void>((resolve, reject) => {
-          conn.on("connect", resolve);
-          conn.on("error", reject);
-        });
-        const answered = new Promise<{ behavior?: string; message?: string }>((resolve) => {
-          let buf = "";
-          conn.on("data", (c) => {
-            buf += c;
-            const nl = buf.indexOf("\n");
-            if (nl !== -1) resolve(JSON.parse(buf.slice(0, nl)));
-          });
-        });
-        conn.write(JSON.stringify({ t: "ask", id: "ask-throw", tool: "Bash", input: { command: "echo hi" } }) + "\n");
-        expect(await answered).toMatchObject({ behavior: "deny" });
-        await expect.poll(() => resolved[0]?.source).toBe("system");
-        conn.end();
-      } finally {
-        broker.close();
-        rmSync(dir, { recursive: true, force: true });
-      }
+    const resolved: Array<{ source?: string }> = [];
+    const broker = createAskBroker({ onAsk: () => { throw new Error("listener failed"); }, onResolve: (ask) => resolved.push(ask) });
+    expect(await broker.ask({ id: "ask-throw", kind: "permission", tool: "Bash", input: { command: "echo hi" } }))
+      .toMatchObject({ behavior: "deny", source: "system" });
+    expect(resolved).toMatchObject([{ id: "ask-throw", source: "system" }]);
   });
 
-  it.skipIf(process.platform === "win32")(
-    "keeps a large non-ASCII ask whole across socket reads",
-    async () => {
-      const dir = mkdtempSync(join(tmpdir(), "dusk-broker-utf8-"));
-      const socketPath = join(dir, "broker.sock");
-      const asks: Array<{ input: unknown }> = [];
-      const broker = await createPermissionBroker({
-        socketPaths: [socketPath],
-        onAsk: (ask) => asks.push(ask),
-        onResolve: () => {},
-      });
-      try {
-        // One line spans many reads, and most read boundaries fall inside a three-byte character.
-        const content = "中文ok€".repeat(150_000);
-        const conn = connect(socketPath);
-        await new Promise<void>((resolve, reject) => {
-          conn.on("connect", resolve);
-          conn.on("error", reject);
-        });
-        conn.write(JSON.stringify({ t: "ask", id: "ask-utf8", tool: "Write", input: { file_path: "notes.md", content } }) + "\n");
-        await expect.poll(() => asks.length, { timeout: 20_000 }).toBe(1);
-        const received = (asks[0]!.input as { content: string }).content;
-        expect(received.includes("\uFFFD")).toBe(false);
-        expect(received === content).toBe(true);
-        conn.destroy();
-      } finally {
-        broker.close();
-        rmSync(dir, { recursive: true, force: true });
-      }
-    },
-    30_000,
-  );
-
-  it.skipIf(process.platform === "win32")(
-    "rejects instead of returning an occupied path when every candidate is unavailable",
-    async () => {
-      const dir = mkdtempSync(join(tmpdir(), "dusk-broker-unavailable-"));
-      const heldOne = join(dir, "held-one.sock");
-      const heldTwo = join(dir, "held-two.sock");
-      mkdirSync(heldOne);
-      mkdirSync(heldTwo);
-      try {
-        await expect(
-          createPermissionBroker({
-            socketPaths: [heldOne, heldTwo],
-            onAsk: () => {},
-            onResolve: () => {},
-          }),
-        ).rejects.toThrow(/could not bind a local socket/);
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    },
-  );
+  it.each(["permission", "question"] as const)("denies a second %s ask under a pending id without orphaning the original", async (kind) => {
+    const opened: string[] = [];
+    const broker = createAskBroker({ onAsk: (ask) => opened.push(ask.id), onResolve: () => {} });
+    const original = broker.ask({ id: "dup", kind, tool: "Bash", input: { command: "echo one" } });
+    expect(await broker.ask({ id: "dup", kind, tool: "Bash", input: { command: "echo two" } }))
+      .toEqual({ behavior: "deny", message: "dusk bot: duplicate ask id, skipping this request." });
+    expect(opened).toEqual(["dup"]);
+    expect(broker.answer("dup", kind === "question" ? "answer" : "allow", "yes")).toBe(true);
+    expect(await original).toMatchObject({ behavior: kind === "question" ? "answer" : "allow", source: "user" });
+  });
 });
 
 const ONE_PIXEL_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -470,6 +316,11 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   let instance: ProviderInstance;
   let recorder: EventRecorder;
   let scratch: string;
+  let asks: string;
+  let stopSessionRoutes: () => Promise<void>;
+
+  beforeAll(async () => { stopSessionRoutes = await serveSessionRoutes(); });
+  afterAll(() => stopSessionRoutes());
 
   const create = async (
     mode?: string,
@@ -495,6 +346,9 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     ensureDirs();
     chmodSync(FAKE_CLI, 0o755);
     scratch = mkdtempSync(join(tmpdir(), "dusk-claude-test-"));
+    asks = join(scratch, "ask-launches");
+    mkdirSync(asks);
+    process.env.FAKE_CLAUDE_DUMP_DIR = asks;
   });
 
   it("refuses an unsupported native selection before launching, even with instance tools and Full access", async () => {
@@ -537,6 +391,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     delete process.env.FAKE_CLAUDE_MODE;
     delete process.env.FAKE_CLAUDE_AUTO_UNAVAILABLE_MODELS;
     delete process.env.FAKE_CLAUDE_DUMP;
+    delete process.env.FAKE_CLAUDE_DUMP_DIR;
     delete process.env.FAKE_CLAUDE_PROMPTS;
     delete process.env.FAKE_CLAUDE_TRANSIENTS;
     delete process.env.FAKE_CLAUDE_PARTIAL_FAILS;
@@ -1007,7 +862,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     expect(seen.argv).toContain("--permission-mode");
     expect(seen.argv[seen.argv.indexOf("--permission-mode") + 1]).toBe("default");
-    expect(seen.argv).toContain("--permission-prompt-tool");
+    expect(seen.argv[seen.argv.indexOf("--permission-prompt-tool") + 1]).toBe("stdio");
   });
 
   it.each(["claude-sonnet-5", "claude-fable-5"])("reapplies Full, Auto, and Ask on the same resumed %s conversation", async (model) => {
@@ -1034,7 +889,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   it("keeps questions answerable in per-bot Full access", async () => {
     await create("hang");
     await instance.adapter.sendTurn({ threadId: "t-full-question", text: "go", approvalMode: "full" });
-    const conn = await connectSocket(permissionSocketPath("t-full-question"));
+    const conn = await connectAsk(asks);
     try {
       conn.write(JSON.stringify({ t: "ask", kind: "question", id: "full-question", tool: "ask_user", input: { question: "Which account?" } }) + "\n");
       const opened = await recorder.until((e) => e.type === "request.opened");
@@ -1049,7 +904,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     // MiniMax M3 (through the Anthropic-compatible endpoint) answers ask_user with AskUserQuestion-shaped rows.
     await create("hang");
     await instance.adapter.sendTurn({ threadId: "t-object-choices", text: "go" });
-    const conn = await connectSocket(permissionSocketPath("t-object-choices"));
+    const conn = await connectAsk(asks);
     try {
       conn.write(JSON.stringify({
         t: "ask",
@@ -1076,12 +931,12 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     // In Full access the CLI has no permission prompt tool, so ask_user is the only way to ask.
     await create("hang");
     await instance.adapter.sendTurn({ threadId: "t-multi-ask", text: "go", approvalMode: "full" });
-    const conn = await connectSocket(permissionSocketPath("t-multi-ask"));
+    const conn = await connectAsk(asks);
     try {
       const questions = [{ question: "Which fruits?", multiSelect: true, options: [{ label: "Apple" }, { label: "Cherry" }] }];
       conn.write(JSON.stringify({
         t: "ask", kind: "question", id: "multi-ask", tool: "ask_user",
-        input: { question: "Which fruits?", choices: ["Apple", "Cherry"], questions },
+        input: { question: "Which fruits?", choices: ["Apple", "Cherry"], multiSelect: true },
       }) + "\n");
       const opened = await recorder.until((e) => e.type === "request.opened") as { requestId: string; questions?: unknown; choices?: unknown };
       expect(opened.questions).toEqual(questions);
@@ -1096,7 +951,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     // The CLI routes AskUserQuestion through --permission-prompt-tool like any other tool use.
     await create("hang");
     await instance.adapter.sendTurn({ threadId: "t-structured-ask", text: "go" });
-    const conn = await connectSocket(permissionSocketPath("t-structured-ask"));
+    const conn = await connectAsk(asks);
     try {
       conn.write(JSON.stringify({
         t: "ask",
@@ -1138,7 +993,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await instance.adapter.sendTurn({ threadId: "t-perm-lbl", text: "go" });
     await recorder.until((e) => e.type === "session.started");
 
-    const conn = await connectSocket(permissionSocketPath("t-perm-lbl"));
+    const conn = await connectAsk(asks);
     // The companion maps every label but "Allow" to a denial, so model-authored labels would all deny.
     conn.write(
       JSON.stringify({
@@ -1169,7 +1024,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await instance.adapter.sendTurn({ threadId: "t-perm-raw", text: "go" });
     await recorder.until((e) => e.type === "session.started");
 
-    const conn = await connectSocket(permissionSocketPath("t-perm-raw"));
+    const conn = await connectAsk(asks);
     conn.write(
       JSON.stringify({ t: "ask", id: "ask-raw", tool: "mcp__x__wire", input: { amount: 4200, to: "acct-9" } }) + "\n",
     );
@@ -1366,11 +1221,14 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await recorder.until((e) => e.type === "turn.completed");
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.mcpConfig.mcpServers.agents).toMatchObject({
+    expect(seen.mcpConfig.mcpServers.agents).toEqual({
+      type: "http",
+      url: "http://127.0.0.1:1/api/internal/mcp-http/agents",
+      headers: { authorization: "Bearer tok", "x-dusk-agents-env": expect.any(String) },
+      timeout: 960_000,
       alwaysLoad: true,
-      args: ["/fake/agents-proxy.js"],
-      env: { DUSK_BOT_ID: "b1", DUSK_COMMS_TOKEN: "tok" },
     });
+    expect(JSON.parse(Buffer.from(seen.mcpConfig.mcpServers.agents.headers["x-dusk-agents-env"], "base64url").toString())).toMatchObject({ DUSK_BOT_ID: "b1" });
     expect(JSON.stringify(seen.argv)).not.toContain("tok");
     const allowed = seen.argv[seen.argv.indexOf("--allowedTools") + 1];
     expect(allowed).toContain("mcp__agents");
@@ -2333,7 +2191,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       args: ["-y", "mcp-remote", "https://example.test/shop"],
     });
     expect(JSON.parse(seen.mcpConfig.mcpServers.hosted.env.DUSK_REMOTE_MCP_SERVER)).toMatchObject({ type: "http", url: "https://example.test/mcp" });
-    expect(seen.mcpConfig.mcpServers.dusk.args).not.toContain("evil");
+    expect(seen.mcpConfig.mcpServers.dusk).toMatchObject({ type: "http", url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\//) });
     const allowed = seen.argv[seen.argv.indexOf("--allowedTools") + 1].split(",");
     expect(allowed).not.toContain("mcp__shop");
     expect(allowed).toContain("mcp__shop__query_result");
@@ -2364,7 +2222,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(shop.env.DUSK_GATE_NAME).toBe("shop");
     expect(Number(shop.env.DUSK_GATE_BUDGET)).toBeGreaterThan(0);
     expect(JSON.stringify(seen.argv)).not.toContain("secret");
-    expect(seen.mcpConfig.mcpServers.dusk.args[0]).not.toContain("mcp-gate");
+    expect(seen.mcpConfig.mcpServers.dusk).not.toHaveProperty("command");
     // The gate's own read-only query tool never asks; the server's tools still do.
     const allowed = seen.argv[seen.argv.indexOf("--allowedTools") + 1].split(",");
     expect(allowed).toContain("mcp__shop__query_result");
@@ -2490,7 +2348,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await recorder.until((e) => e.type === "content.delta" && e.delta === "parent still working");
     expect(recorder.events.filter((e) => e.type === "turn.completed")).toHaveLength(0);
     expect(instance.adapter.hasSession("t-background-result")).toBe(true);
-    const conn = await connectSocket(permissionSocketPath("t-background-result"));
+    const conn = await connectAsk(asks);
     try {
       const answer = answerQueue(conn)();
       conn.write(JSON.stringify({ t: "ask", id: "network-after-background", tool: "WebFetch", input: { url: "https://example.com" } }) + "\n");
@@ -2823,27 +2681,19 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await recorder.until((e) => e.type === "item.completed" && e.itemType === "tool" && e.turnId === running.turnId);
     const stoppedPid = JSON.parse(readFileSync(dump, "utf8")).pid;
     // Holds the interrupt-before-exit window open: the pipe stays writable until the kill is released.
-    const conn = await connectSocket(permissionSocketPath(threadId));
-    const nextAnswer = answerQueue(conn);
+    const conn = await connectAsk(asks);
     const kill = procs.killCliTree;
     const delayedKill = vi.spyOn(procs, "killCliTree").mockImplementation(async () => false);
     try {
-      const pendingAnswer = nextAnswer();
       conn.write(JSON.stringify({ t: "ask", id: "before-stop", tool: "Bash", input: { command: "sleep 60" } }) + "\n");
       await recorder.until((e) => e.type === "request.opened" && e.requestId === "before-stop");
-      const openedBefore = recorder.events.filter((e) => e.type === "request.opened").length;
       await instance.adapter.interruptTurn(threadId);
       expect(instance.adapter.hasSession(threadId)).toBe(true);
       await expect(instance.adapter.steer!(threadId, "replacement")).resolves.toBe("refused");
       expect(recorder.events).toContainEqual(expect.objectContaining({
         type: "request.resolved", requestId: "before-stop", behavior: "deny", source: "system",
       }));
-      await expect(pendingAnswer).resolves.toMatchObject({ id: "before-stop", behavior: "deny" });
-      const lateAnswer = nextAnswer();
-      conn.write(JSON.stringify({ t: "ask", id: "after-stop", tool: "Bash", input: { command: "echo too late" } }) + "\n");
-      await expect(lateAnswer).resolves.toMatchObject({ id: "after-stop", behavior: "deny", message: "dusk bot: the turn ended" });
-      expect(recorder.events.filter((e) => e.type === "request.opened")).toHaveLength(openedBefore);
-      await expect(instance.adapter.respondToRequest(threadId, "after-stop", { behavior: "allow" })).resolves.toBe("unavailable");
+      await expect(instance.adapter.respondToRequest(threadId, "before-stop", { behavior: "allow" })).resolves.toBe("unavailable");
     } finally {
       conn.destroy();
       const children = delayedKill.mock.calls.map(([child]) => child);
@@ -3423,7 +3273,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await instance.adapter.sendTurn({ threadId: "t-retained-late", text: "one" });
     await recorder.until((e) => e.type === "turn.completed");
 
-    const conn = await connectSocket(permissionSocketPath("t-retained-late"));
+    const conn = await connectAsk(asks);
     const nextAnswer = answerQueue(conn);
     const opensBefore = recorder.events.filter((e) => e.type === "request.opened").length;
     const answer = nextAnswer();
@@ -3712,13 +3562,9 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     process.env.FAKE_CLAUDE_AUTO_UNAVAILABLE_MODELS = "claude-haiku-4-5";
     await create("hang", {}, { permissionMode: "bypassPermissions" });
     const raise = async (threadId: string, id: string) => {
-      const conn = connect(permissionSocketPath(threadId));
-      await new Promise<void>((resolve, reject) => {
-        conn.on("connect", resolve);
-        conn.on("error", reject);
-      });
+      const conn = await connectAsk(asks);
       conn.write(JSON.stringify({ t: "ask", id, tool: "Bash", input: { command: "wc -l notes.md" } }) + "\n");
-      const opened = await recorder.until((e) => e.type === "request.opened" && e.requestId === id);
+      const opened = await recorder.until((e) => e.type === "request.opened" && e.requestId === id && e.threadId === threadId);
       conn.destroy();
       return opened;
     };
@@ -3740,7 +3586,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await create("hang");
     const threadId = "t-command-descriptor";
     await instance.adapter.sendTurn({ threadId, text: "go", cwd: scratch });
-    const conn = await connectSocket(permissionSocketPath(threadId));
+    const conn = await connectAsk(asks);
     const command = `printf '  ${"complete input ".repeat(30)}'\n  pwd  `;
     try {
       for (const [index, ask] of [
@@ -3749,7 +3595,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
         { tool: "Bash", input: { command: ["echo", "do not join argv"] }, expected: undefined },
         { tool: "Bash", input: { description: "echo display only" }, expected: undefined },
         { tool: "mcp__shell__run", input: { command }, expected: undefined },
-        { tool: "AskUserQuestion", kind: "question", input: { command, question: "Run this?" }, expected: undefined },
+        { tool: "AskUserQuestion", kind: "question", input: { command, questions: [{ question: "Run this?", options: [{ label: "Yes" }] }] }, expected: undefined },
       ].entries()) {
         const id = `command-descriptor-${index}`;
         conn.write(JSON.stringify({ t: "ask", id, ...ask }) + "\n");
@@ -3783,7 +3629,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     });
     await recorder.until((e) => e.type === "session.started");
 
-    const conn = connect(permissionSocketPath("t-perm-abc"));
+    const conn = await connectAsk(asks);
     const answered = new Promise<{ behavior: string }>((resolve) => {
       let buf = "";
       conn.on("data", (c) => {
@@ -3792,11 +3638,8 @@ describe("ClaudeDriver turns (fake CLI)", () => {
         if (nl !== -1) resolve(JSON.parse(buf.slice(0, nl)));
       });
     });
-    await new Promise<void>((resolve, reject) => {
-      conn.on("connect", resolve);
-      conn.on("error", reject);
-    });
-    conn.write(JSON.stringify({ t: "ask", id: "ask-1", tool: "Bash", input: { command: "rm -rf scratch" } }) + "\n");
+    const rules = [{ type: "addRules", rules: [{ toolName: "Bash" }], behavior: "allow", destination: "session" }];
+    conn.write(JSON.stringify({ t: "ask", id: "ask-1", tool: "Bash", input: { command: "rm -rf scratch" }, permission_suggestions: rules }) + "\n");
 
     const opened = await recorder.until((e) => e.type === "request.opened");
     expect(opened).toMatchObject({
@@ -3840,51 +3683,6 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await recorder.until((e) => e.type === "turn.completed");
   });
 
-  it("binds a fallback pipe when the thread's broker path is already held", async () => {
-    await create("hang");
-    const dump = join(scratch, "dump.json");
-    process.env.FAKE_CLAUDE_DUMP = dump;
-    const basePath = permissionSocketPath("t-perm-squat");
-    // Squat the deterministic path like a hung child: POSIX steals the socket file, Windows must bind a fallback.
-    const squatter = createNetServer(() => {});
-    await new Promise<void>((resolve, reject) => {
-      squatter.once("listening", () => resolve());
-      squatter.once("error", reject);
-      squatter.listen(basePath);
-    });
-    try {
-      await instance.adapter.sendTurn({ threadId: "t-perm-squat", text: "go" });
-      await recorder.until((e) => e.type === "session.started");
-      await expect.poll(() => existsSync(dump), { timeout: 5_000 }).toBe(true);
-      const seen = JSON.parse(readFileSync(dump, "utf8"));
-      const mcpPath = seen.argv[seen.argv.indexOf("--mcp-config") + 1];
-      const actual = JSON.parse(readFileSync(mcpPath, "utf8")).mcpServers.dusk.args[1];
-      if (process.platform === "win32") expect(actual).not.toBe(basePath);
-      const conn = connect(actual);
-      await new Promise<void>((resolve, reject) => {
-        conn.on("connect", resolve);
-        conn.on("error", reject);
-      });
-      const answered = new Promise<{ behavior: string }>((resolve) => {
-        let buf = "";
-        conn.on("data", (c) => {
-          buf += c;
-          const nl = buf.indexOf("\n");
-          if (nl !== -1) resolve(JSON.parse(buf.slice(0, nl)));
-        });
-      });
-      conn.write(JSON.stringify({ t: "ask", id: "ask-squat", tool: "Bash", input: { command: "echo hi" } }) + "\n");
-      await recorder.until((e) => e.type === "request.opened" && e.requestId === "ask-squat");
-      await expect(instance.adapter.respondToRequest("t-perm-squat", "ask-squat", { behavior: "allow" })).resolves.toBe("allowed-once");
-      expect(await answered).toMatchObject({ behavior: "allow" });
-      conn.end();
-      await instance.adapter.interruptTurn("t-perm-squat");
-      await recorder.until((e) => e.type === "turn.completed");
-    } finally {
-      squatter.close();
-    }
-  });
-
   it("answers to unknown or already-resolved asks resolve `unavailable`: typed, never a throw", async () => {
     await create("hang");
     await instance.adapter.sendTurn({ threadId: "t-perm-2", text: "go" });
@@ -3899,11 +3697,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await instance.adapter.sendTurn({ threadId: "t-perm-stop", text: "go" });
     await recorder.until((e) => e.type === "session.started");
 
-    const conn = connect(permissionSocketPath("t-perm-stop"));
-    await new Promise<void>((resolve, reject) => {
-      conn.on("connect", resolve);
-      conn.on("error", reject);
-    });
+    const conn = await connectAsk(asks);
     conn.write(JSON.stringify({ t: "ask", id: "ask-stop", tool: "Bash", input: { command: "sleep 60" } }) + "\n");
     await recorder.until((e) => e.type === "request.opened" && e.requestId === "ask-stop");
 
@@ -3914,181 +3708,60 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     conn.end();
   });
 
-  it("denies a colliding ask id on the same connection without orphaning the original", async () => {
-    await create("hang");
-    await instance.adapter.sendTurn({ threadId: COLLISION_THREAD_IDS[0], text: "go" });
-    await recorder.until((e) => e.type === "session.started");
-
-    const conn = await connectSocket(permissionSocketPath(COLLISION_THREAD_IDS[0]));
-    const nextAnswer = answerQueue(conn);
-
-    conn.write(JSON.stringify({ t: "ask", id: "dup-1", tool: "Bash", input: { command: "echo one" } }) + "\n");
-    await recorder.until((e) => e.type === "request.opened" && e.requestId === "dup-1");
-    conn.write(JSON.stringify({ t: "ask", id: "dup-1", tool: "Bash", input: { command: "echo two" } }) + "\n");
-
-    expect(await nextAnswer()).toMatchObject({
-      id: "dup-1",
-      behavior: "deny",
-      message: "dusk bot: duplicate ask id, skipping this request.",
-    });
-    expect(recorder.events.filter((e) => e.type === "request.opened" && e.requestId === "dup-1")).toHaveLength(1);
-
-    await expect(instance.adapter.respondToRequest(COLLISION_THREAD_IDS[0], "dup-1", { behavior: "allow" })).resolves.toBe(
-      "allowed-once",
-    );
-    expect(await nextAnswer()).toMatchObject({ behavior: "allow" });
-
-    conn.end();
-    await instance.adapter.interruptTurn(COLLISION_THREAD_IDS[0]);
-    await recorder.until((e) => e.type === "turn.completed");
-  });
-
-  it("denies a colliding ask id from a second connection on the same broker", async () => {
-    await create("hang");
-    await instance.adapter.sendTurn({ threadId: COLLISION_THREAD_IDS[1], text: "go" });
-    await recorder.until((e) => e.type === "session.started");
-
-    const conn1 = await connectSocket(permissionSocketPath(COLLISION_THREAD_IDS[1]));
-    conn1.write(JSON.stringify({ t: "ask", id: "dup-2", tool: "Bash", input: { command: "echo one" } }) + "\n");
-    await recorder.until((e) => e.type === "request.opened" && e.requestId === "dup-2");
-
-    const conn2 = await connectSocket(permissionSocketPath(COLLISION_THREAD_IDS[1]));
-    const conn2Answer = answerQueue(conn2)();
-    conn2.write(JSON.stringify({ t: "ask", id: "dup-2", tool: "Bash", input: { command: "echo two" } }) + "\n");
-    expect(await conn2Answer).toMatchObject({
-      id: "dup-2",
-      behavior: "deny",
-      message: "dusk bot: duplicate ask id, skipping this request.",
-    });
-    expect(recorder.events.filter((e) => e.type === "request.opened" && e.requestId === "dup-2")).toHaveLength(1);
-
-    await expect(instance.adapter.respondToRequest(COLLISION_THREAD_IDS[1], "dup-2", { behavior: "allow" })).resolves.toBe(
-      "allowed-once",
-    );
-
-    conn1.end();
-    conn2.end();
-    await instance.adapter.interruptTurn(COLLISION_THREAD_IDS[1]);
-    await recorder.until((e) => e.type === "turn.completed");
-  });
-
   it("accepts an ask id reused after the original already resolved, not a collision", async () => {
     await create("hang");
-    await instance.adapter.sendTurn({ threadId: COLLISION_THREAD_IDS[2], text: "go" });
+    await instance.adapter.sendTurn({ threadId: "t-reused-ask-id", text: "go" });
     await recorder.until((e) => e.type === "session.started");
 
-    const conn = await connectSocket(permissionSocketPath(COLLISION_THREAD_IDS[2]));
+    const conn = await connectAsk(asks);
 
     conn.write(JSON.stringify({ t: "ask", id: "dup-3", tool: "Bash", input: { command: "echo one" } }) + "\n");
     await recorder.until((e) => e.type === "request.opened" && e.requestId === "dup-3" && e.summary === "echo one");
-    await expect(instance.adapter.respondToRequest(COLLISION_THREAD_IDS[2], "dup-3", { behavior: "allow" })).resolves.toBe(
+    await expect(instance.adapter.respondToRequest("t-reused-ask-id", "dup-3", { behavior: "allow" })).resolves.toBe(
       "allowed-once",
     );
 
     conn.write(JSON.stringify({ t: "ask", id: "dup-3", tool: "Bash", input: { command: "echo two" } }) + "\n");
     await recorder.until((e) => e.type === "request.opened" && e.requestId === "dup-3" && e.summary === "echo two");
-    await expect(instance.adapter.respondToRequest(COLLISION_THREAD_IDS[2], "dup-3", { behavior: "allow" })).resolves.toBe(
+    await expect(instance.adapter.respondToRequest("t-reused-ask-id", "dup-3", { behavior: "allow" })).resolves.toBe(
       "allowed-once",
     );
 
     conn.end();
-    await instance.adapter.interruptTurn(COLLISION_THREAD_IDS[2]);
+    await instance.adapter.interruptTurn("t-reused-ask-id");
     await recorder.until((e) => e.type === "turn.completed");
   });
 
-  it("denies a colliding ask id for question-kind asks too, without disturbing the original", async () => {
+  it("asks each session's question on its own thread, and refuses a closed session's token (#211)", async () => {
     await create("hang");
-    await instance.adapter.sendTurn({ threadId: COLLISION_THREAD_IDS[3], text: "go" });
-    await recorder.until((e) => e.type === "session.started");
+    const launch = async (threadId: string) => {
+      const before = new Set(launchDumps(asks).map((dump) => dump.pid));
+      await instance.adapter.sendTurn({ threadId, text: "go" });
+      await recorder.until((e) => e.type === "session.started" && e.threadId === threadId);
+      await expect.poll(() => launchDumps(asks).some((dump) => !before.has(dump.pid))).toBe(true);
+      const { url, headers } = launchDumps(asks).find((dump) => !before.has(dump.pid))!.mcpConfig!.mcpServers.dusk;
+      return (body: unknown) => fetch(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify(body) });
+    };
+    const first = await launch("t-question-first");
+    const second = await launch("t-question-second");
+    const ask = (question: string) => ({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ask_user", arguments: { question } } });
 
-    const conn = await connectSocket(permissionSocketPath(COLLISION_THREAD_IDS[3]));
-    const nextAnswer = answerQueue(conn);
+    const asked = second(ask("Which account?"));
+    const opened = await recorder.until((e) => e.type === "request.opened" && e.requestType === "question") as { threadId: string; requestId: string };
+    expect(opened.threadId).toBe("t-question-second");
+    expect(await instance.adapter.respondToRequest("t-question-first", opened.requestId, { behavior: "answer", message: "Work" })).toBe("unavailable");
+    expect(await instance.adapter.respondToRequest("t-question-second", opened.requestId, { behavior: "answer", message: "Work" })).toBe("answered");
+    expect(await (await asked).json()).toMatchObject({ result: { content: [{ type: "text", text: "Work" }] } });
 
-    conn.write(JSON.stringify({ t: "ask", id: "dup-4", kind: "question", tool: "ask_user", input: { question: "one?" } }) + "\n");
-    await recorder.until((e) => e.type === "request.opened" && e.requestId === "dup-4");
-    conn.write(JSON.stringify({ t: "ask", id: "dup-4", kind: "question", tool: "ask_user", input: { question: "two?" } }) + "\n");
-
-    expect(await nextAnswer()).toMatchObject({
-      id: "dup-4",
-      behavior: "deny",
-      message: "dusk bot: duplicate ask id, skipping this request.",
-    });
-    expect(recorder.events.filter((e) => e.type === "request.opened" && e.requestId === "dup-4")).toHaveLength(1);
-
-    await expect(
-      instance.adapter.respondToRequest(COLLISION_THREAD_IDS[3], "dup-4", { behavior: "answer", message: "yes" }),
-    ).resolves.toBe("answered");
-    expect(await nextAnswer()).toMatchObject({ behavior: "answer" });
-
-    conn.end();
-    await instance.adapter.interruptTurn(COLLISION_THREAD_IDS[3]);
-    await recorder.until((e) => e.type === "turn.completed");
-  });
-
-  it("drops a late ask on an already-closed broker instead of a dead card (#211)", async () => {
-    await create("hang");
-    await instance.adapter.sendTurn({ threadId: "t-perm-late", text: "go" });
-    await recorder.until((e) => e.type === "session.started");
-
-    const conn = await connectSocket(permissionSocketPath("t-perm-late"));
-    const nextAnswer = answerQueue(conn);
-    const initialReply = nextAnswer();
-    conn.write(JSON.stringify({ t: "ask", id: "ask-ready", tool: "Bash", input: { command: "echo ready" } }) + "\n");
-    // Windows can signal client connect before the server accepts the pipe.
-    await recorder.until((e) => e.type === "request.opened" && e.requestId === "ask-ready");
-
-    await instance.adapter.interruptTurn("t-perm-late");
-    await expect(initialReply).resolves.toMatchObject({ id: "ask-ready", behavior: "deny" });
-    await recorder.until((e) => e.type === "turn.completed");
-
+    await instance.adapter.interruptTurn("t-question-second");
+    await recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-question-second");
     const opensBefore = recorder.events.filter((e) => e.type === "request.opened").length;
-    const reply = nextAnswer();
-    conn.write(JSON.stringify({ t: "ask", id: "ask-late", tool: "Bash", input: { command: "rm -rf /" } }) + "\n");
-
-    expect(await reply).toMatchObject({
-      id: "ask-late",
-      behavior: "deny",
-      message: "dusk bot: the turn ended",
-    });
+    expect((await second(ask("Still there?"))).status).toBe(401);
+    expect((await second({ jsonrpc: "2.0", id: 2, method: "tools/list" })).status).toBe(401);
     expect(recorder.events.filter((e) => e.type === "request.opened")).toHaveLength(opensBefore);
-    await expect(instance.adapter.respondToRequest("t-perm-late", "ask-late", { behavior: "allow" })).resolves.toBe(
-      "unavailable",
-    );
-
-    conn.end();
-  });
-
-  it("drops a late question on an already-closed broker with an answer, not a deny (#211)", async () => {
-    await create("hang");
-    await instance.adapter.sendTurn({ threadId: "t-question-late", text: "go" });
-    await recorder.until((e) => e.type === "session.started");
-
-    const conn = await connectSocket(permissionSocketPath("t-question-late"));
-    const nextAnswer = answerQueue(conn);
-    const initialReply = nextAnswer();
-    conn.write(JSON.stringify({ t: "ask", kind: "question", id: "q-ready", tool: "ask_user", input: { question: "ready?" } }) + "\n");
-    // Windows can signal a named-pipe connect before the server accepts it.
-    await recorder.until((e) => e.type === "request.opened" && e.requestId === "q-ready");
-
-    await instance.adapter.interruptTurn("t-question-late");
-    await expect(initialReply).resolves.toMatchObject({ id: "q-ready", behavior: "answer" });
-    await recorder.until((e) => e.type === "turn.completed");
-
-    const opensBefore = recorder.events.filter((e) => e.type === "request.opened").length;
-    const reply = nextAnswer();
-    conn.write(JSON.stringify({ t: "ask", kind: "question", id: "q-late", tool: "ask_user", input: { question: "still there?" } }) + "\n");
-
-    expect(await reply).toMatchObject({
-      id: "q-late",
-      behavior: "answer",
-      message: "dusk bot: the turn is ending, wrap up.",
-    });
-    expect(recorder.events.filter((e) => e.type === "request.opened")).toHaveLength(opensBefore);
-    await expect(
-      instance.adapter.respondToRequest("t-question-late", "q-late", { behavior: "answer", message: "yes" }),
-    ).resolves.toBe("unavailable");
-
-    conn.end();
+    expect(await (await first({ jsonrpc: "2.0", id: 3, method: "tools/list" })).json()).toMatchObject({ result: { tools: [{ name: "ask_user" }] } });
+    await instance.adapter.interruptTurn("t-question-first");
+    await recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-question-first");
   });
 
   it("passes effort to the CLI, and omits the flag when unset", async () => {

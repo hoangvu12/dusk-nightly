@@ -23,6 +23,7 @@ it("keeps a question nobody answered on Today after its turn ends, and a late an
   console.log(`late-question Today fixture: ${fixture.info.logPath}`);
   try {
     const bot = (await cli("new-bot", "--name", "Asker")).bot;
+    expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" })).status).toBe(200);
     const threadId = (await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: any) => candidate.id === bot.id).threadId as string;
     const messages = async () => (await api("GET", `/api/threads/${threadId}/messages`)).body.messages as any[];
     const busy = async () => Boolean((await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: any) => candidate.id === bot.id)?.busy);
@@ -32,10 +33,10 @@ it("keeps a question nobody answered on Today after its turn ends, and a late an
     expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Ask me which file to update" })).status).toBeLessThan(300);
     await expect.poll(busy, { timeout: 15_000 }).toBe(true);
     await expect.poll(() => {
-      try { return JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig?.mcpServers?.dusk?.args[1]; }
+      try { return JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).askSocket; }
       catch { return undefined; }
     }, { timeout: 5_000 }).toEqual(expect.any(String));
-    socket = connect(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.dusk.args[1]);
+    socket = connect(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).askSocket);
     socket.on("error", () => {});
     await new Promise<void>((resolve, reject) => {
       socket!.once("connect", resolve);

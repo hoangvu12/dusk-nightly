@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { launchVerificationServer, type VerificationServer } from "../scripts/control-dusk.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { openSse } from "./testing/sse.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 describe("per-bot thread capacity through an isolated HTTP fixture", () => {
   let fixture: VerificationServer;
@@ -70,7 +71,7 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
   };
   const capabilityStatus = async (launched: any) => {
     const response = await fetch(`${fixture.info.url}/api/internal/agents`, {
-      headers: { authorization: `Bearer ${launched.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN}` },
+      headers: { authorization: `Bearer ${agentsEnv(launched.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN}` },
     });
     await response.arrayBuffer();
     evidence.push({ authority: "existing provider capability", path: "/api/internal/agents", status: response.status, pid: launched.pid });
@@ -78,7 +79,7 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
   };
   const permission = async (threadId: string, requestId: string) => {
     const launched = await dump(threadId);
-    const socket = connect(launched.mcpConfig.mcpServers.dusk.args.at(-1));
+    const socket = connect(launched.askSocket);
     sockets.push(socket);
     await new Promise<void>((resolve, reject) => {
       socket.once("connect", resolve);
@@ -487,7 +488,7 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
       await expect.poll(async () => (await runState(run.id))?.status, { timeout: 15_000 }).toBe("running");
       const started = await runState(run.id);
       const launched = await dump(started.threadId);
-      return { runId: run.id as string, threadId: started.threadId as string, token: launched.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN as string };
+      return { runId: run.id as string, threadId: started.threadId as string, token: agentsEnv(launched.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN as string };
     };
     const delegate = async (turn: { threadId: string; token: string }) => {
       const response = await fetch(`${fixture.info.url}/api/internal/coordinate-bots`, {

@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 
 import { launchVerificationServer } from "../scripts/control-dusk.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const FAKE_MCP = fileURLToPath(new URL("./testing/fake-mcp-server.ts", import.meta.url));
 
@@ -38,7 +39,7 @@ it("restart keeps the key and replaces the warm process, and so does turning the
     expect((await api("POST", `/api/bots/${bot.id}/messages`, { threadId: bot.threadId, text, sendId: `restart-e2e-send-${String(sends).padStart(4, "0")}` })).status).toBe(202);
     await expect.poll(() => { try { return JSON.stringify(dump().prompt).includes(text); } catch { return false; } }, { timeout: 30_000 }).toBe(true);
     const started = dump();
-    const internal = (path: string, body: unknown) => api("POST", path, body, started.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN);
+    const internal = (path: string, body: unknown) => api("POST", path, body, agentsEnv(started.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN);
     const done = async () => {
       writeFileSync(gate, "");
       await expect.poll(async () => (await api("GET", "/api/bots?messages=0")).body.bots.find((one: any) => one.id === bot.id).busy, { timeout: 20_000 }).toBe(false);

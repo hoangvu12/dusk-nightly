@@ -92,7 +92,6 @@
   "server.retry.why.toolCall": "AI가 도구를 사용하려고 했지만, 요청 방식에 문제가 있었어요.",
   "server.retry.why.signIn": "AI의 로그인 정보를 갱신하는 중이었어요.",
   "server.retry.why.other": "AI가 제대로 답하지 못했어요.",
-  "server.claude.approvalChannel": "dusk bot이 승인을 요청할 때 쓰는 비공개 채널을 열지 못해 응답을 시작할 수 없었어요. 다시 시도하세요. 같은 문제가 계속되면 dusk bot을 다시 시작하세요.",
   "server.batch.paused": "{progress}에서 잠시 멈춤: 사이트가 속도를 줄여 달라고 했어요. 약 {minutes}분 뒤에 이어서 해요",
   "server.reports.sent": "Dusk 팀에 보냈어요(리포트 {report}). dusk 팀이 이메일로 받아요.",
   "server.reports.sentReply": "Dusk 팀에 보냈어요(리포트 {report}). dusk 팀이 이메일로 받고 {contact}(으)로 답장할 거예요.",

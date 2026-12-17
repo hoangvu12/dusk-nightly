@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { availableTools, catalogProfileFromEnv } from "./drivers/agents-catalog.ts";
 import { launchRestartableServer } from "./testing/restartable-server.ts";
+import { agentsEnv, type McpMount } from "./testing/mounted-mcp.ts";
 
 type Bot = { id: string; threadId: string; computer?: string; tasks: Array<{ threadId: string; surface?: string }> };
 type Line = { kind?: string; tool?: { name: string } };
@@ -57,17 +58,17 @@ it("mounts no browser for a bot's turn and offers it no Private desktop or brows
     const { bot } = await runControlDusk(["new-bot", "--name", "Picker", "--url", url]) as { bot: Bot };
     await runControlDusk(["send", "--bot", bot.id, "--text", "book me a table for two", "--url", url]);
     await expect.poll(() => existsSync(dump), { timeout: 30_000 }).toBe(true);
-    const { mcpConfig, systemPrompt } = JSON.parse(readFileSync(dump, "utf8")) as { mcpConfig: { mcpServers: Record<string, { env: Record<string, string> }> }; systemPrompt: string };
+    const { mcpConfig, systemPrompt } = JSON.parse(readFileSync(dump, "utf8")) as { mcpConfig: { mcpServers: Record<string, McpMount> }; systemPrompt: string };
     expect(Object.keys(mcpConfig.mcpServers)).not.toContain("browser");
     expect(systemPrompt).not.toContain("agent_browser");
-    const token = mcpConfig.mcpServers.agents!.env.DUSK_COMMS_TOKEN;
+    const token = agentsEnv(mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
     const listed = await fetch(`${url}/api/internal/computer/select`, { headers: { authorization: `Bearer ${token}` } });
     expect(listed.status).toBe(200);
     const surfaces = ((await listed.json()) as { options: Array<{ surface: string }> }).options.map((option) => option.surface);
     expect(surfaces).toContain("cloud");
     expect(surfaces).not.toContain("vm");
     expect(surfaces).not.toContain("browser");
-    const picker = availableTools(catalogProfileFromEnv(mcpConfig.mcpServers.agents!.env)).find((tool) => tool.name === "select_computer");
+    const picker = availableTools(catalogProfileFromEnv(agentsEnv(mcpConfig.mcpServers.agents))).find((tool) => tool.name === "select_computer");
     expect(JSON.stringify(picker?.inputSchema)).not.toContain("browser");
   } finally {
     await fixture.close();

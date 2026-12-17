@@ -11,6 +11,7 @@ import { createHarnessClient } from "./drivers/agents-client.ts";
 import { pdfFixture } from "./testing/pdf-fixture.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 it("extracts an uploaded multi-page PDF through the supported bot tool and isolates other conversations", async () => {
   const home = mkdtempSync(join(tmpdir(), "dusk-pdf-http-"));
@@ -58,7 +59,7 @@ it("extracts an uploaded multi-page PDF through the supported bot tool and isola
     expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: `Read the invoice.\n\n<attached-file path="${file.path}" name="invoice.pdf" />` })).status).toBe(202);
     await expect.poll(() => existsSync(dump), { timeout: 15_000 }).toBe(true);
     const mounted = JSON.parse(readFileSync(dump, "utf8"));
-    const agentEnv = mounted.mcpConfig.mcpServers.agents.env;
+    const agentEnv = agentsEnv(mounted.mcpConfig.mcpServers.agents);
     const client = createHarnessClient(base, agentEnv.DUSK_COMMS_TOKEN);
     const context = { client, botId: bot.id, threadId: bot.threadId, depth: 0, externalRuntime: false };
     const fields = { invoice: { type: "string" } };

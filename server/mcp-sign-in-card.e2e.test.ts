@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 
 import { launchVerificationServer } from "../scripts/control-dusk.ts";
 import { startFakePostiz, type FakePostiz } from "./testing/fake-postiz.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 /** A real server with the fake Claude engine held mid-turn until the gate opens, a stand-in OAuth provider, and Iris's
  * turn that has added the provider's server and called sign_in. */
@@ -34,7 +35,7 @@ async function onSignInCard(run: (f: {
     await api("POST", `/api/bots/${iris.id}/messages`, { threadId: iris.threadId, text: "Connect Postiz", sendId: "mcp-sign-in-e2e-send-0001" }, 202);
     let first: any;
     await expect.poll(() => { first = dump(); return JSON.stringify(first?.prompt ?? "").includes("Connect Postiz"); }, { timeout: 20_000 }).toBe(true);
-    const token: string = first.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN;
+    const token: string = agentsEnv(first.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
     const serverUrl = `${provider.url}/mcp-oauth-dynamic`;
     const added = await api("POST", "/api/internal/mcp-servers", { action: "add", name: "postiz", type: "http", url: serverUrl }, 201, token);
     expect(added.text).toContain("Test: needs sign-in. Call mcp_server with action sign_in and name postiz, then end your turn.");

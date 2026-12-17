@@ -1,7 +1,7 @@
 // Real isolated server + native Claude permission broker, with the fake
 // engine parked. On a Windows runner the floor is not applied, so the test
 // checks that instead and stops there. The "engine" asking for permission is this test, writing a
-// fake request to the broker's socket and reading the answer back: no
+// fake request to the fake CLI's ask socket, which asks as the CLI does, and reading the answer back: no
 // command named here is run by anything, and no live data is touched.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -14,7 +14,7 @@ import { launchVerificationServer, verificationServerEnvironment } from "../scri
 import { waitForExit } from "./testing/cleanup.ts";
 import { openSse, type SseRecorder } from "./testing/sse.ts";
 
-it("denies a never-list command a grant would have allowed, at a saved command and at Full access, and leaves a person's card alone", async () => {
+it("denies a never-list command a grant would have allowed at a saved command, leaves a person's card alone, and is never asked by Claude at Full access", async () => {
   const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "hang" });
   const { url, dataDir, logPath } = fixture.info;
   const sockets: Socket[] = [];
@@ -32,13 +32,13 @@ it("denies a never-list command a grant would have allowed, at a saved command a
   const notices = async (thread: string): Promise<string[]> => (await messages(thread))
     .flatMap(message => message.kind === "activity" && typeof message.tool?.name === "string" && message.tool.name.startsWith("notice: Blocked") ? [message.tool.name] : []);
   const decision = async (id: string) => (await api("GET", "/api/decisions")).decisions.filter((row: any) => row.requestId === id);
-  /** Start a turn the fake engine parks, and return its permission socket. */
+  /** Start a turn the fake engine parks, and return its ask socket. */
   const start = async (bot: any) => {
     const dump = join(dataDir, "fake-claude-dump.json");
     rmSync(dump, { force: true });
     await api("POST", `/api/bots/${bot.id}/messages`, { threadId: bot.threadId, text: "Hold this verification task while its approvals are exercised." }, 202);
     await expect.poll(() => existsSync(dump), { timeout: 15_000 }).toBe(true);
-    return JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.dusk.args.at(-1) as string;
+    return JSON.parse(readFileSync(dump, "utf8")).askSocket as string;
   };
   /** One fake Bash permission request, as the engine's broker client sends it. */
   const ask = async (socketPath: string, command: string) => {
@@ -151,17 +151,15 @@ it("denies a never-list command a grant would have allowed, at a saved command a
     await api("PATCH", `/api/bots/${bot.id}/tasks/${bot.threadId}`, { approvalMode: "full" });
     const fullSocket = await start(bot);
 
-    // Full access answers every request except one on the never-list.
+    // Claude Code under bypassPermissions has no prompt tool and never asks, so the floor never sees a command.
+    const fullLaunch = JSON.parse(readFileSync(join(dataDir, "fake-claude-dump.json"), "utf8")).argv as string[];
+    expect(fullLaunch[fullLaunch.indexOf("--permission-mode") + 1]).toBe("bypassPermissions");
+    expect(fullLaunch).not.toContain("--permission-prompt-tool");
     const atFull = await ask(fullSocket, "sudo rm -rf /etc");
-    await expectFloored(bot, atFull, "recursive delete of /etc", "delete-system-directory");
-    const ordinary = await ask(fullSocket, "printf 'safety floor fixture'");
-    expect(await ordinary.reply).toMatchObject({ id: ordinary.id, behavior: "allow" });
-    expect(await card(bot.threadId, ordinary.id)).toBeUndefined();
-    await expect.poll(async () => await decision(ordinary.id)).toEqual([expect.objectContaining({ decision: "auto-approved", source: "full-access" })]);
-    // the same words as data are not a command
-    const quoted = await ask(fullSocket, "git commit -m 'never run rm -rf /'");
-    expect(await quoted.reply).toMatchObject({ id: quoted.id, behavior: "allow" });
-    expect(await notices(bot.threadId)).toHaveLength(2);
+    await atFull.reply;
+    expect(await card(bot.threadId, atFull.id)).toBeUndefined();
+    expect(await decision(atFull.id)).toEqual([]);
+    expect(await notices(bot.threadId)).toHaveLength(1);
     await stop(bot);
     console.info(`Safety floor real-server verification passed; isolated log: ${logPath}`);
   } finally {

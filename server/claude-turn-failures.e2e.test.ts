@@ -1,13 +1,12 @@
 // The fake CLI replays the frames Claude Code 2.1.295 really sent (Oct 8-10): a weekly limit reported as "update required"
 // then "stop_sequence", and a session the CLI lost after a long idle ending the turn empty.
-import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { rebuiltSessionNotice } from "./resume-recovery.ts";
+import { connectMcp, type McpConnection } from "./testing/mounted-mcp.ts";
 
 /** Pesto's account, as the CLI's rate_limit_event reported it on Oct 9. */
 const weekly = (resetsAt: number) => ({
@@ -42,7 +41,8 @@ async function launch() {
     'import { readFileSync } from "node:fs";',
     'import { join } from "node:path";',
     'const at = process.argv.indexOf("--mcp-config");',
-    'const agents = at < 0 ? {} : JSON.parse(readFileSync(process.argv[at + 1], "utf8")).mcpServers?.agents?.env ?? {};',
+    `import { agentsEnv } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "server/testing/mounted-mcp.ts")).href)};`,
+    'const agents = at < 0 ? {} : agentsEnv(JSON.parse(readFileSync(process.argv[at + 1], "utf8")).mcpServers?.agents);',
     'const thread = agents.DUSK_THREAD_ID ?? "probe";',
     'const bot = agents.DUSK_BOT_ID ?? "probe";',
     `const modes = JSON.parse(readFileSync(${JSON.stringify(modes)}, "utf8"));`,
@@ -61,25 +61,16 @@ async function launch() {
   const told = (threadId: string, botId: string) => {
     try { return JSON.stringify(JSON.parse(readFileSync(dumpOf(threadId, botId), "utf8")).prompt); } catch { return ""; }
   };
-  const proxies: ReturnType<typeof spawn>[] = [];
+  const connections: McpConnection[] = [];
   const agentTools = async (threadId: string, botId: string) => {
     const dump = dumpOf(threadId, botId);
     await expect.poll(() => existsSync(dump), { timeout: 20_000 }).toBe(true);
-    const agents = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.agents;
-    const proxy = spawn(agents.command, agents.args, { env: { PATH: process.env.PATH, HOME: dataDir, ...agents.env }, stdio: ["pipe", "pipe", "pipe"] });
-    proxies.push(proxy);
-    const replies = new Map<number, (value: any) => void>();
-    createInterface({ input: proxy.stdout! }).on("line", (line) => {
-      const message = JSON.parse(line);
-      replies.get(message.id)?.(message.result ?? message);
-      replies.delete(message.id);
-    });
-    let next = 0;
-    const request = (method: string, params: unknown): Promise<any> => new Promise((resolve) => {
-      const id = ++next;
-      replies.set(id, resolve);
-      proxy.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-    });
+    const connection = connectMcp(JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.agents, { PATH: process.env.PATH, HOME: dataDir });
+    connections.push(connection);
+    const request = async (method: string, params: unknown): Promise<any> => {
+      const reply = await connection.request(method, params);
+      return reply.result ?? reply;
+    };
     await request("initialize", { protocolVersion: "2024-11-05" });
     return (name: string, args: unknown) => request("tools/call", { name, arguments: args });
   };
@@ -99,7 +90,7 @@ async function launch() {
     return told(threadId, chief.id);
   };
   const close = async () => {
-    for (const proxy of proxies) proxy.kill();
+    await Promise.all(connections.map((connection) => connection.close()));
     await fixture.close();
   };
   return { api, control, messages, play, told, handOff, close };

@@ -222,7 +222,6 @@
   "server.retry.why.toolCall": "The AI asked for a tool in a way that did not work.",
   "server.retry.why.signIn": "The AI's sign-in was being refreshed.",
   "server.retry.why.other": "The AI did not answer properly.",
-  "server.claude.approvalChannel": "This reply could not start: dusk bot could not open the private channel it uses to ask for your approval. Try again, and if it keeps happening, restart dusk bot.",
   "server.incidents.where.room": "in the room \"{room}\"",
   "server.problem.failed": "{bot} hit a problem: its run {where} failed",
   "server.problem.failedWhy": "{bot} hit a problem: its run {where} failed: \"{detail}\"",

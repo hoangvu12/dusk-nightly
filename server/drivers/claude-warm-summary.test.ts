@@ -147,7 +147,9 @@ describe("ClaudeDriver warm summary (fake CLI)", () => {
     expect(argv[argv.indexOf("--output-format") + 1]).toBe("json");
     expect(argv[argv.indexOf("--model") + 1]).toBe("claude-sonnet-5");
     expect(dump.systemPrompt).toBe("You are Editor.");
-    expect(dump.mcpConfig.mcpServers.dusk.args.at(-1)).toMatch(/no-broker\.sock$/);
+    const live = JSON.parse(readFileSync(join(scratch, "turn.json"), "utf8")).mcpConfig.mcpServers.dusk;
+    expect(dump.mcpConfig.mcpServers.dusk).toEqual({ ...live, headers: { authorization: expect.stringMatching(/^Bearer \S+$/) } });
+    expect(dump.mcpConfig.mcpServers.dusk.headers.authorization).not.toBe(live.headers.authorization);
     expect(dump.settings.hooks).toEqual({ PreToolUse: [expect.objectContaining({ matcher: "*" })] });
     expect(dump.hookEnv).toEqual([]);
 

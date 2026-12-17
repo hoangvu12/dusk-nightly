@@ -11,6 +11,7 @@ import { launchCloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts
 import { createTeamVpsFixture } from "../scripts/testing/team-vps-fixture.ts";
 import { openSse } from "./testing/sse.ts";
 import { vpsContainerName } from "./vps-computer.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 async function harness(options: Parameters<typeof createTeamVpsFixture>[0] & { host?: boolean } = {}) {
   const { host, ...vpsOptions } = options;
@@ -41,10 +42,11 @@ async function harness(options: Parameters<typeof createTeamVpsFixture>[0] & { h
     "#!/usr/bin/env node",
     'import { readFileSync } from "node:fs";',
     'import { join } from "node:path";',
+    `import { agentsEnv } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "server/testing/mounted-mcp.ts")).href)};`,
     'const at = process.argv.indexOf("--mcp-config");',
     'let thread = "background";',
     'if (at >= 0) { const servers = JSON.parse(readFileSync(process.argv[at + 1], "utf8")).mcpServers ?? {};',
-    '  thread = Object.values(servers).find(server => server.env?.DUSK_THREAD_ID)?.env.DUSK_THREAD_ID ?? thread; }',
+    '  thread = Object.values(servers).map(agentsEnv).find(env => env.DUSK_THREAD_ID)?.DUSK_THREAD_ID ?? thread; }',
     'process.env.FAKE_CLAUDE_MODE = "slow";',
     `process.env.FAKE_CLAUDE_DUMP = join(${JSON.stringify(fixture.info.dataDir)}, thread + ".dump.json");`,
     `process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = join(${JSON.stringify(fixture.info.dataDir)}, process.pid + ".finish");`,
@@ -108,7 +110,7 @@ it.skipIf(process.platform === "win32")("keeps sends, cancellation and stale cap
     const old = await h.launched(first);
     expect((await h.api("POST", `/api/bots/${bot.id}/messages`, { text: "SECOND_THREAD_ONLY", threadId: second })).status).toBe(202);
     const other = await h.launched(second);
-    const token = old.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN;
+    const token = agentsEnv(old.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
     pendingBody = httpRequest(h.fixture.info.url + "/api/internal/memory", {
       method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     });
@@ -161,7 +163,7 @@ it.skipIf(process.platform === "win32")("leaves ordinary Auto chats off Docker, 
       expect(turn.mcpConfig.mcpServers.browser).toBeUndefined();
     }
     for (let i = 0; i < bots.length; i++) {
-      const selected = await h.api("POST", "/api/internal/computer/select", { surface: "cloud" }, initial[i].mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN);
+      const selected = await h.api("POST", "/api/internal/computer/select", { surface: "cloud" }, agentsEnv(initial[i].mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN);
       expect(selected, JSON.stringify(selected.body)).toMatchObject({ status: 200, body: { status: "pending", surface: "cloud" } });
       h.release(initial[i].pid);
     }
@@ -240,7 +242,7 @@ it.skipIf(process.platform === "win32")("provisions a missing shared VPS only af
     expect((await h.api("POST", `/api/bots/${bot.id}/messages`, { text: "Say hello before choosing a computer" })).status).toBe(202);
     const first = await h.launched(bot.threadId);
     expect(readFileSync(h.vps.calls, "utf8").slice(before)).toBe("");
-    const token = first.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN;
+    const token = agentsEnv(first.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
     const inspect = await h.api("GET", "/api/internal/computer/select", undefined, token);
     expect(inspect.body.options.find((option: any) => option.surface === "cloud")).toMatchObject({ ready: false, canCreate: true });
     expect(readFileSync(h.vps.calls, "utf8").slice(before)).not.toMatch(/"run"/);
@@ -265,7 +267,7 @@ it.skipIf(process.platform === "win32")("never wakes a bot's own VPS computer fo
       const first = await h.launched(bot.threadId);
       expect(first.mcpConfig.mcpServers.computer).toBeUndefined();
       expect(readFileSync(h.vps.calls, "utf8").slice(before)).not.toMatch(/"(?:run|start)"/);
-      const token = first.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN;
+      const token = agentsEnv(first.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
       expect((await h.api("POST", "/api/internal/computer/select", { surface: "cloud" }, token)).body).toMatchObject({ status: "pending" });
       // it starts while this turn is still ending, not after: the continuation joins that same start
       await expect.poll(() => readFileSync(h.vps.calls, "utf8").slice(before).includes('"run"'), { timeout: 10_000 }).toBe(true);
@@ -399,7 +401,7 @@ it.skipIf(process.platform === "win32")("rejects malformed internal computer and
     expect((await h.api("PATCH", `/api/bots/${bot.id}`, { computer: "off" })).status).toBe(200);
     expect((await h.api("POST", `/api/bots/${bot.id}/messages`, { text: "Hold while malformed payloads are rejected" })).status).toBe(202);
     const turn = await h.launched(bot.threadId);
-    const token = turn.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN;
+    const token = agentsEnv(turn.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
     const cases = [
       ...[null, [], true, 42, "cloud"].flatMap(body => ["/api/internal/computer/select", "/api/internal/memory", "/api/internal/memory/log"].map(path => [path, body] as const)),
       ["/api/internal/computer/select", { surface: { toString: "cloud" } }],

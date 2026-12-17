@@ -57,7 +57,6 @@
   "server.retry.why.toolCall": "A IA pediu para usar uma ferramenta de um jeito que não funcionou.",
   "server.retry.why.signIn": "O acesso à conta da IA estava sendo renovado.",
   "server.retry.why.other": "A IA não respondeu direito.",
-  "server.claude.approvalChannel": "Não foi possível começar esta resposta: dusk bot não conseguiu abrir o canal privado que usa para pedir sua aprovação. Tente de novo e, se isso continuar acontecendo, reinicie dusk bot.",
   "server.batch.paused": "Pausado em {progress}: o site pediu para ir mais devagar, continua em cerca de {minutes} min",
   "server.reports.sent": "Enviado para a equipe do Dusk (relatório {report}). A equipe do dusk recebe por e-mail.",
   "server.reports.sentReply": "Enviado para a equipe do Dusk (relatório {report}). A equipe do dusk recebe por e-mail e vai responder para {contact}.",

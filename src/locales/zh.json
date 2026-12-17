@@ -143,7 +143,6 @@
   "server.retry.why.toolCall": "AI 调用工具的方式有问题。",
   "server.retry.why.signIn": "AI 服务的登录状态正在刷新。",
   "server.retry.why.other": "AI 没有正常回复。",
-  "server.claude.approvalChannel": "无法开始回复：dusk bot 无法打开用于征求你同意的专用通道。请重试，如果问题一直出现，请重启 dusk bot。",
   "server.incidents.where.room": "在群组聊天「{room}」中",
   "server.problem.failed": "{bot} 遇到问题：{where} 的执行失败了",
   "server.problem.failedWhy": "{bot} 遇到问题：{where} 的执行失败了：「{detail}」",

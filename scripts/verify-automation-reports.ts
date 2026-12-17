@@ -5,6 +5,7 @@ import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { launchVerificationServer, runControlDusk } from "./control-dusk.ts";
 import { fixtureApi, mountPreview, parkUntilSignal, type MountedPreview } from "./testing/preview-fixture.ts";
+import { agentsEnv } from "../server/testing/mounted-mcp.ts";
 
 const RUNS = 5;
 const NAME = "Inbox watch";
@@ -68,7 +69,7 @@ try {
         const current = (await runsOf())[3];
         if (current?.status !== "running" || !existsSync(fixture.fixtureDumpPath)) return null;
         const launch = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
-        return launch.mcpConfig?.mcpServers?.agents?.env?.DUSK_THREAD_ID === current.threadId ? launch.mcpConfig.mcpServers.dusk.args.at(-1) as string : null;
+        return agentsEnv(launch.mcpConfig?.mcpServers?.agents)?.DUSK_THREAD_ID === current.threadId ? launch.askSocket as string : null;
       });
       broker = connect(started);
       broker.on("error", () => {});

@@ -131,9 +131,8 @@ describe("a bot's own VPS computer asleep at turn start", () => {
     await idle(bot.id);
 
     const computer = sent.mcpConfig.mcpServers.computer;
-    expect(computer.args.at(-1)).toBe("computer");
-    expect(computer.env.DUSK_MCP_TOKEN_COMPUTER).toBeTruthy();
-    expect(computer.env.DUSK_CONTROL_TOKEN).toBeUndefined();
+    expect(computer).toMatchObject({ type: "http", url: expect.stringMatching(/\/api\/internal\/mcp-http\/computer$/), headers: { authorization: expect.stringMatching(/^Bearer \S+$/) } });
+    expect(computer.env).toBeUndefined();
     expect(sent.systemPrompt).toContain(WAKES_ON_CALL_VPS_NOTE.trim());
 
     expect(readVpsState().actions).toEqual([{ action: "start", ownerId: bot.id }]);

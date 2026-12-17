@@ -18,6 +18,7 @@ import { buildMcpServers } from "./drivers/pi-mcp-servers.ts";
 import { turnStdioMcpServers } from "./drivers/turn-mcp.ts";
 import { gateServer } from "./mcp-gate-config.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
+import { AGENTS_ENV_HEADER } from "./routes/own-mcp-http-path.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { childEnv } from "./testing/dusk-env.ts";
 
@@ -122,7 +123,8 @@ describe("every mount that puts a selection in front of the agents server", () =
     const gated = buildMcpServers(turn(DENY_VM))!.agents as Server;
     expect(gated.args).toEqual([SPAWNED_PROXIES.mcpGate]);
     expect(upstreamOf(gated).env[TOOL_BRIDGE_ENV]).toBe("0");
-    expect((buildMcpServers(turn())!.agents as Server).env[TOOL_BRIDGE_ENV]).toBe("1");
+    const own = buildMcpServers(turn())!.agents as { url: string; headers: Record<string, string> };
+    expect(JSON.parse(Buffer.from(own.headers[AGENTS_ENV_HEADER]!, "base64url").toString())[TOOL_BRIDGE_ENV]).toBe("1");
   });
 
   describe("the chat runtime's own selection", () => {

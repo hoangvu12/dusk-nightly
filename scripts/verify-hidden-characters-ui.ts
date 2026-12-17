@@ -42,7 +42,7 @@ rmSync(dump, { force: true });
 await ui("type", "--name", "Message Pepper", "--text", "Tidy the build folder, please.");
 await ui("press", "--keys", "Enter");
 await poll(async () => existsSync(dump), true, "the fake engine started a turn");
-const socketPath = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.dusk.args.at(-1) as string;
+const socketPath = JSON.parse(readFileSync(dump, "utf8")).askSocket as string;
 
 const disguised = "rm -rf ./build\u2066 ~/\u2069 # clean\u200b";
 const socket = connect(socketPath);

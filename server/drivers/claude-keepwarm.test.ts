@@ -3,12 +3,13 @@ import { chmodSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { ensureDirs } from "../config.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
+import { serveSessionRoutes } from "../testing/session-routes.ts";
 import { ClaudeDriver } from "./claude.ts";
 import {
   KEEP_WARM_DENY_HOOK,
@@ -27,13 +28,13 @@ describe("keep-warm ping shape", () => {
       "-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--include-partial-messages",
       "--permission-mode", "acceptEdits", "--replay-user-messages", "--strict-mcp-config", "--setting-sources", "project",
       "--system-prompt-snapshot", "off", "--model", "claude-opus-5-5", "--effort", "high",
-      "--permission-prompt-tool", "mcp__dusk__approve", "--mcp-config", "/tmp/old/mcp.json", "--allowedTools", "mcp__dusk,mcp__agents",
+      "--permission-prompt-tool", "stdio", "--mcp-config", "/tmp/old/mcp.json", "--allowedTools", "mcp__dusk,mcp__agents",
       "--add-dir", "/data/workspaces/b1", "--settings", "/tmp/old/auth-settings.json", "--append-system-prompt-file", "/tmp/old/prompt.txt", "--resume", "live-session",
     ];
     expect(keepWarmArgs(launch, { sessionId: "live-session", mcpConfigPath: "/k/mcp.json", settingsPath: "/k/settings.json", systemPromptPath: "/k/prompt.txt" })).toEqual([
       "-p", "--permission-mode", "acceptEdits", "--strict-mcp-config", "--setting-sources", "project",
       "--system-prompt-snapshot", "off", "--model", "claude-opus-5-5", "--effort", "high",
-      "--permission-prompt-tool", "mcp__dusk__approve", "--allowedTools", "mcp__dusk,mcp__agents", "--add-dir", "/data/workspaces/b1",
+      "--permission-prompt-tool", "stdio", "--allowedTools", "mcp__dusk,mcp__agents", "--add-dir", "/data/workspaces/b1",
       "--output-format", "json", "--append-system-prompt-file", "/k/prompt.txt", "--mcp-config", "/k/mcp.json", "--settings", "/k/settings.json",
       "--resume", "live-session", "--fork-session", "--no-session-persistence",
     ]);
@@ -41,13 +42,13 @@ describe("keep-warm ping shape", () => {
       .toEqual(["-p", "--output-format", "json", "--resume", "new-one", "--fork-session", "--no-session-persistence"]);
   });
 
-  it("points the permission proxy nowhere and leaves every other server alone", () => {
-    const servers = { dusk: { command: "node", args: ["/proxy.js", "/live.sock"], alwaysLoad: true }, agents: { command: "node", args: ["/a.js"] } };
-    expect(keepWarmMcpServers(servers, "/dead.sock")).toEqual({
-      dusk: { command: "node", args: ["/proxy.js", "/dead.sock"], alwaysLoad: true },
+  it("gives the copy its own questions token and leaves every other server alone", () => {
+    const servers = { dusk: { type: "http", url: "http://127.0.0.1:1/q", headers: { authorization: "Bearer live" }, alwaysLoad: true }, agents: { command: "node", args: ["/a.js"] } };
+    expect(keepWarmMcpServers(servers, "copy")).toEqual({
+      dusk: { type: "http", url: "http://127.0.0.1:1/q", headers: { authorization: "Bearer copy" }, alwaysLoad: true },
       agents: { command: "node", args: ["/a.js"] },
     });
-    expect(servers.dusk.args[1]).toBe("/live.sock");
+    expect(servers.dusk.headers.authorization).toBe("Bearer live");
   });
 
   it("drops the harness's hooks and denies every tool", () => {
@@ -79,12 +80,17 @@ describe("ClaudeDriver keep-warm (fake CLI)", () => {
   let instance: ProviderInstance;
   let recorder: EventRecorder;
   let scratch: string;
+  let stopSessionRoutes: () => Promise<void>;
+
+  beforeAll(async () => { stopSessionRoutes = await serveSessionRoutes(); });
+  afterAll(() => stopSessionRoutes());
 
   beforeEach(async () => {
     ensureDirs();
     chmodSync(FAKE_CLI, 0o755);
     scratch = mkdtempSync(join(tmpdir(), "dusk-keepwarm-test-"));
     process.env.FAKE_CLAUDE_PING_DUMP = join(scratch, "ping.json");
+    process.env.FAKE_CLAUDE_DUMP = join(scratch, "live.json");
     instance = await ClaudeDriver.create({
       instanceId: "claude-keepwarm",
       displayName: "Claude",
@@ -97,6 +103,7 @@ describe("ClaudeDriver keep-warm (fake CLI)", () => {
 
   afterEach(async () => {
     delete process.env.FAKE_CLAUDE_PING_DUMP;
+    delete process.env.FAKE_CLAUDE_DUMP;
     delete process.env.FAKE_CLAUDE_PING_USAGE;
     recorder?.stop();
     await instance?.dispose();
@@ -121,7 +128,14 @@ describe("ClaudeDriver keep-warm (fake CLI)", () => {
     expect(argv).not.toContain("stream-json");
     expect(argv[argv.indexOf("--model") + 1]).toBe("claude-sonnet-5");
     expect(dump.systemPrompt).toBe("You are Editor.");
-    expect(dump.mcpConfig.mcpServers.dusk.args.at(-1)).toMatch(/no-broker\.sock$/);
+    const live = JSON.parse(readFileSync(join(scratch, "live.json"), "utf8")).mcpConfig.mcpServers.dusk;
+    const copy = dump.mcpConfig.mcpServers.dusk;
+    expect(copy).toEqual({ ...live, headers: { authorization: expect.stringMatching(/^Bearer \S+$/) } });
+    expect(copy.headers.authorization).not.toBe(live.headers.authorization);
+    const list = (server: { url: string; headers: Record<string, string> }) => fetch(server.url, { method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...server.headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    expect((await list(copy)).status).toBe(401);
+    expect(await (await list(live)).json()).toMatchObject({ result: { tools: [{ name: "ask_user" }] } });
     expect(dump.settings.hooks).toEqual({ PreToolUse: [expect.objectContaining({ matcher: "*" })] });
     expect(Object.keys(dump.env).filter((key) => key.startsWith("DUSK_HOOK_"))).toEqual([]);
   });

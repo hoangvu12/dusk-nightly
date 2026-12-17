@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 it("Clive sets up multi-provider teams at Ask with no card, keeps existing threads through setup and a deletion the person confirms on its card, and adds a specialist it picked itself at once, with an Undo", async () => {
   const gates = mkdtempSync(join(tmpdir(), "dusk-team-setup-gates-"));
@@ -44,7 +45,7 @@ it("Clive sets up multi-provider teams at Ask with no card, keeps existing threa
         return JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).pid !== previousPid;
       }, { timeout: 15_000 }).toBe(true);
       const dump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")); previousPid = dump.pid;
-      return dump.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN as string;
+      return agentsEnv(dump.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN as string;
     };
     const finish = async () => {
       writeFileSync(gate, "finish");
@@ -125,11 +126,11 @@ it("Clive sets up multi-provider teams at Ask with no card, keeps existing threa
     unlinkSync(gate);
     await control("send-channel", "--channel", room.id, "--task", room.activeTaskId, "--text", "@Clive Add a helper for this room.");
     // the room's own turn: another of Clive's turns (its own chat) may write the shared dump around the same time
-    const roomDump = () => dumps().find((dump) => dump.mcpConfig?.mcpServers?.agents?.env?.DUSK_THREAD_ID === room.activeTaskId) ?? null;
+    const roomDump = () => dumps().find((dump) => agentsEnv(dump.mcpConfig?.mcpServers?.agents)?.DUSK_THREAD_ID === room.activeTaskId) ?? null;
     await expect.poll(roomDump, { timeout: 15_000 }).not.toBeNull();
     const groupDump = roomDump(); previousPid = groupDump.pid;
     const roomPick = await api("POST", "/api/internal/create-bot", { name: "RoomHelper", role: "Room helper", instructions: "Help the room.", suggestion: true, greet: false },
-      201, groupDump.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN);
+      201, agentsEnv(groupDump.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN);
     expect(roomPick).toMatchObject({ state: "applied", applied: true });
     writeFileSync(gate, "finish");
     await control("wait", "--channel", room.id, "--task", room.activeTaskId, "--timeout", "15");

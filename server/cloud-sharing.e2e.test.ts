@@ -3,7 +3,6 @@
 // conversation made is confined, and the Cloud stays shared for good.
 import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { createInterface } from "node:readline";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,6 +12,7 @@ import { cloudPairingSignature } from "./cloud-home.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { connectMcp, type McpConnection } from "./testing/mounted-mcp.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const HOST = "dusk-t-0123456789ab.fly.dev";
@@ -26,10 +26,10 @@ let port = 0;
 let cloud = true;
 let child: ChildProcess | undefined;
 let log = "";
-const proxies: ChildProcess[] = [];
+const connections: McpConnection[] = [];
 
 afterAll(async () => {
-  for (const proxy of proxies) proxy.kill();
+  await Promise.all(connections.map((connection) => connection.close()));
   if (child) await waitForExit(child, { signal: "SIGTERM" });
   await removeTempDir(home);
 });
@@ -70,7 +70,7 @@ async function boot(asCloud: boolean) {
   }
 }
 async function shutdown() {
-  for (const proxy of proxies.splice(0)) proxy.kill();
+  await Promise.all(connections.splice(0).map((connection) => connection.close()));
   await waitForExit(child, { signal: "SIGTERM" });
   child = undefined;
 }
@@ -96,15 +96,12 @@ const release = async (botId: string, token?: string) => {
 
 async function agentTools() {
   const agents = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.agents;
-  const proxy = spawn(agents.command, agents.args, { env: { PATH: process.env.PATH, HOME: home, ...agents.env }, stdio: ["pipe", "pipe", "pipe"] });
-  proxies.push(proxy);
-  const replies = new Map<number, (value: any) => void>();
-  createInterface({ input: proxy.stdout! }).on("line", (line) => { const msg = JSON.parse(line); replies.get(msg.id)?.(msg.result ?? msg); replies.delete(msg.id); });
-  let next = 0;
-  const request = (method: string, params: unknown): Promise<any> => new Promise((resolve) => {
-    const id = ++next; replies.set(id, resolve);
-    proxy.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-  });
+  const connection = connectMcp(agents!, { PATH: process.env.PATH, HOME: home });
+  connections.push(connection);
+  const request = async (method: string, params: unknown): Promise<any> => {
+    const reply = await connection.request(method, params);
+    return reply.result ?? reply;
+  };
   await request("initialize", { protocolVersion: "2024-11-05" });
   return async (name: string, args: unknown) => JSON.stringify(await request("tools/call", { name, arguments: args }));
 }

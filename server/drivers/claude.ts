@@ -1,18 +1,16 @@
 // Claude Code over stream-json both ways: prompt on stdin, one retained CLI process per thread,
 // each turn settled by the CLI's own `result` frame.
 import { outboundSendKey } from "../../shared/declined-sends.ts";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
-import { createServer as createNetServer } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, dirname, isAbsolute, normalize } from "node:path";
 
 import { DATA_DIR, stripWorkspaceCredentialEnv } from "../config.ts";
 import { openStartupModelCatalog, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
 import { augmentedPath } from "../env-path.ts";
-import { brokerSocketPath, cliVersionReader, describeSpawnFailure, execCli, killCliTree, lentBotFolders, readOnlyBotFolders, spawnCli } from "../procs.ts";
-import { conversationLanguage, serverLine } from "../server-lines.ts";
+import { cliVersionReader, describeSpawnFailure, execCli, killCliTree, lentBotFolders, readOnlyBotFolders, spawnCli } from "../procs.ts";
 import { claudeAuthStatus, type ClaudeAuthStatus } from "./claude-auth-status.ts";
 import { claudeLoginRenewed, claudeRefusalIsSignOut, enterClaudeRenewal, killClaudeTree } from "./claude-stored-login.ts";
 import { projectMcpServers } from "./claude-project-mcp.ts";
@@ -23,6 +21,13 @@ import { claudeModelExtras } from "./claude-model-extras.ts";
 import { AGENTS_DEFERRED_NOTE, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { AGENTS_DEFER_ENV } from "./agents-mcp-env.ts"; import { unusableBuiltIns } from "./claude-unusable-tools.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts";
 import { cliExitCode } from "../../shared/usage-signals.ts";
 import { claudeElicitations } from "./claude-elicitation.ts";
+import { canUseToolResponse, sessionQuestionsMcp, type PersonAnswer, type PersonAsk } from "./claude-asks.ts";
+import { ownMcpOverHttp } from "./turn-mcp.ts";
+import { serveSessionMcp } from "../session-mcp.ts";
+import { harnessPort } from "../harness-port.ts";
+import { OWN_MCP_HTTP_PATH, SESSION_MCP_SERVER } from "../routes/own-mcp-http-path.ts";
+import { AGENTS_TOOL_TIMEOUT_SECONDS } from "./agents-tool-limit.ts";
+import { COMPUTER_TOOL_TIMEOUT_SECONDS, DEVICE_TOOL_TIMEOUT_SECONDS } from "../harness-budget.ts";
 import { classifyResumeFailure, mayReplay, rebuiltSessionNotice, recoveryPromptFor } from "../resume-recovery.ts";
 import { ClaudeLoginController } from "./claude-login-auth.ts";
 
@@ -41,7 +46,7 @@ import type {
 import { appMountFor, customServerGate, gateQueryTools, gateServer } from "../mcp-gate-config.ts";
 import { botBox } from "../bot-box/box.ts";
 import { claudeDenyRules, engineReadScope } from "./engine-read-scope.ts";
-import { canUseMcpServer } from "../../shared/tool-scope.ts";
+import { allowsTool, canUseMcpServer } from "../../shared/tool-scope.ts";
 import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
 import { newEventId, newId } from "../contracts.ts";
 import { askInputSummary, commandSummary, toolDetailPreview } from "../tool-summary.ts";
@@ -309,8 +314,19 @@ export function readClaudeModelCatalog(env: Record<string, string | undefined> =
   return { default: STATIC_CLAUDE_MODELS.default, options };
 }
 
-const PERM_PROXY_PATH = SPAWNED_PROXIES.permission;
 const DWEB_PROXY_PATH = SPAWNED_PROXIES.dweb;
+const OWN_HTTP_SERVERS = ["agents", "browser", "computer", "data", "email", "device"] as const;
+/** Claude Code 2.1.332 gives up on an HTTP MCP call after 60 s without an answer, or after 300 s without one on a stream,
+ * unless the server's own `timeout` (ms) allows longer; a stdio server has no such limit. */
+const OWN_HTTP_CALL_MS: Record<(typeof OWN_HTTP_SERVERS)[number], number> = {
+  agents: AGENTS_TOOL_TIMEOUT_SECONDS * 1_000,
+  browser: COMPUTER_TOOL_TIMEOUT_SECONDS * 1_000,
+  computer: COMPUTER_TOOL_TIMEOUT_SECONDS * 1_000,
+  data: COMPUTER_TOOL_TIMEOUT_SECONDS * 1_000,
+  email: COMPUTER_TOOL_TIMEOUT_SECONDS * 1_000,
+  device: DEVICE_TOOL_TIMEOUT_SECONDS * 1_000,
+};
+const QUESTION_WAIT_MS = 7 * 24 * 60 * 60_000;
 const HOOK_HELPER_PATH = SPAWNED_PROXIES.hook;
 // In the packaged app process.execPath is the Electron binary; this makes it run as plain node.
 const NODE_ENV_FLAG = { ELECTRON_RUN_AS_NODE: "1" };
@@ -419,35 +435,7 @@ export function claudeHookSettings(helperPath: string, platform: NodeJS.Platform
   return { PostToolUse: entry, PostToolUseFailure: entry, PreCompact: entry, SessionStart: entry, Stop: entry };
 }
 
-export function permissionSocketPath(threadId: string, botId?: string) {
-  // Half the tag digests the full bot+thread key: Windows named pipes share one global namespace
-  // and are never unlinked, and 8 chars keeps POSIX paths under the 104-byte sun_path limit.
-  const key = botId ? `${botId}\0${threadId}` : threadId;
-  const prefix = threadId.replace(/[^\w-]/g, "").slice(0, 4);
-  const digest = createHash("sha256").update(key).digest("hex").slice(0, 4);
-  return brokerSocketPath(DATA_DIR, `${prefix}${digest}`);
-}
-
-/** Broker bind paths, in order. Windows pipe names are never unlinkable (a hung child can hold one
- * for minutes), and macOS rejects socket paths past `sun_path` (104 bytes), hence the short temp fallbacks, then /tmp
- * for a TMPDIR too deep for even those (every socket is chmod 0600); a `dp-` path is fresh each launch, so a path another
- * process still holds never fails a turn on its own. */
-export function brokerSocketCandidates(threadId: string, botId?: string): string[] {
-  const base = permissionSocketPath(threadId, botId);
-  if (process.platform !== "win32") {
-    const scope = createHash("sha256").update(`${DATA_DIR}\0${process.pid}\0${botId ?? ""}\0${threadId}`).digest("hex").slice(0, 16);
-    const fresh = (dir: string) => join(dir, `dp-${randomBytes(4).toString("hex")}.sock`);
-    return [base, join(tmpdir(), `dusk-perm-${scope}.sock`), fresh(tmpdir()), ...(tmpdir() === "/tmp" ? [] : [fresh("/tmp")])];
-  }
-  return [
-    base,
-    `${base}-${randomBytes(3).toString("hex")}`,
-    `${base}-${randomBytes(3).toString("hex")}`,
-  ];
-}
-
-export async function createPermissionBroker(opts: {
-  socketPaths: string[];
+export function createAskBroker(opts: {
   onAsk: (ask: Ask) => void;
   onResolve: (resolved: Ask & { behavior: AskBehavior; source: AskResolutionSource }) => void;
   isActive?: () => boolean;
@@ -458,127 +446,7 @@ export async function createPermissionBroker(opts: {
     string,
     { ask: Ask; finish: (behavior: AskBehavior, message: string | undefined, source: AskResolutionSource, always?: boolean) => void }
   >();
-  // server.close() leaves open connections wired: asks after close must never become cards.
   let closed = false;
-  let boundPath = opts.socketPaths[0] ?? "";
-  const connectionHandler = (conn: import("node:net").Socket) => {
-    conn.on("error", () => {});
-    conn.setEncoding("utf8");
-    let buf = "";
-    conn.on("data", (chunk) => {
-      buf += chunk;
-      let nl;
-      while ((nl = buf.indexOf("\n")) !== -1) {
-        const line = buf.slice(0, nl);
-        buf = buf.slice(nl + 1);
-        let msg: any;
-        try {
-          msg = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (msg.t !== "ask") continue;
-        const askId = String(msg.id ?? newId());
-        const kind = msg.kind === "question" ? ("question" as const) : ("permission" as const);
-        if (closed) {
-          // Always answer: permission-proxy.ts resolves only on an answer, so a drop hangs the tool.
-          try {
-            conn.write(JSON.stringify({ t: "answer", id: askId, ...systemEndedReply(kind) }) + "\n");
-          } catch {}
-          continue;
-        }
-        // A retained process keeps its proxy connection between turns; late asks fail closed.
-        if (opts.isActive && !opts.isActive()) {
-          try {
-            conn.write(JSON.stringify({ t: "answer", id: askId, ...systemEndedReply(kind) }) + "\n");
-          } catch {}
-          continue;
-        }
-        // `pending` is server-scoped: a duplicate id would orphan the first ask.
-        if (pending.has(askId)) {
-          // askId is client-controlled; JSON.stringify keeps it from corrupting the log line.
-          console.error(`permission broker on ${boundPath}: duplicate ask id ${JSON.stringify(askId)}, denying`);
-          try {
-            conn.write(JSON.stringify({ t: "answer", id: askId, behavior: "deny", message: DUPLICATE_ASK_ID_NOTE }) + "\n");
-          } catch {}
-          continue;
-        }
-        const ask: Ask = { id: askId, kind, tool: msg.tool ?? "tool", input: msg.input ?? {}, at: Date.now() };
-        const finish = (behavior: AskBehavior, message: string | undefined, source: AskResolutionSource, always?: boolean) => {
-          if (!pending.delete(askId)) return;
-          clearTimeout(timer);
-          try {
-            // On `always` the proxy returns the CLI's own suggested rules, so Claude, not the
-            // harness, remembers the allow. `source` keeps a timeout note from passing as human words.
-            conn.write(
-              JSON.stringify({ t: "answer", id: askId, behavior, message, source, ...(always ? { always: true } : {}) }) + "\n",
-            );
-          } catch {}
-          try {
-            opts.onResolve({ ...ask, behavior, source });
-          } catch (error) {
-            console.error(`permission broker on ${boundPath}: resolve listener failed: ${error instanceof Error ? error.message : String(error)}`);
-          }
-        };
-        const timer = kind === "question" ? undefined : setTimeout(() => finish("deny", DENY_TIMEOUT_NOTE, "timeout"), timeoutMs);
-        timer?.unref?.();
-        pending.set(askId, { ask, finish });
-        try {
-          opts.onAsk(ask);
-        } catch (error) {
-          // A throwing listener must not take the harness down with it: deny the call and let the turn carry on.
-          console.error(`permission broker on ${boundPath}: ask listener failed: ${error instanceof Error ? error.message : String(error)}`);
-          finish("deny", ASK_UNAVAILABLE_NOTE, "system");
-        }
-      }
-    });
-  };
-  let server: ReturnType<typeof createNetServer> | null = null;
-  for (const [index, candidate] of opts.socketPaths.entries()) {
-    const attempt = createNetServer(connectionHandler);
-    try {
-      unlinkSync(candidate);
-    } catch {}
-    let outcome = await new Promise<"listening" | (Error & { code?: string })>((resolve) => {
-      attempt.once("listening", () => resolve("listening"));
-      attempt.once("error", (error) => resolve(error as Error & { code?: string }));
-      attempt.listen(candidate);
-    });
-    // A fallback under the shared OS temp root must not be connectable by another local account.
-    if (outcome === "listening" && process.platform !== "win32") {
-      try {
-        chmodSync(candidate, 0o600);
-      } catch (error) {
-        try {
-          attempt.close();
-        } catch {}
-        try {
-          unlinkSync(candidate);
-        } catch {}
-        outcome = error as Error & { code?: string };
-      }
-    }
-    if (outcome === "listening") {
-      if (index > 0) {
-        console.error(`permission broker: ${opts.socketPaths[0]} is still held: bound fallback ${candidate}`);
-      }
-      boundPath = candidate;
-      server = attempt;
-      attempt.on("error", (error) => {
-        console.error(`permission broker error on ${candidate}: ${error.message}`);
-      });
-      break;
-    }
-    try {
-      attempt.close();
-    } catch {}
-    if (index === opts.socketPaths.length - 1) {
-      console.error(`permission broker unavailable on ${candidate}: ${outcome.message}`);
-      break;
-    }
-  }
-  // Fail closed: an unbound candidate could connect the proxy to a stale or unrelated listener.
-  if (!server) throw new Error("claude: permission broker could not bind a local socket");
   const drain = () => {
     for (const p of Array.from(pending.values())) {
       const { behavior, message } = systemEndedReply(p.ask.kind);
@@ -586,11 +454,49 @@ export async function createPermissionBroker(opts: {
     }
   };
   return {
+    ask(asked: PersonAsk): Promise<PersonAnswer> {
+      const { id, kind } = asked;
+      if (closed || (opts.isActive && !opts.isActive())) return Promise.resolve(systemEndedReply(kind));
+      if (pending.has(id)) {
+        console.error(`claude asks: duplicate ask id ${JSON.stringify(id)}, denying`);
+        return Promise.resolve({ behavior: "deny", message: DUPLICATE_ASK_ID_NOTE });
+      }
+      return new Promise((resolve) => {
+        const ask: Ask = { id, kind, tool: asked.tool, input: asked.input, at: Date.now() };
+        const finish = (behavior: AskBehavior, message: string | undefined, source: AskResolutionSource, always?: boolean) => {
+          if (!pending.delete(id)) return;
+          clearTimeout(timer);
+          resolve({ behavior, message, source, ...(always ? { always: true } : {}) });
+          try {
+            opts.onResolve({ ...ask, behavior, source });
+          } catch (error) {
+            console.error(`claude asks: resolve listener failed: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        };
+        const timer = kind === "question" ? undefined : setTimeout(() => finish("deny", DENY_TIMEOUT_NOTE, "timeout"), timeoutMs);
+        timer?.unref?.();
+        pending.set(id, { ask, finish });
+        try {
+          opts.onAsk(ask);
+        } catch (error) {
+          // A throwing listener must not take the harness down with it: deny the call and let the turn carry on.
+          console.error(`claude asks: ask listener failed: ${error instanceof Error ? error.message : String(error)}`);
+          finish("deny", ASK_UNAVAILABLE_NOTE, "system");
+        }
+      });
+    },
     answer(askId: string, behavior: AskBehavior, message?: string, always?: boolean): boolean {
       const p = pending.get(askId);
       if (!p) return false;
       if (p.ask.kind === "question" ? behavior !== "answer" : behavior === "answer") return false;
       p.finish(behavior, message, "user", always && behavior === "allow");
+      return true;
+    },
+    withdraw(askId: string): boolean {
+      const p = pending.get(askId);
+      if (!p) return false;
+      const { behavior, message } = systemEndedReply(p.ask.kind);
+      p.finish(behavior, message, "system");
       return true;
     },
     pause() {
@@ -599,14 +505,7 @@ export async function createPermissionBroker(opts: {
     close() {
       closed = true;
       drain();
-      try {
-        server?.close();
-      } catch {}
-      try {
-        unlinkSync(boundPath);
-      } catch {}
     },
-    socketPath: boundPath,
   };
 }
 
@@ -788,14 +687,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       return read.done;
     };
     const listeners = new Set<RuntimeEventListener>();
-    const active = new Map<string, { stop: () => void; turnId: string; broker?: Awaited<ReturnType<typeof createPermissionBroker>> }>();
+    const active = new Map<string, { stop: () => void; turnId: string; broker?: ReturnType<typeof createAskBroker> }>();
 
     // Under --input-format stream-json the CLI settles a turn with `result` while stdin stays open,
     // takes the next stdin message as a new turn, and folds one sent mid-turn into the running turn
     // before its next model call (2.1.221).
     interface Session {
       child: ReturnType<typeof spawnCli>;
-      broker?: Awaited<ReturnType<typeof createPermissionBroker>>;
+      broker?: ReturnType<typeof createAskBroker>;
       elicit: ReturnType<typeof claudeElicitations>;
       mcpConfigPath: string | null;
       systemPromptPath: string | null;
@@ -862,7 +761,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       s.closing = true;
       forks.closed(threadId, why, s.sessionId);
       stopIdleClose(`${instanceId}\0${threadId}`, s.idleTimer);
-      // Close the broker before a replacement binds the same socket; a late close must not unlink it.
       const broker = s.broker;
       s.broker = undefined;
       broker?.close();
@@ -1102,14 +1000,18 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (gated) mcpServers[name] = { ...gated, ...((mcpServers[name] as { alwaysLoad?: unknown })?.alwaysLoad === true ? { alwaysLoad: true } : {}) };
       }
       allowed.splice(0, allowed.length, ...allowed.filter((name) => Object.hasOwn(mcpServers, name.slice("mcp__".length).split("__")[0]!)));
-      // Full access keeps ask_user: native bypass skips permission prompts, not questions.
-      let broker: Awaited<ReturnType<typeof createPermissionBroker>> | undefined;
-      const socketPath = permissionSocketPath(threadId, botId);
-      if (permissionMode !== "bypassPermissions") {
-        args.push("--permission-prompt-tool", "mcp__dusk__approve");
+      for (const name of OWN_HTTP_SERVERS) {
+        if (name === "agents" && botBox.enabled()) continue;
+        const server = mcpServers[name] as { command?: unknown; args?: unknown; env?: Record<string, string>; alwaysLoad?: unknown } | undefined;
+        if (typeof server?.command !== "string" || !Array.isArray(server.args)) continue;
+        const endpoint = ownMcpOverHttp({ name, command: server.command, args: server.args as string[], env: server.env ?? {} });
+        if (endpoint) mcpServers[name] = { type: "http", ...endpoint, timeout: OWN_HTTP_CALL_MS[name], ...(server.alwaysLoad === true ? { alwaysLoad: true } : {}) };
       }
-      const permissionEnv = { ...NODE_ENV_FLAG, ...(turn.toolScope !== undefined ? { DUSK_PERMISSION_TOOL_SCOPE: JSON.stringify(turn.toolScope) } : {}) };
-      mcpServers.dusk = { command: process.execPath, args: [PERM_PROXY_PATH, socketPath], env: permissionEnv, alwaysLoad: true };
+      let broker: ReturnType<typeof createAskBroker> | undefined;
+      if (permissionMode !== "bypassPermissions") args.push("--permission-prompt-tool", "stdio");
+      const allowQuestion = allowsTool(turn.toolScope, { kind: "mcp", server: "dusk", name: ASK_USER_TOOL });
+      mcpServers.dusk = { type: "http", url: `http://127.0.0.1:${harnessPort()}${OWN_MCP_HTTP_PATH}${SESSION_MCP_SERVER}`,
+        headers: { authorization: "Bearer " }, timeout: QUESTION_WAIT_MS, alwaysLoad: true };
       allowed.push("mcp__dusk", ...gateQueryTools(mcpServers));
       // A guest pre-allows only harness tools; anything else (the browser can open file:) asks.
       if (turn.guestConfined) allowed.splice(0, allowed.length, ...allowed.filter((name) => name === "mcp__dusk" || name === "mcp__agents"));
@@ -1165,7 +1067,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const argsKey = JSON.stringify({
         args: keyArgs,
         system: turn.systemStable ?? turn.system ?? null,
-        mcpServers,
+        mcpServers, askUser: allowQuestion,
         cwd,
         readOnly: readOnlyBotFolders(cwd),
         model: injected.model ?? null,
@@ -1237,64 +1139,57 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           writeTurnFile(systemPromptPath, launchSystem);
           args.push("--append-system-prompt-file", systemPromptPath);
         }
-        if (socketPath) {
-          const askTools = new Map<string, string | undefined>();
-          broker = await createPermissionBroker({
-            socketPaths: brokerSocketCandidates(threadId, botId),
-            isActive: () => Boolean(sessions.get(threadId)?.turn),
-            onAsk: (ask) => {
-              const eventTurnId = sessions.get(threadId)?.turn?.turnId ?? turnId;
-              askTools.set(ask.id, typeof ask.tool === "string" ? ask.tool : undefined);
-              const nativeMode = sessions.get(threadId)?.nativePermissionMode ?? null;
-              const nativeReview =
-                permissionMode === "auto" && nativeMode !== null
-                  ? nativeMode === "auto" ? "active" : "inactive"
-                  : undefined;
-              const questions = askQuestions(ask);
-              emit({
-                ...base(threadId, eventTurnId),
-                type: "request.opened",
-                requestId: ask.id,
-                requestType: ask.kind, ...(ask.kind === "question" && ask.tool === ASK_USER_TOOL ? { ownAsk: true as const } : {}),
-                tool: ask.tool,
-                summary: askSummary(ask),
-                // The Bash command, for exact-command grants and for the safety floor.
-                ...shellRequest(ask.kind === "permission" && ask.tool === "Bash" ? ask.input.command : undefined, commandCwd), ...(ask.kind === "permission" && readToolPaths(ask.tool, ask.input) ? { reads: readToolPaths(ask.tool, ask.input) } : {}),
-                ...(ask.kind === "permission" && typeof ask.tool === "string" && ask.tool.startsWith("mcp__") ? { callFacts: toolCallFacts(ask.input) } : {}),
-                ...(ask.kind === "permission" && typeof ask.tool === "string" && outboundSendKey(ask.tool, ask.input) ? { sendKey: outboundSendKey(ask.tool, ask.input) } : {}),
-                requiresExplicitApproval: ask.kind === "permission" && ask.tool === "Bash" && ask.input.dangerouslyDisableSandbox === true || undefined,
-                nativeReview,
-                allowSession: ask.kind === "permission" && !(controlsHost && typeof ask.tool === "string" && ask.tool.startsWith("mcp__computer")) ? true : undefined,
-                approvalScope:
-                  typeof ask.tool === "string" && controlsHost && ask.tool.startsWith("mcp__computer")
-                    ? "local-computer"
-                    : undefined,
-                questions: questions ?? undefined,
-                choices: questions ? questionChoices(questions) : parseChoices(ask.input?.choices),
-              });
-            },
-            onResolve: (resolved) => {
-              const eventTurnId = sessions.get(threadId)?.turn?.turnId ?? turnId;
-              emit({
-                ...base(threadId, eventTurnId),
-                type: "request.resolved",
-                requestId: resolved.id,
-                behavior: resolved.behavior,
-                source: resolved.source,
-                approvalScope:
-                  controlsHost && typeof askTools.get(resolved.id) === "string" && askTools.get(resolved.id)!.startsWith("mcp__computer") ? "local-computer" : undefined,
-              });
-              askTools.delete(resolved.id);
-            },
-          }).catch((error: unknown) => {
-            throw new Error(serverLine(conversationLanguage(threadId), "server.claude.approvalChannel"), { cause: error });
-          });
-          if (broker.socketPath !== socketPath && mcpConfigPath) {
-            mcpServers.dusk = { command: process.execPath, args: [PERM_PROXY_PATH, broker.socketPath], env: permissionEnv, alwaysLoad: true };
-          }
-        }
+        const askTools = new Map<string, string | undefined>();
+        const asks = createAskBroker({
+          isActive: () => Boolean(sessions.get(threadId)?.turn),
+          onAsk: (ask) => {
+            const eventTurnId = sessions.get(threadId)?.turn?.turnId ?? turnId;
+            askTools.set(ask.id, typeof ask.tool === "string" ? ask.tool : undefined);
+            const nativeMode = sessions.get(threadId)?.nativePermissionMode ?? null;
+            const nativeReview =
+              permissionMode === "auto" && nativeMode !== null
+                ? nativeMode === "auto" ? "active" : "inactive"
+                : undefined;
+            const questions = askQuestions(ask);
+            emit({
+              ...base(threadId, eventTurnId),
+              type: "request.opened",
+              requestId: ask.id,
+              requestType: ask.kind, ...(ask.kind === "question" && ask.tool === ASK_USER_TOOL ? { ownAsk: true as const } : {}),
+              tool: ask.tool,
+              summary: askSummary(ask),
+              ...shellRequest(ask.kind === "permission" && ask.tool === "Bash" ? ask.input.command : undefined, commandCwd), ...(ask.kind === "permission" && readToolPaths(ask.tool, ask.input) ? { reads: readToolPaths(ask.tool, ask.input) } : {}),
+              ...(ask.kind === "permission" && typeof ask.tool === "string" && ask.tool.startsWith("mcp__") ? { callFacts: toolCallFacts(ask.input) } : {}),
+              ...(ask.kind === "permission" && typeof ask.tool === "string" && outboundSendKey(ask.tool, ask.input) ? { sendKey: outboundSendKey(ask.tool, ask.input) } : {}),
+              requiresExplicitApproval: ask.kind === "permission" && ask.tool === "Bash" && ask.input.dangerouslyDisableSandbox === true || undefined,
+              nativeReview,
+              allowSession: ask.kind === "permission" && !(controlsHost && typeof ask.tool === "string" && ask.tool.startsWith("mcp__computer")) ? true : undefined,
+              approvalScope:
+                typeof ask.tool === "string" && controlsHost && ask.tool.startsWith("mcp__computer")
+                  ? "local-computer"
+                  : undefined,
+              questions: questions ?? undefined,
+              choices: questions ? questionChoices(questions) : parseChoices(ask.input?.choices),
+            });
+          },
+          onResolve: (resolved) => {
+            const eventTurnId = sessions.get(threadId)?.turn?.turnId ?? turnId;
+            emit({
+              ...base(threadId, eventTurnId),
+              type: "request.resolved",
+              requestId: resolved.id,
+              behavior: resolved.behavior,
+              source: resolved.source,
+              approvalScope:
+                controlsHost && typeof askTools.get(resolved.id) === "string" && askTools.get(resolved.id)!.startsWith("mcp__computer") ? "local-computer" : undefined,
+            });
+            askTools.delete(resolved.id);
+          },
+        });
+        const questionServer = serveSessionMcp(sessionQuestionsMcp(allowQuestion, asks.ask));
+        broker = { ...asks, close: () => { asks.close(); questionServer.close(); } };
+        (mcpServers.dusk as { headers: Record<string, string> }).headers.authorization = `Bearer ${questionServer.token}`;
 
-        // Write once, only after the broker has selected its real endpoint.
         if (mcpConfigPath) {
           writeTurnFile(mcpConfigPath, JSON.stringify({ mcpServers }));
         }
@@ -1318,7 +1213,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       let child: ReturnType<typeof spawnCli>;
       const renewal = await enterClaudeRenewal(env);
       try {
-        child = spawnCli(config.cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], box: { ...(broker ? { rw: [broker.socketPath] } : {}), ...(hookTokenPath ? { ro: [dirname(hookTokenPath)] } : {}) } }, "bot");
+        child = spawnCli(config.cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], box: hookTokenPath ? { ro: [dirname(hookTokenPath)] } : {} }, "bot");
       } catch (error) {
         renewal.release();
         cleanupUnownedLaunch();
@@ -1334,17 +1229,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         });
       }
       let markClosed!: () => void;
+      const writeControl = (frame: unknown) => new Promise<boolean>((resolve) => {
+        const { stdin } = session.child;
+        if (!stdin.writable || stdin.destroyed) return resolve(false);
+        try { stdin.write(`${JSON.stringify(frame)}\n`, (err) => resolve(!err)); } catch { resolve(false); }
+      });
       const session: Session = {
         closed: new Promise<void>((resolve) => { markClosed = resolve; }),
         child,
         broker,
-        // A CLI that already exited needs no answer: the write is skipped, like writeUser's.
-        elicit: claudeElicitations((frame) => new Promise<boolean>((resolve) => {
-          const { stdin } = session.child;
-          if (!stdin.writable || stdin.destroyed) return resolve(false);
-          try { stdin.write(`${JSON.stringify(frame)}\n`, (err) => resolve(!err)); } catch { resolve(false); }
-        }),
-          (event) => emit({ ...base(threadId, session.turn?.turnId ?? turnId), ...event })),
+        elicit: claudeElicitations((frame) => writeControl(frame), (event) => emit({ ...base(threadId, session.turn?.turnId ?? turnId), ...event })),
         mcpConfigPath,
         systemPromptPath,
         argsKey,
@@ -1436,6 +1330,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         // A replayed stdin message carries its images again: keep their bytes out of the log.
         appendNative(threadId, { dir: "in", source: "claude.sdk.message", msg: o?.type === "user" && o.isReplay === true && o.message ? diagnosticClaudeUserMessage(o) : o });
         if (session.elicit.frame(o)) return;
+        if (o.type === "control_request" && o.request?.subtype === "can_use_tool" && typeof o.request_id === "string") {
+          const id: string = o.request_id;
+          const ask = session.broker?.ask ?? (async () => systemEndedReply("permission"));
+          void canUseToolResponse(id, o.request, ask).then((response) =>
+            writeControl({ type: "control_response", response: { subtype: "success", request_id: id, response } }));
+          return;
+        }
+        if (o.type === "control_cancel_request" && typeof o.request_id === "string" && session.broker?.withdraw(o.request_id)) return;
         if (session.turn?.continuationSilence && !(o.type === "system" && o.subtype === "init") && !(o.type === "user" && o.isReplay === true)) {
           clearTimeout(session.turn.continuationSilence);
           session.turn.continuationSilence = null;

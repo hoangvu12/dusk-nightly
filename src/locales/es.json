@@ -218,7 +218,6 @@
   "server.retry.why.toolCall": "La IA intentó usar una herramienta de una forma que no funcionó.",
   "server.retry.why.signIn": "Se estaba renovando la sesión de la IA.",
   "server.retry.why.other": "La IA no respondió correctamente.",
-  "server.claude.approvalChannel": "No se pudo iniciar esta respuesta: dusk bot no pudo abrir el canal privado que usa para pedir tu aprobación. Inténtalo de nuevo y, si sigue pasando, reinicia dusk bot.",
   "server.incidents.where.room": "en la sala «{room}»",
   "server.problem.failed": "{bot} tuvo un problema: su ejecución {where} falló",
   "server.problem.failedWhy": "{bot} tuvo un problema: su ejecución {where} falló: «{detail}»",

@@ -11,6 +11,7 @@ import { launchVerificationServer, runControlDusk, type VerificationServer } fro
 import { handleToolCall, request } from "../scripts/mcp-server.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { memoryDate } from "./workspace.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 describe("independent bot tasks through the isolated control surface", () => {
   let session: VerificationServer;
@@ -57,7 +58,7 @@ describe("independent bot tasks through the isolated control surface", () => {
   };
   const permission = async (model: string, id: string, input: Record<string, unknown> = { command: "ls -la ./dist" }) => {
     const launched = await dump(model);
-    const socketPath = launched.mcpConfig.mcpServers.dusk.args.at(-1);
+    const socketPath = launched.askSocket;
     const socket = connect(socketPath);
     sockets.push(socket);
     await new Promise<void>((resolve, reject) => {
@@ -117,7 +118,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     const chat = (await api("POST", `/api/bots/${peer.id}/tasks`, { title: "Review notes" })).body.task.threadId;
     expect((await api("PATCH", `/api/bots/${peer.id}`, { mainThreadChoice: chat })).status).toBe(200);
     await control(["send", "--bot", chief.id, "--text", "Ask the reviewer to check the release notes, then return the result here."]);
-    const token = (await dump(models[0])).mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN;
+    const token = agentsEnv((await dump(models[0])).mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
     const roster = await internal(token, "GET", "/api/internal/agents");
     expect(roster.status).toBe(200);
     expect(roster.body.bots.find((bot: any) => bot.id === peer.id)).toMatchObject({
@@ -191,7 +192,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     const peer = (await tool("create_bot", { name: "Release Peer", instance_id: "claude", model: models[1] })).bot;
     expect((await api("PATCH", `/api/bots/${peer.id}`, { approvalMode: "ask" })).status).toBe(200);
     await control(["send", "--bot", chief.id, "--text", "Ask the reviewer to run the release checks, then report back."]);
-    const token = (await dump(models[0])).mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN;
+    const token = agentsEnv((await dump(models[0])).mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
     const sent = await internal(token, "POST", "/api/internal/coordinate-bots", {
       botIds: [peer.id], message: "RELEASE_CHECKS: run the release checks.",
     });
@@ -218,7 +219,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     expect((await chiefChips()).at(-1).tool.name).toBe("Waiting on your approval in @Release Peer");
     const expiry = join(session.info.dataDir, "expire-approvals");
     writeFileSync(expiry, "expire");
-    await expect.poll(() => unanswered.find((answer) => answer.id === "unanswered-approval")).toMatchObject({ behavior: "deny", source: "timeout" });
+    await expect.poll(() => unanswered.find((answer) => answer.id === "unanswered-approval")).toMatchObject({ behavior: "deny", message: expect.stringContaining("nobody answered this permission request in time") });
     rmSync(expiry, { force: true });
     await expect.poll(async () => (await chiefChips()).map((chip) => [chip.tool.name, chip.tool.ok])).toEqual([
       ["@Release Peer's request was denied", false],
@@ -229,7 +230,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     const lint = await permission(models[1], "lint-approval", { command: "npm run lint" });
     await expect.poll(async () => Boolean(await card("lint-approval"))).toBe(true);
     writeFileSync(expiry, "expire");
-    await expect.poll(() => lint.find((answer) => answer.id === "lint-approval")).toMatchObject({ behavior: "deny", source: "timeout" });
+    await expect.poll(() => lint.find((answer) => answer.id === "lint-approval")).toMatchObject({ behavior: "deny", message: expect.stringContaining("nobody answered this permission request in time") });
     rmSync(expiry, { force: true });
     const retried = await permission(models[1], "lint-retry", { command: "npm run lint" });
     await expect.poll(async () => Boolean(await card("lint-retry"))).toBe(true);
@@ -267,7 +268,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     const run = (await api("POST", `/api/routines/${routine.body.routine.id}/run`)).body.run;
     const runThread = async () => (await api("GET", "/api/routines")).body.runs.find((candidate: any) => candidate.id === run.id)?.threadId as string | undefined;
     await expect.poll(runThread).toBeTruthy();
-    const token = (await dump(models[0])).mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN;
+    const token = agentsEnv((await dump(models[0])).mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
     const delegated = await internal(token, "POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "RELEASE_CHECKS: run the release checks." });
     expect(delegated.status).toBe(200);
     expect(delegated.body.receipts).toEqual([expect.objectContaining({ botId: peer.id, outcome: "queued", requestId: expect.any(String) })]);
@@ -287,7 +288,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     await expect.poll(async () => Boolean(await peerCard()), { timeout: 15_000 }).toBe(true);
     const expiry = join(session.info.dataDir, "expire-approvals");
     writeFileSync(expiry, "expire");
-    await expect.poll(() => unanswered.find((answer) => answer.id === "unanswered-delegated")).toMatchObject({ behavior: "deny", source: "timeout" });
+    await expect.poll(() => unanswered.find((answer) => answer.id === "unanswered-delegated")).toMatchObject({ behavior: "deny", message: expect.stringContaining("nobody answered this permission request in time") });
     rmSync(expiry, { force: true });
     // whole, so the engine never reads the gate half-written
     writeFileSync(`${modelFile(models[1], "gate")}.tmp`, ending);
@@ -323,7 +324,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     expect(created.status).toBe(201);
     const room = created.body.group;
     expect((await api("POST", `/api/groups/${room.id}/messages`, { threadId: room.threadId, text: "Have the reviewer run the release checks." })).status).toBe(202);
-    const token = (await dump(models[0])).mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN;
+    const token = agentsEnv((await dump(models[0])).mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
     const sent = await internal(token, "POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "RELEASE_CHECKS: run the release checks." });
     expect(sent.status).toBe(200);
     const requestId = sent.body.receipts[0].requestId;
@@ -335,7 +336,7 @@ describe("independent bot tasks through the isolated control surface", () => {
       .some((message: any) => message.card?.requestId === "unanswered-room"), { timeout: 15_000 }).toBe(true);
     const expiry = join(session.info.dataDir, "expire-approvals");
     writeFileSync(expiry, "expire");
-    await expect.poll(() => unanswered.find((answer) => answer.id === "unanswered-room")).toMatchObject({ behavior: "deny", source: "timeout" });
+    await expect.poll(() => unanswered.find((answer) => answer.id === "unanswered-room")).toMatchObject({ behavior: "deny", message: expect.stringContaining("nobody answered this permission request in time") });
     rmSync(expiry, { force: true });
     writeFileSync(modelFile(models[1], "gate"), "finish");
     await expect.poll(() => handoff()?.status, { timeout: 20_000 }).toBe("completed");
@@ -355,7 +356,7 @@ describe("independent bot tasks through the isolated control surface", () => {
       expect((await api("PATCH", `/api/bots/${recipient.id}`, { mainThreadChoice: chat })).status).toBe(200);
       await control(["send", "--bot", sender.id, "--text", "Prepare independent work."]);
       const launched = await dump(models[0]);
-      const token = launched.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN;
+      const token = agentsEnv(launched.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
       const sent = await internal(token, "POST", "/api/internal/coordinate-bots", {
         botIds: [recipient.id], message: "Own this work.", thread: "new", reply: "none",
       });
@@ -430,7 +431,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     const threadId = task.body.task.threadId;
     await control(["send", "--bot", botId, "--task", threadId, "--text", "REVIEW_MEMORY_OWNER"]);
     const launched = await dump(models[0]);
-    const token = launched.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN;
+    const token = agentsEnv(launched.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
     expect((await internal(token, "POST", "/api/internal/memory", { action: "append", text: "A unique saved fact." })).status).toBe(200);
     for (const text of ["", " \n\t "]) {
       expect((await internal(token, "POST", "/api/internal/memory", { action: "replace", oldText: "unique saved fact", text })).status).toBe(400);
@@ -522,8 +523,8 @@ describe("independent bot tasks through the isolated control surface", () => {
     expect(launchedA.env.DUSK_FIXTURE_CWD).toBe(realpathSync(join(session.info.dataDir, "task-workspaces", botId, taskA)));
     expect(launchedB.env.DUSK_FIXTURE_CWD).toBe(realpathSync(join(session.info.dataDir, "task-workspaces", botId, taskB)));
 
-    const tokenA = launchedA.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN;
-    const tokenB = launchedB.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN;
+    const tokenA = agentsEnv(launchedA.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
+    const tokenB = agentsEnv(launchedB.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
     expect(tokenA).not.toBe(tokenB);
     const appended = await Promise.all([
       internal(tokenA, "POST", "/api/internal/memory", { botId, threadId: taskA, action: "append", text: "A remembers apples." }),

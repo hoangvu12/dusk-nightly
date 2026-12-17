@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { agentsToolList } from "./drivers/agents-mcp.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const ARTIFACT_TOOLS = ["create_artifact", "update_artifact", "list_artifacts", "share_artifact"];
 
@@ -19,12 +20,12 @@ async function observe(artifacts: "0" | undefined) {
     await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "Write me a one-page launch plan.");
     await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 30_000 }).toBe(true);
     const dump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")) as { systemPrompt?: string; mcpConfig?: { mcpServers?: Record<string, { env?: Record<string, string> }> } };
-    const agentsEnv = dump.mcpConfig?.mcpServers?.agents?.env ?? {};
+    const agents = agentsEnv(dump.mcpConfig?.mcpServers?.agents);
     return {
       feature: config.features?.artifacts,
       listStatus: list.status,
-      agentsSwitch: agentsEnv.DUSK_ARTIFACTS,
-      tools: agentsToolList(agentsEnv).available.map((tool) => tool.name).filter((name) => ARTIFACT_TOOLS.includes(name)),
+      agentsSwitch: agents.DUSK_ARTIFACTS,
+      tools: agentsToolList(agents).available.map((tool) => tool.name).filter((name) => ARTIFACT_TOOLS.includes(name)),
       promptLine: String(dump.systemPrompt ?? "").includes("goes in an artifact (create_artifact) unasked"),
       prompted: String(dump.systemPrompt ?? "").length > 0,
     };

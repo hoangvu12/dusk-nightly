@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { WAIT_MESSAGES } from "./routes/waits.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 async function scout(name: string) {
   const folder = mkdtempSync(join(tmpdir(), `dusk-waits-${name}-`));
@@ -32,7 +33,7 @@ async function scout(name: string) {
   const turnToken = async () => {
     let token = "";
     await expect.poll(() => {
-      try { token = dump().mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN; } catch { return false; }
+      try { token = agentsEnv(dump().mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN; } catch { return false; }
       return Boolean(token);
     }, { timeout: 15_000 }).toBe(true);
     return token;

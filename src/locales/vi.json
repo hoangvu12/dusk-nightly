@@ -59,7 +59,6 @@
   "server.retry.why.toolCall": "AI đã yêu cầu dùng một công cụ theo cách không hợp lệ.",
   "server.retry.why.signIn": "Phiên đăng nhập của AI đang được làm mới.",
   "server.retry.why.other": "AI đã không trả lời đúng cách.",
-  "server.claude.approvalChannel": "Không thể bắt đầu phản hồi này: dusk bot không mở được kênh riêng dùng để xin bạn chấp thuận. Hãy thử lại. Nếu tình trạng này tiếp diễn, hãy khởi động lại dusk bot.",
   "server.batch.paused": "Tạm dừng ở {progress}: trang yêu cầu chậm lại, tiếp tục sau khoảng {minutes} phút",
   "server.reports.sent": "Đã gửi cho đội Dusk (báo cáo {report}). Đội dusk sẽ nhận qua email.",
   "server.reports.sentReply": "Đã gửi cho đội Dusk (báo cáo {report}). Đội dusk sẽ nhận qua email và trả lời tới {contact}.",

@@ -3,8 +3,7 @@
 import { BOT_API_ENGINE_REFUSAL } from "./bot-api-fence.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { connect } from "node:net";
-import { spawn, type ChildProcess } from "node:child_process";
-import { createInterface } from "node:readline";
+import { type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,6 +16,7 @@ import { markLeftBehind } from "./testing/cloud-left-behind.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { connectMcp, type McpConnection } from "./testing/mounted-mcp.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const HOST = "dusk-t-0123456789ab.fly.dev";
@@ -28,7 +28,7 @@ let child: ChildProcess;
 let log = "";
 let owner = "";
 let boot: () => Promise<void> = async () => {};
-const proxies: ChildProcess[] = [];
+const connections: McpConnection[] = [];
 
 async function api(method: string, path: string, options: { body?: unknown; token?: string } = {}) {
   const response = await fetch(`${base}${path}`, {
@@ -139,7 +139,7 @@ syncBuiltinESMExports();
 }, hostTimeout(40_000));
 
 afterAll(async () => {
-  for (const proxy of proxies) proxy.kill();
+  await Promise.all(connections.map((connection) => connection.close()));
   if (child) await waitForExit(child, { signal: "SIGTERM" });
   if (home) await removeTempDir(home);
 });
@@ -148,7 +148,7 @@ const newBot = async (name: string, instanceId: string) =>
   (await api("POST", "/api/bots", { token: owner, body: { name, modelSelection: { instanceId, model: instanceId === "codex" ? "gpt-5.5" : "claude-sonnet-5" } } })).body.bot as { id: string; threadId: string };
 /** Written into the server's records while it is stopped. */
 async function leftBehind(of: { threadId?: string; routineId?: string }) {
-  for (const proxy of proxies.splice(0)) proxy.kill();
+  await Promise.all(connections.splice(0).map((connection) => connection.close()));
   await waitForExit(child, { signal: "SIGTERM" });
   markLeftBehind(join(home, ".duskbot"), { threadIds: of.threadId ? [of.threadId] : [], routineIds: of.routineId ? [of.routineId] : [] });
   await boot();
@@ -161,15 +161,12 @@ const guestThread = async (bot: { id: string }) => {
 const ownThread = async (bot: { id: string }) => (await api("POST", `/api/bots/${bot.id}/tasks`, { token: owner, body: { title: "Mine" } })).body.task.threadId as string;
 async function agentTools(dump: string) {
   const agents = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.agents;
-  const proxy = spawn(agents.command, agents.args, { env: { PATH: process.env.PATH, HOME: home, ...agents.env }, stdio: ["pipe", "pipe", "pipe"] });
-  proxies.push(proxy);
-  const replies = new Map<number, (value: any) => void>();
-  createInterface({ input: proxy.stdout! }).on("line", (line) => { const msg = JSON.parse(line); replies.get(msg.id)?.(msg.result ?? msg); replies.delete(msg.id); });
-  let next = 0;
-  const request = (method: string, params: unknown): Promise<any> => new Promise((resolve) => {
-    const id = ++next; replies.set(id, resolve);
-    proxy.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-  });
+  const connection = connectMcp(agents!, { PATH: process.env.PATH, HOME: home });
+  connections.push(connection);
+  const request = async (method: string, params: unknown): Promise<any> => {
+    const reply = await connection.request(method, params);
+    return reply.result ?? reply;
+  };
   await request("initialize", { protocolVersion: "2024-11-05" });
   return (name: string, args: unknown) => request("tools/call", { name, arguments: args });
 }
@@ -244,7 +241,7 @@ it("a guest's Claude turn has no command-running tool and no read outside its fo
   expect(argv()).toContain("--restricted");
   expect(after("--tools")).toBe("Read,Grep,Glob,Edit,Write,WebSearch");
   expect(after("--permission-mode")).toBe("default");
-  const socket = connect(JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.dusk.args.at(-1) as string);
+  const socket = connect(JSON.parse(readFileSync(dump, "utf8")).askSocket as string);
   await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
   const requestId = randomUUID();
   socket.write(`${JSON.stringify({ t: "ask", id: requestId, tool: "Write", input: { file_path: "notes.md", content: "hi" } })}\n`);

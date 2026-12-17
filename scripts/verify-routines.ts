@@ -1,12 +1,10 @@
 // Real scheduler, routes, MCP proposal and renderer, only in a disposable home.
-import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { launchVerificationServer, runControlDusk } from "./control-dusk.ts";
 import { fixtureApi, mountPreview, parkUntilSignal, type MountedPreview } from "./testing/preview-fixture.ts";
-import { waitForExit } from "../server/testing/cleanup.ts";
+import { connectMcp } from "../server/testing/mounted-mcp.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const fixture = await launchVerificationServer();
@@ -38,7 +36,8 @@ try {
     "#!/usr/bin/env node",
     'import { existsSync, readFileSync } from "node:fs";',
     'const at = process.argv.indexOf("--mcp-config");',
-    'const bot = at < 0 ? null : JSON.parse(readFileSync(process.argv[at + 1], "utf8")).mcpServers?.agents?.env?.DUSK_BOT_ID;',
+    `import { agentsEnv } from ${JSON.stringify(pathToFileURL(join(root, "server/testing/mounted-mcp.ts")).href)};`,
+    'const bot = at < 0 ? null : agentsEnv(JSON.parse(readFileSync(process.argv[at + 1], "utf8")).mcpServers?.agents).DUSK_BOT_ID;',
     `process.env.FAKE_CLAUDE_MODE = bot === ${JSON.stringify(miso.id)} ? "exit-early" : existsSync(${JSON.stringify(gate)}) ? "happy" : "slow";`,
     `process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = ${JSON.stringify(gate)};`,
     `await import(${JSON.stringify(pathToFileURL(join(root, "server/testing/fake-claude-cli.ts")).href)});`,
@@ -46,33 +45,15 @@ try {
   await api("PATCH", "/api/instances/claude", { cli: wrapper });
   await control(["send", "--bot", pepper.id, "--text", "Please schedule a recurring inbox check."]);
   await until(() => existsSync(fixture.fixtureDumpPath));
-  const captured = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.agents;
-  const proxy = spawn(process.execPath, ["--experimental-strip-types", join(root, "server/drivers/agents-proxy.ts")], {
-    env: { HOME: fixture.info.dataDir, USERPROFILE: fixture.info.dataDir, PATH: dirname(process.execPath), ...captured.env },
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+  const agents = connectMcp(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.agents,
+    { HOME: fixture.info.dataDir, USERPROFILE: fixture.info.dataDir, PATH: dirname(process.execPath) });
   try {
-    const reply = new Promise<any>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("MCP proposal timed out")), 15_000);
-      const lines = createInterface({ input: proxy.stdout });
-      lines.on("line", (line) => {
-        try {
-          const response = JSON.parse(line);
-          if (response.id === 1) { clearTimeout(timer); lines.close(); resolve(response); }
-        } catch (error) {
-          clearTimeout(timer); lines.close(); reject(error);
-        }
-      });
-      proxy.once("error", (error) => { clearTimeout(timer); reject(error); });
-      proxy.once("exit", () => { clearTimeout(timer); reject(new Error("MCP exited before replying")); });
-    });
-    proxy.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+    const result = await agents.request("tools/call", {
       name: "create_trigger", arguments: { when: "schedule", name: "Agent-created inbox check", instructions: "Summarize the test inbox. No external services.", schedule: { type: "interval", every_minutes: 5 } },
-    } }) + "\n");
-    const result = await reply;
+    });
     if (result.error || result.result?.isError) throw new Error(JSON.stringify(result));
     evidence.push({ tool: "create_trigger", result });
-  } finally { await waitForExit(proxy, { signal: "SIGTERM" }); }
+  } finally { await agents.close(); }
   writeFileSync(gate, "finish the isolated setup turn");
   await control(["wait", "--bot", pepper.id, "--timeout", "15"]);
   const { project: resultsFolder } = await api("POST", `/api/bots/${pepper.id}/projects`, { name: "dusk bot management", emoji: "🛠️" });

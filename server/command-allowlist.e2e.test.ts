@@ -31,7 +31,7 @@ it("remembers real permission requests, scopes and revokes grants, and preserves
     rmSync(dump, { force: true });
     await api("POST", `/api/bots/${bot.id}/messages`, { threadId: thread, text: "Hold this verification task while its native command approvals are exercised." }, 202);
     await expect.poll(() => existsSync(dump), { timeout: 15_000 }).toBe(true);
-    return JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.dusk.args.at(-1) as string;
+    return JSON.parse(readFileSync(dump, "utf8")).askSocket as string;
   };
   const ask = async (socketPath: string, command: string, input = {}, tool = "Bash") => {
     const socket = connect(socketPath);
@@ -132,7 +132,7 @@ it("remembers real permission requests, scopes and revokes grants, and preserves
     await expect.poll(async () => Boolean(await card(sibling.threadId, other.id))).toBe(true);
     expect((await card(sibling.threadId, other.id)).commandAllowlist.cwd).not.toBe(candidate.cwd);
     await stop(bot, sibling.threadId);
-    expect(await other.reply).toMatchObject({ id: other.id, behavior: "deny" });
+    expect((await other.reply.catch(() => null))?.behavior).not.toBe("allow");
 
     await api("PATCH", `/api/bots/${bot.id}`, { cwd: candidate.cwd });
     const shared = (await api("POST", `/api/bots/${bot.id}/tasks`, { title: "Same project folder" }, 201)).task;

@@ -13,7 +13,9 @@
 //   FAKE_CLAUDE_MCP_FAILED  comma list of MCP servers init reports as failed (`mcp_servers`)
 //   FAKE_CLAUDE_ANSWER_MODEL  the `model` of its assistant frames, as when the CLI answers with another model than asked
 //   FAKE_CLAUDE_RELEASE  with hang: the turn ends normally once this file exists; a scripted call's `hold` ends then too
-//   FAKE_CLAUDE_DUMP  path for the latest turn's {argv, env, cwd, prompt, systemPrompt, mcpConfig}
+//   FAKE_CLAUDE_DUMP  path for the latest turn's {argv, env, cwd, prompt, systemPrompt, mcpConfig, askSocket}; a line
+//     {"t":"ask",id,tool,input} written to askSocket is asked as the CLI asks (can_use_tool, or ask_user on the dusk server)
+//     and its answer comes back as one line
 //   FAKE_CLAUDE_DUMP_DIR  also keeps each process's latest turn as <dir>/dump-<pid>.json, so turns of other threads that
 //     overlap never overwrite the one a test reads
 //   FAKE_CLAUDE_ELICIT  JSON request body: a "hang" turn (or a failing FAKE_CLAUDE_TRANSIENTS launch) first asks it
@@ -110,7 +112,8 @@
 import { splitLaunchNote } from "./launch-note.ts";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { createServer as createNetServer } from "node:net";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runRoomHandoffAgent } from "./room-handoff-agent.ts";
 
@@ -689,8 +692,9 @@ const readLaunchFiles = (): Record<string, unknown> => {
 
 const useCloudComputer = () => {
   launchFiles ??= readLaunchFiles();
-  const server = (launchFiles.mcpConfig as { mcpServers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string> }> } | null)
+  const server = (launchFiles.mcpConfig as { mcpServers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string>; url?: string }> } | null)
     ?.mcpServers?.computer;
+  if (server?.url) return callMcpTool("computer", "screenshot", {});
   if (!server?.command) return;
   const scopedGate = server.env?.DUSK_CONTROL_URL && server.env?.DUSK_CONTROL_TOKEN;
   const harnessProxy = server.args?.at(-1) === "computer" && /harness-mcp-proxy/.test(server.args[0] ?? "");
@@ -786,15 +790,17 @@ const connectApps = (toolkits: string[]) => callMcpTool("composio", "COMPOSIO_MA
 
 const callMcpTool = (serverName: string, tool: string, input: Record<string, unknown>, streamedId?: string): { isError: boolean; text: string } | null => {
   launchFiles ??= readLaunchFiles();
-  const server = (launchFiles.mcpConfig as { mcpServers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string> }> } | null)
+  const server = (launchFiles.mcpConfig as { mcpServers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string> }> } | null)
     ?.mcpServers?.[serverName];
-  if (!server?.command) return null;
+  if (!server?.command && !server?.url) return null;
   const id = streamedId ?? `tu-${process.pid}-${++toolUseCount}`;
   if (!streamedId) out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: `mcp__${serverName}__${tool}`, input }] } });
   const request = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: input } };
-  const ran = spawnSync(process.execPath, ["-e", MCP_CALL_PROGRAM, JSON.stringify({ command: server.command, args: server.args ?? [], env: server.env ?? {}, request })], {
-    encoding: "utf8", timeout: 60_000,
-  });
+  const ran = server.url
+    ? spawnSync(process.execPath, ["-e", MCP_HTTP_CALL_PROGRAM, JSON.stringify({ url: server.url, headers: server.headers ?? {}, name: tool, input })], { encoding: "utf8", timeout: 150_000 })
+    : spawnSync(process.execPath, ["-e", MCP_CALL_PROGRAM, JSON.stringify({ command: server.command, args: server.args ?? [], env: server.env ?? {}, request })], {
+      encoding: "utf8", timeout: 60_000,
+    });
   let reply: { result?: { isError?: boolean; content?: unknown }; error?: { message?: string } } = {};
   try { reply = JSON.parse(ran.stdout.trim().split("\n")[0] ?? ""); } catch { reply = { error: { message: ran.stderr || "no answer" } }; }
   const isError = Boolean(reply.error || reply.result?.isError), content = reply.result?.content ?? reply.error?.message ?? "";
@@ -802,6 +808,68 @@ const callMcpTool = (serverName: string, tool: string, input: Record<string, unk
   const text = Array.isArray(content) ? content.map((part: { text?: unknown }) => (typeof part?.text === "string" ? part.text : "")).join("\n") : String(content);
   return { isError, text };
 };
+
+const callHttpTool = async (serverName: string, name: string, input: unknown): Promise<{ isError: boolean; text: string }> => {
+  launchFiles ??= readLaunchFiles();
+  const server = (launchFiles.mcpConfig as { mcpServers?: Record<string, { url?: string; headers?: Record<string, string> }> } | null)?.mcpServers?.[serverName];
+  if (!server?.url) return { isError: true, text: `no ${serverName} MCP server was launched for this turn` };
+  try {
+    const response = await fetch(server.url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...server.headers },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input } }) });
+    if (!response.ok) return { isError: true, text: `the server answered HTTP ${response.status}` };
+    const reply = await response.json() as { result?: { isError?: boolean; content?: Array<{ text?: string }> }; error?: { message?: string } };
+    if (reply.error) return { isError: true, text: reply.error.message ?? "error" };
+    return { isError: reply.result?.isError === true, text: (reply.result?.content ?? []).map((part) => part.text ?? "").join("\n") };
+  } catch (error) {
+    return { isError: true, text: String((error as Error).message ?? error) };
+  }
+};
+
+const canUseToolAnswers = new Map<string, (response: Record<string, unknown>) => void>();
+
+type TestAsk = { id?: unknown; tool?: unknown; input?: unknown; permission_suggestions?: unknown };
+type TestAnswer = { behavior: string; message?: string; updatedInput?: unknown; always?: true };
+const relayAsk = async (ask: TestAsk): Promise<TestAnswer> => {
+  if (ask.tool === "ask_user") {
+    const reply = await callHttpTool("dusk", "ask_user", ask.input ?? {});
+    return { behavior: reply.isError ? "deny" : "answer", message: reply.text };
+  }
+  if (argAfter("--permission-prompt-tool") !== "stdio") return { behavior: "deny", message: "fake claude: launched without --permission-prompt-tool stdio" };
+  const id = String(ask.id);
+  const response = await new Promise<Record<string, unknown>>((resolve) => {
+    canUseToolAnswers.set(id, resolve);
+    out({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: ask.tool, input: ask.input ?? {},
+      ...(ask.permission_suggestions ? { permission_suggestions: ask.permission_suggestions } : {}) } });
+  });
+  if (response.behavior !== "allow") return { behavior: "deny", message: String(response.message ?? "") };
+  return { behavior: "allow", updatedInput: response.updatedInput, ...(response.updatedPermissions ? { always: true } : {}) };
+};
+
+const askSocket = argAfter("--input-format") === "stream-json" ? (() => {
+  const name = `fake-claude-ask-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
+  const shared = process.env.FAKE_CLAUDE_DUMP ? dirname(process.env.FAKE_CLAUDE_DUMP) : process.env.FAKE_CLAUDE_DUMP_DIR ?? tmpdir();
+  const path = process.platform === "win32" ? `\\\\.\\pipe\\${name}` : join(shared, `${name}.sock`);
+  const server = createNetServer((conn) => {
+    conn.setEncoding("utf8");
+    conn.on("error", () => {});
+    let buffered = "";
+    conn.on("data", (chunk: string) => {
+      buffered += chunk;
+      for (let at = buffered.indexOf("\n"); at !== -1; at = buffered.indexOf("\n")) {
+        const line = buffered.slice(0, at);
+        buffered = buffered.slice(at + 1);
+        let ask: TestAsk & { t?: unknown };
+        try { ask = JSON.parse(line); } catch { continue; }
+        if (ask?.t !== "ask") continue;
+        void relayAsk(ask).then((answer) => { try { conn.write(`${JSON.stringify({ t: "answer", id: ask.id, ...answer })}\n`); } catch {} });
+      }
+    });
+  });
+  server.listen(path);
+  server.unref();
+  if (process.platform !== "win32") process.on("exit", () => rmSync(path, { force: true }));
+  return path;
+})() : null;
 
 let volatileNote: string | null = null;
 /** The volatile half of the instructions a user message carries (prompt-split.ts withVolatileNote), if any. */
@@ -998,7 +1066,7 @@ const playTurn = (prompt: JsonValue, late = false) => {
     // systemPrompt: what the model is instructed with, the system prompt file plus the
     // volatile half a user message carries (claude.ts keeps the file stable for the cache)
     const systemPrompt = volatileNote && typeof launchFiles.systemPrompt === "string" ? `${launchFiles.systemPrompt}\n\n${volatileNote}` : launchFiles.systemPrompt;
-    const dump = JSON.stringify({ pid: process.pid, argv, env: process.env, cwd: process.cwd(), prompt, ...launchFiles, systemPrompt, systemPromptFile: launchFiles.systemPrompt, ...(homeFiles ? { signedInAs } : {}) }, null, 2);
+    const dump = JSON.stringify({ pid: process.pid, argv, env: process.env, cwd: process.cwd(), prompt, ...launchFiles, systemPrompt, systemPromptFile: launchFiles.systemPrompt, askSocket, ...(homeFiles ? { signedInAs } : {}) }, null, 2);
     if (process.env.FAKE_CLAUDE_DUMP) writeDumpAtomic(process.env.FAKE_CLAUDE_DUMP, dump);
     if (process.env.FAKE_CLAUDE_DUMP_DIR) writeDumpAtomic(join(process.env.FAKE_CLAUDE_DUMP_DIR, `dump-${process.pid}.json`), dump);
   }
@@ -1117,7 +1185,8 @@ const playTurn = (prompt: JsonValue, late = false) => {
     const toolCall = (phase: "start" | "end", call: { id: string; tool: string; args: unknown; ok?: boolean; text?: string }) => out(phase === "start"
       ? { type: "assistant", message: { content: [{ type: "tool_use", id: call.id, name: `mcp__agents__${call.tool}`, input: call.args }] } }
       : { type: "user", message: { content: [{ type: "tool_result", tool_use_id: call.id, is_error: !call.ok, content: [{ type: "text", text: call.text ?? "" }] }] } });
-    void runRoomHandoffAgent(argv, process.env.FAKE_CLAUDE_ROOM_PLAN, prompt, undefined, progress, () => steered, toolCall).then(text => {
+    const askPermission = (ask: { tool_name: string; input: Record<string, unknown> }) => relayAsk({ id: `fixture-${process.pid}-${++toolUseCount}`, tool: ask.tool_name, input: ask.input });
+    void runRoomHandoffAgent(argv, process.env.FAKE_CLAUDE_ROOM_PLAN, prompt, undefined, progress, () => steered, toolCall, askPermission).then(text => {
       replaySteered();
       const contextTokens = Number(process.env.FAKE_CLAUDE_CONTEXT_TOKENS);
       const usage = Number.isSafeInteger(contextTokens) && contextTokens > 0 ? { input_tokens: contextTokens, output_tokens: 5 } : undefined;
@@ -1460,6 +1529,12 @@ process.stdin.on("data", (c) => {
     }
     if ((prompt as { type?: unknown } | null)?.type === "control_response") {
       if (process.env.FAKE_CLAUDE_CONTROL_LOG) appendFileSync(process.env.FAKE_CLAUDE_CONTROL_LOG, `${line}\n`);
+      const answered = (prompt as { response?: { request_id?: unknown; response?: Record<string, unknown> } }).response;
+      const waiting = typeof answered?.request_id === "string" ? canUseToolAnswers.get(answered.request_id) : undefined;
+      if (waiting) {
+        canUseToolAnswers.delete(answered!.request_id as string);
+        waiting(answered!.response ?? {});
+      }
       continue;
     }
     if (turnRunning || lateTurnWaiting) {

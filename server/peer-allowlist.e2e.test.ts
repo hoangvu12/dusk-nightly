@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SERVER_DIR, "..");
@@ -235,7 +236,7 @@ describe("peer allow-list", () => {
       expect(systemPrompt).not.toContain("propose_team_setup");
       expect(systemPrompt).toContain("[/TEAM ROSTER] Secrets: when a key, token or password is needed");
 
-      const providerToken = String(dump.mcpConfig?.mcpServers?.agents?.env?.DUSK_COMMS_TOKEN ?? "");
+      const providerToken = String(agentsEnv(dump.mcpConfig?.mcpServers?.agents)?.DUSK_COMMS_TOKEN ?? "");
       expect(providerToken).toMatch(/^[a-f0-9]{48}$/);
       await expect.poll(() => botBusy(asker.id)).toBe(false);
       const token = await mintCapability(asker.id, asker.threadId);
@@ -328,7 +329,7 @@ describe("peer allow-list", () => {
       rmSync(askerDump, { force: true });
       await warmUp(asker.id);
       await expect.poll(() => readDump(askerDump)()?.mcpConfig, { timeout: 10_000 }).toBeTruthy();
-      const providerToken = String(readDump(askerDump)()!.mcpConfig?.mcpServers?.agents?.env?.DUSK_COMMS_TOKEN ?? "");
+      const providerToken = String(agentsEnv(readDump(askerDump)()!.mcpConfig?.mcpServers?.agents)?.DUSK_COMMS_TOKEN ?? "");
       expect(providerToken).toMatch(/^[a-f0-9]{48}$/);
       const token = await mintCapability(asker.id, asker.threadId);
       expect((await api("PATCH", `/api/bots/${asker.id}`, { approvePeerComms: true, approvalMode: "ask" })).status).toBe(200);

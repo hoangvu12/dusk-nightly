@@ -3,7 +3,6 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -12,6 +11,7 @@ import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { openSse } from "./testing/sse.ts";
+import { agentsEnv, connectMcp } from "./testing/mounted-mcp.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SERVER_DIR, "..");
@@ -56,8 +56,8 @@ const promptsOf = (threadId: string): any[] => {
   }
 };
 const liveToken = async (threadId: string): Promise<Record<string, string>> => {
-  await expect.poll(() => dumpOf(threadId)?.mcpConfig?.mcpServers?.agents?.env?.DUSK_COMMS_TOKEN, { timeout: 15_000 }).toBeTruthy();
-  return { authorization: `Bearer ${dumpOf(threadId)!.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN}` };
+  await expect.poll(() => agentsEnv(dumpOf(threadId)?.mcpConfig?.mcpServers?.agents)?.DUSK_COMMS_TOKEN, { timeout: 15_000 }).toBeTruthy();
+  return { authorization: `Bearer ${agentsEnv(dumpOf(threadId)!.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN}` };
 };
 /** A wake on that thread cannot start while this turn runs, so the token stays valid while the test holds the gate. */
 const heldTurn = async (bot: { id: string; threadId: string }, text: string): Promise<Record<string, string>> => {
@@ -82,35 +82,14 @@ const heldRoomTurn = async (bot: { id: string; name: string }, text: string, roo
 };
 const proxyCall = async (threadId: string, name: string, args: Record<string, unknown>) => {
   await liveToken(threadId);
-  const server = dumpOf(threadId)!.mcpConfig.mcpServers.agents;
-  const proxy = spawn(server.command, server.args, { cwd: ROOT, env: { ...process.env, ...server.env }, stdio: ["pipe", "pipe", "pipe"] });
-  const lines = createInterface({ input: proxy.stdout });
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const connection = connectMcp(dumpOf(threadId)!.mcpConfig.mcpServers.agents);
   try {
-    return await new Promise<any>((resolve, reject) => {
-      timer = setTimeout(() => reject(new Error(`Mounted proxy ${name} timed out`)), 15_000);
-      lines.on("line", line => {
-        try {
-          const response = JSON.parse(line);
-          if (response.error) { reject(new Error(JSON.stringify(response.error))); return; }
-          if (response.id === 1) {
-            proxy.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
-            proxy.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }) + "\n");
-          }
-          if (response.id === 2) resolve(response.result);
-        } catch { reject(new Error("Mounted proxy returned malformed JSON")); }
-      });
-      proxy.once("error", reject);
-      proxy.once("exit", (code, signal) => reject(new Error(`Mounted proxy exited before replying: ${signal ?? code}`)));
-      proxy.stdin.on("error", reject);
-      proxy.stderr.resume();
-      proxy.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "thread-fixture", version: "1" } } }) + "\n");
-    });
+    await connection.request("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "thread-fixture", version: "1" } });
+    const response = await connection.request("tools/call", { name, arguments: args });
+    if (!response.result) throw new Error(JSON.stringify(response.error));
+    return response.result;
   } finally {
-    clearTimeout(timer);
-    lines.close();
-    proxy.stdin.destroy();
-    await waitForExit(proxy, { signal: "SIGTERM" });
+    await connection.close();
   }
 };
 const mintedToken = async (botId: string, threadId: string, depth = 0): Promise<Record<string, string>> => {
@@ -163,12 +142,13 @@ beforeAll(async () => {
     'import { readFileSync } from "node:fs";',
     'import { join } from "node:path";',
     'import { PassThrough } from "node:stream";',
+    `import { agentsEnv } from ${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "mounted-mcp.ts")).href)};`,
     'const at = process.argv.indexOf("--mcp-config");',
     "let thread = null;",
     "if (at >= 0) {",
     "  try {",
     '    const servers = JSON.parse(readFileSync(process.argv[at + 1], "utf8")).mcpServers ?? {};',
-    "    for (const server of Object.values(servers)) thread ??= server?.env?.DUSK_THREAD_ID ?? null;",
+    "    for (const server of Object.values(servers)) thread ??= agentsEnv(server).DUSK_THREAD_ID ?? null;",
     "  } catch {}",
     "}",
     "const relay = new PassThrough();",
@@ -283,7 +263,7 @@ describe("start_thread on yourself", () => {
       expect(opening.text).toContain("Review the login fix.");
       await liveToken(first.body.threadId);
       const self = dumpOf(first.body.threadId)!.mcpConfig.mcpServers.agents;
-      expect(self.env.DUSK_THREAD_ID).toBe(first.body.threadId);
+      expect(agentsEnv(self).DUSK_THREAD_ID).toBe(first.body.threadId);
 
       release(first.body.threadId);
       await expect.poll(async () => (await taskOf(pm.id, third.body.threadId))?.busy, { timeout: 15_000 }).toBe(true);

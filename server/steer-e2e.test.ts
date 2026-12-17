@@ -9,6 +9,7 @@ import { TYPED_WHILE_ASKED_NOTE } from "./host/ask-cards.ts";
 import { splitLaunchNote } from "./testing/launch-note.ts";
 import { withoutTurnClock } from "./testing/turn-clock-text.ts";
 import { workerPort } from "./testing/worker-port.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 /** The fake engine's echo of a turn as the person wrote it: without its clock line, or the reminder a later turn in the same session opens
  * with when its instructions changed (a first turn that used the browser pins the conversation to it). */
@@ -366,7 +367,7 @@ posixOnly("mid-turn steering e2e", () => {
         return false;
       }
     }, "the fake's spawn dump");
-    const token = dump.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN as string;
+    const token = agentsEnv(dump.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN as string;
     expect(token).toMatch(/^[a-f0-9]{48}$/);
     const internalTools = async () =>
       (await fetch(`${BASE}/api/internal/agents`, { headers: { authorization: `Bearer ${token}` } })).status;

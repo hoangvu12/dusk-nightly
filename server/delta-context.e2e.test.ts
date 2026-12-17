@@ -50,6 +50,7 @@ async function fixture(test: (f: any) => Promise<void>, options: { env?: NodeJS.
       writeFileSync(path, [
         "#!/usr/bin/env node",
         'import { appendFileSync, existsSync, readFileSync } from "node:fs";',
+        `import { agentsEnv } from ${JSON.stringify(pathToFileURL(join(process.cwd(), "server", "testing", "mounted-mcp.ts")).href)};`,
         `Object.assign(process.env, ${JSON.stringify(env)});`,
         "const argv = process.argv.slice(2);",
         "const after = (flag) => { const i = argv.indexOf(flag); return i === -1 ? null : argv[i + 1] ?? null; };",
@@ -57,7 +58,7 @@ async function fixture(test: (f: any) => Promise<void>, options: { env?: NodeJS.
         'const mode = (after("--resume") ? modes.resume : modes.fresh) ?? modes.any;',
         `if (mode) process.env[${JSON.stringify(name === "codex" ? "FAKE_CODEX_MODE" : "FAKE_CLAUDE_MODE")}] = mode;`,
         "let botId = null;",
-        'try { for (const s of Object.values(JSON.parse(readFileSync(after("--mcp-config"), "utf8")).mcpServers ?? {})) botId = s?.env?.DUSK_BOT_ID ?? botId; } catch {}',
+        'try { for (const s of Object.values(JSON.parse(readFileSync(after("--mcp-config"), "utf8")).mcpServers ?? {})) botId = agentsEnv(s).DUSK_BOT_ID ?? botId; } catch {}',
         `if (after("--resume") || after("--session-id")) appendFileSync(${JSON.stringify(launchesPath)}, JSON.stringify({ botId, pid: process.pid, resume: after("--resume"), sessionId: after("--session-id"), mode: process.env.FAKE_CLAUDE_MODE ?? "happy" }) + "\\n");`,
         `else if (argv[0] === "app-server") appendFileSync(${JSON.stringify(codexLaunchesPath)}, JSON.stringify({ botId: process.env.DUSK_BOT_ID ?? null }) + "\\n");`,
         `if (botId) process.env.FAKE_CLAUDE_PROMPTS = ${JSON.stringify(join(dataDir, "consumed-"))} + botId + ".jsonl";`,

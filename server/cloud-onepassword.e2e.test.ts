@@ -6,8 +6,6 @@ import { type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
-import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { cloudHomeConfiguration, cloudPairingSignature } from "./cloud-home.ts";
@@ -19,6 +17,7 @@ import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { fetchSealKey } from "./testing/sealed-config.ts";
 import { sealValues } from "../src/lib/card-seal.ts";
+import { connectMcp, type McpConnection, type McpMount } from "./testing/mounted-mcp.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const HOST = "dusk-t-0123456789ab.fly.dev";
@@ -32,7 +31,7 @@ let child: ChildProcess;
 let log = "";
 let owner = "";
 const answers: string[] = [];
-const proxies: ChildProcess[] = [];
+const connections: McpConnection[] = [];
 
 async function api(method: string, path: string, body?: unknown) {
   const response = await fetch(`${base}${path}`, {
@@ -98,19 +97,16 @@ exports.createClient = async ({ auth }) => {
 async function proxyFor(start: () => Promise<void>) {
   const dump = join(home, "spawn.json");
   await start();
-  let agents: { command: string; args: string[]; env: Record<string, string> } | undefined;
+  let agents: McpMount | undefined;
   await expect.poll(() => {
     try { agents = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.agents; return true; } catch { return false; }
   }, { timeout: 15_000 }).toBe(true);
-  const proxy = spawn(agents!.command, agents!.args, { env: { PATH: process.env.PATH, HOME: home, ...agents!.env }, stdio: ["pipe", "pipe", "pipe"] });
-  proxies.push(proxy);
-  const replies = new Map<number, (value: any) => void>();
-  createInterface({ input: proxy.stdout! }).on("line", (line) => { const message = JSON.parse(line); replies.get(message.id)?.(message.result); replies.delete(message.id); });
-  let next = 0;
-  const request = (method: string, params: unknown): Promise<any> => new Promise((resolve) => {
-    const id = ++next; replies.set(id, resolve);
-    proxy.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-  });
+  const connection = connectMcp(agents!, { PATH: process.env.PATH, HOME: home });
+  connections.push(connection);
+  const request = async (method: string, params: unknown): Promise<any> => {
+    const reply = await connection.request(method, params);
+    return reply.result;
+  };
   await request("initialize", { protocolVersion: "2024-11-05" });
   return { call: (name: string, args: unknown = {}) => request("tools/call", { name, arguments: args }), list: () => request("tools/list", {}) };
 }
@@ -162,7 +158,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
 }, hostTimeout(30_000));
 
 afterAll(async () => {
-  for (const proxy of proxies) proxy.kill();
+  await Promise.all(connections.map((connection) => connection.close()));
   if (child) await waitForExit(child, { signal: "SIGTERM" });
   if (home) await removeTempDir(home);
 });

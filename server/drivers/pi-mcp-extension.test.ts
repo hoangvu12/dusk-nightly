@@ -1,4 +1,6 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,6 +11,12 @@ import { whopLikeCatalog } from "../testing/whop-like-catalog.ts";
 import { buildMcpServers } from "./pi-mcp-servers.ts";
 import { mcpStdioServer } from "../mcp-gate-config.ts";
 import { REMOTE_MCP_CACHE_ENV } from "../mcp-remote-proxy-cache.ts";
+import { json, readBody } from "../harness/http.ts";
+import { harnessMcpTokenEnv } from "../harness-mcp-token.ts";
+import { SPAWNED_PROXIES } from "../proxy-paths.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import { createOwnMcpHttpRoutes } from "../routes/own-mcp-http.ts";
+import { OWN_MCP_HTTP_PATH } from "../routes/own-mcp-http-path.ts";
 
 import extension, {
   allocateToolName,
@@ -517,6 +525,51 @@ describe("Pi MCP extension registration", () => {
       tools[0].execute("call-1", {}, undefined, undefined, { ui: { confirm: async () => true } }),
     ).rejects.toThrow("remote failure");
     await handlers.get("session_shutdown")?.();
+  });
+});
+
+describe("Pi's own servers over HTTP", () => {
+  it("mounts a built-in at this server's endpoint with no process, runs its tools, and mounts nothing on a wrong bearer", async () => {
+    const routes = createOwnMcpHttpRoutes((token, kind) => token === "pi-browser-token" && kind === "browser" ? { botId: "b1", threadId: "t1" } : null);
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname.startsWith(OWN_MCP_HTTP_PATH)) return void await routes({ req, res, url, path: url.pathname, method: req.method ?? "GET", auth: {} as RequestAuth, json, readBody });
+      if (req.headers.authorization !== "Bearer pi-browser-token") return json(res, 401, { error: "unauthorized" });
+      const call = await readBody(req) as { method: string; params?: { arguments?: { url?: string } } };
+      json(res, 200, { result: call.method === "tools/list"
+        ? { tools: [{ name: "open", inputSchema: { type: "object", properties: { url: { type: "string" } } } }] }
+        : { content: [{ type: "text", text: `opened ${call.params?.arguments?.url}` }] } });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const harness = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const mount = (token: string) => {
+        const servers = buildMcpServers({ threadId: "t1", text: "hi", integrations: { browser: {
+          command: process.execPath, args: [SPAWNED_PROXIES.harnessMcp, "browser"], env: { DUSK_HARNESS_URL: harness, [harnessMcpTokenEnv("browser")]: token },
+        } } })!;
+        const config = join(tempDir(), "mcp.json");
+        writeFileSync(config, JSON.stringify({ mcpServers: servers }));
+        process.env.DUSK_MCP_CONFIG = config;
+        return servers.browser;
+      };
+      expect(mount("pi-browser-token")).toEqual({ url: `${harness}${OWN_MCP_HTTP_PATH}browser`, headers: { authorization: "Bearer pi-browser-token" } });
+      const tools: RegisteredTool[] = [];
+      const handlers = new Map<string, ShutdownHandler>();
+      await extension({ registerTool(tool) { tools.push(tool); }, on(event, handler) { handlers.set(event, handler); } });
+      expect(tools.map((tool) => tool.name)).toEqual(["browser_open"]);
+      await expect(tools[0]!.execute("call-1", { url: "https://example.test" }, undefined, undefined, { ui: { confirm: async () => true } }))
+        .resolves.toEqual({ content: [{ type: "text", text: "opened https://example.test" }], details: {} });
+      await handlers.get("session_shutdown")?.();
+
+      mount("stolen");
+      const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      const refused: RegisteredTool[] = [];
+      await extension({ registerTool(tool) { refused.push(tool); }, on() {} });
+      expect(refused).toEqual([]);
+      expect(stderr).toHaveBeenCalledWith(expect.stringContaining("browser: MCP initialize answered HTTP 401"));
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
 

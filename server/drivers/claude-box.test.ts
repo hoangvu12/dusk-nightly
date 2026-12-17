@@ -1,21 +1,19 @@
-// A Claude turn where the bot box is on (every Cloud home): the engine and the helpers it starts see only what the box puts
-// back, and the data folder is empty in there. The question tool's helper reaches the broker through a socket the driver
-// makes in the data folder, and the hook helper reads its bearer from a file there, so the box must put both back. Off a
-// Cloud the box is off and nothing changes.
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { botBox, type WrappedSpawn } from "../bot-box/box.ts";
+import { harnessTarget } from "../bot-box/harness-gate.ts";
 import { visibleInBox } from "../bot-box/plan.ts";
 import { DATA_DIR, ensureDirs } from "../config.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
+import { serveSessionRoutes } from "../testing/session-routes.ts";
 import { ClaudeDriver, hookTokenFile } from "./claude.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-claude-cli.ts");
@@ -55,8 +53,9 @@ describe("a Claude turn in the bot box", () => {
   });
 
   // The box's gates listen on unix sockets, which Windows refuses at a file path; the box runs only on a Linux Cloud home.
-  it.skipIf(process.platform === "win32")("puts the turn's permission socket in the box, so the bot's question reaches the person", async () => {
+  it.skipIf(process.platform === "win32")("lets the bot's question reach the person from the box, through the harness gate", async () => {
     ensureDirs();
+    onTestFinished(await serveSessionRoutes());
     chmodSync(FAKE_CLI, 0o755);
     const scratch = mkdtempSync(join(tmpdir(), "dusk-claude-box-"));
     dirs.push(scratch);
@@ -65,7 +64,7 @@ describe("a Claude turn in the bot box", () => {
     writeFileSync(fakeBwrap, `#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done; shift\nexec "$@"\n`);
     chmodSync(fakeBwrap, 0o755);
     await botBox.start({
-      dataDir: DATA_DIR, home: homedir(), port: 8799, denyEnv: new Set(), env: {}, log: () => {},
+      dataDir: DATA_DIR, home: homedir(), port: Number(process.env.DUSK_PORT), denyEnv: new Set(), env: {}, log: () => {},
       // /usr/bin/true stands in for socat: the shell init starts it, waits once, and execs the engine.
       detect: () => ({ box: "bwrap", reason: null, tools: { bwrap: fakeBwrap, socat: "/usr/bin/true" } }),
     });
@@ -88,9 +87,11 @@ describe("a Claude turn in the bot box", () => {
 
     const boxed = wrap.mock.results.map((result) => result.value as WrappedSpawn | null).find((spawned) => spawned?.plan.botId === "bot-a");
     expect(boxed, "the engine ran in the box").toBeTruthy();
-    const socket = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.dusk.args[1] as string;
+    const questions = new URL(JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.dusk.url);
     expect(visibleInBox(boxed!.plan, join(DATA_DIR, "messages.db")), "the data folder is empty in the box, as on a Cloud").toBe("none");
-    expect(visibleInBox(boxed!.plan, socket), "the question tool's socket is in the box").toBe("rw");
+    expect([questions.hostname, questions.port]).toEqual(["127.0.0.1", process.env.DUSK_PORT]);
+    expect(boxed!.args.join(" "), "the box bridges that port to its harness gate").toContain(`TCP4-LISTEN:${questions.port},bind=127.0.0.1`);
+    expect(harnessTarget(questions.pathname), "the box's harness gate lets the question through").toBe(questions.pathname);
   }, 60_000);
 
   it.skipIf(process.platform === "win32")("puts only the conversation's hook token in the box, read-only, so its hooks fire from inside", async () => {

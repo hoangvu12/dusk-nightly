@@ -13,6 +13,7 @@ import { itemKey } from "../electron/cloud-send-parts.mjs";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 // Obvious fakes only.
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
@@ -120,7 +121,7 @@ async function turnDump(botId: string, threadId: string, seen: Set<string>) {
     for (const name of readdirSync(join(scratch, "turns")).filter((entry) => entry.endsWith(".json") && !seen.has(entry))) {
       let found: typeof dump;
       try { found = JSON.parse(readFileSync(join(scratch, "turns", name), "utf8")); } catch { continue; }
-      const env = found?.mcpConfig?.mcpServers?.agents?.env;
+      const env = agentsEnv(found?.mcpConfig?.mcpServers?.agents);
       if (env?.DUSK_BOT_ID === botId && env.DUSK_THREAD_ID === threadId) { dump = found; return true; }
     }
     return false;

@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 it("a bot's background_job call starts a job that outlives its turn, and the job's notify wakes the bot in a run", async () => {
   const folder = mkdtempSync(join(tmpdir(), "dusk-jobs-e2e-"));
@@ -30,7 +31,7 @@ it("a bot's background_job call starts a job that outlives its turn, and the job
     const busy = async () => (await api("GET", "/api/bots?messages=0")).bots.find((candidate: any) => candidate.id === bot.id).busy;
     await runControlDusk(["send", "--bot", bot.id, "--task", bot.threadId, "--text", "Watch my brand deals group and tell me when a deal moves forward", "--url", fixture.info.url]);
     let token = "";
-    await expect.poll(() => { token = dump().mcpConfig?.mcpServers?.agents?.env?.DUSK_COMMS_TOKEN ?? ""; return Boolean(token); }, { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => { token = agentsEnv(dump().mcpConfig?.mcpServers?.agents)?.DUSK_COMMS_TOKEN ?? ""; return Boolean(token); }, { timeout: 15_000 }).toBe(true);
 
     const beats = join(folder, "beats.txt");
     const command = `dusk-notify --tell "watching the deals group" && sleep 3 && dusk-notify "Acme moved to contract" && while true; do echo beat >> ${beats}; sleep 1; done`;
@@ -75,7 +76,7 @@ it("at Ask before every action the start shows one card, and Allow starts the jo
     const transcript = async (): Promise<any[]> => (await api("GET", `/api/threads/${bot.threadId}/messages?limit=100`)).messages;
     await runControlDusk(["send", "--bot", bot.id, "--task", bot.threadId, "--text", "Watch the deals group for me", "--url", fixture.info.url]);
     let token = "";
-    await expect.poll(() => { token = dump().mcpConfig?.mcpServers?.agents?.env?.DUSK_COMMS_TOKEN ?? ""; return Boolean(token); }, { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => { token = agentsEnv(dump().mcpConfig?.mcpServers?.agents)?.DUSK_COMMS_TOKEN ?? ""; return Boolean(token); }, { timeout: 15_000 }).toBe(true);
     const beats = join(folder, "beats.txt");
     const asked = await api("POST", "/api/internal/jobs", { action: "start", label: "Deal watch", command: `while true; do echo beat >> ${beats}; sleep 1; done` }, 202, token);
     expect(asked.text).toContain("A card now asks the person");

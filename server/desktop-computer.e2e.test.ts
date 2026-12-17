@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { writeFileAtomic } from "./atomic.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const NOT_THE_APP = "Only the dusk bot app on this computer can let a bot use it.";
@@ -215,10 +216,10 @@ describe("this computer belongs to the desktop app's own server", () => {
     expect(prompt).not.toMatch(/notice above the message box, and the person|allow it from the notice/);
     expect(prompt).toContain("macOS has not given dusk bot Screen Recording on this Mac yet");
     expect(prompt).toContain("Never call it for web work");
-    const agents = sent.mcpConfig.mcpServers.agents;
-    expect(agents.env.DUSK_SCREEN_ACCESS).toBe("1");
+    const agents = agentsEnv(sent.mcpConfig.mcpServers.agents);
+    expect(agents.DUSK_SCREEN_ACCESS).toBe("1");
     const asked = await fetch(`${base}/api/internal/request-screen-access`, {
-      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${agents.env.DUSK_COMMS_TOKEN}` },
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${agents.DUSK_COMMS_TOKEN}` },
       body: JSON.stringify({ reason: "Open Keynote" }),
     });
     expect(await asked.json()).toEqual({ shown: true, missing: ["Screen Recording"] });
@@ -243,10 +244,10 @@ describe("this computer belongs to the desktop app's own server", () => {
     expect(sent.mcpConfig?.mcpServers?.computer).toBeUndefined();
     expect(sent.mcpConfig?.mcpServers?.browser).toBeDefined();
     expect(JSON.stringify(sent)).toContain("macOS has not given dusk bot Screen Recording or Accessibility on this Mac yet");
-    const agents = sent.mcpConfig.mcpServers.agents;
-    expect(agents.env.DUSK_SCREEN_ACCESS).toBe("1");
+    const agents = agentsEnv(sent.mcpConfig.mcpServers.agents);
+    expect(agents.DUSK_SCREEN_ACCESS).toBe("1");
     const asked = await fetch(`${base}/api/internal/request-screen-access`, {
-      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${agents.env.DUSK_COMMS_TOKEN}` },
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${agents.DUSK_COMMS_TOKEN}` },
       body: JSON.stringify({ reason: "Open Keynote" }),
     });
     expect(await asked.json()).toEqual({ shown: true, missing: ["Screen Recording", "Accessibility"] });

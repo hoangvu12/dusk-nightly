@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { ownMcpHttpRoutes } from "../routes/own-mcp-http.ts";
+import { createOwnMcpHttpRoutes } from "../routes/own-mcp-http.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, sep } from "node:path";
@@ -1489,7 +1489,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
         seenAuth.push(req.headers.authorization);
         const json = (response: ServerResponse, status: number, body: unknown) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)); };
         const readBody = async (request: IncomingMessage) => { let text = ""; for await (const chunk of request) text += chunk; return JSON.parse(text); };
-        await ownMcpHttpRoutes({ req, res, path: url.pathname, method: req.method ?? "GET", json, readBody } as never);
+        await createOwnMcpHttpRoutes((token, kind) => token === "turn-secret-token" && kind === "agents" ? { botId: "bot-own", threadId: "t-own-http" } : null)({ req, res, path: url.pathname, method: req.method ?? "GET", json, readBody } as never);
       });
       await new Promise<void>((resolve) => harness.listen(0, "127.0.0.1", resolve));
       try {

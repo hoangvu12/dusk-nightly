@@ -51,10 +51,8 @@ it("waits for the person, tells them at once, and stops saying nobody answered t
   await expect.poll(() => existsSync(dump), { timeout: hostTimeout(15_000) }).toBe(true);
   const launch = JSON.parse(readFileSync(dump, "utf8"));
   expect(launch.argv).toContain("--permission-prompt-tool");
-  socket = connect(launch.mcpConfig.mcpServers.dusk.args.at(-1));
+  socket = connect(launch.askSocket);
   await new Promise<void>((resolve, reject) => { socket!.once("connect", resolve); socket!.once("error", reject); });
-  const answers: any[] = [];
-  socket.on("data", (chunk) => { for (const line of String(chunk).split("\n").filter(Boolean)) answers.push(JSON.parse(line)); });
   socket.write(`${JSON.stringify({ t: "ask", id: randomUUID(), tool: "mcp__composio__COMPOSIO_SEARCH_TOOLS", input: { queries: [{ use_case: "read my inbox" }] } })}\n`);
 
   await expect.poll(run, { timeout: hostTimeout(15_000) }).toMatchObject({ status: "waiting", attention: "Waiting for your approval to use COMPOSIO_SEARCH_TOOLS" });
@@ -78,5 +76,4 @@ it("waits for the person, tells them at once, and stops saying nobody answered t
   // the run ran in the bot's own chat, so its one failure line lands there too, once that chat is free
   await expect.poll(async () => (await chat()).filter((message) => message.automation), { timeout: hostTimeout(15_000) })
     .toEqual([expect.objectContaining({ text: `This run didn't finish: ${stopped}`, automation: expect.objectContaining({ failed: true }) })]);
-  expect(answers.some((answer) => answer.behavior === "deny")).toBe(true);
 }, hostTimeout(90_000));

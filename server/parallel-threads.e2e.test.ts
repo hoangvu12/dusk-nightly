@@ -14,6 +14,7 @@ import { BROWSER_HANDED_OVER, browserBusyText } from "./host/browser-seats.ts";
 import { createTeamVpsFixture } from "../scripts/testing/team-vps-fixture.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const HOST = "dusk-t-0123456789ab.fly.dev";
@@ -250,7 +251,7 @@ function inertBrowser(dir: string) {
   ].join("\n"), { mode: 0o755 });
   return browser;
 }
-const browse = (f: Fixture, threadId: string) => internal(f, "/api/internal/browser/mcp", f.servers(threadId).browser.env.DUSK_MCP_TOKEN_BROWSER, {
+const browse = (f: Fixture, threadId: string) => internal(f, "/api/internal/browser/mcp", f.servers(threadId).browser.headers.authorization.replace(/^Bearer /, ""), {
   method: "tools/call", params: { name: "agent_browser_snapshot", arguments: {} },
 });
 
@@ -352,7 +353,7 @@ describe("a Starter Cloud", () => {
   /** What the bot's own turn calls as start_thread, on the turn's own capability. */
   const startThread = async (fromThread: string, title: string, toBotId?: string) => {
     const agents = f.servers(fromThread).agents;
-    const env = agents.env.DUSK_GATE_UPSTREAM ? JSON.parse(agents.env.DUSK_GATE_UPSTREAM).env : agents.env;
+    const env = agents.env?.DUSK_GATE_UPSTREAM ? JSON.parse(agents.env.DUSK_GATE_UPSTREAM).env : agentsEnv(agents);
     return internal(f, "/api/internal/threads", env.DUSK_COMMS_TOKEN, { title, message: `Work on ${title}`, ...(toBotId ? { toBotId } : {}) });
   };
   /** Where a hand-off runs: the teammate's own chat, one chat per bot. */

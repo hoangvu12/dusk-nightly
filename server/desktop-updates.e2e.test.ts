@@ -11,6 +11,7 @@ import { VPS_OUTDATED_HINT } from "./desktop-updates.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { VPS_CONTAINER_LABEL, VPS_MANAGED_LABEL, vpsContainerName } from "./vps-computer.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -190,7 +191,7 @@ describe.skipIf(process.platform === "win32")("a bot's old VPS desktop after an 
     expect(sent.mcpConfig?.mcpServers?.computer, "this computer must not stand in for the VPS").toBeUndefined();
     expect(readFileSync(join(fakeBin, "docker.log"), "utf8")).toContain(`-H ssh://old-vps inspect ${vpsContainerName(bot.id)}`);
     // Nor can the bot pick it: select_computer offers this computer to no bot whose own desktop awaits its update.
-    const token = sent.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN as string;
+    const token = agentsEnv(sent.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN as string;
     const select = (method: "GET" | "POST") => fetch(`${base}/api/internal/computer/select`, {
       method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       ...(method === "POST" ? { body: JSON.stringify({ surface: "auto" }) } : {}),

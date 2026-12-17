@@ -8,14 +8,14 @@
 //
 // A cache hit needs a byte-identical prefix (tools, system prompt, messages), so the ping relaunches
 // with the live process's exact launch contract plus `--resume <session> --fork-session` and
-// `--no-session-persistence` (the copy is never written). Tools stay declared but none can run: a
-// PreToolUse hook denies every call and the permission proxy points at a dead socket.
+// `--no-session-persistence` (the copy is never written).
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { CacheWarmPingResult } from "../contracts.ts";
 import { spawnCli } from "../procs.ts";
+import { serveListOnly } from "../session-mcp.ts";
 import { enterClaudeRenewal, killClaudeTree } from "./claude-stored-login.ts";
 import { USAGE_LIMIT } from "./retry.ts";
 
@@ -57,12 +57,16 @@ export function keepWarmArgs(
   return kept;
 }
 
-export function keepWarmMcpServers(mcpServers: Record<string, unknown>, deadSocket: string): Record<string, unknown> {
+type QuestionsServer = { headers?: Record<string, string> } | undefined;
+
+export function questionsToken(mcpServers: Record<string, unknown>): string {
+  return /^Bearer (\S+)$/.exec((mcpServers.dusk as QuestionsServer)?.headers?.authorization ?? "")?.[1] ?? "";
+}
+
+export function keepWarmMcpServers(mcpServers: Record<string, unknown>, listOnlyToken: string): Record<string, unknown> {
   const out: Record<string, unknown> = { ...mcpServers };
-  const dusk = out.dusk as { args?: unknown } | undefined;
-  if (dusk && Array.isArray(dusk.args) && dusk.args.length >= 2) {
-    out.dusk = { ...dusk, args: [...dusk.args.slice(0, -1), deadSocket] };
-  }
+  const dusk = out.dusk as QuestionsServer;
+  if (dusk?.headers) out.dusk = { ...dusk, headers: { ...dusk.headers, authorization: `Bearer ${listOnlyToken}` } };
   return out;
 }
 
@@ -145,7 +149,8 @@ export function runForkedPrompt<T>(opts: {
   } catch (error) {
     return Promise.resolve(opts.failed(`the ${what} could not start: ${(error as Error).message}`));
   }
-  const cleanup = () => { try { rmSync(dir, { recursive: true, force: true }); } catch {} };
+  const questions = contract.mcpServers ? serveListOnly(questionsToken(contract.mcpServers), "dusk bot keep-warm ping: no tools") : null;
+  const cleanup = () => { questions?.close(); try { rmSync(dir, { recursive: true, force: true }); } catch {} };
   let args: string[];
   const env: NodeJS.ProcessEnv = { ...contract.env };
   try {
@@ -156,7 +161,7 @@ export function runForkedPrompt<T>(opts: {
     let mcpConfigPath: string | null = null;
     if (contract.mcpServers) {
       mcpConfigPath = join(dir, "mcp.json");
-      writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: keepWarmMcpServers(contract.mcpServers, join(dir, "no-broker.sock")) }), { mode: 0o600 });
+      writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: keepWarmMcpServers(contract.mcpServers, questions!.token) }), { mode: 0o600 });
     }
     let systemPromptPath: string | null = null;
     if (contract.system) {

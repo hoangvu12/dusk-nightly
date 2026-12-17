@@ -9,6 +9,7 @@ import { cloudHomePlaceRefusal, cloudPairingSignature, cloudRequestSignature } f
 import { cloudHomePrompt } from "./system-prompt.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const HOST = "dusk-t-0123456789ab.fly.dev";
@@ -358,13 +359,13 @@ it("offers its bots the browser and cloud computers only, and tells them they ca
     expect(systemPrompt).toContain(cloudHomePrompt());
     expect(systemPrompt).not.toContain("list_shared_computers");
     expect(systemPrompt).not.toMatch(/Local VM is an isolated desktop|user's host|host desktop|select an available Local VM/);
-    const agents = mcpConfig.mcpServers.agents;
-    expect(agents.env.DUSK_CLOUD_HOME).toBe("1");
+    const agents = agentsEnv(mcpConfig.mcpServers.agents);
+    expect(agents.DUSK_CLOUD_HOME).toBe("1");
     const preview = (await api("GET", `/api/bots/${botId}/system-prompt`)).body.sections as Array<{ id: string; text: string }>;
     expect(preview.find((section) => section.id === "cloud-home")?.text).toBe(cloudHomePrompt());
     const select = (surface?: string) => fetch(`${base}/api/internal/computer/select`, {
       method: surface === undefined ? "GET" : "POST",
-      headers: { authorization: `Bearer ${agents.env.DUSK_COMMS_TOKEN}`, ...(surface === undefined ? {} : { "content-type": "application/json" }) },
+      headers: { authorization: `Bearer ${agents.DUSK_COMMS_TOKEN}`, ...(surface === undefined ? {} : { "content-type": "application/json" }) },
       ...(surface === undefined ? {} : { body: JSON.stringify({ surface }) }),
     });
     const listed = await (await select()).json() as { canSelect: boolean; options: Array<{ surface: string }> };

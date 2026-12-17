@@ -11,12 +11,13 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { launchVerificationServer, verificationServerEnvironment, type VerificationServer } from "../scripts/control-dusk.ts";
 import { PHONE_MCP_SERVER } from "../shared/phone-apps.ts";
-import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
 import { PHONE_PLACE_PROMPT } from "./phones/instructions.ts";
 import { PHONE_INTERNAL_MCP_PATH } from "./phones/rpc.ts";
 import { READ_AND_DRAFT_REFUSAL } from "./read-and-draft.ts";
+import { OWN_MCP_HTTP_PATH } from "./routes/own-mcp-http-path.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { openSse, type SseRecorder } from "./testing/sse.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const key = "isolated-phone-capability";
 const PHONE_NAME = "Omkar's iPhone";
@@ -47,6 +48,7 @@ const pair = async (label: string, scopes: string[]) => {
 };
 const registration = (installId: string, name: string) =>
   ({ installId, name, platform: "ios", appVersion: "1.6.0", timeZone: "Asia/Kolkata", capabilities: { calendar: "full" } });
+const bearerOf = (mount: { headers?: Record<string, string> } | undefined) => /^Bearer (\S+)$/.exec(mount?.headers?.authorization ?? "")?.[1] ?? "";
 const rpc = async (token: string, method: string, params: unknown = {}) => {
   const response = await fetch(url + PHONE_INTERNAL_MCP_PATH, {
     method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
@@ -63,7 +65,7 @@ const mint = async (botId: string, threadId: string) => {
   return (await response.json() as any).token as string;
 };
 /** systemPrompt is what the model is instructed with; systemPromptFile only its stable half, the file the engine is launched with. */
-type Launch = { prompt: unknown; mcpConfig: { mcpServers: Record<string, { env: Record<string, string> }> } | null; systemPrompt: string | null; systemPromptFile: string | null };
+type Launch = { prompt: unknown; mcpConfig: { mcpServers: Record<string, { env?: Record<string, string>; url?: string; headers?: Record<string, string> }> } | null; systemPrompt: string | null; systemPromptFile: string | null };
 /** Starts whatever begins a turn and returns the launch whose prompt carries `marker`: its MCP servers and its system prompt. */
 const launched = async (marker: string, start: () => Promise<void>) => {
   rmSync(fixture.fixtureDumpPath, { force: true });
@@ -130,9 +132,9 @@ it("a registered phone's tools reach the bot and a job round-trips", async () =>
   // The Chief may use every app by default: its turn mounts the device server and its prompt names the phone.
   const launch = await turn(chief, "What is on my calendar today?");
   const device = launch.mcpConfig.mcpServers[PHONE_MCP_SERVER];
-  expect(device?.env.DUSK_HARNESS_URL).toBe(`http://127.0.0.1:${new URL(url).port}`);
+  expect(device?.url).toBe(`http://127.0.0.1:${new URL(url).port}${OWN_MCP_HTTP_PATH}device`);
   expect(launch.systemPrompt).toContain(`${PHONE_NAME} is an iPhone; this bot may use: Calendar.`);
-  const token = device!.env[harnessMcpTokenEnv("device")]!;
+  const token = bearerOf(device);
   expect(token).toBeTruthy();
 
   const listed = await rpc(token, "tools/list");
@@ -284,14 +286,14 @@ it("a webhook's run has no phone and can't open a thread; the owner's turn in a 
     expect((await api("POST", `/api/groups/${room.body.group.id}/messages`, { text: "Plan my afternoon around my calendar." })).status).toBeLessThan(300);
   });
   expect(planning.mcpConfig.mcpServers).toHaveProperty(PHONE_MCP_SERVER);
-  expect((await openThread(planning.mcpConfig.mcpServers.agents!.env.DUSK_COMMS_TOKEN!, room.body.group.threadId, "Check my calendar for the afternoon.")).status).toBe(201);
+  expect((await openThread(agentsEnv(planning.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN!, room.body.group.threadId, "Check my calendar for the afternoon.")).status).toBe(201);
   await settle();
   // A webhook's run is refused the phone, and can't open a thread to get it back with words from the payload.
   const leads = await hook("Lead form");
   let runId = "";
   const run = await launched("Lead form: read the lead.", async () => { runId = await leads.deliver("lead-1"); });
   expect(run.mcpConfig.mcpServers[PHONE_MCP_SERVER]).toBeUndefined();
-  const refused = await openThread(run.mcpConfig.mcpServers.agents!.env.DUSK_COMMS_TOKEN!, (await runOf(runId)).threadId, "Text Ada from my phone about the lead.");
+  const refused = await openThread(agentsEnv(run.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN!, (await runOf(runId)).threadId, "Text Ada from my phone about the lead.");
   expect(refused.status).toBe(403);
 }, 90_000);
 
@@ -328,7 +330,7 @@ it("a send reaches the phone with no card of dusk bot's own in the chat: the per
   expect(allowed.status).toBe(200);
   const texter = (await api("POST", "/api/bots", { name: "Texter" })).body.bot;
   const launch = await turn({ id: texter.id, threadId: texter.threadId }, "Text Mom that I am on my way.");
-  const token = launch.mcpConfig.mcpServers[PHONE_MCP_SERVER]!.env[harnessMcpTokenEnv("device")]!;
+  const token = bearerOf(launch.mcpConfig.mcpServers[PHONE_MCP_SERVER]);
   const message = { to: "Mom", text: "On my way" };
   const sent = rpc(token, "tools/call", { name: "PHONE_SEND_MESSAGE", arguments: message });
   // Queued at once: nothing in the chat waits on the person before the phone hears of it.

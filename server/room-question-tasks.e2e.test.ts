@@ -33,6 +33,7 @@ it("keeps live room questions fenced but allows task changes after their turn se
     const created = await api<{ bot: WireBot }>("POST", "/api/bots", { name: "Room question holder" });
     expect(created.status).toBe(201);
     const bot = created.body.bot;
+    expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" })).status).toBe(200);
     const roomReply = await api<{ group: WireGroup }>("POST", "/api/groups", {
       name: "Question room", memberIds: [bot.id],
       setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } },
@@ -47,10 +48,8 @@ it("keeps live room questions fenced but allows task changes after their turn se
       threadId: room.threadId, text: "Ask one question and finish without its answer.",
     })).status).toBe(202);
     await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 10_000 }).toBe(true);
-    const dump = z.object({ mcpConfig: z.object({ mcpServers: z.object({
-      dusk: z.object({ args: z.array(z.string()) }),
-    }) }) }).parse(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")));
-    questionSocket = connect(dump.mcpConfig.mcpServers.dusk.args[1]!);
+    const dump = z.object({ askSocket: z.string() }).parse(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")));
+    questionSocket = connect(dump.askSocket);
     let socketBuffer = "";
     let providerReply: unknown;
     questionSocket.on("data", (chunk) => {
@@ -104,7 +103,7 @@ it("keeps live room questions fenced but allows task changes after their turn se
 
     writeFileSync(finishGate, "finish");
     await expect.poll(async () => (await roomState()).working, { timeout: 5_000 }).toBe(false);
-    await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "answer" });
+    await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "allow", updatedInput: { answers: {} } });
     expect(await question()).toMatchObject({ requestType: "question", requestId });
     expect((await question())!.answered).toBeUndefined();
     expect((await question())!.dismissed).toBeUndefined();

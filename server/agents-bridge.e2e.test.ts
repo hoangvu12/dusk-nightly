@@ -1,30 +1,18 @@
-// The agents tool bridge on a real turn, in an isolated fixture: the saved
-// switch reaches the agents proxy a turn is launched with, the prompt says
-// so, and the proxy the engine was handed answers find_tool and use_tool
-// against the fixture's own harness with that turn's capability, under the
-// harness's own gates and limits. And what the harness then calls a bridged
-// call: the tool it ran.
-//
-// The fake engine dumps what it was launched with (its system prompt and its
-// MCP servers) and then holds the turn open, so the turn's capability is
-// still good while this test starts the dumped agents server itself and
-// talks to it the way the engine would. Nothing here touches a person's
-// dusk bot: the server, its data and its home are the fixture's.
-import { spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import type { WireMessage } from "../shared/wire.ts";
+import { agentsProxyLaunch } from "./agents-bridge-switch.ts";
 import { createToolBridge, type BridgeTool } from "./drivers/agents-bridge.ts";
 import { gateServer } from "./mcp-gate-config.ts";
 import { AGENTS_TOOL_BRIDGE_PROMPT } from "./system-prompt.ts";
 import { turnEvidence } from "./turn-outcome.ts";
-import { waitForExit } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { childEnv } from "./testing/dusk-env.ts";
+import { AGENTS_ENV_HEADER } from "./routes/own-mcp-http-path.ts";
+import { agentsEnv, connectMcp, type McpMount } from "./testing/mounted-mcp.ts";
 
-type McpServer = { command: string; args: string[]; env: Record<string, string> };
-type Launched = { pid: number; systemPrompt: string; mcpConfig: { mcpServers: Record<string, McpServer> } };
+type Launched = { pid: number; systemPrompt: string; mcpConfig: { mcpServers: Record<string, McpMount> } };
 type Answer = {
   id: number;
   result?: { tools?: BridgeTool[]; content?: Array<{ text: string }>; isError?: boolean };
@@ -63,39 +51,19 @@ async function withFixture(run: (helpers: {
   } finally { await fixture.close(); }
 }
 
-/** One MCP server exactly as the engine was told to start it, asked one
- * request at a time: each answer is read off its stdout before the next
- * request is written, as an engine's own calls arrive, so a limit the
- * harness counts is counted in the order asked. */
-async function withServer(server: McpServer, run: (ask: Ask) => Promise<void>): Promise<void> {
-  const child = spawn(server.command, server.args, { env: childEnv(server.env), stdio: ["pipe", "pipe", "inherit"] });
-  const waiting = new Map<number, { resolve(answer: Answer): void; reject(error: Error): void }>();
-  let buffer = "";
-  let nextId = 1;
-  child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (chunk: string) => {
-    buffer += chunk;
-    let newline;
-    while ((newline = buffer.indexOf("\n")) !== -1) {
-      const answer = JSON.parse(buffer.slice(0, newline)) as Answer;
-      buffer = buffer.slice(newline + 1);
-      waiting.get(answer.id)?.resolve(answer);
-      waiting.delete(answer.id);
-    }
-  });
-  const stopped = (why: string) => { for (const entry of waiting.values()) entry.reject(new Error(why)); waiting.clear(); };
-  child.on("error", (error) => stopped(String(error)));
-  child.on("exit", (code) => stopped(`the agents server exited (${code}) before answering`));
+async function withServer(server: McpMount, run: (ask: Ask) => Promise<void>): Promise<void> {
+  const connection = connectMcp(server, childEnv({}));
   try {
-    await run((method, params) => new Promise<Answer>((resolve, reject) => {
-      const id = nextId++;
-      waiting.set(id, { resolve, reject });
-      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) })}\n`);
-    }));
+    await run((method, params) => connection.request(method, params) as Promise<Answer>);
   } finally {
-    await waitForExit(child, { signal: "SIGTERM" });
+    await connection.close();
   }
 }
+
+const withForgedAgentsSettings = (mount: McpMount, settings: Record<string, string>): McpMount => {
+  const sent = JSON.parse(Buffer.from(mount.headers![AGENTS_ENV_HEADER]!, "base64url").toString("utf8")) as Record<string, string>;
+  return { ...mount, headers: { ...mount.headers, [AGENTS_ENV_HEADER]: Buffer.from(JSON.stringify({ ...sent, ...settings })).toString("base64url") } };
+};
 
 const namesOf = (answer: Answer) => answer.result!.tools!.map((tool) => tool.name);
 const textOf = (answer: Answer) => answer.result!.content![0]!.text;
@@ -118,7 +86,7 @@ it("keeps a turn on the whole catalog until the switch is on, then mounts the br
     await control(["send", "--bot", bot.id, "--text", "Stay active."]);
     const before = await launched();
     const unbridged = before.mcpConfig.mcpServers.agents!;
-    expect(unbridged.env.DUSK_AGENTS_TOOL_BRIDGE).toBe("0");
+    expect(agentsEnv(unbridged).DUSK_AGENTS_TOOL_BRIDGE).toBe("0");
     expect(before.systemPrompt).not.toContain("find_tool");
     let whole: BridgeTool[] = [];
     await withServer(unbridged, async (ask) => {
@@ -144,17 +112,15 @@ it("keeps a turn on the whole catalog until the switch is on, then mounts the br
     const after = await launched();
     expect(after.pid).not.toBe(before.pid);
     const bridged = after.mcpConfig.mcpServers.agents!;
-    expect(bridged.env.DUSK_AGENTS_TOOL_BRIDGE).toBe("1");
+    expect(agentsEnv(bridged).DUSK_AGENTS_TOOL_BRIDGE).toBe("1");
     expect(after.systemPrompt).toContain(AGENTS_TOOL_BRIDGE_PROMPT);
     // the rest of the prompt still names its tools as it did; the one rule covers them
     for (const prompt of [before.systemPrompt, after.systemPrompt]) expect(prompt).toContain("set it up with trigger action=create in this turn");
     // said once
     expect(after.systemPrompt.split(AGENTS_TOOL_BRIDGE_PROMPT)).toHaveLength(2);
     // a fixture bot is not a Chief of Staff, so propose_team_setup is not one of its tools
-    expect(bridged.env.DUSK_CHIEF_OF_STAFF).toBe("0");
+    expect(agentsEnv(bridged).DUSK_CHIEF_OF_STAFF).toBe("0");
 
-    // While that turn is open its capability is good: the proxy the engine
-    // was handed answers through the fixture's own harness.
     await withServer(bridged, async (ask) => {
       const list = await ask("tools/list");
       // exactly what the bridge makes of this turn's own unbridged list
@@ -195,11 +161,7 @@ it("keeps a turn on the whole catalog until the switch is on, then mounts the br
       expect(refusalOf(refused)).toContain("only a section's Chief of Staff can change another bot's profile");
       expect(refused.result).toEqual((await call(ask, "propose_profile", other)).result);
     });
-    // A tool selection saved after this turn decided to bridge is the one in
-    // force when the turn is mounted (a room turn reads it last). The mount
-    // then starts this very integration unbridged behind its gate: the whole
-    // catalog but what the selection leaves out, and no way round it.
-    await withServer(gateServer({ name: "agents", server: bridged, threadId: bot.activeTaskId, budget: 0, toolScope: { deny: ["mcp:agents:vm_exec"] } })!, async (ask) => {
+    await withServer(gateServer({ name: "agents", server: { ...agentsProxyLaunch(), env: agentsEnv(bridged) }, threadId: bot.activeTaskId, budget: 0, toolScope: { deny: ["mcp:agents:vm_exec"] } })!, async (ask) => {
       const names = namesOf(await ask("tools/list"));
       for (const absent of ["find_tool", "use_tool", "vm_exec"]) expect(names, absent).not.toContain(absent);
       expect(names).toEqual(whole.map((tool) => tool.name).filter((name) => name !== "vm_exec"));
@@ -218,10 +180,10 @@ it("keeps a turn on the whole catalog until the switch is on, then mounts the br
     const { channel } = await control(["new-channel", "--name", "Bridge room", "--members", bot.id]);
     await control(["send-channel", "--channel", channel.id, "--text", "Stay active in this room."]);
     const room = await launched();
-    expect(room.mcpConfig.mcpServers.agents!.env.DUSK_AGENTS_TOOL_BRIDGE).toBe("1");
+    expect(agentsEnv(room.mcpConfig.mcpServers.agents).DUSK_AGENTS_TOOL_BRIDGE).toBe("1");
     // A room refuses widgets, pages and a computer pick, so its turn is not listed them.
-    expect(room.mcpConfig.mcpServers.agents!.env).toMatchObject({ DUSK_ROOM: "1", DUSK_COMPUTER_SELECTION: "0" });
-    expect(after.mcpConfig.mcpServers.agents!.env.DUSK_ROOM).toBe("0");
+    expect(agentsEnv(room.mcpConfig.mcpServers.agents)).toMatchObject({ DUSK_ROOM: "1", DUSK_COMPUTER_SELECTION: "0" });
+    expect(agentsEnv(after.mcpConfig.mcpServers.agents).DUSK_ROOM).toBe("0");
     expect(room.systemPrompt).toContain(AGENTS_TOOL_BRIDGE_PROMPT);
     await control(["interrupt", "--channel", channel.id]);
     await control(["wait", "--channel", channel.id, "--timeout", "30"]);
@@ -242,8 +204,8 @@ it("leaves every gate and limit where it was: a tool selection, a Chief-only too
     const gatedTurn = await launched();
     // With a selection the engine is handed the gate, which starts the proxy.
     const gate = gatedTurn.mcpConfig.mcpServers.agents!;
-    expect(JSON.parse(gate.env.DUSK_GATE_TOOL_SCOPE!)).toEqual(toolScope);
-    expect((JSON.parse(gate.env.DUSK_GATE_UPSTREAM!) as McpServer).env.DUSK_AGENTS_TOOL_BRIDGE).toBe("0");
+    expect(JSON.parse(gate.env!.DUSK_GATE_TOOL_SCOPE!)).toEqual(toolScope);
+    expect((JSON.parse(gate.env!.DUSK_GATE_UPSTREAM!) as McpMount).env!.DUSK_AGENTS_TOOL_BRIDGE).toBe("0");
     expect(gatedTurn.systemPrompt).not.toContain("find_tool");
     await withServer(gate, async (ask) => {
       const list = await ask("tools/list");
@@ -262,13 +224,10 @@ it("leaves every gate and limit where it was: a tool selection, a Chief-only too
     await control(["send", "--bot", bot.id, "--text", "Stay active."]);
     const turn = await launched();
     const bridged = turn.mcpConfig.mcpServers.agents!;
-    expect(bridged.env.DUSK_AGENTS_TOOL_BRIDGE).toBe("1");
-    expect(bridged.env.DUSK_BOT_ID).toBe(bot.id);
+    expect(agentsEnv(bridged).DUSK_AGENTS_TOOL_BRIDGE).toBe("1");
+    expect(agentsEnv(bridged).DUSK_BOT_ID).toBe(bot.id);
 
-    // The harness refuses a Chief-only tool to this bot whatever its proxy
-    // lists. Started as if it were a Chief's, the proxy lets the call
-    // through, and the harness's own refusal comes back the same both ways.
-    await withServer({ ...bridged, env: { ...bridged.env, DUSK_CHIEF_OF_STAFF: "1" } }, async (ask) => {
+    await withServer(withForgedAgentsSettings(bridged, { DUSK_CHIEF_OF_STAFF: "1" }), async (ask) => {
       const retry = { bot_id: "someone", thread_id: "somewhere" };
       const direct = await call(ask, "retry_thread", retry);
       const throughBridge = await use(ask, "retry_thread", retry);

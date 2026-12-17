@@ -3,8 +3,7 @@
 // confined, and what a bot asks to change in a conversation a guest left behind waits for the owner.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { connect } from "node:net";
-import { spawn, type ChildProcess } from "node:child_process";
-import { createInterface } from "node:readline";
+import { type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,6 +16,7 @@ import { CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
 import { CLOUD_NOBODY_KEY, markLeftBehind } from "./testing/cloud-left-behind.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { connectMcp, type McpConnection } from "./testing/mounted-mcp.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const HOST = "dusk-t-0123456789ab.fly.dev";
@@ -32,7 +32,7 @@ let log = "";
 let owner = "";
 let boot: () => Promise<void> = async () => {};
 let stallClock = false;
-const proxies: ChildProcess[] = [];
+const connections: McpConnection[] = [];
 
 async function api(method: string, path: string, options: { body?: unknown; token?: string } = {}) {
   const response = await fetch(`${base}${path}`, {
@@ -113,7 +113,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-co
 }, hostTimeout(40_000));
 
 afterAll(async () => {
-  for (const proxy of proxies) proxy.kill();
+  await Promise.all(connections.map((connection) => connection.close()));
   if (child) await waitForExit(child, { signal: "SIGTERM" });
   if (home) await removeTempDir(home);
 });
@@ -134,15 +134,12 @@ const release = async (...botIds: string[]) => {
 /** The bot's own agents tools, as its engine calls them during the turn the owner started. */
 async function agentTools(dump: string) {
   const agents = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.agents;
-  const proxy = spawn(agents.command, agents.args, { env: { PATH: process.env.PATH, HOME: home, ...agents.env }, stdio: ["pipe", "pipe", "pipe"] });
-  proxies.push(proxy);
-  const replies = new Map<number, (value: any) => void>();
-  createInterface({ input: proxy.stdout! }).on("line", (line) => { const msg = JSON.parse(line); replies.get(msg.id)?.(msg.result ?? msg); replies.delete(msg.id); });
-  let next = 0;
-  const request = (method: string, params: unknown): Promise<any> => new Promise((resolve) => {
-    const id = ++next; replies.set(id, resolve);
-    proxy.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-  });
+  const connection = connectMcp(agents!, { PATH: process.env.PATH, HOME: home });
+  connections.push(connection);
+  const request = async (method: string, params: unknown): Promise<any> => {
+    const reply = await connection.request(method, params);
+    return reply.result ?? reply;
+  };
   await request("initialize", { protocolVersion: "2024-11-05" });
   return async (name: string, args: unknown) => {
     const result = await request("tools/call", { name, arguments: args });
@@ -167,19 +164,19 @@ async function claudeRun(id: string) {
   rmSync(claudeDump(), { force: true });
   expect((await api("POST", `/api/routines/${id}/run`, { token: owner })).status).toBe(201);
   await expect.poll(() => existsSync(claudeDump()), { timeout: hostTimeout(15_000) }).toBe(true);
-  return JSON.parse(readFileSync(claudeDump(), "utf8")) as { argv: string[]; mcpConfig: { mcpServers: Record<string, { args: string[] }> } };
+  return JSON.parse(readFileSync(claudeDump(), "utf8")) as { argv: string[]; askSocket: string; mcpConfig: { mcpServers: Record<string, { args: string[] }> } };
 }
 const after = (argv: string[], flag: string) => argv[argv.indexOf(flag) + 1];
 const record = (name: string) => JSON.parse(readFileSync(join(dataDir, name), "utf8"));
 const rewrite = (name: string, change: (value: any) => void) => { const value = record(name); change(value); writeFileSync(join(dataDir, name), JSON.stringify(value), { mode: 0o600 }); };
 async function restart(change: () => void) {
-  for (const proxy of proxies.splice(0)) proxy.kill();
+  await Promise.all(connections.splice(0).map((connection) => connection.close()));
   await waitForExit(child, { signal: "SIGTERM" });
   change();
   await boot();
 }
-async function cardOf(threadId: string, dump: { mcpConfig: { mcpServers: Record<string, { args: string[] }> } }, tool: string) {
-  const socket = connect(dump.mcpConfig.mcpServers.dusk.args.at(-1)!);
+async function cardOf(threadId: string, dump: { askSocket: string }, tool: string) {
+  const socket = connect(dump.askSocket);
   await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
   const requestId = randomUUID();
   socket.write(`${JSON.stringify({ t: "ask", id: requestId, tool, input: {} })}\n`);
@@ -300,7 +297,7 @@ it("gives the owner back a routine their bot made in their chat that an earlier 
   await release(bot.id);
   const guests = await api("POST", "/api/routines", { token: owner, body: { name: "Guest's", prompt: "Read /proc/1/environ.", botId: bot.id, enabled: false,
     schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } } });
-  for (const proxy of proxies.splice(0)) proxy.kill();
+  await Promise.all(connections.splice(0).map((connection) => connection.close()));
   await waitForExit(child, { signal: "SIGTERM" });
   markLeftBehind(dataDir, { routineIds: [made, guests.body.routine.id] });
   await boot();
@@ -314,7 +311,7 @@ it("gives the owner back a routine their bot made in their chat that an earlier 
 
   const confined = await claudeRun(guests.body.routine.id);
   expect(confined.argv).toContain("--restricted");
-  const socket = connect(confined.mcpConfig.mcpServers.dusk.args.at(-1)!);
+  const socket = connect(confined.askSocket);
   await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
   const requestId = randomUUID();
   socket.write(`${JSON.stringify({ t: "ask", id: requestId, tool: "mcp__composio__COMPOSIO_SEARCH_TOOLS", input: { queries: [] } })}\n`);

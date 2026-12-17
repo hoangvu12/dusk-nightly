@@ -31,8 +31,9 @@ async function fixture(test: (f: any) => Promise<void>, { thisComputer = false }
       'import { appendFileSync, readFileSync } from "node:fs";',
       "const argv = process.argv.slice(2);",
       "const after = (flag) => { const i = argv.indexOf(flag); return i === -1 ? null : argv[i + 1] ?? null; };",
+      `import { agentsEnv } from ${JSON.stringify(pathToFileURL(fileURLToPath(new URL("./testing/mounted-mcp.ts", import.meta.url))).href)};`,
       'let servers = {}; try { servers = JSON.parse(readFileSync(after("--mcp-config"), "utf8")).mcpServers ?? {}; } catch {}',
-      `if (after("--resume") || after("--session-id")) appendFileSync(${JSON.stringify(launchesPath)}, JSON.stringify({ resume: after("--resume"), servers: Object.keys(servers), token: servers.agents?.env?.DUSK_COMMS_TOKEN ?? null, control: servers.computer?.env?.DUSK_CONTROL_TOKEN ?? null }) + "\\n");`,
+      `if (after("--resume") || after("--session-id")) appendFileSync(${JSON.stringify(launchesPath)}, JSON.stringify({ resume: after("--resume"), servers: Object.keys(servers), token: agentsEnv(servers.agents).DUSK_COMMS_TOKEN ?? null, control: servers.computer?.env?.DUSK_CONTROL_TOKEN ?? null }) + "\\n");`,
       `await import(${JSON.stringify(pathToFileURL(fileURLToPath(new URL("./testing/fake-claude-cli.ts", import.meta.url))).href)});`,
     ].join("\n"), { mode: 0o700 });
     const browser = join(dataDir, "agent-browser.mjs");

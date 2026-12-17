@@ -120,7 +120,6 @@
   "server.retry.why.toolCall": "AI 使用工具的方式出了問題。",
   "server.retry.why.signIn": "AI 的登入狀態當時正在更新。",
   "server.retry.why.other": "AI 沒有正常回覆。",
-  "server.claude.approvalChannel": "無法開始回覆：dusk bot 無法開啟用來徵求你同意的私人通道。請重試，如果問題持續發生，請重新啟動 dusk bot。",
   "server.incidents.where.room": "在房間「{room}」中",
   "server.problem.failed": "{bot} 遇到問題：{where}的執行失敗了",
   "server.problem.failedWhy": "{bot} 遇到問題：{where}的執行失敗了：「{detail}」",

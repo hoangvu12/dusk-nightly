@@ -23,6 +23,7 @@ it("stops waiting on a question the person moved on from: their next message clo
   console.log(`moved-on question fixture: ${fixture.info.logPath}`);
   try {
     const bot = (await cli("new-bot", "--name", "Juno")).bot;
+    expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" })).status).toBe(200);
     const profile = async () => (await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: any) => candidate.id === bot.id);
     const threadId = (await profile()).threadId as string;
     const messages = async () => (await api("GET", `/api/threads/${threadId}/messages`)).body.messages as any[];
@@ -31,10 +32,10 @@ it("stops waiting on a question the person moved on from: their next message clo
     expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Set up my craft fair trip" })).status).toBeLessThan(300);
     await expect.poll(async () => (await state()).busy, { timeout: 15_000 }).toBe(true);
     await expect.poll(() => {
-      try { return JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig?.mcpServers?.dusk?.args[1]; }
+      try { return JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).askSocket; }
       catch { return undefined; }
     }, { timeout: 5_000 }).toEqual(expect.any(String));
-    socket = connect(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.dusk.args[1]);
+    socket = connect(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).askSocket);
     socket.on("error", () => {});
     await new Promise<void>((resolve, reject) => {
       socket!.once("connect", resolve);

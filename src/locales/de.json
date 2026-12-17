@@ -218,7 +218,6 @@
   "server.retry.why.toolCall": "Die KI hat versucht, ein Werkzeug zu verwenden, aber der Aufruf hat nicht funktioniert.",
   "server.retry.why.signIn": "Die Anmeldung bei der KI wurde gerade erneuert.",
   "server.retry.why.other": "Die KI hat nicht richtig geantwortet.",
-  "server.claude.approvalChannel": "Diese Antwort konnte nicht gestartet werden: dusk bot konnte den privaten Kanal nicht öffnen, über den du um Zustimmung gebeten wirst. Versuch es erneut. Wenn das weiterhin passiert, starte dusk bot neu.",
   "server.incidents.where.room": "im Raum „{room}“",
   "server.problem.failed": "{bot} hatte ein Problem: Die Ausführung {where} ist fehlgeschlagen",
   "server.problem.failedWhy": "{bot} hatte ein Problem: Die Ausführung {where} ist fehlgeschlagen: „{detail}“",

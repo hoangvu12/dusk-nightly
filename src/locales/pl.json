@@ -65,7 +65,6 @@
   "server.retry.why.toolCall": "AI próbowała użyć narzędzia w sposób, który nie zadziałał.",
   "server.retry.why.signIn": "Trwało odświeżanie logowania do AI.",
   "server.retry.why.other": "AI nie odpowiedziała prawidłowo.",
-  "server.claude.approvalChannel": "Nie udało się rozpocząć tej odpowiedzi: dusk bot nie mógł otworzyć prywatnego kanału, którego używa, by poprosić Cię o zgodę. Spróbuj ponownie, a jeśli problem będzie się powtarzał, uruchom ponownie dusk bot.",
   "server.batch.paused": "Wstrzymano przy {progress}: strona poprosiła o zwolnienie, wznowienie za około {minutes} min",
   "server.reports.sent": "Wysłano do zespołu Dusk (zgłoszenie {report}). Zespół dusk dostanie je e-mailem.",
   "server.reports.sentReply": "Wysłano do zespołu Dusk (zgłoszenie {report}). Zespół dusk dostanie je e-mailem i odpowie na adres {contact}.",

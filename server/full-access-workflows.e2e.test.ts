@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 it("applies requested Full Access workflows through MCP without duplicate approvals, and the same changes apply in an Ask task with Undo", async () => {
   const fixture = await launchVerificationServer({}, undefined, undefined, undefined, { scripted: true });
@@ -183,9 +184,9 @@ it("applies requested Full Access workflows through MCP without duplicate approv
       .toEqual(["schedule_routine:auto-approved:full-access", "stage_skill:auto-approved:full-access", "update_profile:auto-approved:full-access"]);
 
     const dump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
-    const lateToken = dump.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN;
+    const lateToken = agentsEnv(dump.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
     // the bearer is stable per thread, so it is only stale while no turn of that thread runs
-    expect(dump.mcpConfig.mcpServers.agents.env.DUSK_THREAD_ID).toBe(chief.activeTaskId);
+    expect(agentsEnv(dump.mcpConfig.mcpServers.agents).DUSK_THREAD_ID).toBe(chief.activeTaskId);
     expect((await bots()).find(bot => bot.id === chief.id)?.busy).toBe(false);
     await api("POST", "/api/internal/team-setup-requests", { plan: { reason: "Late fixture token", operations: [specialist("Must not exist", "Operations")] } }, 401, lateToken);
 

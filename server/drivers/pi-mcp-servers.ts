@@ -5,6 +5,8 @@ import type { SendTurnInput } from "../contracts.ts";
 import { appMountFor, customServerGate, gateServer, mcpStdioServer } from "../mcp-gate-config.ts";
 import { remoteMcpSpec } from "../mcp-http.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts";
+import { botBox } from "../bot-box/box.ts";
+import { ownMcpOverHttp } from "./turn-mcp.ts";
 
 const NODE_ENV_FLAG = { ELECTRON_RUN_AS_NODE: "1" };
 
@@ -43,7 +45,8 @@ export function buildMcpServers(turn: SendTurnInput): Record<string, unknown> | 
     const stdio = gated ?? mcpStdioServer(server, { nodeEnv: NODE_ENV_FLAG, ...(directory ? { directory: { name } } : {}) });
     if (!stdio) throw new Error("Pi MCP server configuration is invalid");
     const original = server as { scope?: string };
-    servers[name] = { ...stdio, ...(original.scope ? { scope: original.scope } : {}), ...(directory ? { directory: true } : {}) };
+    const own = name === "agents" && botBox.enabled() ? null : ownMcpOverHttp({ name, command: stdio.command, args: stdio.args ?? [], env: stdio.env ?? {} });
+    servers[name] = { ...(own ?? stdio), ...(original.scope ? { scope: original.scope } : {}), ...(directory ? { directory: true } : {}) };
   }
   return Object.keys(servers).length ? servers : null;
 }

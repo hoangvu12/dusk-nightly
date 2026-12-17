@@ -1,7 +1,5 @@
-// The fake Claude CLI in `slow` mode holds the turn behind a gate; the test drives the broker directly, as the permission proxy does. POSIX-gated.
 import { spawn, type ChildProcess } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { launchDumpHolding } from "./testing/launch-dumps.ts";
 import { freePortBlock } from "./testing/ports.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -20,6 +19,7 @@ let home = "";
 let base = "";
 let stderr = "";
 let finishGate = "";
+let launches = "";
 
 const api = async (method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> => {
   const res = await fetch(`${base}${path}`, {
@@ -33,27 +33,14 @@ const getBot = async (id: string) => (await api("GET", "/api/bots?messages=0")).
 const threadMessages = async (threadId: string): Promise<Array<{ kind: string; card?: { requestId?: string; answered?: string } }>> =>
   (await api("GET", `/api/threads/${threadId}/messages`)).body.messages ?? [];
 
-/** Duplicated, not imported: DATA_DIR there is fixed at import time from this process's HOME. Keep in lockstep with claude.ts. */
-function brokerCandidates(threadId: string, botId: string): string[] {
-  const dataDir = join(home, ".duskbot");
-  const prefix = threadId.replace(/[^\w-]/g, "").slice(0, 4);
-  const digest = createHash("sha256").update(`${botId}\0${threadId}`).digest("hex").slice(0, 4);
-  const scope = createHash("sha256").update(`${dataDir}\0${child.pid}\0${botId}\0${threadId}`).digest("hex").slice(0, 16);
-  return [join(dataDir, `perm-${prefix}${digest}.sock`), join(tmpdir(), `dusk-perm-${scope}.sock`)];
-}
-
-async function connectBroker(threadId: string, botId: string): Promise<Socket> {
-  await expect.poll(() => brokerCandidates(threadId, botId).some((path) => existsSync(path)), { timeout: 20_000 }).toBe(true);
-  for (const path of brokerCandidates(threadId, botId)) {
-    if (!existsSync(path)) continue;
-    const socket = await new Promise<Socket | null>((resolve) => {
-      const conn = connect(path);
-      conn.once("connect", () => resolve(conn));
-      conn.once("error", () => resolve(null));
-    });
-    if (socket) return socket;
-  }
-  throw new Error(`no broker socket among ${brokerCandidates(threadId, botId).join(", ")}`);
+async function connectAsks(prompt: string): Promise<Socket> {
+  let path: string | null = null;
+  await expect.poll(() => (path = launchDumpHolding(launches, prompt)?.askSocket ?? null), { timeout: 20_000 }).toBeTruthy();
+  return new Promise((resolve, reject) => {
+    const conn = connect(path!);
+    conn.once("connect", () => resolve(conn));
+    conn.once("error", reject);
+  });
 }
 
 function ask(conn: Socket, id: string, command: string): { answered: () => boolean } {
@@ -79,12 +66,13 @@ posixOnly("a steered message does not lift the unattended mark on its own", () =
     const data = join(home, ".duskbot");
     mkdirSync(data, { recursive: true });
     finishGate = join(home, "finish.gate");
+    launches = join(home, "launches");
+    mkdirSync(launches);
     writeFileSync(join(data, "config.json"), JSON.stringify({
       instances: {
         claude: {
           driver: "claudeAgent",
-          environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: finishGate },
-          // acceptEdits: permission asks reach the broker, where a real tool call's ask would arrive.
+          environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: finishGate, FAKE_CLAUDE_DUMP_DIR: launches },
           config: { cli: FAKE_CLAUDE, permissionMode: "acceptEdits" },
         },
       },
@@ -99,8 +87,6 @@ posixOnly("a steered message does not lift the unattended mark on its own", () =
         USERPROFILE: home,
         DUSK_PORT: String(port),
         DUSK_WEBHOOK_PORT: String(port + 1),
-        // Under a deep HOME the broker falls back to os.tmpdir(); the child has to agree with this process about where that is.
-        TMPDIR: tmpdir(),
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -156,7 +142,7 @@ posixOnly("a steered message does not lift the unattended mark on its own", () =
       timeout: 20_000,
     }).toBe(true);
 
-    const conn = await connectBroker(runThreadId, bot.id);
+    const conn = await connectAsks("Handle the incoming build event");
     try {
       const steer = await api("POST", `/api/bots/${bot.id}/messages`, { text: "continue", threadId: runThreadId });
       expect(steer.status).toBe(202);

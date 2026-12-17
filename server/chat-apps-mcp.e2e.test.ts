@@ -12,6 +12,7 @@ import { APP_EXTENSION_KEY } from "../shared/app.ts";
 import { CSP_META_PREFIX } from "../shared/app-frame/document.ts";
 import { APP_ONLY_REFUSAL } from "./mcp-app-observer.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const FAKE_APP = fileURLToPath(new URL("./testing/fake-stdio-app-server.ts", import.meta.url));
 const BOARD_URI = "ui://fake-app/board.html";
@@ -52,7 +53,7 @@ it("learns a server's apps, observes its tool call into an app row, and runs its
       try { mounts = dump().mcpConfig.mcpServers; } catch { return false; }
       return Boolean(mounts?.agents && mounts?.board);
     }, { timeout: 15_000 }).toBe(true);
-    const token: string = mounts.agents.env.DUSK_COMMS_TOKEN;
+    const token: string = agentsEnv(mounts.agents).DUSK_COMMS_TOKEN;
     expect(mounts.board.args[0]).toContain("mcp-gate");
     expect(JSON.parse(mounts.board.env.DUSK_GATE_APPS)).toEqual({ server: "board", harnessUrl: fixture.info.url, token, extension: true });
 

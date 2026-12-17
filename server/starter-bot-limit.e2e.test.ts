@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cloudPairingSignature, cloudRequestSignature } from "./cloud-home.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const HOST = "dusk-t-0123456789ab.fly.dev";
@@ -110,7 +111,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     expect(sent.status, JSON.stringify(sent.body)).toBe(202);
     await expect.poll(() => existsSync(this.dump), { timeout: 20_000 }).toBe(true);
     const agents = JSON.parse(readFileSync(this.dump, "utf8")).mcpConfig.mcpServers.agents;
-    const env = agents.env.DUSK_GATE_UPSTREAM ? JSON.parse(agents.env.DUSK_GATE_UPSTREAM).env : agents.env;
+    const env = agents.env?.DUSK_GATE_UPSTREAM ? JSON.parse(agents.env.DUSK_GATE_UPSTREAM).env : agentsEnv(agents);
     return { chief, token: env.DUSK_COMMS_TOKEN as string };
   }
   async internal(path: string, token: string, body: unknown) {

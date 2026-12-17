@@ -90,16 +90,17 @@ function listen(token: string): Frame[] {
 /** The notifications about `bot`'s asks: each reaches its person from their inbox, titled with the bot that asked. */
 const notified = (frames: Frame[], kind: string, bot: Bot) => frames.filter((frame) => frame.kind === "notify" && frame.notification?.kind === kind && frame.notification.title.startsWith(bot.name));
 
-/** As `token`, a message holds `bot`'s turn in `threadId` while the bot asks a card through its permission socket. */
+/** As `token`, a message holds `bot`'s turn in `threadId` while the bot, set to Ask, asks a card the way the CLI asks. */
 async function askedBy(token: string, bot: Bot, threadId: string, card: { question: string } | { tool: string; command: string }) {
+  expect((await team.as(ada, "PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" })).status).toBe(200);
   hold();
   rmSync(join(team.home, "dump.json"), { force: true });
   const sent = await team.as(token, "POST", `/api/bots/${bot.id}/messages`, { text: "Please look into it", threadId });
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await expect.poll(() => busy(bot.id), { timeout: 20_000 }).toBe(true);
   const socketPath = await expect.poll(() => {
-    try { return JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")).mcpConfig?.mcpServers?.dusk?.args?.[1] as string | undefined; } catch { return undefined; }
-  }, { timeout: 10_000 }).toEqual(expect.any(String)).then(() => JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")).mcpConfig.mcpServers.dusk.args[1] as string);
+    try { return JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")).askSocket as string | undefined; } catch { return undefined; }
+  }, { timeout: 10_000 }).toEqual(expect.any(String)).then(() => JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")).askSocket as string);
   const socket = connect(socketPath);
   sockets.push(socket);
   socket.on("error", () => {});
@@ -169,7 +170,6 @@ it("follows a bot's own Reports to over its department's, and routes an approval
   expect(await asked(bob)).toEqual(["Which landing page should I rewrite?"]);
   await settle(lead);
 
-  expect((await team.as(ada, "PATCH", `/api/bots/${owl.id}`, { approvalMode: "ask" })).status).toBe(200);
   await askedBy(olive, owl, owl.threadId, { tool: "Bash", command: "rm -rf ./build" });
   await expect.poll(async () => (await needsYou(bob)).some((item) => item.botId === owl.id && item.text.startsWith("Approve:")), { timeout: 10_000 }).toBe(true);
   expect((await needsYou(ada)).some((item) => item.botId === owl.id)).toBe(false);

@@ -40,6 +40,8 @@ import {
 } from "./phone-secret.ts";
 import { workerPort } from "./testing/worker-port.ts";
 import { createTeamVpsFixture } from "../scripts/testing/team-vps-fixture.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
+import { OWN_MCP_HTTP_PATH } from "./routes/own-mcp-http-path.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SERVER_DIR, "..");
@@ -1216,6 +1218,7 @@ describe("harness HTTP API", () => {
       });
       expect(created.status).toBe(201);
       const bot = created.body.bot;
+      expect((await isolatedApi("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" })).status).toBe(200);
       requestId = randomUUID();
       expect((await isolatedApi("POST", `/api/bots/${bot.id}/messages`, {
         text: "Ask me one question, then finish without waiting for my answer.",
@@ -1223,10 +1226,8 @@ describe("harness HTTP API", () => {
       await expect.poll(async () => (await isolatedApi("GET", "/api/bots?messages=40")).body.bots
         .find((candidate: { id: string }) => candidate.id === bot.id)?.busy, { timeout: 5_000 }).toBe(true);
 
-      const dump = z.object({
-        mcpConfig: z.object({ mcpServers: z.object({ dusk: z.object({ args: z.array(z.string()) }) }) }),
-      }).parse(await readJsonFileWhenReady(isolatedDump));
-      questionSocket = connect(dump.mcpConfig.mcpServers.dusk.args[1]!);
+      const dump = z.object({ askSocket: z.string() }).parse(await readJsonFileWhenReady(isolatedDump));
+      questionSocket = connect(dump.askSocket);
       questionSocket.on("data", (chunk) => {
         socketBuffer += chunk.toString();
         const newline = socketBuffer.indexOf("\n");
@@ -1258,8 +1259,7 @@ describe("harness HTTP API", () => {
       writeFileSync(isolatedFinishGate, "finish");
       await expect.poll(async () => (await isolatedApi("GET", "/api/bots?messages=0")).body.bots
         .find((candidate: { id: string }) => candidate.id === bot.id)?.busy, { timeout: 5_000 }).toBe(false);
-      await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "answer" });
-      expect(providerReply?.message).toContain("turn is ending");
+      await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "allow", updatedInput: { answers: {} } });
       const settled = (await isolatedApi("GET", `/api/threads/${bot.threadId}/messages`)).body.messages
         .find((message: { id: string }) => message.id === cardId)?.card;
       expect(settled).toMatchObject({ requestType: "question", requestId });
@@ -2306,11 +2306,11 @@ describe("harness HTTP API", () => {
       const dump = z.object({
         mcpConfig: z.object({
           mcpServers: z.object({
-            agents: z.object({ env: z.object({ DUSK_COMMS_TOKEN: z.string() }) }),
+            agents: z.object({ url: z.string(), headers: z.record(z.string(), z.string()) }),
           }),
         }),
       }).parse(await readJsonFileWhenReady(fakeClaudeDump));
-      expect(dump.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
+      expect(agentsEnv(dump.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
       expect((await api("POST", `/api/bots/${chief.id}/interrupt`)).status).toBe(200);
 
       const createOperator = async (fromThreadId: string, name: string, fromBotId = chief.id) => {
@@ -5533,7 +5533,7 @@ describe("harness HTTP API", () => {
       const dump = await readJsonFileWhenReady<{
         mcpConfig: { mcpServers: { agents: { env: { DUSK_COMMS_TOKEN: string } } } };
       }>(fakeClaudeDump);
-      const token = dump.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN;
+      const token = agentsEnv(dump.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
       const requested = await fetch(`${BASE}/api/internal/request-credential`, {
         method: "POST",
         headers: {
@@ -8145,10 +8145,8 @@ describe("harness HTTP API", () => {
       })).status).toBe(200);
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "count my notes" })).status).toBe(202);
-      const dump = z.object({
-        mcpConfig: z.object({ mcpServers: z.object({ dusk: z.object({ args: z.array(z.string()) }) }) }),
-      }).parse(await readJsonFileWhenReady(fakeClaudeDump));
-      const socketPath = dump.mcpConfig.mcpServers.dusk.args[1];
+      const dump = z.object({ askSocket: z.string() }).parse(await readJsonFileWhenReady(fakeClaudeDump));
+      const socketPath = dump.askSocket;
       const raise = async (
         id: string,
         command: string,
@@ -8169,7 +8167,8 @@ describe("harness HTTP API", () => {
           conn.on("connect", resolve);
           conn.on("error", reject);
         });
-        conn.write(JSON.stringify({ t: "ask", id, tool, input: { command, ...extra } }) + "\n");
+        const permission_suggestions = [{ type: "addRules", rules: [{ toolName: tool }], behavior: "allow", destination: "session" }];
+        conn.write(JSON.stringify({ t: "ask", id, tool, input: { command, ...extra }, permission_suggestions }) + "\n");
         return answered;
       };
       type Msg = { kind: string; tool?: { name: string }; card?: { title: string; subtitle: string; requestId?: string; held?: string; heldCode?: string; allowKey?: string; allowSession?: boolean; answered?: string } };
@@ -9017,7 +9016,7 @@ describe("harness HTTP API", () => {
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Upload the synthetic files." })).status).toBe(202);
       const dump = await readJsonFileWhenReady(fakeClaudeDump) as {
-        mcpConfig: { mcpServers: { browser: { env: Record<string, string> } } };
+        mcpConfig: { mcpServers: { browser: { headers: Record<string, string> } } };
       };
       if (mode === "disk") {
         if (existsSync(folder)) renameSync(folder, backup);
@@ -9028,7 +9027,7 @@ describe("harness HTTP API", () => {
       pending = fetch(`${BASE}/api/internal/browser/mcp`, {
         method: "POST", headers: {
           "content-type": "application/json",
-          authorization: `Bearer ${dump.mcpConfig.mcpServers.browser.env.DUSK_MCP_TOKEN_BROWSER}`,
+          authorization: dump.mcpConfig.mcpServers.browser.headers.authorization,
         },
         body: JSON.stringify({ method: "tools/call", params: { name: "agent_browser_upload", arguments: { files } } }),
       });
@@ -9088,22 +9087,12 @@ describe("harness HTTP API", () => {
         systemPrompt: z.string(),
         mcpConfig: z.object({
           mcpServers: z.object({
-            browser: z.object({
-              command: z.string(),
-              args: z.array(z.string()),
-              env: z.record(z.string(), z.string()),
-            }),
+            browser: z.record(z.string(), z.unknown()),
           }),
         }),
       }).parse(await readJsonFileWhenReady(fakeClaudeDump));
-      const browser = dump.mcpConfig.mcpServers.browser;
-      expect(browser.command).toBe(process.execPath);
-      expect(browser.args).toEqual([expect.stringMatching(/harness-mcp-proxy\.(?:ts|js|mjs)$/), "browser"]);
-      expect(browser.env.DUSK_MCP_TOKEN_BROWSER).toEqual(expect.any(String));
-      expect(browser.env.DUSK_HARNESS_URL).toBe(BASE);
-      expect(browser.env.AGENT_BROWSER_SESSION).toBeUndefined();
-      expect(browser.env.AGENT_BROWSER_RESTORE).toBeUndefined();
-      expect(browser.env.AGENT_BROWSER_ENCRYPTION_KEY).toBeUndefined();
+      const { alwaysLoad: _loaded, ...browser } = dump.mcpConfig.mcpServers.browser;
+      expect(browser).toEqual({ type: "http", url: `${BASE}${OWN_MCP_HTTP_PATH}browser`, headers: { authorization: expect.stringMatching(/^Bearer \S+$/) }, timeout: expect.any(Number) });
       expect(dump.env.AGENT_BROWSER_ENCRYPTION_KEY).toBeUndefined();
 
       const system = dump.systemPrompt;
@@ -9888,7 +9877,7 @@ describe("harness HTTP API", () => {
         pid: number;
         mcpConfig: { mcpServers: { agents: { env: { DUSK_COMMS_TOKEN: string } } } };
       }>(fakeClaudeDump);
-      expect(firstDump.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
+      expect(agentsEnv(firstDump.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
       const token = await mintTestCapability(BASE, second.id, room.threadId);
 
       const requested = await fetch(`${BASE}/api/internal/request-credential`, {
@@ -10008,7 +9997,7 @@ describe("harness HTTP API", () => {
       const dump = await readJsonFileWhenReady<{
         mcpConfig: { mcpServers: { agents: { env: { DUSK_COMMS_TOKEN: string } } } };
       }>(fakeClaudeDump);
-      expect(dump.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
+      expect(agentsEnv(dump.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
       expect((await api("POST", `/api/bots/${bot.id}/interrupt`)).status).toBe(200);
       await expect.poll(async () => {
         const state = (await api("GET", "/api/bots")).body;
@@ -10765,7 +10754,7 @@ describe("harness HTTP API", () => {
       const dump = await readJsonFileWhenReady<{
         mcpConfig: { mcpServers: { agents: { env: { DUSK_COMMS_TOKEN: string } } } };
       }>(fakeClaudeDump);
-      expect(dump.mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
+      expect(agentsEnv(dump.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN).toMatch(/^[a-f0-9]{48}$/);
       const token = await mintTestCapability(BASE, bot.id, bot.threadId, { skillAuthoring: true });
       const internalHeaders = {
         authorization: `Bearer ${token}`,

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const SKILL = (name: string) => `---\nname: ${name}\ndescription: Writes a blog post in the house style.\n---\n\n# ${name}\n\nWrite it plainly.\n`;
 
@@ -36,7 +37,7 @@ it("a SKILL.md put in a bot's skills folder shows in its Skills list, and anothe
     if (existsSync(gate)) unlinkSync(gate);
     await runControlDusk(["send", "--bot", chief.id, "--task", chief.threadId, "--text", "Give Content Writer the blog-writer and seo-check skills.", "--url", fixture.info.url]);
     await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 15_000 }).toBe(true);
-    const token = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.agents.env.DUSK_COMMS_TOKEN as string;
+    const token = agentsEnv(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN as string;
 
     await api("POST", "/api/internal/bot-skills", { action: "enable", forBotId: writer.id, name: "blog-writer" }, 200, token);
     await api("POST", "/api/internal/bot-skills", { action: "install", forBotId: "Content Writer", skillMd: SKILL("seo-check") }, 200, token);

@@ -1,23 +1,22 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createInterface } from "node:readline";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
-import { waitForExit } from "./testing/cleanup.ts";
+import { agentsEnv, connectMcp, type McpConnection } from "./testing/mounted-mcp.ts";
 
 type Bot = { id: string; threadId: string; name: string };
 type Room = { id: string; name: string; memberIds: string[]; section?: string; bulletin: string; working?: boolean };
 type RpcReply = { result: { isError?: boolean; content: Array<{ text: string }> } };
-type Mounted = { command: string; args: string[]; env: Record<string, string> };
+const MOUNTED = z.object({ url: z.string(), headers: z.record(z.string(), z.string()) });
+type Mounted = z.infer<typeof MOUNTED>;
 
 const CHIEF_ONLY_TOOLS = ["list_team_setup", "propose_team_setup", "propose_bot_deletion", "manage_room", "retry_thread"];
 
 it("creates and manages an own-section room through the mounted Chief MCP proxy", async () => {
   const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_MODE: "hang" });
   const evidence: unknown[] = [{ fixture: fixture.info }];
-  const proxies: ChildProcess[] = [];
+  const connections: McpConnection[] = [];
   const control = async (args: string[]) => {
     const result = await runControlDusk([...args, "--url", fixture.info.url]);
     evidence.push({ command: args, result });
@@ -44,39 +43,24 @@ it("creates and manages an own-section room through the mounted Chief MCP proxy"
       rmSync(fixture.fixtureDumpPath, { force: true });
       await control(["send", "--bot", bot.id, "--text", text]);
       await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 15_000 }).toBe(true);
-      const { mcpConfig } = z.object({ mcpConfig: z.object({ mcpServers: z.object({
-        agents: z.object({ command: z.string(), args: z.array(z.string()), env: z.record(z.string(), z.string()) }),
-      }) }) }).parse(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")));
+      const { mcpConfig } = z.object({ mcpConfig: z.object({ mcpServers: z.object({ agents: MOUNTED }) }) })
+        .parse(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")));
       const mounted = mcpConfig.mcpServers.agents;
-      expect(mounted.env.DUSK_BOT_ID).toBe(bot.id);
-      expect(mounted.env.DUSK_HARNESS_URL).toBe(fixture.info.url);
+      expect(agentsEnv(mounted).DUSK_BOT_ID).toBe(bot.id);
+      expect(agentsEnv(mounted).DUSK_HARNESS_URL).toBe(fixture.info.url);
       return mounted;
     };
     const connect = (mounted: Mounted) => {
-      const proxy = spawn(mounted.command, mounted.args, {
-        cwd: process.cwd(),
-        env: { ...mounted.env, HOME: fixture.info.dataDir, USERPROFILE: fixture.info.dataDir, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      proxies.push(proxy);
-      const pending = new Map<number, (result: unknown) => void>();
-      let nextId = 0;
-      createInterface({ input: proxy.stdout! }).on("line", (line) => {
-        const reply = JSON.parse(line) as { id: number; result: unknown };
-        pending.get(reply.id)?.(reply.result);
-      });
-      return <T = RpcReply["result"]>(method: string, params: Record<string, unknown> = {}) => new Promise<T>((resolve, reject) => {
-        const id = ++nextId;
-        const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} did not answer`)); }, 10_000);
-        pending.set(id, (result) => { clearTimeout(timer); pending.delete(id); resolve(result as T); });
-        proxy.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-      });
+      const connection = connectMcp(mounted);
+      connections.push(connection);
+      return async <T = RpcReply["result"]>(method: string, params: Record<string, unknown> = {}) =>
+        (await connection.request(method, params)).result as T;
     };
     const toolNames = async (rpc: ReturnType<typeof connect>) =>
       (await rpc<{ tools: Array<{ name: string }> }>("tools/list")).tools.map((entry) => entry.name);
 
     const peerMount = await mount(peer, "Say hello.");
-    expect(peerMount.env.DUSK_CHIEF_OF_STAFF).toBe("0");
+    expect(agentsEnv(peerMount).DUSK_CHIEF_OF_STAFF).toBe("0");
     const peerTools = await toolNames(connect(peerMount));
     expect(peerTools).toContain("list_rooms");
     expect(CHIEF_ONLY_TOOLS.filter((name) => peerTools.includes(name))).toEqual([]);
@@ -84,7 +68,7 @@ it("creates and manages an own-section room through the mounted Chief MCP proxy"
     await control(["interrupt", "--bot", peer.id]);
 
     const mounted = await mount(chief, "Set up a small room for the team.");
-    expect(mounted.env.DUSK_CHIEF_OF_STAFF).toBe("1");
+    expect(agentsEnv(mounted).DUSK_CHIEF_OF_STAFF).toBe("1");
     const rpc = connect(mounted);
     expect(await toolNames(rpc)).toEqual(expect.arrayContaining(CHIEF_ONLY_TOOLS));
     const tool = async (name: string, args: Record<string, unknown>, denied = false) => {
@@ -115,7 +99,8 @@ it("creates and manages an own-section room through the mounted Chief MCP proxy"
     expect((await rooms()).some((candidate) => candidate.name === "Forbidden room")).toBe(false);
     await control(["messages", "--channel", room.id, "--limit", "10"]);
     await control(["interrupt", "--bot", chief.id]);
-    await tool("manage_room", { room_id: room.id, action: "rename", name: "Expired turn" }, true);
+    expect(await connectMcp(mounted).request("tools/call", { name: "manage_room", arguments: { room_id: room.id, action: "rename", name: "Expired turn" } }))
+      .toMatchObject({ error: { code: 401 } });
     expect((await rooms()).find((candidate) => candidate.id === room.id)?.name).toBe("Verified room");
 
     // From inside its own room turn, the Chief changes that room; another bot's turn in a room still blocks it, by name.
@@ -123,9 +108,9 @@ it("creates and manages an own-section room through the mounted Chief MCP proxy"
     await control(["send-channel", "--channel", room.id, "--text", "Make it a rule: all designs go through review."]);
     await expect.poll(async () => (await rooms()).find((candidate) => candidate.id === room.id)?.working, { timeout: 15_000 }).toBe(true);
     await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 15_000 }).toBe(true);
-    const inRoom = z.object({ mcpConfig: z.object({ mcpServers: z.object({ agents: z.object({ command: z.string(), args: z.array(z.string()), env: z.record(z.string(), z.string()) }) }) }) })
+    const inRoom = z.object({ mcpConfig: z.object({ mcpServers: z.object({ agents: MOUNTED }) }) })
       .parse(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"))).mcpConfig.mcpServers.agents;
-    expect(inRoom.env.DUSK_BOT_ID).toBe(chief.id);
+    expect(agentsEnv(inRoom).DUSK_BOT_ID).toBe(chief.id);
     const roomRpc = connect(inRoom);
     const roomTool = async (args: Record<string, unknown>) => {
       const result = await roomRpc("tools/call", { name: "manage_room", arguments: args });
@@ -154,7 +139,7 @@ it("creates and manages an own-section room through the mounted Chief MCP proxy"
     for (const id of [room.id, other.id]) await control(["interrupt", "--channel", id]);
     await expect.poll(async () => (await rooms()).find((candidate) => candidate.id === other.id)?.bulletin, { timeout: 15_000 }).toBe("Changed under Second.");
   } finally {
-    for (const proxy of proxies) await waitForExit(proxy, { signal: "SIGTERM" });
+    await Promise.all(connections.map((connection) => connection.close()));
     await fixture.close();
     const evidencePath = `${fixture.info.logPath}.chief-rooms.json`;
     writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));

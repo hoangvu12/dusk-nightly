@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runControlDusk } from "../scripts/control-dusk.ts";
 import { startFakeSlack, type FakeSlack } from "./testing/fake-slack.ts";
 import { launchRestartableServer, type RestartableServer } from "./testing/restartable-server.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const REPLY = "**Done.** See [the docs](https://example.test/docs).";
 const SLACK_REPLY = "*Done.* See <https://example.test/docs|the docs>.";
@@ -148,8 +149,7 @@ describe("Slack bots on a fixture server", () => {
 
   it("uses its slack_* tools in a turn and sends a file out into the thread", async () => {
     const dump = JSON.parse(readFileSync(join(server.dataDir, "fake-claude-dump.json"), "utf8")) as { cwd: string; env: Record<string, string>; mcpConfig: any };
-    const agents = dump.mcpConfig?.mcpServers?.agents;
-    expect(agents?.env?.DUSK_SLACK).toBe("1");
+    expect(agentsEnv(dump.mcpConfig?.mcpServers?.agents).DUSK_SLACK).toBe("1");
     writeFileSync(join(dump.cwd, "report.txt"), "quarterly numbers");
     writeFileSync(callsFile(), JSON.stringify([
       { name: "slack_post", server: "agents", input: { channel: "#general", text: "**Morning**, team" } },

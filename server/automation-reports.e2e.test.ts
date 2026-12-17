@@ -1,5 +1,5 @@
 // Automations in the bot's chat, end to end: the real server and Claude driver, the scripted fake engine
-// answering each turn by what it was sent, and the permission broker reached the way the CLI's proxy reaches it.
+// answering each turn by what it was sent, and the fake CLI's ask channel, which asks as the CLI does.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
@@ -9,18 +9,19 @@ import { launchVerificationServer, runControlDusk, type VerificationServer } fro
 import { AUTOMATION_IN_CHAT_PROMPT, AUTOMATION_REPLY_PROMPT } from "./system-prompt.ts";
 import { launchRestartableServer } from "./testing/restartable-server.ts";
 import { openSse, type SseRecorder } from "./testing/sse.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 let fixture: VerificationServer | undefined;
 let events: SseRecorder | undefined;
-let broker: Socket | undefined;
+let askChannel: Socket | undefined;
 afterEach(async () => {
-  broker?.destroy();
+  askChannel?.destroy();
   events?.close();
   if (fixture) {
     console.info(JSON.stringify({ logPath: fixture.info.logPath }));
     await fixture.close();
   }
-  fixture = events = broker = undefined;
+  fixture = events = askChannel = undefined;
 });
 
 type ScriptEntry = {
@@ -82,14 +83,13 @@ async function server(env: NodeJS.ProcessEnv = {}) {
   return { url, dataDir, api, cli, bot, main, script, messages, lines, runs, run, routine, runNow, settled, reported, savedBot, notified, header, toldOnlyReplyLeaves, toldItWorksInChat };
 }
 
-/** The run's permission broker, reached the way the CLI's proxy reaches it; what it answers lands in the returned list. */
-async function brokerOf(s: Awaited<ReturnType<typeof server>>, threadId: string): Promise<any[]> {
+async function askChannelOf(s: Awaited<ReturnType<typeof server>>, threadId: string): Promise<any[]> {
   const dump = join(s.dataDir, "fake-claude-dump.json");
   await expect.poll(() => {
-    try { return JSON.parse(readFileSync(dump, "utf8")).mcpConfig?.mcpServers?.agents?.env?.DUSK_THREAD_ID === threadId; } catch { return false; }
+    try { return agentsEnv(JSON.parse(readFileSync(dump, "utf8")).mcpConfig?.mcpServers?.agents)?.DUSK_THREAD_ID === threadId; } catch { return false; }
   }, { timeout: 20_000 }).toBe(true);
-  const socketPath = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.dusk.args.at(-1);
-  const socket = broker = connect(socketPath);
+  const socketPath = JSON.parse(readFileSync(dump, "utf8")).askSocket;
+  const socket = askChannel = connect(socketPath);
   socket.on("error", () => {});
   await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
   const answers: any[] = [];
@@ -166,15 +166,15 @@ it("asks a run's question in the main chat, and the answer given there carries t
   s.script([{ key: "run", match: [s.header("Inbox watch")], reply: "Used the Work account: two new orders.", gateFile: gate }]);
   const id = await s.runNow(await s.routine("Inbox watch"));
   await s.settled(id, "running");
-  const answers = await brokerOf(s, s.main);
-  broker!.write(JSON.stringify({ t: "ask", kind: "question", id: "which-account", tool: "ask_user", input: { question: "Which account should I check?" } }) + "\n");
+  const answers = await askChannelOf(s, s.main);
+  askChannel!.write(JSON.stringify({ t: "ask", kind: "question", id: "which-account", tool: "ask_user", input: { question: "Which account should I check?" } }) + "\n");
   await s.settled(id, "waiting");
   await expect.poll(async () => (await s.messages(s.main)).find((message) => message.kind === "options")?.card?.requestId, { timeout: 20_000 }).toBeTruthy();
   const cards = (await s.messages(s.main)).filter((message) => message.kind === "options");
   expect(cards).toHaveLength(1);
   expect(cards[0].automation).toBeUndefined();
   await s.api("POST", `/api/threads/${s.main}/respond`, { requestId: cards[0].card.requestId, behavior: "answer", message: "Work" });
-  await expect.poll(() => answers.find((answer) => answer.id === "which-account"), { timeout: 20_000 }).toMatchObject({ t: "answer", behavior: "answer", message: "Work", source: "user" });
+  await expect.poll(() => answers.find((answer) => answer.id === "which-account"), { timeout: 20_000 }).toMatchObject({ t: "answer", behavior: "answer", message: "Work" });
   writeFileSync(gate, "done");
   await s.settled(id);
   expect((await s.messages(s.main)).filter((message) => message.role === "bot" && message.kind === "text").map((message) => message.text).at(-1)).toBe("Used the Work account: two new orders.");
