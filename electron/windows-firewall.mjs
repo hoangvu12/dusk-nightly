@@ -53,3 +53,8 @@ export function createWindowsFirewall({ exe = process.execPath, env = process.en
     },
   };
 }
+
+export function addFirewallCommands(commands, firewall = createWindowsFirewall()) {
+  commands.add("firewall/check", () => firewall.check());
+  commands.add("firewall/fix", () => firewall.fix());
+}

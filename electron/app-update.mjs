@@ -295,6 +295,7 @@ export function justUpdated(memory, current, installedHere = () => false) {
 }
 
 export const DOWNLOAD_PAGE = RELEASES;
+export const releaseLinkOrDownloadPage = (url) => (typeof url === "string" && /^https:\/\/(dusk\.bot|github\.com)\//.test(url) ? url : DOWNLOAD_PAGE);
 export const zipSources = (version, name) => [zipUrl(version, name)];
 export const blocksSources = (version, name) => [zipUrl(version, name)];
 
