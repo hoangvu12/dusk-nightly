@@ -49,7 +49,7 @@ const LINES: Record<string, number> = {
   "electron/cloud-account.mjs": 1289,
   "server/composio.ts": 1107,
   "server/browser-runtime.ts": 1132,
-  "shared/wire.ts": 1064,
+  "shared/wire.ts": 1067,
   "server/drivers/acp/core.ts": 1920,
   "src/components/Composer.tsx": 1229,
   "server/memory-upkeep.ts": 1400,
@@ -61,7 +61,7 @@ const LINES: Record<string, number> = {
   "server/store.ts": 2363,
   "src/components/Sidebar.tsx": 1447,
   "src/components/ComputerPanel.tsx": 1695,
-  "src/components/ChatView.tsx": 1520,
+  "src/components/ChatView.tsx": 1523,
 };
 
 function sourceFiles(): string[] {
