@@ -5,7 +5,7 @@ export const KEYS: readonly Action[] = [
   action("engine.list", "GET /api/instances", "See connected engines, their state and models", { fresh: z.string().optional() }, { risk: "everyday" }),
   action("engine.sign-in-start", "POST /api/instances/:id/auth/start", "Start signing in to an engine", { browser: z.boolean().optional() }, { risk: "approval" }),
   action("engine.sign-in-status", "GET /api/instances/:id/auth/status", "Check an engine sign-in", { flowId: z.string() }, { risk: "approval" }),
-  action("engine.sign-in-complete", "POST /api/instances/:id/auth/complete", "Finish an engine sign-in with the pasted code", { flowId: z.string(), code: z.string().optional(), callbackUrl: z.string().optional() }, { risk: "approval", personOnly: "Settings → Model providers → Sign in" }),
+  action("engine.sign-in-complete", "POST /api/instances/:id/auth/complete", "Finish an engine sign-in with the pasted code", { flowId: z.string(), code: z.string().optional(), callbackUrl: z.string().optional() }, { risk: "approval", personOnly: "Settings → Models → Sign in" }),
   action("engine.sign-in-cancel", "POST /api/instances/:id/auth/cancel", "Cancel an engine sign-in", { flowId: z.string().optional(), why: z.string().optional(), pending: z.boolean().optional() }, { risk: "everyday" }),
   action("engine.sign-out", "POST /api/instances/:id/auth/sign-out", "Sign out of an engine", {}, { risk: "approval" }),
   action("engine.add-chatgpt", "POST /api/instances/chatgpt-accounts", "Add another ChatGPT account", { displayName: z.string() }, { risk: "approval" }),

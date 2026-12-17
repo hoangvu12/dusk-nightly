@@ -82,6 +82,7 @@ describe("where a bot gets made", () => {
     expect(calling(/\.createBot\(/)).toEqual([
       "default-bot.ts", // a place's Dusk: never counted
       "package-import.ts", // gated before its first record: file imports, templates, the move importer, the org library
+      "remote-threads/remote-threads.ts", // the hidden holder for other Devices' threads: hidden bots never count
       "routes/bots-create.ts", // gated, unless the bot arrives with its own id: a move
       "store.ts", // the store's own seed on an empty place
       "team-backup.ts", // a restore: never refused
