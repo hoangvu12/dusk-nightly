@@ -33,8 +33,8 @@ const cards = async () => (await messages()).filter((row) => row.card);
 const configs = () => [serverA, laptopB].map((server) => readFileSync(join(server.dataDir, "config.json"), "utf8"));
 
 async function duskBotTurn(key: string, steps: unknown[]): Promise<Called[]> {
-  writeFileSync(serverA.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.`, timeoutMs: 90_000 }] } }));
-  const sent = await api(serverA, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: do it for me.`, threadId: duskBot.threadId });
+  writeFileSync(serverA.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.`, timeoutMs: 90_000 }, { key: "result", match: [" finished [thread id: "], repeat: true, reply: "Noted." }] } }));
+  const sent = await api(serverA, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: over to you.`, threadId: duskBot.threadId });
   expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
   const evidence = `${serverA.planPath}.evidence.jsonl`;
   const turn = () => existsSync(evidence)
@@ -104,7 +104,7 @@ describe("bots list engines and models, here or on another Device", () => {
 
     const chosen = { instanceId: "pi", model: ids[1]! };
     const [guessed] = await duskBotTurn("T52-GUESS", [
-      { tool: "start_thread", arguments: { title: "Guessed work", message: "Do guessed work.", device: "laptop-b", model_selection: { instanceId: "pi", model: "bravo-three" } } },
+      { tool: "start_thread", arguments: { title: "Guessed work", message: "Do guessed work.", device: "laptop-b", model_selection: { instanceId: "pi", model: "bravo-three" } }, expectError: true },
     ]);
     const [started] = await duskBotTurn("T52-START", [
       { tool: "start_thread", arguments: { title: "Bravo work", message: "Do bravo work.", device: "laptop-b", model_selection: chosen } },
@@ -118,11 +118,11 @@ describe("bots list engines and models, here or on another Device", () => {
   }, 240_000);
 
   it("names an unknown Device and an offline one, with the Devices that are online", async () => {
-    const [unknown] = await duskBotTurn("T52-UNKNOWN", [{ tool: "list_engines", arguments: { device: "laptop-z" } }]);
+    const [unknown] = await duskBotTurn("T52-UNKNOWN", [{ tool: "list_engines", arguments: { device: "laptop-z" }, expectError: true }]);
     expect(unknown).toEqual({ isError: true, text: 'No device is named "laptop-z". Online now: server-a (this device), laptop-b.' });
 
     await laptopB.stop();
-    const [offline] = await duskBotTurn("T52-OFFLINE", [{ tool: "list_models", arguments: { engine: "pi", device: "laptop-b" } }]);
+    const [offline] = await duskBotTurn("T52-OFFLINE", [{ tool: "list_models", arguments: { engine: "pi", device: "laptop-b" }, expectError: true }]);
     expect(offline).toEqual({ isError: true, text: "laptop-b is offline. Online now: server-a (this device)." });
   }, 240_000);
 });
