@@ -196,9 +196,7 @@ import {
 import { serveStatic } from "./static-files.ts";
 import { startUpkeep } from "./host/start-upkeep.ts"; import { afterFirstPaint, whenFirstSnapshotServed } from "./after-first-paint.ts";
 import { CONTROL_SILENCE_MS, ComputerControl, createControlSilenceSweeper } from "./computer-control.ts"; import { answerBotPointer } from "./bot-pointer.ts";
-import { registerPathDir, resetPathCache } from "./env-path.ts";
-import { createVaultPlaceholders, maskHeld, TOOL_ARGUMENTS } from "./host/vault-placeholders.ts";
-import { installSecretRunCommand, secretRunTokenFile, writeSecretRunToken } from "./secret-run-command.ts";
+import { resetPathCache } from "./env-path.ts"; import { createVaultPlaceholders, maskHeld, TOOL_ARGUMENTS } from "./host/vault-placeholders.ts"; import { createEngineShellIntegrations } from "./host/engine-shell-integrations.ts";
 import { registerEnginesBinDir } from "./engine-install.ts";
 import { freeBackupArriving, freeBackupDownloading, startFreeBackupPreinstall } from "./free-backup.ts";
 import { appendUsage, flushUsageLedger, queuedTurnTrigger, usageTriggerFor, type UsageRow, type UsageTrigger } from "./usage-ledger.ts"; import { createUsageAttribution } from "./usage-attribution.ts";
@@ -773,13 +771,7 @@ const vault = homeVaults.runOnHome(vaultOps({ logins, onePassword, secrets: save
 const heldSaved = new HeldSecrets(savedSecrets);
 addHeldSecretScrubber((text) => heldSaved.scrub(text));
 const botLogins = new BotLogins(vault);
-const SECRET_RUN_BIN = join(DATA_DIR, "secret-run-bin");
-installSecretRunCommand(SECRET_RUN_BIN);
-registerPathDir(SECRET_RUN_BIN);
-const vaultPlaceholders = createVaultPlaceholders({ vault, logins: botLogins, maskEverywhere: (value) => heldSecrets.remember(value, "password"), postUsedLines: (owner, names) => {
-  const name = store.bot(owner.botId)?.name ?? "";
-  for (const secret of names) store.appendMessage(owner.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(owner.threadId), "server.vault.used", { bot: name, secret, device: deviceLink.name }), ok: true } });
-} });
+const vaultPlaceholders = createVaultPlaceholders({ vault, logins: botLogins, maskEverywhere: (value) => heldSecrets.remember(value, "password"), postUsedLines: (owner, names) => { for (const secret of names) store.appendMessage(owner.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(owner.threadId), "server.vault.used", { bot: store.bot(owner.botId)?.name ?? "", secret, device: deviceLink.name }), ok: true } }); } });
 const SESSION_COOKIE = sessionCookieName(PORT, ENVIRONMENT_ID), DESKTOP_MANAGED = process.env.DUSK_DESKTOP_PARENT === "1";
 const thisComputerHere = () => DESKTOP_MANAGED || desktopComputer.granted();
 const LOOPBACK = resolveLoopbackTrust({ desktopManaged: DESKTOP_MANAGED, cloudHome: Boolean(CLOUD_HOME), fromSource: import.meta.url.endsWith(".ts") });
@@ -1807,24 +1799,7 @@ function agentsIntegration(
 }
 
 const hooksEnabled = () => process.env.DUSK_HOOKS !== "0";
-function hooksIntegration(botId: string, threadId: string, generation: string): { url: string; token: string } {
-  const token = mintInternalCapability({
-    botId,
-    threadId,
-    generation,
-    depth: 0,
-    kind: "hooks",
-    skillAuthoring: false,
-    createdBots: 0,
-    openedThreads: 0,
-  });
-  return { url: `http://127.0.0.1:${PORT}`, token };
-}
-function secretRunIntegration(botId: string, threadId: string, generation: string): { url: string; tokenFile: string; commandDir: string } {
-  const tokenFile = secretRunTokenFile(DATA_DIR, botId, threadId);
-  writeSecretRunToken(tokenFile, mintInternalCapability({ botId, threadId, generation, depth: 0, kind: "secrets", skillAuthoring: false, createdBots: 0, openedThreads: 0 }));
-  return { url: `http://127.0.0.1:${PORT}`, tokenFile, commandDir: SECRET_RUN_BIN };
-}
+const shellIntegrations = createEngineShellIntegrations({ port: PORT, dataDir: DATA_DIR, mint: (botId, threadId, generation, kind) => mintInternalCapability({ botId, threadId, generation, depth: 0, kind, skillAuthoring: false, createdBots: 0, openedThreads: 0 }) });
 
 type DirectTurnDispatchClaim = {
   id: string;
@@ -9351,9 +9326,9 @@ async function beginTurn(
         integrations.agents = agentsIntegration(bot.id, threadId, commsDepth, skillAuthoring, dispatchClaimId, opts?.coordination?.id, worksInWorkspace, instance.driverKind);
       }
       if (instance.adapter.capabilities.hooks === true && hooksEnabled()) {
-        integrations.hooks = hooksIntegration(bot.id, threadId, dispatchClaimId);
+        integrations.hooks = shellIntegrations.hooks(bot.id, threadId, dispatchClaimId);
       }
-      integrations.secretRun = secretRunIntegration(bot.id, threadId, dispatchClaimId);
+      integrations.secretRun = shellIntegrations.secretRun(bot.id, threadId, dispatchClaimId);
       // "@Bob" is the teammate Bob (or the writer themselves), never a bot that shares the name.
       const tagged = integrations.agents
         ? mentionedBots(withoutPersonTags(providerText, [...personTagNames(cfg.profile?.name), ...teamMessages.people().flatMap((one) => one.tags)],
@@ -10895,9 +10870,9 @@ async function runClaimedGroupMemberTurn(
     integrations.agents = agentsIntegration(bot.id, threadId, hop, skillAuthoring, internalGeneration, orchestration?.roomHandoffId, supportsWorkspaceFiles(instance.driverKind), instance.driverKind);
   }
   if (instance.adapter.capabilities.hooks === true && hooksEnabled()) {
-    integrations.hooks = hooksIntegration(bot.id, threadId, internalGeneration);
+    integrations.hooks = shellIntegrations.hooks(bot.id, threadId, internalGeneration);
   }
-  integrations.secretRun = secretRunIntegration(bot.id, threadId, internalGeneration);
+  integrations.secretRun = shellIntegrations.secretRun(bot.id, threadId, internalGeneration);
   const latestUser = [...store.activePath(threadId)].reverse().find(
     (message) => message.role === "user" && message.kind === "text" && message.text,
   );
@@ -14235,8 +14210,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
       if (cloudGuestDriven(internalCapability.threadId) && outsideRouteRefused(method, path)) return json(res, 403, { error: OUTSIDE_REFUSAL });
       const requiredCapabilityKind = path === "/api/internal/hook"
         ? "hooks"
-        : path === "/api/internal/secret-run"
-        ? "secrets"
+        : path === "/api/internal/secret-run" ? "secrets"
         : path === "/api/internal/browser/mcp"
         ? "browser"
         : path === DATA_INTERNAL_MCP_PATH
@@ -14348,11 +14322,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         const body = await readInternalBody();
         return json(res, 200, ingestEngineHook(internalCapability, body));
       }
-      if (method === "POST" && (path === "/api/internal/use-secret" || path === "/api/internal/secret-run")) {
-        const body = await readInternalBody();
-        const answer = await (path === "/api/internal/use-secret" ? vaultPlaceholders.use : vaultPlaceholders.run)(internalCapability, body);
-        return json(res, answer.status, answer.body);
-      }
+      if (method === "POST" && (path === "/api/internal/use-secret" || path === "/api/internal/secret-run")) { const answer = await (path === "/api/internal/use-secret" ? vaultPlaceholders.use : vaultPlaceholders.run)(internalCapability, await readInternalBody()); return json(res, answer.status, answer.body); }
       if (method === "POST" && path === "/api/internal/tool-result") {
         const body = await readInternalBody();
         if (!body || typeof body.text !== "string" || !body.text || body.text.length > TOOL_RESULT_MAX_CHARS ||

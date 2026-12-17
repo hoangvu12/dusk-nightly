@@ -28,8 +28,8 @@ export function writeSecretRunToken(file: string, token: string): void {
   writeFileAtomicIfChanged(file, token, { mode: 0o600, durable: false });
 }
 
-export function secretRunEnv(run: { url: string; tokenFile: string }): Record<string, string> {
-  return { DUSK_PLACEHOLDER_URL: run.url, DUSK_PLACEHOLDER_FILE: run.tokenFile };
+export function secretRunEnv(run: { url: string; tokenFile: string } | undefined): Record<string, string> {
+  return run ? { DUSK_PLACEHOLDER_URL: run.url, DUSK_PLACEHOLDER_FILE: run.tokenFile } : {};
 }
 
 export const secretRunFolders = (run: { tokenFile: string; commandDir: string } | undefined): string[] => (run ? [dirname(run.tokenFile), run.commandDir] : []);

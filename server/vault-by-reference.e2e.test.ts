@@ -35,6 +35,15 @@ function filesUnder(dir: string): string[] {
   });
 }
 
+function textUnlessRemovedSince(path: string): string {
+  try {
+    return readFileSync(path).toString("latin1");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  }
+}
+
 const evidence = (server: LinkedServer) => existsSync(`${server.planPath}.evidence.jsonl`)
   ? readFileSync(`${server.planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
@@ -70,7 +79,7 @@ describe.skipIf(process.platform === "win32")("The Vault by reference", () => {
 
     expect(existsSync(join(laptopC.dataDir, "logins.json.enc"))).toBe(false);
     for (const path of [...filesUnder(dirname(laptopC.dataDir)), laptopC.logPath]) {
-      expect(readFileSync(path).toString("latin1").includes(PASSWORD), path).toBe(false);
+      expect(textUnlessRemovedSince(path).includes(PASSWORD), path).toBe(false);
     }
   }, 90_000);
 

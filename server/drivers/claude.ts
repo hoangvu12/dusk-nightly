@@ -1040,7 +1040,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = "1";
       }
       const secretRun = turn.integrations?.secretRun;
-      if (secretRun) Object.assign(env, secretRunEnv(secretRun));
+      Object.assign(env, secretRunEnv(secretRun));
       const cwd = turn.cwd ?? homedir();
       // Every MCP server without alwaysLoad loads on demand behind ToolSearch (claude-tool-search.ts).
       const toolSearch = claudeToolSearchSetting(cwd, env);
