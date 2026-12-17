@@ -84,7 +84,8 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
   };
 
   function withHosted(bot: Wire): Wire {
-    const hosted = hostedTasks.get(bot.id);
+    const own = new Map<unknown, Task>(hostedHere.threads().map(({ task }) => [task.threadId, task]));
+    const hosted = hostedTasks.get(bot.id)?.map((task) => (task.hostedOn === link.id ? { ...own.get(task.threadId) ?? task, hostedOn: link.id } : task));
     if (!hosted) return bot;
     const ids = new Set(hosted.map((task) => task.threadId));
     const tasks = (Array.isArray(bot.tasks) ? bot.tasks as Task[] : []).filter((task) => !ids.has(task.threadId));
