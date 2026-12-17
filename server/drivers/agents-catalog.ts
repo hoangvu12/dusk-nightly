@@ -11,7 +11,7 @@ import { CHAT_CARD_TOOL_DEFINITIONS } from "./agents-chat-card-tools.ts";
 import { APP_SETTINGS_TOOL_DEFINITIONS } from "./agents-app-settings-tool.ts"; import { AI_KEY_TOOL_DEFINITIONS } from "./agents-ai-key-tool.ts"; import { BOT_SETUP_TOOL_DEFINITIONS, BOT_SETUP_TOOL_NAMES } from "./agents-skill-tools.ts"; import { MANAGE_TOOL_DEFINITIONS } from "./agents-manage-tool.ts";
 import { MESSENGER_TOOL_DEFINITION } from "./agents-messenger-tool.ts";
 import { DEVS_TOOL_DEFINITIONS } from "./agents-devs-tools.ts"; import { DEVICE_TOOL_DEFINITIONS } from "./agents-device-tools.ts";
-import { HELPER_TOOL_DEFINITIONS } from "./agents-helper-tools.ts";
+import { HELPER_TOOL_DEFINITIONS } from "./agents-helper-tools.ts"; import { ASSIGNMENT_CONTROL_DEFINITION } from "./agents-assignments.ts";
 import { USAGE_LIMITS_TOOL_DEFINITION } from "./agents-usage-tool.ts";
 import { CHECKLIST_TOOL_DEFINITION } from "./agents-checklist-tool.ts";
 import { REACT_TOOL, REACT_TOOL_DEFINITION } from "./agents-react-tool.ts";
@@ -253,18 +253,18 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "coordinate_bots",
-    description: "The one way to hand work on: ask existing dusk bot teammates a question or assign them concrete work. In a room it defaults to this room; use group_id from list_room_targets for a specific room. Outside a room, what you send a teammate from this conversation goes to one standing work thread with them; thread \"new\" opens a fresh one, a thread id picks one you opened. Where work you gave is still open, it reaches the turn running it; a question that work waits on takes answers. Give 1-4 bot_ids, teammate ids as list_bots or your roster prints them; a unique teammate name also resolves: they see only what you send them (give context) and use their own model, tools and permissions. Each one's end wakes you; read it with assignment_status, and until then never say what they found. Don't wait on it or poll it (assignment_status, sleep, watchers). consult true asks a question the teammate answers from what it knows, acting on nothing; reply \"none\" is a one-way notice nothing comes back from. Include exact file paths, constraints and what must be verified (done_when). Once read, resolve tradeoffs, verify the requested outcome and request concrete corrections with rework true if necessary before giving one final answer. Never give work that needs running to a teammate list_bots shows cannot run code. Every new review or re-check is a new request, never a message to the finished one. Never repeat a refused call unchanged.",
+    description: "The one way to hand work on: ask dusk bot teammates a question or assign them work. In a room it defaults to this room. Where work you gave is still open, it reaches the turn running it; a question that work waits on takes answers. Give 1-4 bot_ids, teammate ids as list_bots or your roster prints them; a unique teammate name also resolves: they see only what you send them (give context) and use their own model, tools and permissions. Each one's end wakes you; read it with assignment_status, and until then never say what they found. Don't wait on it or poll it (assignment_status, sleep, watchers). consult true asks a question the teammate answers from what it knows, acting on nothing; reply \"none\" is a one-way notice nothing comes back from. Include exact file paths, constraints and what must be verified (done_when). Once read, resolve tradeoffs, verify the requested outcome and request concrete corrections with rework true if necessary before giving one final answer. Never give work that needs running to a teammate list_bots shows cannot run code. Every new review or re-check is a new request, never a message to the finished one. Never repeat a refused call unchanged.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       group_id: { type: "string", description: "Optional room id from list_room_targets." },
-      bot_ids: { type: "array", items: { type: "string", description: "A teammate's id ([id: …]) or unique name." }, minItems: 1, maxItems: 4, uniqueItems: true },
+      bot_ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 4, uniqueItems: true },
       message: { type: "string", minLength: 1, maxLength: PEER_MESSAGE_MAX, description: "Question or task for these teammates, standing alone: the goal, what is already done or found, and what you need back. message, expecting and context together may run to 120,000 characters; nothing is cut. Send separate requests when responsibilities differ." },
       reason: { type: "string", maxLength: 200, description: "Optional one line for the person about why this goes to them (shown as a chip)." },
       rework: { type: "boolean", description: "True to send finished or failed work again." },
       thread: { type: "string", description: "standing (default), new, or a threadId from your receipts or list_threads." },
       title: { type: "string", maxLength: 80, description: "With thread \"new\": its short sidebar name." }, in_my_folder: { type: "boolean", description: "Default true." },
       isolation: { type: "string", enum: ["shared", "worktree"], description: "shared (default): your folder. worktree: a new git worktree and branch from your commit, for a PR per teammate; uncommitted edits stay out." },
-      reply: { type: "string", enum: ["resume", "none"], description: "resume (default): its end wakes you. none: a one-way notice that is never awaited; nothing comes back and nothing resumes you." },
-      consult: { type: "boolean", description: "True for a question; leave out for work." },
+      reply: { type: "string", enum: ["resume", "none"], description: "resume (default) or none: a one-way notice; nothing comes back." },
+      consult: { type: "boolean", description: "True for a question, not work." },
       done_when: { type: "string", maxLength: 1000, description: "Optional: what must be true for this to count as done, in one or two sentences; the teammate is held to it." },
       expecting: { type: "string", maxLength: 300, description: "Optional: what you need back." },
       context: { type: "string", maxLength: PEER_MESSAGE_MAX, description: "Optional: facts from this chat they need, in your words." },
@@ -288,6 +288,7 @@ const TOOL_DEFINITIONS = [
       wait_ms: { type: "integer", minimum: 0, description: "Only for a standing external runtime: hold the answer up to this many milliseconds (at most 240000) for the assignment to settle. Omit inside a turn." },
     } },
   },
+  ASSIGNMENT_CONTROL_DEFINITION,
   {
     name: "list_bots",
     description:

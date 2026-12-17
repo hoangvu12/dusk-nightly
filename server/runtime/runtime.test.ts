@@ -375,6 +375,42 @@ describe("Runtime: one tree, one lane", () => {
     invariants(w);
   });
 
+  it("a requester's cancel stops the helper and its hand-offs, and the requester's turn ends without waiting to be woken for it", async () => {
+    const w = world((a) => a.parentId ? "hold" : undefined);
+    const root = w.runtime.begin(beginReq());
+    const lead = ok(w.runtime.enqueue(toBot("lead", root.id)));
+    w.runtime.tick();
+    const helper = ok(w.runtime.enqueue({ ...toBot("helper", lead.id), requester: { kind: "bot_turn", botId: "lead", threadId: "lead-work" } }));
+    w.runtime.tick();
+    const signals = w.runner.runs.map(r => r.signal);
+    w.runtime.withdraw(lead.id, "Got the answer elsewhere");
+    expect(w.store.get(lead.id)).toMatchObject({ status: "cancelled", outcome: "stopped", outcomeDetail: "Got the answer elsewhere" });
+    expect(w.store.get(helper.id)).toMatchObject({ status: "cancelled", outcome: "stopped" });
+    expect(signals.every(s => s.aborted)).toBe(true);
+    expect(w.store.inbox({ botId: "chief", threadId: "chief-chat" })).toEqual([]);
+    w.runtime.end(root.id, { ok: true, text: "Done without it" });
+    expect(w.store.get(root.id)).toMatchObject({ status: "completed", outcome: "done" });
+    invariants(w);
+  });
+
+  it("a restart stops the running turn and runs the assignment again, led by the requester's note", async () => {
+    const w = world((a, input) => a.parentId && input.turn === "first" ? "hold" : undefined);
+    const root = w.runtime.begin(beginReq());
+    const child = ok(w.runtime.enqueue(toBot("builder", root.id)));
+    w.runtime.tick();
+    const first = w.runner.runs[0]!;
+    expect(w.runtime.restart(child.id, "Use the v2 API instead")).toBe(true);
+    expect(first.signal.aborted).toBe(true);
+    w.runtime.tick();
+    expect(w.runner.runs).toHaveLength(2);
+    expect(w.runner.runs[1]!.input).toMatchObject({ turn: "continued", continuation: { note: "Use the v2 API instead" } });
+    await flush();
+    await w.runner.release(child.id, { kind: "completed", text: "late" });
+    expect(w.store.get(child.id)).toMatchObject({ status: "completed", result: "builder done" });
+    expect(w.runtime.restart(child.id, "again")).toBe(false);
+    invariants(w);
+  });
+
   it("stops awaiting, and stop means stop: queued work is dropped and a teammate mid-turn is stopped too", async () => {
     const w = world(() => "hold");
     const root = w.runtime.begin(beginReq());

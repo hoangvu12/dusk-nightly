@@ -211,5 +211,5 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       detail: `answered its question "${question}" for the person; it carries on with your answer, and the person can still give their own in that thread` });
   }
 
-  return { notAsked, relay, answerForPerson, waitingForPerson };
+  return { notAsked, relay, answerForPerson, waitingForPerson, handOn };
 }

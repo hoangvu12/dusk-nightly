@@ -497,6 +497,29 @@ export class Runtime {
     this.withBatch(() => outcome === "failed" ? this.cancelTree(n, reason, "failed", "interrupted") : this.cancelTree(n, reason, "cancelled", "stopped"));
   }
 
+  withdraw(id: string, reason: string): void {
+    const n = this.store.get(id);
+    if (!n || isTerminal(n)) return;
+    n.reply = "none";
+    this.store.update(n);
+    this.withBatch(() => this.cancelTree(n, reason, "cancelled", "stopped"));
+  }
+
+  restart(id: string, note: string): boolean {
+    const n = this.store.get(id);
+    const live = this.turns.get(id);
+    if (!n || n.status !== "running" || !live) return false;
+    this.turns.delete(id);
+    live.controller.abort();
+    const now = this.clock.now();
+    n.status = "queued"; n.lastActivityAt = now;
+    delete n.carrying;
+    n.continuation = { note, count: continuations(this.store, n.id) + 1 };
+    this.store.update(n, { kind: "continued", at: now, detail: "queued: restarted by its requester" });
+    this.touch(n);
+    return true;
+  }
+
   /** The person stopped the requester's conversation, and stop means stop: everything it handed out ends with it, work
    * that never started and teammates mid-turn alike (and what they handed on), and nothing resumes the stopped
    * conversation. */

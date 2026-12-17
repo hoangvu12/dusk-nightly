@@ -211,6 +211,15 @@ export function composeAddition(id: string, requester: string, text: string, aut
   ].join("\n");
 }
 
+export function composeRestart(id: string, requester: string, text: string, authority: Authority = AUTHORITY.info): string {
+  const who = `@${label(requester, "your requester")}`;
+  return [
+    fromNote(botWho(label(requester, "your requester")), `restart of assignment ${label(id, "unknown")}: your last turn on it was stopped`, authority),
+    JSON.stringify(escapeEnvelope(text)),
+    `It is part of ${who}'s brief for this work: carry on from what is already done, with this taken in. Your one reply when you finish still goes to ${who}.`,
+  ].join("\n");
+}
+
 const RESUME_QUOTE_MAX = 2_000;
 
 const ENDED_VERB: Record<string, string> = { completed: "finished", failed: "failed", cancelled: "stopped" };
