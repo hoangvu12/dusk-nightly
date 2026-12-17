@@ -5,11 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BotEditorStore, type Message, type useStore } from "@/state/store";
 import { parseShowUi, uiCardText } from "../../../shared/ui-card";
+import { UI_ICON_NAMES } from "../../../shared/ui-icons";
 import { UiCardMessage } from "./UiCardMessage";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+
+const DUSK = "https://dusk.bot/a2ui/v1_0/catalog.json";
 
 function stored(components: unknown[], version = 1, dataModel?: Record<string, unknown>, done = false): Message {
   const parsed = parseShowUi([
@@ -33,6 +36,8 @@ const BOOKING = [
   { id: "book_label", component: "Text", text: "Book it" },
   { id: "book", component: "Button", child: "book_label", variant: "primary", weight: 1, action: { event: { name: "book_table", context: { table: 12 } } } },
 ];
+
+const inDusk = (component: Record<string, unknown>) => ({ ...component, "@catalogId": DUSK });
 
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const fetchMock = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>();
@@ -205,5 +210,110 @@ describe("a UI card in the chat", () => {
     mount(stored(BOOKING));
     await tap("book");
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("This card changed. Check it and tap again.");
+  });
+});
+
+describe("display components in a UI card", () => {
+  const press = (element: Element) => act(async () => { (element as HTMLElement).click(); });
+
+  it("draws an Image as the Load image plate until the person loads it, and says so when it fails", async () => {
+    mount(stored([{ id: "root", component: "Image", url: "https://example.com/room.jpg", description: "The window room" }]));
+    expect(host.querySelector("img")).toBeNull();
+    await press(host.querySelector('button[aria-label="Load image: The window room"]')!);
+    const image = host.querySelector("img")!;
+    expect(image.getAttribute("src")).toBe("https://example.com/room.jpg");
+    expect(image.getAttribute("alt")).toBe("The window room");
+    await act(async () => { image.dispatchEvent(new Event("error")); });
+    expect(host.querySelector("img")).toBeNull();
+    expect(part("root")!.textContent).toBe("This image could not load");
+  });
+
+  it("draws an Icon by its lucide name", () => {
+    mount(stored([{ id: "root", component: "Row", children: ["pin", "where"] }, { id: "pin", component: "Icon", name: "map-pin" }, { id: "where", component: "Text", text: "Osteria Lume" }]));
+    expect(part("pin")!.matches("svg.gi-map-pin")).toBe(true);
+    expect(part("pin")!.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("draws every icon name the validator takes", () => {
+    const undrawn: string[] = [];
+    for (let start = 0; start < UI_ICON_NAMES.length; start += 200) {
+      const icons = UI_ICON_NAMES.slice(start, start + 200).map((name, index) => ({ id: `i${index}`, component: "Icon", name }));
+      mount(stored([{ id: "root", component: "Row", children: icons.map((icon) => icon.id) }, ...icons]));
+      undrawn.push(...icons.filter((icon) => part(icon.id)?.tagName.toLowerCase() !== "svg").map((icon) => icon.name));
+    }
+    expect(UI_ICON_NAMES.length).toBeGreaterThan(200);
+    expect(undrawn).toEqual([]);
+  });
+
+  it("draws a Divider across a column and down a row", () => {
+    mount(stored([
+      { id: "root", component: "Column", children: ["above", "rule", "facts"] },
+      { id: "above", component: "Text", text: "Above" },
+      { id: "rule", component: "Divider" },
+      { id: "facts", component: "Row", children: ["day", "split", "time"] },
+      { id: "day", component: "Text", text: "Fri" },
+      { id: "split", component: "Divider", axis: "vertical" },
+      { id: "time", component: "Text", text: "19:30" },
+    ]));
+    expect(part("rule")!.getAttribute("role")).toBe("separator");
+    expect(part("rule")!.getAttribute("aria-orientation")).toBeNull();
+    expect(part("split")!.getAttribute("aria-orientation")).toBe("vertical");
+  });
+
+  it("draws a Badge, a Progress, Markdown and a CodeBlock from dusk's catalog", () => {
+    mount(stored([
+      { id: "root", component: "Column", children: ["state", "replies", "notes", "curl"] },
+      { id: "state", component: "Badge", text: "Booked", color: "success", variant: "solid" },
+      { id: "replies", component: "Progress", value: 0.38, label: "3 of 8 guests replied" },
+      { id: "notes", component: "Markdown", text: "Held for **15 minutes**.\n\n- Deposit: 10 euro\n- Dress code: none" },
+      { id: "curl", component: "CodeBlock", code: "curl -X POST https://api.example.com/v1/bookings", language: "bash" },
+    ].map(inDusk)));
+    expect(part("state")!.textContent).toBe("Booked");
+    expect(part("state")!.querySelector(".bg-success")).not.toBeNull();
+    const bar = part("replies")!.querySelector('[role="progressbar"]')!;
+    expect(bar.getAttribute("aria-valuenow")).toBe("38");
+    expect(bar.getAttribute("aria-valuetext")).toBe("38%, 3 of 8 guests replied");
+    expect(part("notes")!.querySelector("strong")!.textContent).toBe("15 minutes");
+    expect([...part("notes")!.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["Deposit: 10 euro", "Dress code: none"]);
+    expect(part("curl")!.querySelector("[data-lang]")!.getAttribute("data-lang")).toBe("bash");
+    expect(part("curl")!.textContent).toContain("curl -X POST https://api.example.com/v1/bookings");
+  });
+
+  it("copies a CodeBlock's code to the clipboard", async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const code = 'curl -H "Accept: application/json" \\\n  https://api.example.com/v1/bookings';
+    mount(stored([{ id: "root", component: "CodeBlock", code }].map(inDusk)));
+    await press(part("root")!.querySelector('button[aria-label="Copy code"]')!);
+    expect(writeText).toHaveBeenCalledWith(code);
+    expect(part("root")!.querySelector('button[aria-label="Copied to clipboard"]')).not.toBeNull();
+    delete (navigator as { clipboard?: unknown }).clipboard;
+  });
+
+  it("loads and plays a Video or an AudioPlayer only when the person presses play", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => {});
+    mount(stored([
+      { id: "root", component: "Column", children: ["tour", "note"] },
+      { id: "tour", component: "Video", url: "https://example.com/kitchen.mp4", posterUrl: "https://example.com/kitchen.jpg" },
+      { id: "note", component: "AudioPlayer", url: "https://example.com/note.mp3", description: "Voice note from Osteria Lume" },
+    ]));
+    const video = part("tour")!.querySelector("video")!;
+    const audio = part("note")!.querySelector("audio")!;
+    for (const media of [video, audio]) {
+      expect(media.autoplay).toBe(false);
+      expect(media.getAttribute("preload")).toBe("none");
+    }
+    expect(video.getAttribute("poster")).toBeNull();
+    expect(play).not.toHaveBeenCalled();
+    await press(part("tour")!.querySelector('button[aria-label="Play"]')!);
+    expect(play.mock.contexts).toEqual([video]);
+    await press(part("note")!.querySelector('button[aria-label="Play Voice note from Osteria Lume"]')!);
+    expect(play.mock.contexts).toEqual([video, audio]);
+  });
+
+  it("says when a Video cannot play", async () => {
+    mount(stored([{ id: "root", component: "Video", url: "https://example.com/gone.mp4" }]));
+    await act(async () => { part("root")!.querySelector("video")!.dispatchEvent(new Event("error")); });
+    expect(part("root")!.textContent).toBe("This video is no longer available");
   });
 });

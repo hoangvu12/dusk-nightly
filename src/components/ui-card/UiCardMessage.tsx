@@ -8,6 +8,7 @@ import { randomUuid } from "@/lib/random-uuid";
 import { t } from "@/lib/i18n";
 import { UI_ROOT_SCOPE, uiButtonLabel, uiChildIds, uiChildren, uiHeading, uiString, type UiCardPayload, type UiComponent, type UiScope } from "../../../shared/ui-card";
 import { ASK_CARD_LIFT, ASK_CARD_RING } from "../AskCard";
+import { UiAudioPlayer, UiBadge, UiCodeBlock, UiDivider, UiIcon, UiImage, UiMarkdown, UiProgress, UiVideo } from "./UiCardDisplay";
 
 const SURFACE = `w-full overflow-hidden rounded-[24px] ${ASK_CARD_RING} ${ASK_CARD_LIFT}`;
 
@@ -42,6 +43,8 @@ interface Tap {
   card: UiCardPayload;
   pending?: string;
   tap(componentId: string, scope: UiScope): void;
+  imagesAllowed: boolean;
+  allowImages(): void;
 }
 
 const weighted = (component: UiComponent): CSSProperties | undefined =>
@@ -113,6 +116,24 @@ function UiNode({ id, scope, at }: { id: string; scope: UiScope; at: Tap }): Rea
         </button>
       );
     }
+    case "Image":
+      return <UiImage component={component} style={style} allowed={at.imagesAllowed} allow={at.allowImages} />;
+    case "Icon":
+      return <UiIcon component={component} style={style} />;
+    case "Video":
+      return <UiVideo component={component} style={style} imagesAllowed={at.imagesAllowed} />;
+    case "AudioPlayer":
+      return <UiAudioPlayer component={component} style={style} />;
+    case "Divider":
+      return <UiDivider component={component} style={style} />;
+    case "Badge":
+      return <UiBadge component={component} style={style} />;
+    case "Progress":
+      return <UiProgress component={component} style={style} />;
+    case "Markdown":
+      return <UiMarkdown component={component} style={style} />;
+    case "CodeBlock":
+      return <UiCodeBlock component={component} style={style} />;
     default:
       return null;
   }
@@ -135,6 +156,7 @@ function UiCard({ botId, threadId, messageId, card, name, notice, onStale }: {
   const [pending, setPending] = useState<string>();
   const [accepted, setAccepted] = useState(false);
   const [problem, setProblem] = useState(notice);
+  const [imagesAllowed, setImagesAllowed] = useState(false);
   const sending = useRef(false);
   const turnSeen = useRef(false);
   const mounted = useRef(true);
@@ -188,7 +210,7 @@ function UiCard({ botId, threadId, messageId, card, name, notice, onStale }: {
     <div role="group" aria-label={name || t("widget.aria.card")} aria-busy={pending !== undefined || undefined} data-ui-card={messageId} className="@container/uicard -mt-1 w-full max-w-[560px] text-start">
       <div className={SURFACE}>
         <div className="flex min-w-0 flex-col p-4">
-          <UiNode id={body} scope={UI_ROOT_SCOPE} at={{ components, card, pending, tap }} />
+          <UiNode id={body} scope={UI_ROOT_SCOPE} at={{ components, card, pending, tap, imagesAllowed, allowImages: () => setImagesAllowed(true) }} />
         </div>
         {problem && (
           <div role="alert" className="mx-4 flex items-start gap-2 pb-3.5 text-[13px] leading-[18px] text-danger">

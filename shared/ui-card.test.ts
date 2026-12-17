@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { parseShowUi, parseUiUpdate, type UiCard } from "./ui-card.ts";
 
 const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+const DUSK = "https://dusk.bot/a2ui/v1_0/catalog.json";
+const CAN_USE = "This card can use Text, Image, Icon, Video, AudioPlayer, Row, Column, Card, Divider, Button, and from dusk's catalog Badge, Progress, Markdown and CodeBlock.";
 
 function card(components: unknown[]): unknown[] {
   return [
@@ -47,11 +49,36 @@ describe("parseShowUi", () => {
   });
 
   it("names an unknown component", () => {
-    expect(refusal(card([{ id: "root", component: "Spinner" }]))).toBe('component "root": unknown component "Spinner". This card can use Text, Row, Column, Card and Button.');
+    expect(refusal(card([{ id: "root", component: "Spinner" }]))).toBe(`component "root": unknown component "Spinner". ${CAN_USE}`);
   });
 
   it("names a basic catalog component this card cannot use yet", () => {
-    expect(refusal(card([{ id: "root", component: "Slider", value: 3 }]))).toBe('component "root": "Slider" is not in the UI catalog yet. This card can use Text, Row, Column, Card and Button.');
+    expect(refusal(card([{ id: "root", component: "Slider", value: 3 }]))).toBe(`component "root": "Slider" is not in the UI catalog yet. ${CAN_USE}`);
+  });
+
+  it("refuses an icon name dusk cannot draw and takes a lucide one", () => {
+    expect(refusal(card([{ id: "root", component: "Icon", name: "utensils" }]))).toMatch(/^component "root": name "utensils" is not an icon this card can draw; use a lucide name: alarm-clock, .*, map-pin, .*, zoom-out\.$/);
+    expect(refusal(card([{ id: "root", component: "Icon", name: "locationOn" }]))).toMatch(/^component "root": name "locationOn" is not an icon/);
+    expect(parseShowUi(card([{ id: "root", component: "Icon", name: "map-pin" }])).ok).toBe(true);
+  });
+
+  it("takes dusk's extra components only from dusk's catalog, on the surface or the component", () => {
+    const badge = { id: "root", component: "Badge", text: "Booked", color: "success" };
+    expect(refusal(card([badge]))).toBe(`component "root": "Badge" is in dusk's catalog; set catalogId on createSurface, or @catalogId on this component, to ${DUSK}.`);
+    expect(parseShowUi(card([{ ...badge, "@catalogId": DUSK }])).ok).toBe(true);
+    expect(parseShowUi([
+      { version: "1.0", createSurface: { surfaceId: "booking", catalogId: DUSK } },
+      { version: "1.0", updateComponents: { surfaceId: "booking", components: [{ id: "root", component: "Column", children: ["badge"] }, { ...badge, id: "badge" }] } },
+    ]).ok).toBe(true);
+  });
+
+  it("takes media only from https addresses", () => {
+    expect(refusal(card([{ id: "root", component: "Image", url: "http://example.com/room.jpg" }]))).toBe('component "root": url must be an https:// address.');
+    expect(refusal(card([{ id: "root", component: "Video", url: "https://example.com/a.mp4", posterUrl: "file:///etc/passwd" }]))).toBe('component "root": posterUrl must be an https:// address.');
+  });
+
+  it("refuses a Progress value outside 0 to 1", () => {
+    expect(refusal(card([{ id: "root", component: "Progress", value: 38, "@catalogId": DUSK }]))).toBe('component "root": value must be a number from 0 to 1; got 38.');
   });
 
   it("names a missing child", () => {

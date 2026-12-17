@@ -84,7 +84,7 @@ it("shows a UI card in a bot's own conversation, refuses it in a room, and a tap
     let token = await turnToken(bot.threadId);
 
     const refused: Array<[unknown, string | RegExp]> = [
-      [surface([{ id: "root", component: "Spinner" }]), 'component "root": unknown component "Spinner". This card can use Text, Row, Column, Card and Button.'],
+      [surface([{ id: "root", component: "Spinner" }]), `component "root": unknown component "Spinner". This card can use Text, Image, Icon, Video, AudioPlayer, Row, Column, Card, Divider, Button, and from dusk's catalog Badge, Progress, Markdown and CodeBlock.`],
       [surface([{ id: "root", component: "Column", children: ["title", "ghost"] }, BOOKING[2]]), 'component "root": child "ghost" is not a component in this card.'],
       [surface([{ id: "root", component: "Card", child: "inner" }, { id: "inner", component: "Column", children: ["root"] }]), "components form a cycle: root > inner > root."],
       [surface([{ id: "root", component: "Text", text: "x".repeat(40_000) }]), /^the card is \d+ bytes; the limit is 32000\.$/],

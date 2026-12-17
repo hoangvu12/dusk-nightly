@@ -1,4 +1,5 @@
 import { isRecord, type JsonObject, type JsonValue } from "./json.ts";
+import { UI_ICON_NAMES } from "./ui-icons.ts";
 import { WIDGET_LIMITS } from "./widget.ts";
 
 export const UI_BASIC_CATALOG = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
@@ -27,16 +28,26 @@ export interface UiCardPayload extends UiCard {
   deleted?: true;
 }
 
-const COMPONENTS = ["Text", "Row", "Column", "Card", "Button"] as const;
-type UiComponentName = (typeof COMPONENTS)[number];
-const LATER = new Set(["Image", "Icon", "Video", "AudioPlayer", "List", "Tabs", "Modal", "Divider", "TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput"]);
-const CAN_USE = "This card can use Text, Row, Column, Card and Button.";
+/** dusk's own catalog: every basic component plus dusk's extras. */
+export const UI_DUSK_CATALOG = "https://dusk.bot/a2ui/v1_0/catalog.json";
+const CATALOGS = [UI_BASIC_CATALOG, UI_DUSK_CATALOG];
+
+const BASIC_COMPONENTS = ["Text", "Image", "Icon", "Video", "AudioPlayer", "Row", "Column", "Card", "Divider", "Button"] as const;
+const DUSK_COMPONENTS = ["Badge", "Progress", "Markdown", "CodeBlock"] as const;
+type UiComponentName = (typeof BASIC_COMPONENTS)[number] | (typeof DUSK_COMPONENTS)[number];
+const LATER = new Set(["List", "Tabs", "Modal", "TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput", "Table", "Chart", "Carousel", "NumberStepper"]);
+const CAN_USE = `This card can use ${BASIC_COMPONENTS.join(", ")}, and from dusk's catalog ${DUSK_COMPONENTS.slice(0, -1).join(", ")} and ${DUSK_COMPONENTS.at(-1)}.`;
 const MESSAGE_KINDS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface", "callRendererFunction", "agentFunctionResponse"];
 
 export const UI_TEXT_VARIANTS = ["caption", "body"] as const;
 export const UI_ROW_JUSTIFY = ["center", "end", "spaceAround", "spaceBetween", "spaceEvenly", "start", "stretch"] as const;
 export const UI_ALIGN = ["start", "center", "end", "stretch"] as const;
 export const UI_BUTTON_VARIANTS = ["default", "primary", "borderless"] as const;
+export const UI_IMAGE_FIT = ["contain", "cover", "fill", "none", "scaleDown"] as const;
+export const UI_IMAGE_VARIANTS = ["icon", "avatar", "smallFeature", "mediumFeature", "largeFeature", "header"] as const;
+export const UI_BADGE_COLORS = ["secondary", "success", "warning", "danger", "info"] as const;
+export const UI_BADGE_VARIANTS = ["soft", "outline", "solid", "dot"] as const;
+export const UI_BADGE_SIZES = ["sm", "md", "lg"] as const;
 const LIVE = ["off", "polite", "assertive"];
 
 type Problem = string | undefined;
@@ -81,6 +92,25 @@ const children: Check = (value) => {
 };
 
 const weight: Check = (value) => (typeof value === "number" && Number.isFinite(value) ? undefined : "must be a number");
+
+const httpsUrl: Check = (value) => literalString(value) ?? (/^https:\/\/[^\s]+$/i.test(value as string) ? undefined : "must be an https:// address");
+
+const longString = (max: number): Check => (value) => {
+  if (bound(value)) return "data binding and functions are not supported here; write the text itself";
+  if (typeof value !== "string") return "must be a string";
+  return value.length > max ? `must be at most ${max} characters` : undefined;
+};
+
+const iconName: Check = (value) => {
+  if (isRecord(value) && "svgPath" in value) return "svgPath is not supported; use a lucide name";
+  if (bound(value)) return "data binding is not supported here; write the icon name";
+  return typeof value === "string" && UI_ICON_NAMES.includes(value)
+    ? undefined
+    : `${JSON.stringify(value)} is not an icon this card can draw; use a lucide name: ${UI_ICON_NAMES.join(", ")}`;
+};
+
+const fraction: Check = (value) =>
+  typeof value === "number" && value >= 0 && value <= 1 ? undefined : `must be a number from 0 to 1; got ${JSON.stringify(value)}`;
 
 function dynamicValue(value: unknown): Problem {
   if (bound(value)) return binding(value as Record<string, unknown>);
@@ -127,7 +157,7 @@ const accessibility: Check = (value) => {
 };
 
 const COMMON: Record<string, Check> = {
-  "@catalogId": (value) => (value === UI_BASIC_CATALOG ? undefined : `must be ${UI_BASIC_CATALOG}`),
+  "@catalogId": (value) => (typeof value === "string" && CATALOGS.includes(value) ? undefined : `must be ${CATALOGS.join(" or ")}`),
   "@accessibility": accessibility,
   "@metadata": (value) => (isRecord(value) ? undefined : "must be an object"),
   "@checks": () => "checks are not supported yet",
@@ -139,6 +169,15 @@ const FIELDS: Record<UiComponentName, { required: string[]; fields: Record<strin
   Column: { required: ["children"], fields: { children, justify: oneOf(UI_ROW_JUSTIFY), align: oneOf(UI_ALIGN), weight } },
   Card: { required: ["child"], fields: { child: reference, weight } },
   Button: { required: ["child", "action"], fields: { child: reference, variant: oneOf(UI_BUTTON_VARIANTS), action, weight } },
+  Image: { required: ["url"], fields: { url: httpsUrl, description: literalString, fit: oneOf(UI_IMAGE_FIT), variant: oneOf(UI_IMAGE_VARIANTS), weight } },
+  Icon: { required: ["name"], fields: { name: iconName, weight } },
+  Video: { required: ["url"], fields: { url: httpsUrl, posterUrl: httpsUrl, weight } },
+  AudioPlayer: { required: ["url"], fields: { url: httpsUrl, description: literalString, weight } },
+  Divider: { required: [], fields: { axis: oneOf(["horizontal", "vertical"]), weight } },
+  Badge: { required: ["text"], fields: { text: literalString, color: oneOf(UI_BADGE_COLORS), variant: oneOf(UI_BADGE_VARIANTS), size: oneOf(UI_BADGE_SIZES), weight } },
+  Progress: { required: ["value"], fields: { value: fraction, label: literalString, weight } },
+  Markdown: { required: ["text"], fields: { text: longString(UI_CARD_LIMITS.bytes), weight } },
+  CodeBlock: { required: ["code"], fields: { code: longString(UI_CARD_LIMITS.bytes), language: literalString, weight } },
 };
 
 export type UiParse<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -146,7 +185,7 @@ export type UiParse<T> = { ok: true; value: T } | { ok: false; error: string };
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error: error.endsWith(".") ? error : `${error}.` });
 
 function isUiComponentName(name: string): name is UiComponentName {
-  return (COMPONENTS as readonly string[]).includes(name);
+  return Object.hasOwn(FIELDS, name);
 }
 
 /** Where a component is drawn: `path` is the JSON Pointer of the template item it is drawn for ("" outside any template)
@@ -287,12 +326,15 @@ function bindingsOf(component: Record<string, unknown>): Array<{ field: string; 
   return found;
 }
 
-function componentProblem(raw: Record<string, unknown>): Problem {
+function componentProblem(raw: Record<string, unknown>, surfaceCatalog: string | undefined): Problem {
   const name = raw.component;
   if (name === "Surface") return '"Surface" is made by createSurface; start the tree at a component with id "root"';
   if (typeof name !== "string") return "component must be a component name";
   if (LATER.has(name)) return `"${name}" is not in the UI catalog yet. ${CAN_USE}`;
   if (!isUiComponentName(name)) return `unknown component "${name}". ${CAN_USE}`;
+  if ((DUSK_COMPONENTS as readonly string[]).includes(name) && (raw["@catalogId"] ?? surfaceCatalog) !== UI_DUSK_CATALOG) {
+    return `"${name}" is in dusk's catalog; set catalogId on createSurface, or @catalogId on this component, to ${UI_DUSK_CATALOG}`;
+  }
   const spec = FIELDS[name];
   for (const field of spec.required) if (raw[field] === undefined) return `${name} needs ${field}`;
   for (const [field, value] of Object.entries(raw)) {
@@ -309,7 +351,7 @@ function componentProblem(raw: Record<string, unknown>): Problem {
   return undefined;
 }
 
-function readComponents(list: unknown, path: string, into: Map<string, UiComponent>): Problem {
+function readComponents(list: unknown, path: string, into: Map<string, UiComponent>, surfaceCatalog: string | undefined): Problem {
   if (!Array.isArray(list) || list.length === 0) return `${path}: must be a non-empty list of components`;
   const seen = new Set<string>();
   for (const [index, raw] of list.entries()) {
@@ -317,7 +359,7 @@ function readComponents(list: unknown, path: string, into: Map<string, UiCompone
     if (typeof raw.id !== "string" || !raw.id.trim()) return `${path}[${index}].id: must be a non-empty string`;
     if (seen.has(raw.id)) return `component "${raw.id}" appears twice in ${path}`;
     seen.add(raw.id);
-    const problem = componentProblem(raw);
+    const problem = componentProblem(raw, surfaceCatalog);
     if (problem) return `component "${raw.id}": ${problem}`;
     into.set(raw.id, raw as UiComponent);
   }
@@ -429,7 +471,7 @@ interface CardInProgress {
   data: JsonValue | undefined;
 }
 
-function applyUpdate(kind: string, body: Record<string, unknown>, at: string, surfaceId: string, card: CardInProgress): Problem {
+function applyUpdate(kind: string, body: Record<string, unknown>, at: string, { surfaceId, catalogId }: Pick<UiCard, "surfaceId" | "catalogId">, card: CardInProgress): Problem {
   if (kind !== "updateComponents" && kind !== "updateDataModel") return `${at}.${kind}: is not supported yet.`;
   if (body.surfaceId !== surfaceId) return `${at}.${kind}.surfaceId: must be "${surfaceId}", this card's surface.`;
   if (kind === "updateDataModel") {
@@ -440,7 +482,7 @@ function applyUpdate(kind: string, body: Record<string, unknown>, at: string, su
   }
   const unknown = Object.keys(body).find((key) => key !== "surfaceId" && key !== "components");
   if (unknown) return `${at}.updateComponents: unknown field "${unknown}".`;
-  return readComponents(body.components, `${at}.updateComponents.components`, card.components);
+  return readComponents(body.components, `${at}.updateComponents.components`, card.components, catalogId);
 }
 
 function builtCard(surface: Omit<UiCard, "components" | "dataModel">, { components, data }: CardInProgress): UiParse<UiCard> {
@@ -467,19 +509,19 @@ export function parseShowUi(messages: unknown): UiParse<UiCard> {
       const { surfaceId, catalogId, components: inline, dataModel, sendDataModel, metadata, ...rest } = body;
       if (Object.keys(rest).length) return fail(`${at}.createSurface: unknown field "${Object.keys(rest)[0]}".`);
       if (typeof surfaceId !== "string" || !surfaceId.trim()) return fail(`${at}.createSurface.surfaceId: must be a non-empty string.`);
-      if (catalogId !== undefined && catalogId !== UI_BASIC_CATALOG) return fail(`${at}.createSurface.catalogId: must be ${UI_BASIC_CATALOG}.`);
+      if (catalogId !== undefined && (typeof catalogId !== "string" || !CATALOGS.includes(catalogId))) return fail(`${at}.createSurface.catalogId: must be ${CATALOGS.join(" or ")}.`);
       if (dataModel !== undefined && !isRecord(dataModel)) return fail(`${at}.createSurface.dataModel: must be an object.`);
       if (sendDataModel !== undefined && typeof sendDataModel !== "boolean") return fail(`${at}.createSurface.sendDataModel: must be true or false.`);
       if (metadata !== undefined && !isRecord(metadata)) return fail(`${at}.createSurface.metadata: must be an object.`);
       surface = { surfaceId, ...(catalogId !== undefined ? { catalogId } : {}), ...(sendDataModel ? { sendDataModel: true as const } : {}) };
       card.data = dataModel as JsonValue | undefined;
-      const problem = inline === undefined ? undefined : readComponents(inline, `${at}.createSurface.components`, card.components);
+      const problem = inline === undefined ? undefined : readComponents(inline, `${at}.createSurface.components`, card.components, surface.catalogId);
       if (problem) return fail(problem);
       continue;
     }
     if (kind === "deleteSurface") return fail(`${at}.deleteSurface: removes a card already shown; send it with that card's card_id.`);
     if (!surface) return fail(`${at}: the first message must be createSurface.`);
-    const problem = applyUpdate(kind, body, at, surface.surfaceId, card);
+    const problem = applyUpdate(kind, body, at, surface, card);
     if (problem) return fail(problem);
   }
   if (!surface) return fail("messages: the first message must be createSurface.");
@@ -504,7 +546,7 @@ export function parseUiUpdate(shown: UiCard, messages: unknown): UiParse<UiCard 
       return { ok: true, value: "deleted" };
     }
     if (kind === "createSurface") return fail(`${at}.createSurface: this card is already shown; send updateComponents or updateDataModel to change it, or call show_ui without card_id for a new card.`);
-    const problem = applyUpdate(kind, body, at, shown.surfaceId, card);
+    const problem = applyUpdate(kind, body, at, shown, card);
     if (problem) return fail(problem);
   }
   const surface = { surfaceId: shown.surfaceId, ...(shown.catalogId !== undefined ? { catalogId: shown.catalogId } : {}), ...(shown.sendDataModel ? { sendDataModel: true as const } : {}) };
@@ -522,7 +564,7 @@ export function uiHeading(text: string): { level?: 1 | 2 | 3 | 4 | 5; text: stri
 
 function textsDrawn(card: CardData, from?: UiPlace): string[] {
   return [...uiDrawn(card, from)].flatMap(({ component, scope }) => {
-    if (component.component !== "Text") return [];
+    if (component.component !== "Text" && component.component !== "Badge" && component.component !== "Markdown") return [];
     const text = uiHeading(uiString(component.text, scope, card.dataModel).trim()).text.trim();
     return text ? [text] : [];
   });
