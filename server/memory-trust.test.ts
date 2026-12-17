@@ -55,6 +55,15 @@ describe("whether a turn read outside content", () => {
     expect(readOutsideContent([ask, { role: "bot", kind: "activity", tool: { name: "mcp__github__get_repo" } }])).toBe(true);
   });
 
+  it("does not count an engine loading its own tool schemas, and still counts a real search", () => {
+    for (const loader of ["ToolSearch", "tool_search", "mcp__agents__find_tool"]) {
+      expect(readOutsideContent([ask, { role: "bot", kind: "activity", tool: { name: loader } }]), loader).toBe(false);
+    }
+    for (const search of ["web_search", "WebSearch", "web_search_many", "mcp__agents__web_search_many", "x_search", "research_search", "gmail_search_emails", "mcp__composio__COMPOSIO_SEARCH_TOOLS"]) {
+      expect(readOutsideContent([ask, { role: "bot", kind: "activity", tool: { name: search } }]), search).toBe(true);
+    }
+  });
+
   it("does not count the person's own Mac as outside content, so a download there does not make the rest of the turn ask", () => {
     for (const mac of ["device_mac_download", "mcp__device__mac_download", "mcp__device__mac_exec", "device__mac_list", "device.mac_read_file"]) {
       expect(readOutsideContent([ask, { role: "bot", kind: "activity", tool: { name: mac } }]), mac).toBe(false);

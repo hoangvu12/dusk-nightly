@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { readOutsideContent } from "../memory-trust.ts";
 import { CONTROL_REFUSALS, ownerControlRefusal, type ControlTurn } from "./owner-control.ts";
 
 const ownersLine: ControlTurn = {
@@ -43,5 +44,14 @@ describe("who may change dusk through a bot", () => {
     expect(ownerControlRefusal(turn({ readOutside: true }))).toBeNull();
     expect(ownerControlRefusal(turn({ personStarted: false, routineRun: { triggerSource: "schedule" }, readOutside: true }))).toBeNull();
     expect(ownerControlRefusal(turn({ readOutside: true, writesInstructions: true, room: true }))).toBe(CONTROL_REFUSALS.room);
+  });
+
+  it("rewrites a SOUL after the bot only loaded a tool, and holds it after a web search", () => {
+    const setSoulAfter = (tool: string) => ownerControlRefusal(turn({
+      readOutside: readOutsideContent([{ role: "user", kind: "text" }, { role: "bot", kind: "activity", tool: { name: tool } }]),
+      writesInstructions: true,
+    }));
+    expect(setSoulAfter("ToolSearch")).toBeNull();
+    expect(setSoulAfter("web_search")).toBe(CONTROL_REFUSALS.readOutside);
   });
 });
