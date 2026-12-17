@@ -1,4 +1,4 @@
-import { isRecord, type JsonValue } from "./json.ts";
+import { isRecord, type JsonObject, type JsonValue } from "./json.ts";
 import { WIDGET_LIMITS } from "./widget.ts";
 
 export const UI_BASIC_CATALOG = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
@@ -8,10 +8,13 @@ export const UI_CARD_LIMITS = { bytes: WIDGET_LIMITS.bytes, nodes: WIDGET_LIMITS
 /** One A2UI v1.0 component as the bot wrote it: `id`, `component` and that component's fields. */
 export type UiComponent = { id: string; component: string } & { [field: string]: JsonValue };
 
+/** `dataModel` is the card data components read by path; `sendDataModel` puts all of it on every card action. */
 export interface UiCard {
   surfaceId: string;
   catalogId?: string;
   components: UiComponent[];
+  dataModel?: JsonValue;
+  sendDataModel?: true;
 }
 
 /** A UI card row (kind "ui"): the card a bot built with show_ui. `version` starts at 1; a card action names the version it
@@ -39,10 +42,26 @@ type Check = (value: unknown) => Problem;
 const bound = (value: unknown) => isRecord(value) && ("@path" in value || "@call" in value);
 
 function literalString(value: unknown): Problem {
-  if (bound(value)) return "data binding and functions are not supported yet; write the text itself";
+  if (bound(value)) return "data binding and functions are not supported here; write the text itself";
   if (typeof value !== "string") return "must be a string";
   return value.length > UI_CARD_LIMITS.text ? `must be at most ${UI_CARD_LIMITS.text} characters` : undefined;
 }
+
+function binding(value: Record<string, unknown>): Problem {
+  if ("@path" in value) {
+    if (Object.keys(value).length !== 1) return "a data binding is {\"@path\": path} and nothing else";
+    return typeof value["@path"] === "string" ? undefined : "@path must be a string";
+  }
+  if (value["@call"] !== "@index") return "functions other than @index are not supported yet";
+  const unknown = Object.keys(value).find((key) => key !== "@call" && key !== "args");
+  if (unknown) return `@index has an unknown field "${unknown}"`;
+  const args = value.args;
+  if (args === undefined) return undefined;
+  if (!isRecord(args) || Object.keys(args).some((key) => key !== "offset")) return "@index args must be {offset?}";
+  return args.offset === undefined || (typeof args.offset === "number" && Number.isInteger(args.offset)) ? undefined : "@index offset must be a whole number";
+}
+
+const dynamicString: Check = (value) => (bound(value) ? binding(value as Record<string, unknown>) : literalString(value));
 
 const oneOf = (values: readonly string[]): Check => (value) =>
   typeof value === "string" && values.includes(value) ? undefined : `must be one of ${values.join(", ")}; got ${JSON.stringify(value)}`;
@@ -50,11 +69,21 @@ const oneOf = (values: readonly string[]): Check => (value) =>
 const reference: Check = (value) => (typeof value === "string" ? undefined : "must be a component id");
 
 const children: Check = (value) => {
-  if (isRecord(value)) return "templates are not supported yet; list the child ids";
-  return Array.isArray(value) && value.every((id) => typeof id === "string") ? undefined : "must be a list of component ids";
+  if (isRecord(value)) {
+    const { componentId, path, ...rest } = value;
+    return Object.keys(rest).length || typeof componentId !== "string" || typeof path !== "string"
+      ? "must be a list of component ids or a template {componentId, path}" : undefined;
+  }
+  return Array.isArray(value) && value.every((id) => typeof id === "string") ? undefined : "must be a list of component ids or a template {componentId, path}";
 };
 
 const weight: Check = (value) => (typeof value === "number" && Number.isFinite(value) ? undefined : "must be a number");
+
+function dynamicValue(value: unknown): Problem {
+  if (bound(value)) return binding(value as Record<string, unknown>);
+  if (isRecord(value) && Object.keys(value).some((key) => key.startsWith("@"))) return "keys starting with @ are only @path and @call";
+  return literalValue(value) ? undefined : "must be a literal value, a data binding or @index";
+}
 
 function literalValue(value: unknown): boolean {
   if (bound(value)) return false;
@@ -69,7 +98,12 @@ const action: Check = (value) => {
   if (Object.keys(rest).length) return `event has an unknown field "${Object.keys(rest)[0]}"`;
   if (typeof name !== "string" || !name.trim()) return "event.name must be a non-empty string";
   if (userMessage !== undefined) return "event.userMessage is not supported; the button's label is what the person sends";
-  if (context !== undefined && (!isRecord(context) || !literalValue(context))) return "event.context must be an object of literal values; paths are not supported yet";
+  if (context === undefined) return undefined;
+  if (!isRecord(context)) return "event.context must be an object";
+  for (const [key, inner] of Object.entries(context)) {
+    const problem = dynamicValue(inner);
+    if (problem) return `event.context.${key} ${problem}`;
+  }
   return undefined;
 };
 
@@ -97,7 +131,7 @@ const COMMON: Record<string, Check> = {
 };
 
 const FIELDS: Record<UiComponentName, { required: string[]; fields: Record<string, Check> }> = {
-  Text: { required: ["text"], fields: { text: literalString, variant: oneOf(UI_TEXT_VARIANTS), weight } },
+  Text: { required: ["text"], fields: { text: dynamicString, variant: oneOf(UI_TEXT_VARIANTS), weight } },
   Row: { required: ["children"], fields: { children, justify: oneOf(UI_ROW_JUSTIFY), align: oneOf(UI_ALIGN), weight } },
   Column: { required: ["children"], fields: { children, justify: oneOf(UI_ROW_JUSTIFY), align: oneOf(UI_ALIGN), weight } },
   Card: { required: ["child"], fields: { child: reference, weight } },
@@ -110,6 +144,144 @@ const fail = (error: string): { ok: false; error: string } => ({ ok: false, erro
 
 function isUiComponentName(name: string): name is UiComponentName {
   return (COMPONENTS as readonly string[]).includes(name);
+}
+
+/** Where a component is drawn: `path` is the JSON Pointer of the template item it is drawn for ("" outside any template)
+ * and `index` that item's place in its array. Relative paths and @index resolve against it. */
+export interface UiScope {
+  path: string;
+  index?: number;
+}
+
+export const UI_ROOT_SCOPE: UiScope = { path: "" };
+
+function pointerProblem(path: string): Problem {
+  return /~(?![01])/.test(path) ? "is not a JSON Pointer; write ~ as ~0 and / inside a key as ~1" : undefined;
+}
+
+const isRelative = (path: string) => !path.startsWith("/") && path !== "" && path !== ".";
+
+function keysOf(path: string, scope: UiScope): string[] {
+  const absolute = path.startsWith("/") ? path : `${scope.path}/${path === "." ? "" : path}`;
+  return absolute.split("/").filter(Boolean).map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
+}
+
+function uiPointer(path: string, scope: UiScope = UI_ROOT_SCOPE): string {
+  return keysOf(path, scope).map((key) => `/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`).join("");
+}
+
+function readAt(data: JsonValue | undefined, keys: readonly string[]): JsonValue | undefined {
+  let at = data;
+  for (const key of keys) {
+    if (Array.isArray(at) && /^\d+$/.test(key)) at = at[Number(key)];
+    else if (isRecord(at) && Object.hasOwn(at, key)) at = at[key];
+    else return undefined;
+  }
+  return at;
+}
+
+function uiRead(data: JsonValue | undefined, path: string, scope: UiScope = UI_ROOT_SCOPE): JsonValue | undefined {
+  return readAt(data, keysOf(path, scope));
+}
+
+function writeAt(data: JsonValue | undefined, keys: readonly string[], value: JsonValue | undefined): JsonValue | undefined {
+  const [key, ...rest] = keys;
+  if (key === undefined) return value;
+  if (Array.isArray(data) && /^\d+$/.test(key)) {
+    const index = Number(key);
+    const next = writeAt(data[index], rest, value);
+    const copy = [...data];
+    if (next === undefined) copy.splice(index, 1);
+    else copy[index] = next;
+    return copy;
+  }
+  const object: JsonObject = isRecord(data) ? { ...data } : {};
+  const next = writeAt(isRecord(data) && Object.hasOwn(data, key) ? data[key] : undefined, rest, value);
+  if (next === undefined) delete object[key];
+  else Object.defineProperty(object, key, { value: next, enumerable: true, writable: true, configurable: true });
+  return object;
+}
+
+function updateDataModel(data: JsonValue | undefined, path: string, valueOrRemove: JsonValue): JsonValue {
+  return writeAt(data, keysOf(path, UI_ROOT_SCOPE), valueOrRemove === null ? undefined : valueOrRemove) ?? {};
+}
+
+function uiValue(value: JsonValue | undefined, scope: UiScope, data: JsonValue | undefined): JsonValue | undefined {
+  if (!isRecord(value)) return value;
+  if (typeof value["@path"] === "string") return uiRead(data, value["@path"], scope);
+  if (value["@call"] === "@index") {
+    const offset = isRecord(value.args) && typeof value.args.offset === "number" ? value.args.offset : 0;
+    return scope.index === undefined ? undefined : scope.index + offset;
+  }
+  return value;
+}
+
+/** A field's value as text, converted as A2UI converts it: nothing is "", an object or array is its JSON. */
+export function uiString(value: JsonValue | undefined, scope: UiScope, data: JsonValue | undefined): string {
+  const resolved = uiValue(value, scope, data);
+  if (resolved === undefined || resolved === null) return "";
+  return typeof resolved === "object" ? JSON.stringify(resolved) : String(resolved);
+}
+
+export function uiChildIds(component: UiComponent): string[] {
+  if (typeof component.child === "string") return [component.child];
+  const { children } = component;
+  if (isRecord(children)) return typeof children.componentId === "string" ? [children.componentId] : [];
+  return Array.isArray(children) ? children.filter((id): id is string => typeof id === "string") : [];
+}
+
+export interface UiPlace {
+  id: string;
+  scope: UiScope;
+}
+
+/** The children a component draws: its own child ids in its scope, or its template once for each item of the array at the
+ * template's path. */
+export function uiChildren(component: UiComponent, scope: UiScope, data: JsonValue | undefined): UiPlace[] {
+  const { children } = component;
+  if (isRecord(children) && typeof children.componentId === "string" && typeof children.path === "string") {
+    const id = children.componentId;
+    const items = uiRead(data, children.path, scope);
+    const at = uiPointer(children.path, scope);
+    return Array.isArray(items) ? items.map((_, index) => ({ id, scope: { path: `${at}/${index}`, index } })) : [];
+  }
+  return uiChildIds(component).map((id) => ({ id, scope }));
+}
+
+function byId(card: Pick<UiCard, "components">): Map<string, UiComponent> {
+  return new Map(card.components.map((component) => [component.id, component]));
+}
+
+type CardData = Pick<UiCard, "components" | "dataModel">;
+
+function* uiDrawn(card: CardData, from: UiPlace = { id: "root", scope: UI_ROOT_SCOPE }): Generator<UiPlace & { component: UiComponent; depth: number }> {
+  const components = byId(card);
+  function* visit(place: UiPlace, depth: number): Generator<UiPlace & { component: UiComponent; depth: number }> {
+    const component = components.get(place.id);
+    if (!component) return;
+    yield { ...place, component, depth };
+    for (const child of uiChildren(component, place.scope, card.dataModel)) yield* visit(child, depth + 1);
+  }
+  yield* visit(from, 1);
+}
+
+function bindingsOf(component: Record<string, unknown>): Array<{ field: string; path?: string }> {
+  const found: Array<{ field: string; path?: string }> = [];
+  const scan = (value: unknown, field: string): void => {
+    if (bound(value)) {
+      const path = (value as Record<string, unknown>)["@path"];
+      found.push(typeof path === "string" ? { field, path } : { field });
+    } else if (Array.isArray(value)) {
+      value.forEach((inner) => scan(inner, field));
+    } else if (isRecord(value)) {
+      for (const [key, inner] of Object.entries(value)) scan(inner, `${field}.${key}`);
+    }
+  };
+  for (const [field, value] of Object.entries(component)) {
+    if (field === "children" && isRecord(value) && typeof value.path === "string") found.push({ field, path: value.path });
+    else if (field !== "id" && field !== "component" && field !== "@metadata") scan(value, field);
+  }
+  return found;
 }
 
 function componentProblem(raw: Record<string, unknown>): Problem {
@@ -127,6 +299,10 @@ function componentProblem(raw: Record<string, unknown>): Problem {
     const problem = check(value);
     if (problem) return `${field} ${problem}`;
   }
+  for (const { field, path } of bindingsOf(raw)) {
+    const problem = path === undefined ? undefined : pointerProblem(path);
+    if (problem) return `${field} path ${JSON.stringify(path)} ${problem}`;
+  }
   return undefined;
 }
 
@@ -143,11 +319,6 @@ function readComponents(list: unknown, path: string, into: Map<string, UiCompone
     into.set(raw.id, raw as UiComponent);
   }
   return undefined;
-}
-
-export function uiChildIds(component: UiComponent): string[] {
-  if (typeof component.child === "string") return [component.child];
-  return Array.isArray(component.children) ? component.children.filter((id): id is string => typeof id === "string") : [];
 }
 
 function cyclePath(components: ReadonlyMap<string, UiComponent>): string[] | undefined {
@@ -173,7 +344,25 @@ function cyclePath(components: ReadonlyMap<string, UiComponent>): string[] | und
   return undefined;
 }
 
-function treeProblem(components: ReadonlyMap<string, UiComponent>): Problem {
+function scopeProblem(components: ReadonlyMap<string, UiComponent>): Problem {
+  const outside = new Set<string>();
+  const visit = (id: string): void => {
+    const component = components.get(id);
+    if (!component || outside.has(id)) return;
+    outside.add(id);
+    if (!isRecord(component.children)) uiChildIds(component).forEach(visit);
+  };
+  visit("root");
+  for (const id of outside) {
+    for (const { field, path } of bindingsOf(components.get(id)!)) {
+      if (path === undefined) return `component "${id}": ${field} @index is only for a component inside a template.`;
+      if (isRelative(path)) return `component "${id}": ${field} path ${JSON.stringify(path)} is relative, but "${id}" is not inside a template; start it with /.`;
+    }
+  }
+  return undefined;
+}
+
+function treeProblem(components: ReadonlyMap<string, UiComponent>, dataModel: JsonValue | undefined): Problem {
   if (!components.has("root")) return 'no component has id "root"; the card is drawn from it';
   for (const component of components.values()) {
     for (const child of uiChildIds(component)) {
@@ -182,6 +371,8 @@ function treeProblem(components: ReadonlyMap<string, UiComponent>): Problem {
   }
   const cycle = cyclePath(components);
   if (cycle) return `components form a cycle: ${cycle.join(" > ")}.`;
+  const scoped = scopeProblem(components);
+  if (scoped) return scoped;
   for (const component of components.values()) {
     if (component.weight === undefined) continue;
     const parents = [...components.values()].filter((parent) => uiChildIds(parent).includes(component.id));
@@ -189,30 +380,40 @@ function treeProblem(components: ReadonlyMap<string, UiComponent>): Problem {
       return `component "${component.id}": weight is only for a direct child of a Row or Column.`;
     }
   }
-  const size = new Map<string, number>();
-  const depth = new Map<string, number>();
-  const measure = (id: string): void => {
-    if (size.has(id)) return;
-    const kids = uiChildIds(components.get(id)!);
-    kids.forEach(measure);
-    size.set(id, 1 + kids.reduce((sum, kid) => sum + size.get(kid)!, 0));
-    depth.set(id, 1 + Math.max(0, ...kids.map((kid) => depth.get(kid)!)));
-  };
-  measure("root");
-  if (size.get("root")! > UI_CARD_LIMITS.nodes) return `the card draws more than ${UI_CARD_LIMITS.nodes} components; the limit is ${UI_CARD_LIMITS.nodes}.`;
-  if (depth.get("root")! > UI_CARD_LIMITS.depth) return `the card nests deeper than ${UI_CARD_LIMITS.depth} levels.`;
-  const unlabelled = [...components.values()].find((component) => component.component === "Button" && !uiButtonLabel({ components: [...components.values()] }, component));
-  if (unlabelled) return `component "${unlabelled.id}": a Button needs a Text inside it or an @accessibility label.`;
+  const card = { components: [...components.values()], dataModel };
+  let drawn = 0;
+  for (const { component, scope, depth } of uiDrawn(card)) {
+    drawn += 1;
+    if (drawn > UI_CARD_LIMITS.nodes) return `the card draws more than ${UI_CARD_LIMITS.nodes} components; the limit is ${UI_CARD_LIMITS.nodes}.`;
+    if (depth > UI_CARD_LIMITS.depth) return `the card nests deeper than ${UI_CARD_LIMITS.depth} levels.`;
+    if (component.component === "Button" && !uiButtonLabel(card, component, scope)) {
+      return `component "${component.id}": a Button needs a Text inside it or an @accessibility label.`;
+    }
+  }
   return undefined;
 }
 
-/** Validates the show_ui messages of one new card: A2UI v1.0 createSurface, then any updateComponents for its surface. */
+function dataUpdate(body: Record<string, unknown>, at: string, data: JsonValue | undefined): UiParse<JsonValue> {
+  const { path, value } = body;
+  const unknown = Object.keys(body).find((key) => !["surfaceId", "path", "value"].includes(key));
+  if (unknown) return fail(`${at}.updateDataModel: unknown field "${unknown}".`);
+  if (!("value" in body)) return fail(`${at}.updateDataModel.value: is required; null removes what is at the path.`);
+  if (path !== undefined && typeof path !== "string") return fail(`${at}.updateDataModel.path: must be a string.`);
+  if (path !== undefined && !path.startsWith("/")) return fail(`${at}.updateDataModel.path: ${JSON.stringify(path)} must start with /.`);
+  const problem = path === undefined ? undefined : pointerProblem(path);
+  if (problem) return fail(`${at}.updateDataModel.path: ${JSON.stringify(path)} ${problem}.`);
+  return { ok: true, value: updateDataModel(data, path ?? "/", value as JsonValue) };
+}
+
+/** Validates the show_ui messages of one new card: A2UI v1.0 createSurface, then any updateComponents and updateDataModel
+ * for its surface, applied in order. */
 export function parseShowUi(messages: unknown): UiParse<UiCard> {
   const bytes = new TextEncoder().encode(JSON.stringify(messages ?? null)).length;
   if (bytes > UI_CARD_LIMITS.bytes) return fail(`the card is ${bytes} bytes; the limit is ${UI_CARD_LIMITS.bytes}.`);
   if (!Array.isArray(messages) || messages.length === 0) return fail("messages: must be a non-empty list of A2UI v1.0 messages.");
   const components = new Map<string, UiComponent>();
-  let surface: Omit<UiCard, "components"> | undefined;
+  let surface: Omit<UiCard, "components" | "dataModel"> | undefined;
+  let data: JsonValue | undefined;
   for (const [index, message] of messages.entries()) {
     const at = `messages[${index}]`;
     if (!isRecord(message)) return fail(`${at}: must be an A2UI message object.`);
@@ -228,29 +429,33 @@ export function parseShowUi(messages: unknown): UiParse<UiCard> {
       if (Object.keys(rest).length) return fail(`${at}.createSurface: unknown field "${Object.keys(rest)[0]}".`);
       if (typeof surfaceId !== "string" || !surfaceId.trim()) return fail(`${at}.createSurface.surfaceId: must be a non-empty string.`);
       if (catalogId !== undefined && catalogId !== UI_BASIC_CATALOG) return fail(`${at}.createSurface.catalogId: must be ${UI_BASIC_CATALOG}.`);
-      if (dataModel !== undefined || sendDataModel !== undefined) return fail(`${at}.createSurface: card data (dataModel, sendDataModel) is not supported yet; write values into the components.`);
+      if (dataModel !== undefined && !isRecord(dataModel)) return fail(`${at}.createSurface.dataModel: must be an object.`);
+      if (sendDataModel !== undefined && typeof sendDataModel !== "boolean") return fail(`${at}.createSurface.sendDataModel: must be true or false.`);
       if (metadata !== undefined && !isRecord(metadata)) return fail(`${at}.createSurface.metadata: must be an object.`);
-      surface = { surfaceId, ...(catalogId !== undefined ? { catalogId } : {}) };
+      surface = { surfaceId, ...(catalogId !== undefined ? { catalogId } : {}), ...(sendDataModel ? { sendDataModel: true as const } : {}) };
+      data = dataModel as JsonValue | undefined;
       const problem = inline === undefined ? undefined : readComponents(inline, `${at}.createSurface.components`, components);
       if (problem) return fail(problem);
       continue;
     }
     if (!surface) return fail(`${at}: the first message must be createSurface.`);
-    if (kind !== "updateComponents") return fail(`${at}.${kind}: is not supported yet.`);
-    const { surfaceId, components: list, ...rest } = body;
-    if (Object.keys(rest).length) return fail(`${at}.updateComponents: unknown field "${Object.keys(rest)[0]}".`);
-    if (surfaceId !== surface.surfaceId) return fail(`${at}.updateComponents.surfaceId: must be "${surface.surfaceId}", the surface createSurface made.`);
-    const problem = readComponents(list, `${at}.updateComponents.components`, components);
+    if (kind !== "updateComponents" && kind !== "updateDataModel") return fail(`${at}.${kind}: is not supported yet.`);
+    if (body.surfaceId !== surface.surfaceId) return fail(`${at}.${kind}.surfaceId: must be "${surface.surfaceId}", the surface createSurface made.`);
+    if (kind === "updateDataModel") {
+      const updated = dataUpdate(body, at, data);
+      if (!updated.ok) return updated;
+      data = updated.value;
+      continue;
+    }
+    const unknown = Object.keys(body).find((key) => key !== "surfaceId" && key !== "components");
+    if (unknown) return fail(`${at}.updateComponents: unknown field "${unknown}".`);
+    const problem = readComponents(body.components, `${at}.updateComponents.components`, components);
     if (problem) return fail(problem);
   }
   if (!surface) return fail("messages: the first message must be createSurface.");
-  const problem = treeProblem(components);
+  const problem = treeProblem(components, data);
   if (problem) return fail(problem);
-  return { ok: true, value: { ...surface, components: [...components.values()] } };
-}
-
-function byId(card: Pick<UiCard, "components">): Map<string, UiComponent> {
-  return new Map(card.components.map((component) => [component.id, component]));
+  return { ok: true, value: { ...surface, components: [...components.values()], ...(data !== undefined ? { dataModel: data } : {}) } };
 }
 
 /** A2UI v1.0 writes a heading as Markdown heading markers (`#` to `#####`) at the start of a Text's text. */
@@ -259,14 +464,12 @@ export function uiHeading(text: string): { level?: 1 | 2 | 3 | 4 | 5; text: stri
   return marked ? { level: marked[1]!.length as 1 | 2 | 3 | 4 | 5, text: marked[2]! } : { text };
 }
 
-function textsUnder(components: ReadonlyMap<string, UiComponent>, id: string): string[] {
-  const component = components.get(id);
-  if (!component) return [];
-  if (component.component === "Text") {
-    const text = typeof component.text === "string" ? uiHeading(component.text.trim()).text.trim() : "";
+function textsDrawn(card: CardData, from?: UiPlace): string[] {
+  return [...uiDrawn(card, from)].flatMap(({ component, scope }) => {
+    if (component.component !== "Text") return [];
+    const text = uiHeading(uiString(component.text, scope, card.dataModel).trim()).text.trim();
     return text ? [text] : [];
-  }
-  return uiChildIds(component).flatMap((child) => textsUnder(components, child));
+  });
 }
 
 function accessibleLabel(component: UiComponent): string | undefined {
@@ -274,19 +477,20 @@ function accessibleLabel(component: UiComponent): string | undefined {
   return typeof label === "string" && label.trim() ? label.trim() : undefined;
 }
 
-/** What a Button shows: the Text inside it, or its accessibility label when it shows none. */
-export function uiButtonLabel(card: Pick<UiCard, "components">, button: UiComponent): string {
-  return textsUnder(byId(card), button.id).join(" ") || accessibleLabel(button) || "";
+/** What a Button shows where it is drawn: the Text inside it, or its accessibility label when it shows none. */
+export function uiButtonLabel(card: CardData, button: UiComponent, scope: UiScope = UI_ROOT_SCOPE): string {
+  return textsDrawn(card, { id: button.id, scope }).join(" ") || accessibleLabel(button) || "";
 }
 
 /** The card as plain lines, for clients that cannot draw it and for the bot's history. */
 export function uiCardText(card: UiCard): string {
-  const text = textsUnder(byId(card), "root").join("\n");
+  const text = textsDrawn(card).join("\n");
   return text.length <= UI_CARD_LIMITS.fallback ? text : `${text.slice(0, UI_CARD_LIMITS.fallback - 1).trimEnd()}…`;
 }
 
-/** A card action: A2UI v1.0's action message body, plus the card (its message id) and the version it was tapped on. The
- * server builds it from the stored card; only the card id, the button id and the version come from the client. */
+/** A card action: A2UI v1.0's action message body, plus the card (its message id), the version it was tapped on and,
+ * for a card made with sendDataModel, all its card data. The server builds it from the stored card; only the card id,
+ * the button id, the template item (`scope`, a JSON Pointer) and the version come from the client. */
 export interface UiCardAction {
   name: string;
   surfaceId: string;
@@ -295,22 +499,25 @@ export interface UiCardAction {
   context: Record<string, JsonValue>;
   cardId: string;
   version: number;
+  dataModel?: JsonValue;
 }
 
-export function uiCardAction(card: UiCardPayload, cardId: string, componentId: string, at: Date): { action: UiCardAction; label: string } | undefined {
-  const button = card.components.find((component) => component.id === componentId && component.component === "Button");
-  const event = isRecord(button?.action) && isRecord(button.action.event) ? button.action.event : undefined;
-  if (!button || !event || typeof event.name !== "string") return undefined;
+export function uiCardAction(card: UiCardPayload, tap: { cardId: string; componentId: string; scope?: string }, at: Date): { action: UiCardAction; label: string } | undefined {
+  const place = [...uiDrawn(card)].find(({ component, scope }) => component.id === tap.componentId && component.component === "Button" && scope.path === (tap.scope ?? ""));
+  const event = isRecord(place?.component.action) && isRecord(place.component.action.event) ? place.component.action.event : undefined;
+  if (!place || !event || typeof event.name !== "string") return undefined;
+  const context = isRecord(event.context) ? event.context : {};
   return {
     action: {
       name: event.name,
       surfaceId: card.surfaceId,
-      sourceComponentId: button.id,
+      sourceComponentId: place.id,
       timestamp: at.toISOString(),
-      context: isRecord(event.context) ? event.context as Record<string, JsonValue> : {},
-      cardId,
+      context: Object.fromEntries(Object.entries(context).map(([key, value]) => [key, uiValue(value as JsonValue, place.scope, card.dataModel) ?? null])),
+      cardId: tap.cardId,
       version: card.version,
+      ...(card.sendDataModel ? { dataModel: card.dataModel ?? {} } : {}),
     },
-    label: uiButtonLabel(card, button),
+    label: uiButtonLabel(card, place.component, place.scope),
   };
 }

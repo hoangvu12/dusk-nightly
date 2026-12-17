@@ -91,3 +91,77 @@ describe("parseShowUi", () => {
     expect(refusal([{ version: "0.9", createSurface: { surfaceId: "s" } }])).toBe('messages[0].version: must be "1.0".');
   });
 });
+
+describe("parseShowUi with card data", () => {
+  const GUESTS = [
+    { id: "root", component: "Column", children: ["title", "rows"] },
+    { id: "title", component: "Text", text: { "@path": "/title" } },
+    { id: "rows", component: "Column", children: { componentId: "row", path: "/guests" } },
+    { id: "row", component: "Row", children: ["place", "name", "seat"] },
+    { id: "place", component: "Text", text: { "@call": "@index", args: { offset: 1 } } },
+    { id: "name", component: "Text", text: { "@path": "name" } },
+    { id: "seat_label", component: "Text", text: "Seat" },
+    { id: "seat", component: "Button", child: "seat_label", action: { event: { name: "seat", context: { guest: { "@path": "name" }, table: { "@path": "/table" } } } } },
+  ];
+  const withData = (components: unknown[], createSurface: Record<string, unknown>, ...updates: unknown[]) => [
+    { version: "1.0", createSurface: { surfaceId: "dinner", catalogId: BASIC, ...createSurface } },
+    { version: "1.0", updateComponents: { surfaceId: "dinner", components } },
+    ...updates.map((update) => ({ version: "1.0", updateDataModel: { surfaceId: "dinner", ...(update as object) } })),
+  ];
+
+  it("keeps createSurface's card data with every updateDataModel applied in order, and sendDataModel", () => {
+    const result = parseShowUi(withData(GUESTS, { sendDataModel: true, dataModel: { title: "Dinner", table: 4, guests: [{ name: "Ana" }], draft: "x" } },
+      { path: "/guests/1", value: { name: "Bea" } },
+      { path: "/title", value: "Dinner for two" },
+      { path: "/draft", value: null }));
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        surfaceId: "dinner", catalogId: BASIC, sendDataModel: true, components: GUESTS,
+        dataModel: { title: "Dinner for two", table: 4, guests: [{ name: "Ana" }, { name: "Bea" }] },
+      },
+    });
+  });
+
+  it("replaces all the card data with an updateDataModel without a path", () => {
+    const result = parseShowUi(withData(GUESTS, { dataModel: { title: "Old" } }, { value: { title: "New", guests: [] } }));
+    expect(result.ok && result.value.dataModel).toEqual({ title: "New", guests: [] });
+  });
+
+  it("names a path that is not a JSON Pointer", () => {
+    expect(refusal(withData([{ id: "root", component: "Text", text: { "@path": "/guest/na~me" } }], {})))
+      .toBe('component "root": text path "/guest/na~me" is not a JSON Pointer; write ~ as ~0 and / inside a key as ~1.');
+  });
+
+  it("names a relative path outside a template", () => {
+    expect(refusal(withData([{ id: "root", component: "Column", children: ["name"] }, { id: "name", component: "Text", text: { "@path": "name" } }], {})))
+      .toBe('component "name": text path "name" is relative, but "name" is not inside a template; start it with /.');
+  });
+
+  it("names a relative template path outside a template", () => {
+    expect(refusal(withData([{ id: "root", component: "Column", children: { componentId: "row", path: "guests" } }, { id: "row", component: "Text", text: "." }], {})))
+      .toBe('component "root": children path "guests" is relative, but "root" is not inside a template; start it with /.');
+  });
+
+  it("names a relative context path outside a template", () => {
+    expect(refusal(withData([
+      { id: "root", component: "Button", child: "label", action: { event: { name: "go", context: { guest: { "@path": "name" } } } } },
+      { id: "label", component: "Text", text: "Go" },
+    ], {}))).toBe('component "root": action.event.context.guest path "name" is relative, but "root" is not inside a template; start it with /.');
+  });
+
+  it("names @index outside a template", () => {
+    expect(refusal(withData([{ id: "root", component: "Text", text: { "@call": "@index" } }], {})))
+      .toBe('component "root": text @index is only for a component inside a template.');
+  });
+
+  it("names an updateDataModel path that is not absolute", () => {
+    expect(refusal(withData(GUESTS, { dataModel: {} }, { path: "title", value: "x" })))
+      .toBe('messages[2].updateDataModel.path: "title" must start with /.');
+  });
+
+  it("counts each row a template draws toward the component limit", () => {
+    const guests = Array.from({ length: 100 }, (_, index) => ({ name: `Guest ${index}` }));
+    expect(refusal(withData(GUESTS, { dataModel: { guests } }))).toBe("the card draws more than 250 components; the limit is 250.");
+  });
+});

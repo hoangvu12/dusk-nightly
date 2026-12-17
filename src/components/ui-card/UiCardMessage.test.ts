@@ -11,9 +11,9 @@ import { UiCardMessage } from "./UiCardMessage";
 
 const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 
-function stored(components: unknown[], version = 1): Message {
+function stored(components: unknown[], version = 1, dataModel?: Record<string, unknown>): Message {
   const parsed = parseShowUi([
-    { version: "1.0", createSurface: { surfaceId: "booking", catalogId: BASIC } },
+    { version: "1.0", createSurface: { surfaceId: "booking", catalogId: BASIC, ...(dataModel ? { dataModel } : {}) } },
     { version: "1.0", updateComponents: { surfaceId: "booking", components } },
   ]);
   if (!parsed.ok) throw new Error(parsed.error);
@@ -121,6 +121,44 @@ describe("a UI card in the chat", () => {
     await act(async () => answer(reply(202, { ok: true })));
     expect(part("book")!.getAttribute("aria-busy")).toBeNull();
     expect((part("skip") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows a Text bound to a path and follows a data-only update", () => {
+    const layout = [{ id: "root", component: "Column", children: ["seats"] }, { id: "seats", component: "Text", text: { "@path": "/table/seats" } }];
+    mount(stored(layout, 1, { table: { seats: 2 } }));
+    expect(part("seats")!.textContent).toBe("2");
+    mount(stored(layout, 2, { table: { seats: 6 } }));
+    expect(part("seats")!.textContent).toBe("6");
+  });
+
+  const GUESTS = [
+    { id: "root", component: "Column", children: ["title", "rows"] },
+    { id: "title", component: "Text", text: { "@path": "/title" } },
+    { id: "rows", component: "Column", children: { componentId: "row", path: "/guests" } },
+    { id: "row", component: "Row", children: ["place", "name", "seat"] },
+    { id: "place", component: "Text", text: { "@call": "@index", args: { offset: 1 } } },
+    { id: "name", component: "Text", text: { "@path": "name" } },
+    { id: "seat_label", component: "Text", text: { "@path": "/action" } },
+    { id: "seat", component: "Button", child: "seat_label", action: { event: { name: "seat", context: { guest: { "@path": "name" } } } } },
+  ];
+  const DINNER = { title: "Dinner", action: "Seat", guests: [{ name: "Ana" }, { name: "Bea" }, { name: "Cy" }] };
+
+  it("draws a template once for each item of the array, with relative paths and @index", () => {
+    mount(stored(GUESTS, 1, DINNER));
+    expect(part("title")!.textContent).toBe("Dinner");
+    expect([...part("rows")!.children].map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
+      ["1", "Ana", "Seat"],
+      ["2", "Bea", "Seat"],
+      ["3", "Cy", "Seat"],
+    ]);
+  });
+
+  it("sends a tap on a template row with the row's item", async () => {
+    fetchMock.mockImplementationOnce(() => new Promise(() => {}));
+    mount(stored(GUESTS, 1, DINNER));
+    await act(async () => { host.querySelectorAll<HTMLElement>('[data-ui-component="seat"]')[1]!.click(); });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body)).uiAction).toEqual({ messageId: "u1", componentId: "seat", version: 1, scope: "/guests/1" });
+    expect([...host.querySelectorAll('[data-ui-component="seat"]')].map((button) => button.getAttribute("aria-busy"))).toEqual([null, "true", null]);
   });
 
   it("shows the server's refusal of a stale tap", async () => {

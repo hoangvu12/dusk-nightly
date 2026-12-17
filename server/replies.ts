@@ -148,6 +148,7 @@ function promptWithCardAction(text: string, action: UiCardAction): string {
     `version: ${action.version}`,
     `button: ${JSON.stringify(action.sourceComponentId)}`,
     `context: ${inCardActionFence(JSON.stringify(action.context))}`,
+    ...(action.dataModel !== undefined ? [`card data: ${inCardActionFence(JSON.stringify(action.dataModel))}`] : []),
     CARD_ACTION_CLOSE,
     "Current message:",
     text,

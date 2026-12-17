@@ -20,10 +20,21 @@ const BOOKING = [
   { id: "book", component: "Button", child: "book_label", variant: "primary", action: { event: { name: "book_table", context: { table: 12 } } } },
 ];
 
-const surface = (components: unknown[]) => [
-  { version: "1.0", createSurface: { surfaceId: "booking", catalogId: BASIC } },
+const surface = (components: unknown[], createSurface: Record<string, unknown> = {}) => [
+  { version: "1.0", createSurface: { surfaceId: "booking", catalogId: BASIC, ...createSurface } },
   { version: "1.0", updateComponents: { surfaceId: "booking", components } },
 ];
+
+const GUESTS = [
+  { id: "root", component: "Column", children: ["title", "rows"] },
+  { id: "title", component: "Text", text: { "@path": "/title" } },
+  { id: "rows", component: "Column", children: { componentId: "row", path: "/guests" } },
+  { id: "row", component: "Row", children: ["name", "seat"] },
+  { id: "name", component: "Text", text: { "@path": "name" } },
+  { id: "seat_label", component: "Text", text: { "@path": "pick" } },
+  { id: "seat", component: "Button", child: "seat_label", action: { event: { name: "seat", context: { guest: { "@path": "name" }, row: { "@call": "@index" } } } } },
+];
+const DINNER = { title: "Seats for Friday", guests: [{ name: "Ana", pick: "Seat Ana" }, { name: "Bea", pick: "Seat Bea" }] };
 
 it("shows a UI card in a bot's own conversation, refuses it in a room, and a tap reaches the bot as the person's request", async () => {
   const gates = mkdtempSync(join(tmpdir(), "dusk-ui-cards-"));
@@ -111,7 +122,7 @@ it("shows a UI card in a bot's own conversation, refuses it in a room, and a tap
     expect(await api("POST", `/api/bots/${bot.id}/messages`, { ...tap, uiAction: { ...tap.uiAction, componentId: "title" } }, 404))
       .toEqual({ error: "That button is not on this card." });
     expect(await api("POST", `/api/bots/${bot.id}/messages`, { ...tap, uiAction: { ...tap.uiAction, name: "cancel_everything" } }, 400))
-      .toEqual({ error: "uiAction must be {messageId, componentId, version}." });
+      .toEqual({ error: "uiAction must be {messageId, componentId, version, scope?}." });
 
     const first = await api("POST", `/api/bots/${bot.id}/messages`, tap, 202);
     expect(first).toMatchObject({ ok: true, threadId: bot.threadId, message: { role: "user", kind: "text", text: "Book it", replyToId: created.messageId, sendId } });
@@ -132,11 +143,42 @@ it("shows a UI card in a bot's own conversation, refuses it in a room, and a tap
       "Book it",
     ].join("\n"));
     expect(prompt).not.toContain("untrusted");
+    expect(prompt).not.toContain("card data:");
+
+    token = await turnToken(bot.threadId);
+    expect((await show(surface([{ id: "root", component: "Text", text: { "@path": "/guest/na~me" } }]), 400, token)).error)
+      .toBe('component "root": text path "/guest/na~me" is not a JSON Pointer; write ~ as ~0 and / inside a key as ~1.');
+    const seats = await show([
+      ...surface(GUESTS, { sendDataModel: true, dataModel: { title: "Seats", guests: [] } }),
+      { version: "1.0", updateDataModel: { surfaceId: "booking", path: "/", value: DINNER } },
+    ], 201, token);
+    writeFileSync(gate, "finish");
+    await settledTurn();
+
+    expect((await transcript()).find((message) => message.id === seats.messageId)).toMatchObject({
+      kind: "ui", text: "Seats for Friday\nAna\nSeat Ana\nBea\nSeat Bea",
+      ui: { version: 1, sendDataModel: true, dataModel: DINNER, components: GUESTS },
+    });
+    unlinkSync(gate);
+    const seatTap = { threadId: bot.threadId, sendId: "ui-tap-seat-0123456789", uiAction: { messageId: seats.messageId, componentId: "seat", version: 1, scope: "/guests/1" } };
+    expect(await api("POST", `/api/bots/${bot.id}/messages`, { ...seatTap, uiAction: { ...seatTap.uiAction, scope: "/guests/7" } }, 404))
+      .toEqual({ error: "That button is not on this card." });
+    expect(await api("POST", `/api/bots/${bot.id}/messages`, seatTap, 202)).toMatchObject({ message: { text: "Seat Bea", replyToId: seats.messageId } });
+    await expect.poll(turnPrompt, { timeout: 15_000 }).toContain('action: "seat"');
+    const seatPrompt = turnPrompt();
+    evidence.push({ seatPrompt });
+    expect(seatPrompt).toContain([
+      'context: {"guest":"Bea","row":1}',
+      `card data: ${JSON.stringify(DINNER)}`,
+      "--- end card action ---",
+      "Current message:",
+      "Seat Bea",
+    ].join("\n"));
     writeFileSync(gate, "finish");
     await settledTurn();
 
     const users = (await transcript()).filter((message) => message.role === "user").map((message) => [message.text, message.replyToId]);
-    expect(users).toEqual([["Find me a table for Friday", undefined], ["Book it", created.messageId]]);
+    expect(users).toEqual([["Find me a table for Friday", undefined], ["Book it", created.messageId], ["Seat Bea", seats.messageId]]);
   } finally {
     const evidencePath = `${fixture.info.logPath}.ui-cards.json`;
     writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));

@@ -5,7 +5,7 @@ import { cn } from "@/lib/cn";
 import { friendlyError } from "@/lib/plain-error";
 import { randomUuid } from "@/lib/random-uuid";
 import { t } from "@/lib/i18n";
-import { uiButtonLabel, uiChildIds, uiHeading, type UiCardPayload, type UiComponent } from "../../../shared/ui-card";
+import { UI_ROOT_SCOPE, uiButtonLabel, uiChildIds, uiChildren, uiHeading, uiString, type UiCardPayload, type UiComponent, type UiScope } from "../../../shared/ui-card";
 import { ASK_CARD_LIFT, ASK_CARD_RING } from "../AskCard";
 
 const SURFACE = `w-full overflow-hidden rounded-[24px] ${ASK_CARD_RING} ${ASK_CARD_LIFT}`;
@@ -40,7 +40,7 @@ interface Tap {
   components: ReadonlyMap<string, UiComponent>;
   card: UiCardPayload;
   pending?: string;
-  tap(componentId: string): void;
+  tap(componentId: string, scope: UiScope): void;
 }
 
 const weighted = (component: UiComponent): CSSProperties | undefined =>
@@ -52,14 +52,16 @@ const accessibleLabel = (component: UiComponent): string | undefined => {
   return typeof label === "string" ? label : undefined;
 };
 
-function UiNode({ id, at }: { id: string; at: Tap }): ReactNode {
+const tapKey = (id: string, scope: UiScope) => `${id}@${scope.path}`;
+
+function UiNode({ id, scope, at }: { id: string; scope: UiScope; at: Tap }): ReactNode {
   const component = at.components.get(id);
   if (!component) return null;
-  const kids = () => uiChildIds(component).map((child, index) => <UiNode key={`${child}-${index}`} id={child} at={at} />);
+  const kids = () => uiChildren(component, scope, at.card.dataModel).map((child, index) => <UiNode key={`${child.id}-${child.scope.path}-${index}`} id={child.id} scope={child.scope} at={at} />);
   const style = weighted(component);
   switch (component.component) {
     case "Text": {
-      const heading = uiHeading(String(component.text ?? ""));
+      const heading = uiHeading(uiString(component.text, scope, at.card.dataModel));
       return (
         <div
           data-ui-component={id}
@@ -92,8 +94,8 @@ function UiNode({ id, at }: { id: string; at: Tap }): ReactNode {
         </div>
       );
     case "Button": {
-      const label = uiButtonLabel(at.card, component);
-      const busy = at.pending === id;
+      const label = uiButtonLabel(at.card, component, scope);
+      const busy = at.pending === tapKey(id, scope);
       return (
         <button
           type="button"
@@ -102,7 +104,7 @@ function UiNode({ id, at }: { id: string; at: Tap }): ReactNode {
           disabled={at.pending !== undefined}
           aria-busy={busy || undefined}
           aria-label={accessibleLabel(component)}
-          onClick={() => at.tap(id)}
+          onClick={() => at.tap(id, scope)}
           className={cn(BUTTON, "@max-[400px]/uicard:min-w-0 @max-[400px]/uicard:flex-auto", BUTTON_LOOK[String(component.variant ?? "default")] ?? BUTTON_LOOK.default)}
         >
           {busy && <LoaderCircle aria-hidden="true" size={14} className="shrink-0 animate-spin" />}
@@ -128,14 +130,14 @@ function UiCard({ botId, threadId, messageId, card, name }: { botId: string; thr
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
 
-  const tap = (componentId: string) => {
+  const tap = (componentId: string, scope: UiScope) => {
     if (sending.current) return;
     sending.current = true;
-    setPending(componentId);
+    setPending(tapKey(componentId, scope));
     setProblem(undefined);
     void api(`/api/bots/${botId}/messages`, {
       method: "POST",
-      body: JSON.stringify({ threadId, sendId: randomUuid(), uiAction: { messageId, componentId, version: card.version } }),
+      body: JSON.stringify({ threadId, sendId: randomUuid(), uiAction: { messageId, componentId, version: card.version, ...(scope.path ? { scope: scope.path } : {}) } }),
     }).then(() => undefined, (error: unknown) => {
       const refused = typeof (error as { status?: unknown } | null)?.status === "number";
       return refused && error instanceof Error && error.message ? friendlyError(error) : t("widget.sendFailed");
@@ -153,7 +155,7 @@ function UiCard({ botId, threadId, messageId, card, name }: { botId: string; thr
     <div role="group" aria-label={name || t("widget.aria.card")} aria-busy={pending !== undefined || undefined} data-ui-card={messageId} className="@container/uicard -mt-1 w-full max-w-[560px] text-start">
       <div className={SURFACE}>
         <div className="flex min-w-0 flex-col p-4">
-          <UiNode id={body} at={{ components, card, pending, tap }} />
+          <UiNode id={body} scope={UI_ROOT_SCOPE} at={{ components, card, pending, tap }} />
         </div>
         {problem && (
           <div role="alert" className="mx-4 flex items-start gap-2 pb-3.5 text-[13px] leading-[18px] text-danger">
