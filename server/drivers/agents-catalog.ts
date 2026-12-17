@@ -30,6 +30,8 @@ import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption
 import { OTHER_CHATS, withoutOtherChats } from "./other-chats-catalog.ts"; import { CHAIN_FIELDS_SCHEMA, SCRIPT_SAVE_SCHEMA } from "./trigger-chain-schema.ts";
 export { catalogProfileFromEnv, type CatalogProfile } from "./agents-catalog-profile.ts";
 
+const ENGINE_IDS = "The valid instance and model ids are the ones dusk_action's engine.list Action shows; an engine CLI's own model names are not.";
+
 export const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
 
 // One flat object without oneOf/const/format: several agent CLIs flatten or drop JSON-Schema
@@ -335,7 +337,7 @@ const TOOL_DEFINITIONS = [
           additionalProperties: false,
           properties: { instanceId: { type: "string", minLength: 1 }, model: { type: "string", minLength: 1 } },
           required: ["instanceId", "model"],
-          description: "Optional: an engine instance and model id you can already use, as in propose_model. Leave out for this conversation's model.",
+          description: `Optional: the engine instance and model id the thread runs on. Leave out for this conversation's model. ${ENGINE_IDS}`,
         },
       },
       required: ["title", "message"],
@@ -773,7 +775,7 @@ const TOOL_DEFINITIONS = [
           additionalProperties: false,
           properties: {
             instanceId: { type: "string", minLength: 1, description: "Engine instance id (codex, claude), or a saved key's name (\"key 2\") to move onto it." },
-            model: { type: "string", minLength: 1, description: "Exact model id on that instance." },
+            model: { type: "string", minLength: 1, description: `Exact model id on that instance. ${ENGINE_IDS}` },
             effort: { type: "string", description: "Optional effort level the instance offers; omit for the engine default." },
             variant: { type: "string", description: "Optional explicit model variant; choose this or effort, not both." },
           },
