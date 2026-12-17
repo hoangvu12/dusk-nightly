@@ -16,6 +16,7 @@
     "skipLibCheck": true,
     "isolatedModules": true,
     "resolveJsonModule": true,
+    "allowArbitraryExtensions": true,
     "allowImportingTsExtensions": true,
     "types": [
       "vite/client",
