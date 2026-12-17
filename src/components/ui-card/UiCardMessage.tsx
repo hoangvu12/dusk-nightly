@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { CircleAlert, LoaderCircle } from "../../icons";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight, CircleAlert, LoaderCircle } from "../../icons";
 import { api, ApiError, currentTaskBot, useStore, type Message } from "@/state/store";
 import { isRecord } from "../../../shared/json";
 import { cn } from "@/lib/cn";
@@ -8,6 +8,9 @@ import { randomUuid } from "@/lib/random-uuid";
 import { t } from "@/lib/i18n";
 import { UI_ROOT_SCOPE, uiButtonLabel, uiChildIds, uiChildren, uiHeading, uiString, type UiCardPayload, type UiComponent, type UiScope } from "../../../shared/ui-card";
 import { ASK_CARD_LIFT, ASK_CARD_RING } from "../AskCard";
+import { formCloseCls, GrokDialog } from "../ui/GrokDialog";
+import { SegmentedTabs } from "../ui/SegmentedTabs";
+import { WIDGET_ROW } from "../widget/WidgetNodes";
 import { UiAudioPlayer, UiBadge, UiCodeBlock, UiDivider, UiIcon, UiImage, UiMarkdown, UiProgress, UiVideo } from "./UiCardDisplay";
 import { UiChart, UiTable } from "./UiCardData";
 
@@ -48,6 +51,8 @@ interface Tap {
   allowImages(): void;
 }
 
+type Place = { id: string; scope: UiScope; at: Tap };
+
 const weighted = (component: UiComponent): CSSProperties | undefined =>
   typeof component.weight === "number" ? { flex: `${component.weight} 1 0%`, minWidth: 0 } : undefined;
 
@@ -59,7 +64,7 @@ const accessibleLabel = (component: UiComponent): string | undefined => {
 
 const tapKey = (id: string, scope: UiScope) => `${id}@${scope.path}`;
 
-function UiNode({ id, scope, at }: { id: string; scope: UiScope; at: Tap }): ReactNode {
+function UiNode({ id, scope, at, opens }: Place & { opens?: () => void }): ReactNode {
   const component = at.components.get(id);
   if (!component) return null;
   const kids = () => uiChildren(component, scope, at.card.dataModel).map((child, index) => <UiNode key={`${child.id}-${child.scope.path}-${index}`} id={child.id} scope={child.scope} at={at} />);
@@ -82,7 +87,7 @@ function UiNode({ id, scope, at }: { id: string; scope: UiScope; at: Tap }): Rea
     }
     case "Row":
       return (
-        <div data-ui-component={id} style={style} className={cn("flex min-w-0 gap-2", JUSTIFY[String(component.justify ?? "start")], ALIGN[String(component.align ?? "stretch")])}>
+        <div data-ui-component={id} style={style} className={cn("flex min-w-0 flex-wrap gap-2", JUSTIFY[String(component.justify ?? "start")], ALIGN[String(component.align ?? "stretch")])}>
           {kids()}
         </div>
       );
@@ -109,7 +114,11 @@ function UiNode({ id, scope, at }: { id: string; scope: UiScope; at: Tap }): Rea
           disabled={at.card.done || at.pending !== undefined}
           aria-busy={busy || undefined}
           aria-label={accessibleLabel(component)}
-          onClick={() => at.tap(id, scope)}
+          onClick={(event) => {
+            if (!opens) return at.tap(id, scope);
+            event.currentTarget.focus();
+            opens();
+          }}
           className={cn(BUTTON, "@max-[400px]/uicard:min-w-0 @max-[400px]/uicard:flex-auto", BUTTON_LOOK[String(component.variant ?? "default")] ?? BUTTON_LOOK.default)}
         >
           {busy && <LoaderCircle aria-hidden="true" size={14} className="shrink-0 animate-spin" />}
@@ -117,6 +126,24 @@ function UiNode({ id, scope, at }: { id: string; scope: UiScope; at: Tap }): Rea
         </button>
       );
     }
+    case "List": {
+      const across = component.direction === "horizontal";
+      return (
+        <div data-ui-component={id} role="list" style={style} className={cn("flex min-w-0", across ? "gap-2 overflow-x-auto" : "-mx-2 -my-1.5 flex-col", ALIGN[String(component.align ?? "stretch")])}>
+          {uiChildren(component, scope, at.card.dataModel).map((child, index) => (
+            <div key={`${child.id}-${child.scope.path}-${index}`} role="listitem" className={cn(WIDGET_ROW, "flex-col justify-center", across && "w-auto shrink-0")}>
+              <UiNode id={child.id} scope={child.scope} at={at} />
+            </div>
+          ))}
+        </div>
+      );
+    }
+    case "Tabs":
+      return <UiTabs id={id} scope={scope} at={at} />;
+    case "Modal":
+      return <UiModal id={id} scope={scope} at={at} />;
+    case "Carousel":
+      return <UiCarousel id={id} scope={scope} at={at} />;
     case "Image":
       return <UiImage component={component} style={style} allowed={at.imagesAllowed} allow={at.allowImages} />;
     case "Icon":
@@ -142,6 +169,114 @@ function UiNode({ id, scope, at }: { id: string; scope: UiScope; at: Tap }): Rea
     default:
       return null;
   }
+}
+
+function UiTabs({ id, scope, at }: Place) {
+  const component = at.components.get(id)!;
+  const tabs = Array.isArray(component.tabs) ? component.tabs.flatMap((tab) => (tab && typeof tab === "object" && !Array.isArray(tab) && typeof tab.child === "string" ? [{ child: tab.child, title: uiString(tab.title, scope, at.card.dataModel) }] : [])) : [];
+  const [chosen, setChosen] = useState("0");
+  return (
+    <div data-ui-component={id} style={weighted(component)} className="flex min-w-0 flex-col gap-3">
+      <SegmentedTabs
+        tabs={tabs.map((tab, index) => ({ value: String(index), label: tab.title }))}
+        value={chosen}
+        onChange={setChosen}
+        label={accessibleLabel(component) ?? tabs.map((tab) => tab.title).join(", ")}
+        className="w-max max-w-full overflow-x-auto rounded-full bg-inset p-1 [scrollbar-width:none]"
+      />
+      {tabs.map((tab, index) => (
+        <div key={index} role="tabpanel" aria-label={tab.title} hidden={String(index) !== chosen} tabIndex={0} className="min-w-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-focus">
+          <UiNode id={tab.child} scope={scope} at={at} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function UiModal({ id, scope, at }: Place) {
+  const component = at.components.get(id)!;
+  const trigger = String(component.trigger);
+  const [open, setOpen] = useState(false);
+  const button = at.components.get(trigger);
+  const inside: Tap = { ...at, tap: (componentId, where) => { setOpen(false); at.tap(componentId, where); } };
+  useEffect(() => {
+    if (!open) return;
+    // a browser's default for a press on the scrim blurs whatever the closing dialog handed focus back to
+    const keepFocusOnScrimPress = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest("[data-modal-scrim]")) event.preventDefault();
+    };
+    document.addEventListener("mousedown", keepFocusOnScrimPress, true);
+    return () => document.removeEventListener("mousedown", keepFocusOnScrimPress, true);
+  }, [open]);
+  return (
+    <>
+      <UiNode id={trigger} scope={scope} at={at} opens={() => setOpen(true)} />
+      {open && (
+        <GrokDialog title={button ? uiButtonLabel(at.card, button, scope) : ""} onClose={() => setOpen(false)}>
+          <div data-ui-component={id} className="flex min-w-0 flex-col px-2.5 pb-2 text-[14px] leading-5">
+            <UiNode id={String(component.content)} scope={scope} at={inside} />
+          </div>
+        </GrokDialog>
+      )}
+    </>
+  );
+}
+
+const STEP = "disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent";
+
+function UiCarousel({ id, scope, at }: Place) {
+  const component = at.components.get(id)!;
+  const slides = uiChildren(component, scope, at.card.dataModel);
+  const [shown, setShown] = useState(0);
+  const track = useRef<HTMLDivElement>(null);
+  const current = Math.min(shown, Math.max(0, slides.length - 1));
+  const go = (index: number) => {
+    const next = Math.max(0, Math.min(slides.length - 1, index));
+    setShown(next);
+    const slide = track.current?.children[next];
+    if (slide instanceof HTMLElement) track.current!.scrollTo({ left: slide.offsetLeft, behavior: "smooth" });
+  };
+  const follow = () => {
+    const box = track.current;
+    if (!box) return;
+    const offsets = [...box.children].map((slide) => Math.abs((slide as HTMLElement).offsetLeft - box.scrollLeft));
+    setShown(offsets.indexOf(Math.min(...offsets)));
+  };
+  const keys = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented || (event.target as Element).closest("input, textarea, select, [contenteditable], [role='tablist']")) return;
+    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    go(current + step);
+  };
+  return (
+    <div data-ui-component={id} role="region" aria-roledescription={t("uiCard.carousel.role")} aria-label={accessibleLabel(component)} style={weighted(component)} onKeyDown={keys} className="flex min-w-0 flex-col gap-2.5">
+      <div ref={track} data-carousel-track="" tabIndex={0} onScroll={follow} className="relative flex snap-x snap-mandatory gap-3 overflow-x-auto rounded-2xl outline-none [scrollbar-width:none] focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-scrollbar]:hidden">
+        {slides.map((slide, index) => (
+          <div key={`${slide.id}-${slide.scope.path}-${index}`} role="group" aria-roledescription={t("uiCard.carousel.slideRole")} aria-label={t("uiCard.carousel.slide", { index: index + 1, count: slides.length })} className="flex min-w-0 shrink-0 basis-4/5 snap-start flex-col">
+            <UiNode id={slide.id} scope={slide.scope} at={at} />
+          </div>
+        ))}
+      </div>
+      {slides.length > 1 && (
+        <div className="flex items-center justify-between">
+          <button type="button" aria-label={t("uiCard.carousel.previous")} disabled={current === 0} onClick={() => go(current - 1)} className={cn(formCloseCls, STEP)}>
+            <ChevronLeft aria-hidden="true" size={16} />
+          </button>
+          <div className="flex gap-0.5">
+            {slides.map((_, index) => (
+              <button key={index} type="button" aria-label={t("uiCard.carousel.show", { index: index + 1 })} aria-current={index === current || undefined} onClick={() => go(index)} className="flex size-5 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+                <span className={cn("size-1.5 rounded-full", index === current ? "bg-ink" : "bg-ink/20")} />
+              </button>
+            ))}
+          </div>
+          <button type="button" aria-label={t("uiCard.carousel.next")} disabled={current === slides.length - 1} onClick={() => go(current + 1)} className={cn(formCloseCls, STEP)}>
+            <ChevronRight aria-hidden="true" size={16} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function UiCardMessage({ botId, threadId, message }: { botId: string; threadId?: string; message: Message }) {

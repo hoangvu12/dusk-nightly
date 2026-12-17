@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { parseShowUi, parseUiUpdate, type UiCard } from "./ui-card.ts";
+import { parseShowUi, parseUiUpdate, uiCardAction, type UiCard } from "./ui-card.ts";
 
 const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 const DUSK = "https://dusk.bot/a2ui/v1_0/catalog.json";
-const CAN_USE = "This card can use Text, Image, Icon, Video, AudioPlayer, Row, Column, Card, Divider, Button, and from dusk's catalog Badge, Progress, Markdown, CodeBlock, Table and Chart.";
+const CAN_USE = "This card can use Text, Image, Icon, Video, AudioPlayer, Row, Column, List, Card, Tabs, Divider, Modal, Button, and from dusk's catalog Badge, Progress, Markdown, CodeBlock, Table, Chart and Carousel.";
 
 function card(components: unknown[]): unknown[] {
   return [
@@ -235,6 +235,37 @@ describe("parseShowUi with card data", () => {
   it("counts each row a template draws toward the component limit", () => {
     const guests = Array.from({ length: 100 }, (_, index) => ({ name: `Guest ${index}` }));
     expect(refusal(withData(GUESTS, { dataModel: { guests } }))).toBe("the card draws more than 250 components; the limit is 250.");
+  });
+
+  it("refuses a Modal that does not open from a Button", () => {
+    expect(refusal(card([
+      { id: "root", component: "Modal", trigger: "hint", content: "body" },
+      { id: "hint", component: "Text", text: "More" },
+      { id: "body", component: "Text", text: "Details" },
+    ]))).toBe('component "root": a Modal opens from a Button; trigger "hint" is a Text.');
+  });
+
+  it("names an unknown field on a tab", () => {
+    expect(refusal(card([{ id: "root", component: "Tabs", tabs: [{ title: "One", child: "one", icon: "x" }] }, { id: "one", component: "Text", text: "1" }])))
+      .toBe('component "root": tabs[0] has an unknown field "icon".');
+  });
+
+  it("finds a tapped Button inside a Modal and inside a tab for its card action", () => {
+    const parsed = parseShowUi(card([
+      { id: "root", component: "Tabs", tabs: [{ title: "Booking", child: "cancel" }, { title: "Extras", child: "wine" }] },
+      { id: "cancel", component: "Modal", trigger: "open", content: "confirm" },
+      { id: "open_label", component: "Text", text: "Cancel booking" },
+      { id: "open", component: "Button", child: "open_label", action: { event: { name: "open" } } },
+      { id: "confirm_label", component: "Text", text: "Cancel it" },
+      { id: "confirm", component: "Button", child: "confirm_label", action: { event: { name: "cancel_booking" } } },
+      { id: "wine_label", component: "Text", text: "Add wine" },
+      { id: "wine", component: "Button", child: "wine_label", action: { event: { name: "add_wine" } } },
+    ]));
+    if (!parsed.ok) throw new Error(parsed.error);
+    const stored = { v: 1 as const, version: 2, ...parsed.value };
+    const at = new Date(0);
+    expect(uiCardAction(stored, { cardId: "m1", componentId: "confirm" }, at)).toMatchObject({ action: { name: "cancel_booking", sourceComponentId: "confirm", version: 2 }, label: "Cancel it" });
+    expect(uiCardAction(stored, { cardId: "m1", componentId: "wine" }, at)).toMatchObject({ action: { name: "add_wine" }, label: "Add wine" });
   });
 
   const dusk = (components: unknown[]) => [

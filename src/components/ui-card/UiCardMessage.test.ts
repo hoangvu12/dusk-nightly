@@ -86,6 +86,7 @@ describe("a UI card in the chat", () => {
     expect(part("inner")!.className).toContain("bg-(--card-fill)");
     expect(part("inner")!.textContent).toBe("Window seat");
     expect(part("actions")!.className).toContain("justify-end");
+    expect(part("actions")!.className).toContain("flex-wrap");
     expect([...part("actions")!.children].map((child) => child.textContent)).toEqual(["Not now", "Book it"]);
     expect(part("book")!.tagName).toBe("BUTTON");
     expect(part("book")!.className).toContain("bg-ink");
@@ -265,6 +266,125 @@ describe("a UI card in the chat", () => {
     mount(stored(BOOKING));
     await tap("book");
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("This card changed. Check it and tap again.");
+  });
+});
+
+const press = (target: Element, key: string) => act(() => { target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
+
+describe("UI card layout components", () => {
+  it("draws a List over an array in card data as one row per item", () => {
+    mount(stored([
+      { id: "root", component: "List", children: { componentId: "place", path: "/places" } },
+      { id: "place", component: "Text", text: { "@path": "name" } },
+    ], 1, { places: [{ name: "Osteria Lume" }, { name: "Casa Brava" }, { name: "Nori House" }] }));
+    expect(part("root")!.getAttribute("role")).toBe("list");
+    expect([...part("root")!.querySelectorAll('[role="listitem"]')].map((row) => row.textContent)).toEqual(["Osteria Lume", "Casa Brava", "Nori House"]);
+  });
+
+  it("lays a horizontal List out in a row", () => {
+    mount(stored([
+      { id: "root", component: "List", direction: "horizontal", children: ["a", "b"] },
+      { id: "a", component: "Text", text: "A" },
+      { id: "b", component: "Text", text: "B" },
+    ]));
+    expect(part("root")!.className).not.toContain("flex-col");
+    expect(part("root")!.querySelectorAll('[role="listitem"]')).toHaveLength(2);
+  });
+
+  const TABS = [
+    { id: "root", component: "Tabs", tabs: [{ title: "Overview", child: "overview" }, { title: { "@path": "/menu" }, child: "menu" }, { title: "Reviews", child: "reviews" }] },
+    { id: "overview", component: "Text", text: "Wood oven" },
+    { id: "menu", component: "Text", text: "Fresh pasta" },
+    { id: "reviews", component: "Text", text: "4.6 stars" },
+  ];
+  const tabs = () => [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
+  const shownPanel = () => [...host.querySelectorAll<HTMLElement>('[role="tabpanel"]')].filter((panel) => !panel.hidden).map((panel) => panel.textContent);
+
+  it("shows the first tab's panel and moves between tabs with the arrow keys", () => {
+    mount(stored(TABS, 1, { menu: "Menu" }));
+    expect(tabs().map((tab) => tab.textContent)).toEqual(["Overview", "Menu", "Reviews"]);
+    expect(shownPanel()).toEqual(["Wood oven"]);
+    press(tabs()[0]!, "ArrowRight");
+    expect(tabs()[1]!.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs()[1]);
+    expect(shownPanel()).toEqual(["Fresh pasta"]);
+    press(tabs()[1]!, "ArrowLeft");
+    press(tabs()[0]!, "ArrowLeft");
+    expect(shownPanel()).toEqual(["4.6 stars"]);
+    act(() => tabs()[1]!.click());
+    expect(shownPanel()).toEqual(["Fresh pasta"]);
+  });
+
+  const MODAL = [
+    { id: "root", component: "Column", children: ["cancel"] },
+    { id: "cancel", component: "Modal", trigger: "open", content: "sheet" },
+    { id: "open_label", component: "Text", text: "Cancel booking" },
+    { id: "open", component: "Button", child: "open_label", action: { event: { name: "open_cancel" } } },
+    { id: "sheet", component: "Column", children: ["why", "confirm"] },
+    { id: "why", component: "Text", text: "You get the deposit back." },
+    { id: "confirm_label", component: "Text", text: "Cancel it" },
+    { id: "confirm", component: "Button", child: "confirm_label", action: { event: { name: "cancel_booking" } } },
+  ];
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+
+  it("opens a Modal over the card from its Button without sending, and closes it on Escape with focus back on the Button", async () => {
+    mount(stored(MODAL));
+    await tap("open");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(dialog()!.getAttribute("aria-modal")).toBe("true");
+    expect(dialog()!.textContent).toContain("You get the deposit back.");
+    expect(host.contains(dialog())).toBe(false);
+    press(document.activeElement ?? document.body, "Escape");
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(part("open"));
+  });
+
+  it("closes a Modal on a click outside it", async () => {
+    mount(stored(MODAL));
+    await tap("open");
+    act(() => { document.querySelector("[data-modal-scrim]")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(part("open"));
+  });
+
+  it("sends a tap on a Button inside a Modal and closes the Modal", async () => {
+    fetchMock.mockImplementationOnce(() => new Promise(() => {}));
+    mount(stored(MODAL));
+    await tap("open");
+    await act(async () => { dialog()!.querySelector<HTMLElement>('[data-ui-component="confirm"]')!.click(); });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body)).uiAction).toEqual({ messageId: "u1", componentId: "confirm", version: 1 });
+    expect(dialog()).toBeNull();
+  });
+
+  const CAROUSEL = [
+    inDusk({ id: "root", component: "Carousel", "@accessibility": { label: "Rooms" }, children: { componentId: "room", path: "/rooms" } }),
+    { id: "room", component: "Text", text: { "@path": "name" } },
+  ];
+  const ROOMS = { rooms: [{ name: "Window room" }, { name: "Main room" }, { name: "Terrace" }] };
+  const current = () => [...host.querySelectorAll('[aria-current="true"]')].map((dot) => dot.getAttribute("aria-label"));
+  const step = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+
+  it("draws a Carousel of one slide per item and moves with the arrow keys and its buttons", () => {
+    mount(stored(CAROUSEL, 1, ROOMS));
+    expect(part("root")!.getAttribute("aria-roledescription")).toBe("Carousel");
+    expect(part("root")!.getAttribute("aria-label")).toBe("Rooms");
+    expect([...host.querySelectorAll('[aria-roledescription="Slide"]')].map((slide) => [slide.getAttribute("aria-label"), slide.textContent])).toEqual([
+      ["1 of 3", "Window room"],
+      ["2 of 3", "Main room"],
+      ["3 of 3", "Terrace"],
+    ]);
+    expect(current()).toEqual(["Show slide 1"]);
+    expect(step("Previous slide").disabled).toBe(true);
+    const track = host.querySelector<HTMLElement>("[data-carousel-track]")!;
+    press(track, "ArrowRight");
+    expect(current()).toEqual(["Show slide 2"]);
+    act(() => step("Next slide").click());
+    expect(current()).toEqual(["Show slide 3"]);
+    expect(step("Next slide").disabled).toBe(true);
+    press(track, "ArrowLeft");
+    expect(current()).toEqual(["Show slide 2"]);
+    act(() => step("Show slide 1").click());
+    expect(current()).toEqual(["Show slide 1"]);
   });
 });
 

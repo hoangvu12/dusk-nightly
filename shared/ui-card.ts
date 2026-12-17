@@ -32,10 +32,10 @@ export interface UiCardPayload extends UiCard {
 export const UI_DUSK_CATALOG = "https://dusk.bot/a2ui/v1_0/catalog.json";
 const CATALOGS = [UI_BASIC_CATALOG, UI_DUSK_CATALOG];
 
-const BASIC_COMPONENTS = ["Text", "Image", "Icon", "Video", "AudioPlayer", "Row", "Column", "Card", "Divider", "Button"] as const;
-const DUSK_COMPONENTS = ["Badge", "Progress", "Markdown", "CodeBlock", "Table", "Chart"] as const;
+const BASIC_COMPONENTS = ["Text", "Image", "Icon", "Video", "AudioPlayer", "Row", "Column", "List", "Card", "Tabs", "Divider", "Modal", "Button"] as const;
+const DUSK_COMPONENTS = ["Badge", "Progress", "Markdown", "CodeBlock", "Table", "Chart", "Carousel"] as const;
 type UiComponentName = (typeof BASIC_COMPONENTS)[number] | (typeof DUSK_COMPONENTS)[number];
-const LATER = new Set(["List", "Tabs", "Modal", "TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput", "Carousel", "NumberStepper"]);
+const LATER = new Set(["TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput", "NumberStepper"]);
 const CAN_USE = `This card can use ${BASIC_COMPONENTS.join(", ")}, and from dusk's catalog ${DUSK_COMPONENTS.slice(0, -1).join(", ")} and ${DUSK_COMPONENTS.at(-1)}.`;
 const MESSAGE_KINDS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface", "callRendererFunction", "agentFunctionResponse"];
 
@@ -48,6 +48,7 @@ export const UI_IMAGE_VARIANTS = ["icon", "avatar", "smallFeature", "mediumFeatu
 export const UI_BADGE_COLORS = ["secondary", "success", "warning", "danger", "info"] as const;
 export const UI_BADGE_VARIANTS = ["soft", "outline", "solid", "dot"] as const;
 export const UI_BADGE_SIZES = ["sm", "md", "lg"] as const;
+export const UI_LIST_DIRECTIONS = ["vertical", "horizontal"] as const;
 export const UI_TABLE_ALIGN = ["start", "center", "end"] as const;
 export const UI_CHART_TYPES = ["bar", "line", "area", "pie"] as const;
 const UI_TABLE_COLUMNS = 8;
@@ -93,6 +94,20 @@ const children: Check = (value) => {
       ? "must be a list of component ids or a template {componentId, path}" : undefined;
   }
   return Array.isArray(value) && value.every((id) => typeof id === "string") ? undefined : "must be a list of component ids or a template {componentId, path}";
+};
+
+const tabs: Check = (value) => {
+  if (!Array.isArray(value) || value.length === 0) return "must be a non-empty list of {title, child}";
+  for (const [index, tab] of value.entries()) {
+    if (!isRecord(tab)) return `[${index}] must be {title, child}`;
+    const unknown = Object.keys(tab).find((key) => key !== "title" && key !== "child");
+    if (unknown) return `[${index}] has an unknown field "${unknown}"`;
+    if (tab.title === undefined || tab.child === undefined) return `[${index}] needs title and child`;
+    const title = dynamicString(tab.title);
+    if (title) return `[${index}].title ${title}`;
+    if (typeof tab.child !== "string") return `[${index}].child must be a component id`;
+  }
+  return undefined;
 };
 
 const weight: Check = (value) => (typeof value === "number" && Number.isFinite(value) ? undefined : "must be a number");
@@ -201,6 +216,10 @@ const FIELDS: Record<UiComponentName, { required: string[]; fields: Record<strin
   Column: { required: ["children"], fields: { children, justify: oneOf(UI_ROW_JUSTIFY), align: oneOf(UI_ALIGN), weight } },
   Card: { required: ["child"], fields: { child: reference, weight } },
   Button: { required: ["child", "action"], fields: { child: reference, variant: oneOf(UI_BUTTON_VARIANTS), action, weight } },
+  List: { required: ["children"], fields: { children, direction: oneOf(UI_LIST_DIRECTIONS), align: oneOf(UI_ALIGN), weight } },
+  Tabs: { required: ["tabs"], fields: { tabs, weight } },
+  Modal: { required: ["trigger", "content"], fields: { trigger: reference, content: reference, weight } },
+  Carousel: { required: ["children"], fields: { children, weight } },
   Image: { required: ["url"], fields: { url: httpsUrl, description: literalString, fit: oneOf(UI_IMAGE_FIT), variant: oneOf(UI_IMAGE_VARIANTS), weight } },
   Icon: { required: ["name"], fields: { name: iconName, weight } },
   Video: { required: ["url"], fields: { url: httpsUrl, posterUrl: httpsUrl, weight } },
@@ -305,6 +324,8 @@ export function uiString(value: JsonValue | undefined, scope: UiScope, data: Jso
 
 export function uiChildIds(component: UiComponent): string[] {
   if (typeof component.child === "string") return [component.child];
+  if (component.component === "Modal") return [component.trigger, component.content].filter((id): id is string => typeof id === "string");
+  if (Array.isArray(component.tabs)) return component.tabs.flatMap((tab) => (isRecord(tab) && typeof tab.child === "string" ? [tab.child] : []));
   const { children } = component;
   if (isRecord(children)) return typeof children.componentId === "string" ? [children.componentId] : [];
   return Array.isArray(children) ? children.filter((id): id is string => typeof id === "string") : [];
@@ -380,7 +401,7 @@ function componentProblem(raw: Record<string, unknown>, surfaceCatalog: string |
     const check = spec.fields[field] ?? COMMON[field];
     if (!check) return `unknown field "${field}" for ${name}`;
     const problem = check(value);
-    if (problem) return `${field} ${problem}`;
+    if (problem) return `${field}${problem.startsWith("[") ? "" : " "}${problem}`;
   }
   const whole = spec.whole?.(raw);
   if (whole) return whole;
@@ -458,6 +479,10 @@ function treeProblem(components: ReadonlyMap<string, UiComponent>, dataModel: Js
   if (cycle) return `components form a cycle: ${cycle.join(" > ")}.`;
   const scoped = scopeProblem(components);
   if (scoped) return scoped;
+  for (const component of components.values()) {
+    const trigger = component.component === "Modal" ? components.get(String(component.trigger)) : undefined;
+    if (trigger && trigger.component !== "Button") return `component "${component.id}": a Modal opens from a Button; trigger "${trigger.id}" is a ${trigger.component}.`;
+  }
   for (const component of components.values()) {
     if (component.weight === undefined) continue;
     const parents = [...components.values()].filter((parent) => uiChildIds(parent).includes(component.id));
