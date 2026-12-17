@@ -174,6 +174,13 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       });
     }
 
+    if (method === "GET" && (m = path.match(/^\/api\/bots\/([\w-]+)$/))) {
+      const bot = store.bot(m[1]!);
+      if (!bot || !visible.bot(bot.id)) return json(res, 404, { error: "no such bot" });
+      const wired = wireBot(bot);
+      return json(res, 200, { bot: memberBot({ ...wired, tasks: wired.tasks ?? [] }, visible) });
+    }
+
     if (method === "GET" && path === "/api/transcripts") {
       // every conversation the person can open, newest page each, in one reply: what a client keeps so any chat opens at once
       const limit = url.searchParams.has("limit") ? pageSize(url.searchParams.get("limit")) : RECENT_PAGE;

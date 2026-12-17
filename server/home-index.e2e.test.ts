@@ -8,6 +8,7 @@ import { openSse } from "./testing/sse.ts";
 
 const POLL = { timeout: 20_000, interval: 100 };
 const SOUL = "Always sign off as the night ranger 7c2e.";
+const DESCRIPTION = "Keeps the ledger of night patrols 91fa.";
 const homeOutsideBefore = process.env.DUSK_VERIFY_HOME_OUTSIDE;
 
 let linked: LinkedServers;
@@ -81,6 +82,25 @@ describe("the Index on Home", () => {
     expect(refused.status).toBe(403);
     const read = await linkCall(desktopD, serverA, "index-read", { after: 0, waitMs: 0 });
     expect(read.body.bots.filter((row: { id: string }) => row.id === scout.id)).toEqual([expect.objectContaining({ name: "Ranger", owner: laptopC.id })]);
+  });
+
+  it("keeps a bot's description and settings off Home, and reads them from the bot's Owner", async () => {
+    expect((await api(desktopD, "PATCH", `/api/bots/${scout.id}`, { description: DESCRIPTION, approvalMode: "edits", voiceNotes: false })).status).toBe(200);
+    const made = await api(laptopC, "POST", `/api/bots/${scout.id}/tasks`, { title: "Ledger", select: false });
+    await expect.poll(async () => (await listed(desktopD, scout.id))?.tasks?.some((task) => task.threadId === made.body.task.threadId), POLL).toBe(true);
+
+    const onHome = readFileSync(join(serverA.dataDir, "index.json"), "utf8");
+    expect(onHome).toContain("Ledger");
+    expect(onHome).not.toContain(DESCRIPTION);
+    const row = (await linkCall(desktopD, serverA, "index-read", { after: 0, waitMs: 0 })).body.bots.find((one: { id: string }) => one.id === scout.id);
+    expect(row).toMatchObject({ name: "Ranger", owner: laptopC.id });
+    for (const setting of ["description", "soul", "approvalMode", "voiceNotes", "playbooks"]) expect(row, setting).not.toHaveProperty(setting);
+    for (const task of row.tasks) for (const setting of ["approvalMode", "modelSelection", "alwaysAllow", "usage"]) expect(task, setting).not.toHaveProperty(setting);
+
+    expect(await listed(desktopD, scout.id)).not.toHaveProperty("description");
+    const opened = await api(desktopD, "GET", `/api/bots/${scout.id}`);
+    expect(opened.status).toBe(200);
+    expect(opened.body.bot).toMatchObject({ id: scout.id, name: "Ranger", description: DESCRIPTION, approvalMode: "edits", voiceNotes: false });
   });
 
   it("keeps a stopped Device's bots and threads listed, marked offline, with their last title", async () => {

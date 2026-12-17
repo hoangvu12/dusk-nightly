@@ -22,7 +22,8 @@ import { withOneChief } from "../../shared/bot-owner";
 import { DATA_ROUTES, type DataSheet, type DataTable } from "../../shared/data-surface";
 import type { NotificationLogEntry } from "../../shared/notification";
 import { isNotificationFeedAction, reduceNotificationFeed, type NotificationFeedAction } from "./notification-feed";
-import { bumpThreadUpdatedAt, mergeTaskStamps, previewOtherThread, rewindThreadUpdatedAt } from "./thread-stamps";
+import { clearableSettings } from "./index-row";
+import { bumpThreadUpdatedAt, mergeTaskStamps, previewOtherThread, rewindThreadUpdatedAt, withTaskSettings } from "./thread-stamps";
 import { botOpensTo, openBot } from "./thread-navigation";
 import { patchGroupTask } from "./thread-edits";
 import { afterSendMotion, releaseSendHold } from "./send-hold"; import { noteSentHere } from "./optimistic-id";
@@ -319,7 +320,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" |
   avatarFocusX?: number;
   avatarFocusY?: number;
   unread: boolean;
-  deviceOffline?: boolean;
+  deviceOffline?: boolean; fromIndex?: true;
   busy?: boolean;
   activity?: "working" | "waiting-on-you" | "idle" | "no-signal" | "dead" | "parked.computer";
   turnStartedAt?: number | null;
@@ -1250,12 +1251,9 @@ export function reducer(state: AppState, action: Action): AppState {
         activeLeafId: switchedThread ? null : b.activeLeafId,
         awaitingThreadSnapshot: switchedThread || b.awaitingThreadSnapshot,
         // Complete frames omit cleared optional fields; copy them so the spread cannot keep stale values.
-        browserProfile: action.bot.browserProfile,
-        computer: action.bot.computer,
-        toolScope: action.bot.toolScope,
+        ...clearableSettings(action.bot, b),
         section: action.bot.section,
-        vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded,
-        tasks: action.bot.tasks ? mergeTaskStamps(b.tasks, action.bot.tasks) : b.tasks,
+        tasks: action.bot.tasks ? mergeTaskStamps(b.tasks, action.bot.fromIndex ? withTaskSettings(b.tasks, action.bot.tasks) : action.bot.tasks) : b.tasks,
         // Old approvals must never be sent to the replacement thread while its transcript loads.
         messages: switchedThread ? [] : b.messages,
         hasMore: switchedThread ? undefined : b.hasMore,

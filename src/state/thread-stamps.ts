@@ -14,6 +14,11 @@ export function mergeTaskStamps<T extends { threadId: string; updatedAt?: number
   });
 }
 
+export function withTaskSettings<T extends { threadId: string }>(settings: T[] | undefined, listed: T[]): T[] {
+  const kept = new Map((settings ?? []).map((task) => [task.threadId, task]));
+  return listed.map((task) => ({ ...kept.get(task.threadId), ...task }));
+}
+
 export function bumpThreadUpdatedAt(state: AppState, threadId: string, at: number, forOrder = false, orderAt = at): AppState {
   if (!Number.isFinite(at)) return state;
   const advance = <T extends { threadId: string; updatedAt?: number; lastThreadOrderAt?: number }>(tasks: T[] | undefined) =>

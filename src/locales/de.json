@@ -4250,6 +4250,8 @@
   "botPanel.avatar.edit": "Bot-Avatar bearbeiten",
   "botPanel.avatar.tip": "Avatar bearbeiten",
   "botPanel.close": "Schließen",
+  "botPanel.ownerRecord.reading": "Wird geladen…",
+  "botPanel.ownerRecord.unreachable": "{name} lebt auf einem anderen Gerät, das gerade nicht erreichbar ist, daher können seine Einstellungen nicht angezeigt werden.",
   "botPanel.closePanel": "Bereich schließen",
   "botPanel.backTo": "Zurück zu {place}",
   "botPanel.page.backups": "Backup-AIs",

@@ -9,6 +9,10 @@ import { BotPanel } from "./bot-panel/PanelShell";
 import { BOT_PANEL_ID, sidePanelCls } from "./bot-panel/side-panel";
 import { emptyComposerField, escapeIsUnclaimed, underPanel } from "@/lib/composer-focus";
 import { phoneApp } from "@/lib/store-app";
+import { useOwnerRecord } from "@/lib/owner-record";
+import { t } from "@/lib/i18n";
+import { Icon } from "./Icon";
+import { roundButtonCls } from "./bot-panel/rows";
 
 /** What the panel that just unmounted would have handed focus back to, taken by the next bot's panel when it mounts. */
 let focusHandoff: HTMLElement | null = null;
@@ -22,6 +26,7 @@ export function BotSettingsDialog({ bot, overlay = false, slideIn = true }: {
   const { state, dispatch } = useStore();
   const section = state.botSettingsSection;
   const derived = useBotSettingsDerived(bot);
+  const record = useOwnerRecord(bot);
   const dialogRef = useRef<HTMLElement | null>(null);
   const collapsed = !state.botSettingsExpandAccordion;
   const linkedSection = !collapsed && !state.botSettingsExpandRemembered ? section : null;
@@ -94,13 +99,22 @@ export function BotSettingsDialog({ bot, overlay = false, slideIn = true }: {
       tabIndex={-1}
       className={sidePanelCls(overlay)}
     >
-      <BotPanel
+      {record === "here" ? <BotPanel
         bot={bot}
         derived={derived}
         linkedSection={linkedSection}
         computerRequest={state.computerTabRequest}
         onClose={() => dispatch({ type: "toggleSettings", open: false })}
-      />
+      /> : <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex h-[60px] shrink-0 items-center justify-end p-3">
+          <button type="button" onClick={() => dispatch({ type: "toggleSettings", open: false })} aria-label={t("botPanel.closePanel")} title={t("botPanel.closePanel")} className={roundButtonCls}>
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+        <p role="status" className="px-6 py-8 text-center text-[13px] text-ink-secondary">
+          {record === "reading" ? t("botPanel.ownerRecord.reading") : t("botPanel.ownerRecord.unreachable", { name: bot.name })}
+        </p>
+      </div>}
     </Aside>
     </>
   );
