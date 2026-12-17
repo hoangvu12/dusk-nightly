@@ -1,5 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
+import { useOwnerRecord } from "@/lib/owner-record";
+import { OwnerRecordNotice } from "./FromOwner";
 import { t } from "@/lib/i18n";
 import { startingTemplate, type BotDefaultsAnswer } from "@/lib/new-bot";
 import { type BotSettingsRow, type RoomSettingsRow, type SettingsBotTarget } from "@/lib/open-settings";
@@ -95,6 +97,8 @@ export function BotsPane() {
   const { scope, bot, group } = useBotsScope();
   const sub = useSubPage();
   const top = sub.stack?.[0]?.id;
+  const record = useOwnerRecord(bot ? "bot" : "group", bot ?? group);
+  if (record !== "here") return <OwnerRecordNotice record={record} name={(bot ?? group)!.name} />;
   if (bot && top?.startsWith("bot:")) return <BotPage key={top} bot={bot} page={top.slice(4) as SheetPage} onDone={sub.back} />;
   if (group && top?.startsWith("room:")) return <RoomPage key={top} group={group} page={top.slice(5) as RoomSettingsRow} onDone={sub.back} />;
   if (bot) return <BotRows key={scope} bot={bot} />;

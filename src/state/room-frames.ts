@@ -1,7 +1,7 @@
 // A room's frames and answers: a frame naming another thread without its transcript is stale, an answer overtaken by a
 // newer switch in the same room is dropped, and a snapshot keeps what streamed into the shown thread while it was out.
 import { optimisticMessageId } from "./optimistic-send";
-import { mergeTaskStamps } from "./thread-stamps";
+import { mergeTaskStamps, withTaskSettings } from "./thread-stamps";
 import type { Action, AppState, Group, Message } from "./store";
 
 type GroupPatch = Partial<Group> & { id: string };
@@ -43,7 +43,8 @@ export function patchedGroups(groups: Group[], group: GroupPatch): Group[] {
     ...g, ...patch,
     section: typeof patch.threadId === "string" || Object.hasOwn(patch, "section") ? patch.section : g.section,
     description: Object.hasOwn(patch, "description") ? (patch.description ?? undefined) : g.description,
-    tasks: patch.tasks ? mergeTaskStamps(g.tasks, patch.tasks) : g.tasks,
+    tasks: patch.tasks ? mergeTaskStamps(g.tasks, patch.fromIndex ? withTaskSettings(g.tasks, patch.tasks) : patch.tasks) : g.tasks,
+    fromIndex: Object.hasOwn(patch, "fromIndex") && !patch.fromIndex ? undefined : g.fromIndex,
     turnTimeoutMinutes: Object.hasOwn(patch, "turnTimeoutMinutes") ? (patch.turnTimeoutMinutes ?? undefined) : g.turnTimeoutMinutes,
     messages: patch.messages ?? g.messages,
     hasMore: patch.messages ? Boolean(patch.hasMore) : g.hasMore,

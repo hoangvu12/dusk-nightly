@@ -1,28 +1,50 @@
 import { useEffect, useRef, useState } from "react";
 
-import { api, useStore, type Bot } from "@/state/store";
+import { api, useStore, type Action, type Bot, type Group } from "@/state/store";
 import { withTaskSettings } from "@/state/thread-stamps";
 
 export type OwnerRecord = "here" | "reading" | "unreachable";
+type Listed<T> = Pick<T & Bot, "id" | "threadId" | "fromIndex" | "deviceOffline"> & { tasks?: Array<{ threadId: string }> };
+type Kind = "bot" | "group";
 
-export function useOwnerRecord(bot: Pick<Bot, "id" | "threadId" | "tasks" | "fromIndex" | "deviceOffline"> | undefined): OwnerRecord {
+const reading = new Map<string, Promise<unknown>>();
+function readOnce<T>(path: string): Promise<T> {
+  let read = reading.get(path);
+  if (!read) {
+    read = api<T>(path).finally(() => reading.delete(path));
+    reading.set(path, read);
+  }
+  return read as Promise<T>;
+}
+
+function settingsFrom<T extends { threadId: string; tasks?: Array<{ threadId: string }> }>(record: T & { messages?: unknown }, shown: Listed<T>) {
+  const { messages: _messages, ...settings } = record;
+  return { ...settings, threadId: shown.threadId, tasks: withTaskSettings(record.tasks, shown.tasks ?? []), fromIndex: undefined };
+}
+
+function applied(kind: Kind, answer: { bot?: Bot; group?: Group }, shown: Listed<Bot> | Listed<Group>): Action {
+  if (kind === "bot") {
+    const { defaultBot: _default, sidebarHidden: _hidden, chiefOfStaff: _chief, ...record } = answer.bot!;
+    return { type: "botPatched", bot: settingsFrom(record as Bot, shown as Listed<Bot>) as Bot };
+  }
+  return { type: "groupPatched", group: settingsFrom(answer.group!, shown as Listed<Group>) as Group };
+}
+
+export function useOwnerRecord(kind: Kind, listed: Listed<Bot> | Listed<Group> | undefined): OwnerRecord {
   const { dispatch } = useStore();
   const [unreachable, setUnreachable] = useState(false);
-  const listed = useRef(bot);
-  listed.current = bot;
+  const shown = useRef(listed);
+  shown.current = listed;
 
   useEffect(() => {
-    if (!bot?.fromIndex) return;
+    if (!listed?.fromIndex) return;
     let current = true;
     setUnreachable(false);
-    api<{ bot: Bot }>(`/api/bots/${encodeURIComponent(bot.id)}`).then(({ bot: record }) => {
-      if (!current) return;
-      const { messages: _messages, hasMore: _hasMore, activeLeafId: _leaf, previewMessages: _preview, defaultBot: _default, sidebarHidden: _hidden, chiefOfStaff: _chief, ...settings } = record;
-      const shown = listed.current ?? record;
-      dispatch({ type: "botPatched", bot: { ...settings, threadId: shown.threadId, tasks: withTaskSettings(record.tasks, shown.tasks ?? []) } });
+    readOnce<{ bot?: Bot; group?: Group }>(`/api/${kind === "bot" ? "bots" : "groups"}/${encodeURIComponent(listed.id)}`).then((answer) => {
+      if (current) dispatch(applied(kind, answer, shown.current ?? listed));
     }, () => { if (current) setUnreachable(true); });
     return () => { current = false; };
-  }, [bot?.id, bot?.fromIndex, bot?.deviceOffline, dispatch]);
+  }, [kind, listed?.id, listed?.fromIndex, listed?.deviceOffline, dispatch]);
 
-  return !bot?.fromIndex ? "here" : unreachable ? "unreachable" : "reading";
+  return !listed?.fromIndex ? "here" : unreachable ? "unreachable" : "reading";
 }

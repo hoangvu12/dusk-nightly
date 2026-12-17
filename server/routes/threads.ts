@@ -58,7 +58,7 @@ export type MessagePage = { messages: Array<Message | Record<string, unknown>>; 
 
 export interface ThreadRouteDeps {
   store: Pick<Store,
-    | "activeLeaf" | "activePath" | "bot" | "botByThread" | "bots" | "groupByThread" | "groupTaskByThread" | "groups" | "messagesFor"
+    | "activeLeaf" | "activePath" | "bot" | "botByThread" | "bots" | "group" | "groupByThread" | "groupTaskByThread" | "groups" | "messagesFor"
     | "onChange" | "sections" | "taskByThread" | "tasks" | "threadPreviews" | "withMediaSizes">;
   coordinator: Pick<Coordinator, "job">;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
@@ -179,6 +179,14 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       if (!bot || !visible.bot(bot.id)) return json(res, 404, { error: "no such bot" });
       const wired = wireBot(bot);
       return json(res, 200, { bot: memberBot({ ...wired, tasks: wired.tasks ?? [] }, visible) });
+    }
+
+    if (method === "GET" && (m = path.match(/^\/api\/groups\/([\w-]+)$/))) {
+      const record = store.group(m[1]!);
+      if (!record || !visible.group(record.id)) return json(res, 404, { error: "no such room" });
+      const group = publicGroupState(record);
+      const room = deps.groupFor?.(auth, group) ?? group;
+      return json(res, 200, { group: visible.everything || !visible.member ? room : memberGroup(room) });
     }
 
     if (method === "GET" && path === "/api/transcripts") {

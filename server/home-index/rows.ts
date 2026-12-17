@@ -24,14 +24,19 @@ export const botRow = owned.extend({
   threadId: shown, mainThreadId: shown, unread: shown, busy: shown, activity: shown, turnStartedAt: shown,
   tasks: z.array(taskRow).optional(),
 });
-export const listedRow = owned.passthrough();
+export const groupRow = owned.extend({
+  name: z.string(), threadId: shown, memberIds: shown, dm: shown, section: shown, createdAt: shown,
+  unread: shown, busyBotId: shown, busyBotIds: shown, turnStartedAt: shown, working: shown,
+  tasks: z.array(taskRow).optional(),
+});
 export const threadRow = owned.extend({ botId: z.string().min(1), title: z.string(), hostedTask: taskRow.optional() });
 
 export type BotRow = z.infer<typeof botRow>;
-export type ListedRow = z.infer<typeof listedRow>;
+export type GroupRow = z.infer<typeof groupRow>;
+export type ListedRow = BotRow | GroupRow;
 export type ThreadRow = z.infer<typeof threadRow>;
 
-export const ownRows = z.object({ bots: z.array(botRow), groups: z.array(listedRow), threads: z.array(threadRow) });
+export const ownRows = z.object({ bots: z.array(botRow), groups: z.array(groupRow), threads: z.array(threadRow) });
 export type OwnRows = z.infer<typeof ownRows>;
 
 export const indexView = ownRows.extend({

@@ -11,6 +11,7 @@ import { emptyComposerField, escapeIsUnclaimed, underPanel } from "@/lib/compose
 import { phoneApp } from "@/lib/store-app";
 import { useOwnerRecord } from "@/lib/owner-record";
 import { t } from "@/lib/i18n";
+import { OwnerRecordNotice } from "./FromOwner";
 import { Icon } from "./Icon";
 import { roundButtonCls } from "./bot-panel/rows";
 
@@ -26,7 +27,7 @@ export function BotSettingsDialog({ bot, overlay = false, slideIn = true }: {
   const { state, dispatch } = useStore();
   const section = state.botSettingsSection;
   const derived = useBotSettingsDerived(bot);
-  const record = useOwnerRecord(bot);
+  const record = useOwnerRecord("bot", bot);
   const dialogRef = useRef<HTMLElement | null>(null);
   const collapsed = !state.botSettingsExpandAccordion;
   const linkedSection = !collapsed && !state.botSettingsExpandRemembered ? section : null;
@@ -111,9 +112,7 @@ export function BotSettingsDialog({ bot, overlay = false, slideIn = true }: {
             <Icon name="close" size={16} />
           </button>
         </div>
-        <p role="status" className="px-6 py-8 text-center text-[13px] text-ink-secondary">
-          {record === "reading" ? t("botPanel.ownerRecord.reading") : t("botPanel.ownerRecord.unreachable", { name: bot.name })}
-        </p>
+        <OwnerRecordNotice record={record} name={bot.name} />
       </div>}
     </Aside>
     </>

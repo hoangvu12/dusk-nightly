@@ -9,6 +9,7 @@ import { botConversations, conversationLabel } from "@/lib/bot-conversations";
 import { ConversationSwitcher } from "@/components/ConversationSwitcher";
 import { t } from "@/lib/i18n";
 import { useOwnerRecord } from "@/lib/owner-record";
+import { FromOwner } from "@/components/FromOwner";
 import { BackGlyph, RoundButton } from "./RoundButton";
 import { ConnectionPill, useLiveConnection } from "./connection/ConnectionProblem";
 import { useSteadyNotice } from "./connection/connection-notice";
@@ -34,7 +35,7 @@ export function ChatScreen({ bot, group, members, onBack, onProfile, onComputer,
   split?: boolean;
 }) {
   const { state } = useStore();
-  useOwnerRecord(group ? undefined : bot);
+  useOwnerRecord("bot", group ? undefined : bot);
   const name = group?.name ?? bot?.name ?? "";
   // a bot with a second conversation names the one on screen beside its name, the main chat included
   const conversations = bot && !group ? botConversations(bot) : [];
@@ -65,7 +66,7 @@ export function ChatScreen({ bot, group, members, onBack, onProfile, onComputer,
   }, [glass]);
   return (
     <div ref={chatRef} data-mobile-chat className="relative flex h-full flex-col">
-      {group ? <GroupView key={group.id} group={group} /> : bot ? <ChatView bot={bot} /> : null}
+      {group ? <FromOwner key={group.id} group={group}><GroupView group={group} /></FromOwner> : bot ? <ChatView bot={bot} /> : null}
       <div aria-hidden className="m-edge-top z-[29] h-[calc(var(--m-safe-top)+16px)]" />
       <nav
         aria-label={t("mobile.chat.nav", { name })}

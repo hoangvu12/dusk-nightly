@@ -9,6 +9,8 @@ import { openSse } from "./testing/sse.ts";
 const POLL = { timeout: 20_000, interval: 100 };
 const SOUL = "Always sign off as the night ranger 7c2e.";
 const DESCRIPTION = "Keeps the ledger of night patrols 91fa.";
+const BULLETIN = "Post every patrol report here by 6am 3b8d.";
+const ROOM_ABOUT = "Where the night patrols meet c41e.";
 const homeOutsideBefore = process.env.DUSK_VERIFY_HOME_OUTSIDE;
 
 let linked: LinkedServers;
@@ -17,7 +19,7 @@ let laptopC: LinkedServer;
 let serverA: LinkedServer;
 
 type Listed = { id: string; name: string; deviceOffline?: boolean; tasks?: Array<{ threadId: string; title: string }> };
-type Chat = { bots: Listed[]; sharedList?: string | null };
+type Chat = { bots: Listed[]; groups: Array<{ id: string; name: string }>; sharedList?: string | null };
 
 async function api(server: LinkedServer, method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
   const response = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -101,6 +103,23 @@ describe("the Index on Home", () => {
     const opened = await api(desktopD, "GET", `/api/bots/${scout.id}`);
     expect(opened.status).toBe(200);
     expect(opened.body.bot).toMatchObject({ id: scout.id, name: "Ranger", description: DESCRIPTION, approvalMode: "edits", voiceNotes: false });
+  });
+
+  it("keeps a room's instructions and description off Home, and reads them from the room's Owner", async () => {
+    const room = (await api(laptopC, "POST", "/api/groups", { name: "Night watch", memberIds: [scout.id] })).body.group;
+    expect((await api(laptopC, "PATCH", `/api/groups/${room.id}`, { bulletin: BULLETIN, description: ROOM_ABOUT })).status).toBe(200);
+    await expect.poll(async () => (await chat(desktopD)).groups.find((one) => one.id === room.id)?.name, POLL).toBe("Night watch");
+
+    const onHome = readFileSync(join(serverA.dataDir, "index.json"), "utf8");
+    expect(onHome).toContain("Night watch");
+    for (const text of [BULLETIN, ROOM_ABOUT]) expect(onHome).not.toContain(text);
+    const row = (await linkCall(desktopD, serverA, "index-read", { after: 0, waitMs: 0 })).body.groups.find((one: { id: string }) => one.id === room.id);
+    expect(row).toMatchObject({ name: "Night watch", owner: laptopC.id, memberIds: [scout.id] });
+    for (const field of ["bulletin", "description", "defaultResponder", "cwd"]) expect(row, field).not.toHaveProperty(field);
+
+    const opened = await api(desktopD, "GET", `/api/groups/${room.id}`);
+    expect(opened.status).toBe(200);
+    expect(opened.body.group).toMatchObject({ id: room.id, bulletin: BULLETIN, description: ROOM_ABOUT, defaultResponder: expect.any(Object) });
   });
 
   it("keeps a stopped Device's bots and threads listed, marked offline, with their last title", async () => {

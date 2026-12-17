@@ -13,7 +13,7 @@ import { reorderStable } from "../../shared/bot-order.ts";
 import { ON_DEVICE_PARAM } from "../../shared/device-link.ts";
 import type { SharedListGap } from "../../shared/home.ts";
 import { startHomeIndex, type HomeIndex } from "../home-index/device.ts";
-import { botRow, type BotRow, type IndexView, type ListedRow, type OwnRows, type ThreadRow } from "../home-index/rows.ts";
+import { botRow, groupRow, type IndexView, type ListedRow, type OwnRows, type ThreadRow } from "../home-index/rows.ts";
 import type { Store, StoreChange } from "../store.ts";
 import { appEvents, appRequest, ownRequest, OWN_ONLY_HEADER, RELAYED_FIELD, THREAD_ROUTED_HEADER, type Loopback } from "./serve.ts";
 
@@ -38,11 +38,6 @@ export interface HostedHere {
   botOf(threadId: string): { botId: string } | undefined;
   hosts(botId: string): boolean;
   holderId(): string | undefined;
-}
-
-function rowOf(bot: Wire): Wire {
-  const { messages: _messages, previewMessages: _preview, hasMore: _hasMore, activeLeafId: _leaf, soul: _soul, ...kept } = bot;
-  return kept as Wire;
 }
 
 function rawBody(req: IncomingMessage): Promise<Buffer> {
@@ -112,7 +107,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     }
   };
 
-  const shown = ({ owner, ...row }: BotRow | ListedRow): Wire => ({ ...elsewhere(row, owner), chiefOfStaff: undefined, deviceOffline: !isOnline(owner), fromIndex: true });
+  const shown = ({ owner, ...row }: ListedRow): Wire => ({ ...elsewhere(row, owner), chiefOfStaff: undefined, deviceOffline: !isOnline(owner), fromIndex: true });
   const remoteBots = (view: IndexView | null) => (view?.bots ?? []).filter((row) => row.owner !== link.id && !here(row.id));
   const listedElsewhere = (view: IndexView | null) => remoteBots(view).filter((row) => row.movedTo?.state !== "moved");
   const remoteGroups = (view: IndexView | null) => (view?.groups ?? []).filter((row) => row.owner !== link.id);
@@ -152,7 +147,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     if (answer.status !== 200) throw new Error(`/api/bots answered ${answer.status}`);
     const chat = JSON.parse(Buffer.from(answer.body, "base64").toString("utf8")) as Chat;
     const bots = (chat.bots ?? []).filter((bot) => here(bot.id) && !bot.hostsThreads).map((bot) => botRow.parse({ ...bot, owner: link.id }));
-    const groups = (chat.groups ?? []).map((group): ListedRow => ({ ...rowOf(group), owner: link.id }));
+    const groups = (chat.groups ?? []).map((group) => groupRow.parse({ ...group, owner: link.id }));
     const titleOf = (owner: Wire, threadId: string) =>
       (Array.isArray(owner.tasks) ? owner.tasks.find((task: { threadId?: unknown }) => task.threadId === threadId)?.title : undefined) ?? String(owner.name ?? "");
     const threads: ThreadRow[] = [...bots, ...groups].flatMap((owner) => threadIds(owner).map((id) => ({ id, owner: link.id, botId: owner.id, title: titleOf(owner, id) })));

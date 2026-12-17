@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useOwnerRecord } from "@/lib/owner-record";
+import { OwnerRecordNotice } from "../FromOwner";
 import { emptyComposerField, underPanel } from "@/lib/composer-focus";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 
@@ -96,6 +98,7 @@ function RoomHero({ group, members }: { group: Group; members: Bot[] }) {
 
 export function RoomPanel({ group, overlay = false, initialTab = "details" }: { group: Group; overlay?: boolean; initialTab?: PanelTab }) {
   const { state, dispatch } = useStore();
+  const record = useOwnerRecord("group", group);
   const { dragProps } = useCaptionChrome();
   // the side panel stays shut for every chat until the person opens it again, as the bot panel does
   const close = () => {
@@ -196,7 +199,7 @@ export function RoomPanel({ group, overlay = false, initialTab = "details" }: { 
   const shownRoomDialog = dialog ?? lastRoomDialog.current;
 
   const rowProps = { group, members, onOpen: open, onMembers: openMembers, membersRef: membersRowRef };
-  const tabContent = (
+  const tabContent = record !== "here" ? <OwnerRecordNotice record={record} name={group.name} /> : (
     <>
       {tab === "details" && <RoomDetailsTab {...rowProps} />}
       {tab === "computer" && screenViewAllowed() && <TabBoundary name={group.name}><RoomComputerTab members={members} /></TabBoundary>}
@@ -250,7 +253,7 @@ export function RoomPanel({ group, overlay = false, initialTab = "details" }: { 
     </>
   );
 
-  const pageView = page === null ? null : (
+  const pageView = page === null || record !== "here" ? null : (
     <div data-panel-page-view={page} className="pt-1">
       <div className={pageSurfaceCls}>
         <PerBotModels members={members} />
