@@ -101,6 +101,7 @@ describe("which engines a turn is bridged on", () => {
   ])("bridges %s", (driverKind) => {
     expect(engineBridgeRefusal(ON, { driverKind }, {}, HOST)).toBeNull();
     expect(agentsToolBridgeEnv(ON, bot, { driverKind }, {})).toEqual(on);
+    expect(agentsToolBridgeEnv({}, bot, { driverKind }, {})).toEqual(on);
   });
 
   it("bridges Claude Code, on a current CLI in a folder whose settings name none of these tools", () => {
@@ -108,29 +109,30 @@ describe("which engines a turn is bridged on", () => {
     expect(agentsToolBridgeEnv(ON, bot, CLAUDE, {})).toEqual(on);
   });
 
-  it("does not bridge Codex: it reads a layered configuration and hooks of its own that are not examined", () => {
-    // ~/.codex/config.toml or CODEX_HOME, a Company engine's own home under
-    // this server's data, a trusted project's .codex/config.toml,
-    // /etc/codex/config.toml and managed_config.toml, and its PreToolUse and
-    // PermissionRequest hooks: each can take a rule about a tool by name.
-    const reason = "Codex reads its own layered configuration and hooks, which this version does not examine";
-    expect(engineBridgeRefusal(ON, { driverKind: "codex", instanceId: "codex" }, {}, HOST)).toBe(reason);
-    expect(engineBridgeRefusal(ON, { driverKind: "codex", instanceId: "chatgpt", config: { authMode: "chatgpt-plan" } }, {}, HOST)).toBe(reason);
-    // whatever its environment says about where that configuration is
-    expect(agentsToolBridgeEnv(ON, bot, { driverKind: "codex", environment: { CODEX_HOME: join(folder(), "gone") } }, { HOME: folder() })).toEqual(off);
-    expect(agentsToolBridgeEnv({}, bot, { driverKind: "codex" }, { DUSK_AGENTS_TOOL_BRIDGE: "1" })).toEqual(off);
+  it("leaves Claude Code on its own tool search unless the switch asks for the bridge", () => {
+    expect(agentsToolBridgeRefusal({}, bot, CLAUDE, {})).toBe("Claude Code has its own tool search");
+    expect(agentsToolBridgeEnv({}, bot, CLAUDE, {})).toEqual(off);
   });
 
-  it("does not bridge Pi: it loads the person's own extensions, which can block a tool by its name", () => {
-    // pi is launched with -e for this server's extension and nothing that
-    // keeps its own out (drivers/pi.ts PI_ARGS), in the person's home. An
-    // extension's tool_call handler sees the name in the call, as this
-    // server's own does (drivers/pi-mcp-extension.ts).
-    const reason = "Pi loads the person's own extensions, which can block a tool by its name, and this version does not examine them";
-    expect(engineBridgeRefusal(ON, { driverKind: "piAgent", instanceId: "pi" }, {}, HOST)).toBe(reason);
-    expect(engineBridgeRefusal(ON, { driverKind: "piAgent", cwd: folder() }, {}, HOST)).toBe(reason);
-    expect(agentsToolBridgeEnv(ON, bot, { driverKind: "piAgent" }, {})).toEqual(off);
-    expect(agentsToolBridgeEnv({}, bot, { driverKind: "piAgent" }, { DUSK_AGENTS_TOOL_BRIDGE: "1" })).toEqual(off);
+  it("bridges Codex on a ChatGPT plan, whose connection carries no tool search, and leaves Codex's own tool search alone elsewhere", () => {
+    const plan = { driverKind: "codex", instanceId: "chatgpt", config: { authMode: "chatgpt-plan" } };
+    expect(engineBridgeRefusal({}, plan, {}, HOST)).toBeNull();
+    expect(agentsToolBridgeEnv({}, bot, plan, {})).toEqual(on);
+    expect(engineBridgeRefusal(ON, { driverKind: "codex", instanceId: "codex" }, {}, HOST)).toBe("Codex has its own tool search");
+    expect(agentsToolBridgeEnv(ON, bot, { driverKind: "codex" }, {})).toEqual(off);
+  });
+
+  it("bridges Pi, which has no tool search of its own", () => {
+    expect(engineBridgeRefusal({}, { driverKind: "piAgent", instanceId: "pi" }, {}, HOST)).toBeNull();
+    expect(agentsToolBridgeEnv({}, bot, { driverKind: "piAgent" }, {})).toEqual(on);
+  });
+
+  it("is off on every engine when the person or the operator turns it off", () => {
+    const switchedOff = { features: { agentsToolBridge: false } };
+    for (const engine of [{ driverKind: "piAgent" }, { driverKind: "openai-compat" }, { driverKind: "codex", config: { authMode: "chatgpt-plan" } }]) {
+      expect(agentsToolBridgeRefusal(switchedOff, bot, engine, {}), engine.driverKind).toBe("the switch is off");
+      expect(agentsToolBridgeRefusal({}, bot, engine, { DUSK_AGENTS_TOOL_BRIDGE: "0" }), engine.driverKind).toBe("the switch is off");
+    }
   });
 
   it.each([
@@ -149,13 +151,13 @@ describe("which engines a turn is bridged on", () => {
     expect(agentsToolBridgeEnv(ON, bot, undefined, {})).toEqual(off);
   });
 
-  it("sorts the default fleet the same way: its Claude and API-model engines, and none of Codex, Pi or its ACP agents", () => {
+  it("sorts the default fleet the same way: its Claude, API-model, ChatGPT-plan and Pi engines, and none of Codex's own or its ACP agents", () => {
     const fleet = instanceConfigs({});
     const bridged = new Set(Object.entries(fleet).filter(([, instance]) => engineBridgeRefusal(ON, turnEngine({ instanceId: "any", driverKind: instance.driver }, { any: instance }, { version: "2.1.232 (Claude Code)" }, CLAUDE.cwd), {}, HOST) === null).map(([id]) => id));
-    for (const id of ["claude", "openaiCompat", "mistral", "cerebras", "groq", "greenference", "meta"]) expect(bridged.has(id), id).toBe(true);
+    for (const id of ["claude", "openaiCompat", "mistral", "cerebras", "groq", "greenference", "meta", "chatgpt", "pi"]) expect(bridged.has(id), id).toBe(true);
     // the default `grok` is the ACP agent, not the API-key driver
-    for (const id of ["codex", "chatgpt", "pi", "grok", "kimi", "droid", "cursor", "antigravity", "opencodeGo", "museCode", "qwen", "hermes", "cline"]) expect(bridged.has(id), id).toBe(false);
-    for (const id of bridged) expect(["claudeAgent", "openai-compat", "cerebras", "greenference", "grok", "groq", "meta", "minimax", "mistral"], id).toContain(fleet[id]!.driver);
+    for (const id of ["codex", "grok", "kimi", "droid", "cursor", "antigravity", "opencodeGo", "museCode", "qwen", "hermes", "cline"]) expect(bridged.has(id), id).toBe(false);
+    for (const id of bridged) expect(["claudeAgent", "codex", "piAgent", "openai-compat", "cerebras", "greenference", "grok", "groq", "meta", "minimax", "mistral"], id).toContain(fleet[id]!.driver);
   });
 
   describe("Claude Code's exceptions", () => {
@@ -500,7 +502,7 @@ describe("which engines a turn is bridged on", () => {
   });
 });
 
-describe("a bot on a local model gets the bridge without the switch", () => {
+describe("a bot gets the bridge without the switch, on a local model or a hosted one", () => {
   const onOllama = { modelSelection: { model: "ollama::qwen3.5:4b" } };
   const onServer = (url: string) => ({ driverKind: "openai-compat", config: { url } });
 
@@ -512,9 +514,9 @@ describe("a bot on a local model gets the bridge without the switch", () => {
     expect(agentsToolBridgeRefusal({}, onOllama, onServer("https://openrouter.ai/api/v1"), {})).toBeNull();
   });
 
-  it("not on a hosted model", () => {
-    expect(agentsToolBridgeRefusal({}, { modelSelection: { model: "gpt-5" } }, onServer("https://openrouter.ai/api/v1"), {})).toBe("the switch is off");
-    expect(agentsToolBridgeRefusal({}, {}, { driverKind: "grok", config: { url: "http://127.0.0.1:1/v1" } }, {})).toBe("the switch is off");
+  it("on a hosted model", () => {
+    expect(agentsToolBridgeRefusal({}, { modelSelection: { model: "gpt-5" } }, onServer("https://openrouter.ai/api/v1"), {})).toBeNull();
+    expect(agentsToolBridgeRefusal({}, {}, { driverKind: "grok", config: { url: "http://127.0.0.1:1/v1" } }, {})).toBeNull();
   });
 
   it("not when the operator's variable says no", () => {
@@ -524,7 +526,6 @@ describe("a bot on a local model gets the bridge without the switch", () => {
   it("not past the rules everyone else keeps: a tool selection, or an engine that judges tools by name", () => {
     expect(agentsToolBridgeRefusal({}, { ...onOllama, toolScope: { allow: ["native:read"] } }, onServer("http://127.0.0.1:1234/v1"), {})).toBe("the bot has a tool selection");
     expect(agentsToolBridgeRefusal({}, onOllama, { driverKind: "codex" }, {})).toContain("Codex");
-    expect(agentsToolBridgeRefusal({}, onOllama, { driverKind: "piAgent" }, {})).toContain("Pi");
   });
 });
 
@@ -535,7 +536,7 @@ describe("which bots a turn is bridged for", () => {
     expect(agentsToolBridgeEnv({}, bot, CLAUDE, { DUSK_AGENTS_TOOL_BRIDGE: "1" })).toEqual(on);
     expect(agentsToolBridgeEnv(ON, bot, CLAUDE, { DUSK_AGENTS_TOOL_BRIDGE: "0" })).toEqual(off);
     expect(Object.keys(agentsToolBridgeEnv(ON, bot, CLAUDE, {}))).toEqual([TOOL_BRIDGE_ENV]);
-    expect(agentsToolBridgeRefusal({}, bot, CLAUDE, {})).toBe("the switch is off");
+    expect(agentsToolBridgeRefusal({}, bot, CLAUDE, {})).toBe("Claude Code has its own tool search");
   });
 
   it("starts every agents proxy unbridged until a turn's decision says otherwise", () => {

@@ -1,7 +1,6 @@
 // Whether a turn's agents proxy lists its tools through the tool bridge.
-// Security invariant: the default is no bridge. A use_tool call reaches the host and the engine as
-// use_tool, so a turn is bridged only when nothing judges an agents tool by its own name: the bot has
-// no tool selection and its engine pre-approves the whole agents server.
+// Security invariant: a use_tool call reaches the host and the engine as use_tool, so a bot with a tool
+// selection, whose gates judge an agents tool by its own name, is never bridged.
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -36,10 +35,10 @@ export function agentsToolBridgeEnabled(cfg: BridgeConfig, env: NodeJS.ProcessEn
   return cfg.features?.agentsToolBridge === true;
 }
 
-/** A model on this machine or network reads the whole list on every turn, out of a small window and at laptop speed:
- * about 15,000 tokens before the person has said anything. DUSK_AGENTS_TOOL_BRIDGE=0 still wins. */
-function runsLocalModel(bot: { modelSelection?: { model?: unknown } } | null | undefined, engine: BridgeEngine | null | undefined): boolean {
-  return modelPlace(bot, engine) !== "hosted";
+function switchedOff(cfg: BridgeConfig, env: NodeJS.ProcessEnv): boolean {
+  const override = env[TOOL_BRIDGE_ENV];
+  if (override === "1") return false;
+  return override === "0" || cfg.features?.agentsToolBridge === false;
 }
 
 /** Where a turn's model runs: `loopback` on this machine, `network` on another machine of the home or office network,
@@ -252,15 +251,10 @@ function claudeRefusal(cfg: BridgeConfig, engine: BridgeEngine, env: NodeJS.Proc
   return null;
 }
 
-/** Why this engine's turns are not bridged, or null. An engine qualifies only when the harness
- * pre-approves the whole agents server and everything the engine reads that could name an agents tool
- * can be read here: Claude Code (claudeRefusal) and the chat runtime, which never asks for an agents
- * tool and reads no per-tool configuration. Left out:
- *   Codex       reads layered config.toml files (CODEX_HOME or ~/.codex, a trusted project's .codex/,
- *               /etc/codex, managed_config.toml) and PreToolUse/PermissionRequest hooks, any of which
- *               can name a tool.
- *   Pi          loads the extensions in the person's home, and an extension's tool_call handler can
- *               block a call by the name it sees.
+/** Why this engine's turns are not bridged, or null. Bridged by default: the chat runtime, Pi, and Codex on a
+ * ChatGPT plan, none of which has a tool search of its own (Codex 0.159.0 sends no hosted tool_search over the plan's
+ * token-sharing bridge). Claude Code and other Codex turns keep their own tool search unless the switch asks for the
+ * bridge, and Claude Code then only when claudeRefusal finds nothing that names an agents tool. Left out:
  *   ACP agents  keep their own permissions: one "always allow" for use_tool would cover every hidden
  *               tool, hidden reads would lose their read-only marks, and Grok has a native use_tool.
  *   the rest    have not been shown to qualify. */
@@ -272,10 +266,9 @@ export function engineBridgeRefusal(
 ): string | null {
   if (!engine) return "no engine";
   const { driverKind } = engine;
-  if (driverKind === "claudeAgent") return claudeRefusal(cfg, engine, env, host);
-  if (CHAT_RUNTIME_DRIVERS.has(driverKind)) return null;
-  if (driverKind === "codex") return "Codex reads its own layered configuration and hooks, which this version does not examine";
-  if (driverKind === "piAgent") return "Pi loads the person's own extensions, which can block a tool by its name, and this version does not examine them";
+  if (driverKind === "claudeAgent") return agentsToolBridgeEnabled(cfg, env) ? claudeRefusal(cfg, engine, env, host) : "Claude Code has its own tool search";
+  if (CHAT_RUNTIME_DRIVERS.has(driverKind) || driverKind === "piAgent") return null;
+  if (driverKind === "codex") return (engine.config as { authMode?: unknown } | undefined)?.authMode === "chatgpt-plan" ? null : "Codex has its own tool search";
   return "this engine keeps its own tool permissions";
 }
 
@@ -290,7 +283,7 @@ export function agentsToolBridgeRefusal(
   host?: EngineHost,
 ): string | null {
   try {
-    if (!agentsToolBridgeEnabled(cfg, env) && (env[TOOL_BRIDGE_ENV] === "0" || !runsLocalModel(bot, engine))) return "the switch is off";
+    if (switchedOff(cfg, env)) return "the switch is off";
     // Security: selection gates match the name in the call, so any selection, even one that permits
     // everything or cannot be read, means no bridge.
     const selection = bot ? parseToolScope(bot.toolScope) : undefined;
