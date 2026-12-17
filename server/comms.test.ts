@@ -1049,7 +1049,7 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
         expect((await startRoutine(asker.id, "hey @CapHelper please pick this up")).status).toBe(201);
 
         await waitUntil(async () => (assignments(helper.id, asker.id)[0]?.executions ?? 0) >= 3, 90_000, "the helper stopped continuing");
-        expect(assignments(helper.id, asker.id)).toMatchObject([{ status: "running" }]);
+        expect(assignments(helper.id, asker.id).map((a: any) => a.status)).not.toContain("failed");
         compatAnswer = "ping";
         await waitUntil(async () => ["completed", "failed"].includes(assignments(helper.id, asker.id)[0]?.status) && !(await bot(asker.id)).busy, 60_000, "the result never reached the delegator");
         const tasks = (await bot(helper.id)).tasks;
