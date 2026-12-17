@@ -1,6 +1,6 @@
 // Runs one agents tool: check arguments, call the harness, render the model's text. Stateless;
 // per-turn limits are the harness's, since one proxy can serve many turns of a warm engine.
-import { oversizedBrief, peerBrief } from "../peer-brief.ts";
+import { coordinateCall } from "./agents-coordinate-call.ts";
 import { execStopText, type ExecStop } from "../exec-outcome.ts";
 import { otherChatMessage, otherChatsText } from "./other-chats-text.ts";
 import { listChatsCall, readChatCall } from "./past-chats-text.ts";
@@ -276,30 +276,9 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     return { text: JSON.stringify(r), ...(r.error ? { isError: true } : {}) };
   }
   if (name === "coordinate_bots") {
-    const canonical: Json = { ...args };
-    delete canonical.botIds;
-    delete canonical.groupId;
-    delete canonical.doneWhen;
-    if (canonical.bot_ids === undefined) canonical.bot_ids = args.botIds;
-    if (canonical.group_id === undefined) canonical.group_id = args.groupId;
-    if (canonical.done_when === undefined) canonical.done_when = args.doneWhen;
-    const ids = canonical.bot_ids;
-    const optional = (key: string, type: "boolean" | "string") => canonical[key] === undefined || typeof canonical[key] === type;
-    const usable = Array.isArray(ids) && ids.length > 0 && ids.every((id) => typeof id === "string")
-      && typeof canonical.message === "string" && canonical.message.trim().length > 0
-      && (canonical.thread === undefined || (typeof canonical.thread === "string" && /^[\w-]{1,128}$/.test(canonical.thread)))
-      && (canonical.reply === undefined || canonical.reply === "resume" || canonical.reply === "none")
-      && optional("consult", "boolean") && optional("in_my_folder", "boolean")
-      && optional("done_when", "string") && optional("expecting", "string") && optional("context", "string") && optional("reason", "string") && optional("title", "string") && optional("answers", "string");
-    if (!usable) {
-      return {
-        text: `coordinate_bots takes snake_case arguments: bot_ids (an array of 1-4 teammate ids) and message are required; group_id, reason, rework, title, thread ("standing", "new" or the id of a thread you opened on that teammate), reply ("resume" or "none"), consult (true or false), in_my_folder (true or false), expecting, context, done_when and answers are optional. Received: ${Object.keys(args).join(", ") || "none"}.`,
-        isError: true,
-      };
-    }
-    const brief = canonical.answers === undefined ? peerBrief(canonical.message as string, canonical) : canonical.message as string;
-    const oversized = oversizedBrief(brief);
-    if (oversized) return { text: oversized, isError: true };
+    const call = coordinateCall(args);
+    if ("text" in call) return call;
+    const { canonical, ids, brief } = call;
     if (typeof canonical.device === "string" && canonical.device.trim()) return coordinateRemoteBots(canonical.device, ids, canonical, brief, context);
     const r = await api("/api/internal/coordinate-bots", { method: "POST", body: JSON.stringify({
       groupId: canonical.group_id, botIds: ids, message: brief,
