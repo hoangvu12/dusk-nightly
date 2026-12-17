@@ -5209,6 +5209,7 @@
   "voice.library": "Biblioteka głosów ElevenLabs",
   "voice.libraryHint": "Wybrany głos zostanie dodany do twoich głosów.",
   "voice.adding": "Dodawanie…",
+  "needsYou.title": "Czeka na ciebie",
   "needsYou.message": "Wiadomość od: {name}",
   "relay.told": "Przekazano: {name}",
   "relay.toldHint": "Ta wiadomość trafiła do: {name}",

@@ -137,6 +137,8 @@ describe("Simple-mode sidebar layout", () => {
   });
 
   it("by recent activity, puts the bot with a new message first and the latest chats next, pinned ones still above", () => {
+    fixture.storage.set("duskbot.sidebarBotOrder", "recent");
+    fixture.storage.set("duskbot.sidebarNeedsYou", "off");
     const at = Date.now() - 60_000;
     const thread = (id: string, when: number) => [{ threadId: `${id}-thread`, title: "Chat", createdAt: at, updatedAt: when, lastThreadOrderAt: when }];
     fixture.state = { ...fixture.state, sections: [], groups: [], bots: [

@@ -196,6 +196,7 @@ describe("the order bots show in", () => {
   const said = (at: number) => [{ id: `m${at}`, at, role: "bot", kind: "text", text: "Done." } as Message];
 
   it("is the order the person gave them, as Discord's channels: a working or chatty bot stays where it was put", () => {
+    fixture.storage.set("duskbot.sidebarNeedsYou", "off");
     busy("cleo", { busy: true, turnStartedAt: 300 });
     busy("echo", { busy: true, turnStartedAt: 200 });
     expect(listed()).toEqual(["dodo", "echo", "atlas", "bea", "cleo"]);

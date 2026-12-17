@@ -15,7 +15,7 @@ import { SettingsSelect } from "./SettingsSelect";
 import { TALKING_STYLES, talkingStyleOf } from "../../shared/talking-style";
 import { friendlyError } from "@/lib/plain-error";
 import {
-  parseSidebarBotOrder, setSidebarBotOrder, setSidebarFeedbackHidden, useSidebarBotOrder, useSidebarFeedbackHidden,
+  parseSidebarBotOrder, setSidebarBotOrder, setSidebarFeedbackHidden, setSidebarNeedsYou, useSidebarBotOrder, useSidebarFeedbackHidden, useSidebarNeedsYou,
 } from "@/lib/sidebar-preferences";
 import { setShowPeerReplies, useShowPeerReplies } from "@/lib/peer-replies-preference";
 
@@ -216,11 +216,21 @@ export function SendKeyRow({ simple = false }: { simple?: boolean }) {
 export function BotOrderRow() {
   const order = useSidebarBotOrder();
   return (
-    <SettingRow icon="stack" title={t("settings.botOrder.title")} subtitle={t("settings.botOrder.hint")}>
+    <SettingRow icon="stack" title={t("settings.botOrder.title")} subtitle={t(order === "recent" ? "settings.botOrder.hint" : "settings.botOrder.hintCustom")}>
       <SettingsSelect value={order} aria-label={t("settings.botOrder.title")} onChange={(event) => setSidebarBotOrder(parseSidebarBotOrder(event.target.value))}>
         <option value="recent">{t("settings.botOrder.recent")}</option>
         <option value="custom">{t("settings.botOrder.custom")}</option>
       </SettingsSelect>
+    </SettingRow>
+  );
+}
+
+export function NeedsYouTopRow() {
+  const shown = useSidebarNeedsYou();
+  const title = t("settings.needsYouTop.title");
+  return (
+    <SettingRow icon="bell" title={title} subtitle={t("settings.needsYouTop.hint")}>
+      <Switch checked={shown} aria-label={title} onClick={() => setSidebarNeedsYou(!shown)} />
     </SettingRow>
   );
 }
