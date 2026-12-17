@@ -1,6 +1,6 @@
 // Runs one agents tool: check arguments, call the harness, render the model's text. Stateless;
 // per-turn limits are the harness's, since one proxy can serve many turns of a warm engine.
-import { peerBrief } from "../peer-brief.ts";
+import { oversizedBrief, peerBrief } from "../peer-brief.ts";
 import { execStopText, type ExecStop } from "../exec-outcome.ts";
 import { otherChatMessage, otherChatsText } from "./other-chats-text.ts";
 import { listChatsCall, readChatCall } from "./past-chats-text.ts";
@@ -297,9 +297,12 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
         isError: true,
       };
     }
-    if (typeof canonical.device === "string" && canonical.device.trim()) return coordinateRemoteBots(canonical.device, ids, canonical, context);
+    const brief = canonical.answers === undefined ? peerBrief(canonical.message as string, canonical) : canonical.message as string;
+    const oversized = oversizedBrief(brief);
+    if (oversized) return { text: oversized, isError: true };
+    if (typeof canonical.device === "string" && canonical.device.trim()) return coordinateRemoteBots(canonical.device, ids, canonical, brief, context);
     const r = await api("/api/internal/coordinate-bots", { method: "POST", body: JSON.stringify({
-      groupId: canonical.group_id, botIds: ids, message: canonical.answers === undefined ? peerBrief(canonical.message as string, canonical) : canonical.message,
+      groupId: canonical.group_id, botIds: ids, message: brief,
       reason: typeof canonical.reason === "string" && canonical.reason.trim() ? canonical.reason.trim() : undefined,
       rework: canonical.rework,
       thread: canonical.thread, reply: canonical.reply,

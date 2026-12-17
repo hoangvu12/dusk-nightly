@@ -107,7 +107,7 @@
           },
           "message": {
             "type": "string",
-            "description": "Question or task for these teammates, standing alone: the goal, what is already done or found, and what you need back. Later requests in the same conversation can build on earlier ones. Send separate requests when responsibilities differ."
+            "description": "Question or task for these teammates, standing alone: the goal, what is already done or found, and what you need back. message, expecting and context together may run to 120,000 characters; nothing is cut. Later requests in the same conversation can build on earlier ones. Send separate requests when responsibilities differ."
           },
           "reason": {
             "type": "string",

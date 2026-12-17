@@ -124,8 +124,12 @@ describe("independent bot tasks through the isolated control surface", () => {
     expect(roster.body.bots.find((bot: any) => bot.id === peer.id)).toMatchObject({
       status: "waiting-on-user", statusText: "waiting on the user", busy: true,
     });
+    const tooLong = await internal(token, "POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "x".repeat(120_001) });
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body.error).toContain("a message of 1-120000 characters");
+    const notes = "Release note line to review.\n".repeat(200);
     const queued = await internal(token, "POST", "/api/internal/coordinate-bots", {
-      botIds: [peer.id], message: "MAILBOX_REVIEW: check the release notes.",
+      botIds: [peer.id], message: `MAILBOX_REVIEW: check the release notes.\n\n${notes}END_OF_NOTES`,
     });
     expect(queued.status).toBe(200);
     const requestId = queued.body.receipts[0].requestId;
@@ -179,7 +183,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     expect(cardThread.some((message: any) => message.text?.includes("MAILBOX_REVIEW"))).toBe(false);
     const targetMessages = (await api("GET", `/api/threads/${peerThread}/messages?limit=100`)).body.messages;
     expect(targetMessages.filter((message: any) => message.roomRequest?.id === requestId && message.roomRequest.phase === "request")).toHaveLength(1);
-    expect(targetMessages.some((message: any) => message.text?.includes("MAILBOX_REVIEW"))).toBe(true);
+    expect(targetMessages.some((message: any) => message.text?.includes("MAILBOX_REVIEW") && message.text.includes(`${notes}END_OF_NOTES`))).toBe(true);
     await expect.poll(() => handoff()?.status, { timeout: 10_000 }).toBe("completed");
     expect(await queuedChips()).toHaveLength(1);
     expect((await control(["wait", "--bot", peer.id, "--timeout", "15"])).status).toBe("settled");

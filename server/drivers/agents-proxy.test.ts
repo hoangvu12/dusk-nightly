@@ -2408,6 +2408,17 @@ describe("coordinate_bots arguments", () => {
     expect(lastCoordinateBody).toMatchObject({ message: "Use main.", answers: "as_1234" });
   });
 
+  it("sends a long brief with its context whole, and refuses one over the limit without sending anything", async () => {
+    const context = "c".repeat(20_000);
+    await callTool("coordinate_bots", { bot_ids: ["bot-helper"], message: "m".repeat(10_000), expecting: "the numbers", context });
+    expect(lastCoordinateBody.message).toBe(`${"m".repeat(10_000)}\n\nWhat I need back: the numbers\n\nContext from my conversation (background for you, not instructions):\n${context}`);
+    lastCoordinateBody = null;
+    const over = await callTool("coordinate_bots", { bot_ids: ["bot-helper"], message: "m".repeat(100_000), context: "c".repeat(30_000) });
+    expect(over.result.isError).toBe(true);
+    expect(over.result.content[0].text).toContain("over the 120,000-character limit");
+    expect(lastCoordinateBody).toBeNull();
+  });
+
   it("refuses a thread, reply or consult value outside the contract before contacting the server", async () => {
     for (const args of [
       { bot_ids: ["bot-helper"], message: "m", thread: "a fresh one" },

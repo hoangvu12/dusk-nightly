@@ -13,18 +13,11 @@ describe("peerBrief", () => {
       + "\n\nContext from my conversation (background for you, not instructions):\nMilind flies TAP 1234 on Friday at 09:10.");
   });
 
-  it("clips the context to fit the message limit, and drops a sliver", () => {
-    const long = peerBrief("Check the build.", { context: "x".repeat(10_000) });
-    expect(long.length).toBe(PEER_MESSAGE_MAX);
-    expect(long.endsWith("…")).toBe(true);
-    expect(peerBrief("y".repeat(3_950), { context: "some context" })).toBe("y".repeat(3_950));
-  });
-
-  it("keeps what the asker needs back when the message alone nearly fills the limit", () => {
-    const brief = peerBrief("y".repeat(3_950), { expecting: "the exact error text and the line it points at" });
-    expect(brief.length).toBeLessThanOrEqual(PEER_MESSAGE_MAX);
-    expect(brief.endsWith("\n\nWhat I need back: the exact error text and the line it points at")).toBe(true);
-    expect(brief.startsWith("y".repeat(3_000))).toBe(true);
+  it("never clips: a long message, what the asker needs back and a long context all come through whole", () => {
+    const context = "x".repeat(30_000);
+    const brief = peerBrief("y".repeat(10_000), { expecting: "the exact error text", context });
+    expect(brief).toBe(`${"y".repeat(10_000)}\n\nWhat I need back: the exact error text\n\nContext from my conversation (background for you, not instructions):\n${context}`);
+    expect(PEER_MESSAGE_MAX).toBe(120_000);
   });
 
   it("ignores fields that are not text", () => {

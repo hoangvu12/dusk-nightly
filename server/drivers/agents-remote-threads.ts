@@ -1,4 +1,3 @@
-import { peerBrief } from "../peer-brief.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { CatalogProfile } from "./agents-catalog-profile.ts";
 
@@ -27,11 +26,11 @@ export function withDeviceOption<T extends CatalogTool>(profile: Pick<CatalogPro
   });
 }
 
-export async function coordinateRemoteBots(device: string, ids: string[], args: Record<string, unknown>, context: ToolCallContext): Promise<ToolCallResult> {
+export async function coordinateRemoteBots(device: string, ids: string[], args: Record<string, unknown>, brief: string, context: ToolCallContext): Promise<ToolCallResult> {
   if (ids.length > 4 || new Set(ids).size !== ids.length) return { text: "Choose 1-4 distinct teammates.", isError: true };
   const message = String(args.message);
   const title = typeof args.title === "string" && args.title.trim() ? args.title.trim() : message.trim().split("\n")[0]!.slice(0, 80);
-  const results = (await Promise.all(ids.map((teammate) => callRemoteThread({ device, teammate, title, message: peerBrief(message, args), plain: args.plain === true }, context))))
+  const results = (await Promise.all(ids.map((teammate) => callRemoteThread({ device, teammate, title, message: brief, plain: args.plain === true }, context))))
     .map((result) => "here" in result ? { text: `${result.here} is this device: leave device out to coordinate here.`, isError: true } : result);
   return { text: results.map((result, i) => `${ids[i]}: ${result.text}`).join("\n"), ...(results.some((result) => result.isError) ? { isError: true } : {}) };
 }
