@@ -196,7 +196,7 @@ import {
 import { serveStatic } from "./static-files.ts";
 import { startUpkeep } from "./host/start-upkeep.ts"; import { afterFirstPaint, whenFirstSnapshotServed } from "./after-first-paint.ts";
 import { CONTROL_SILENCE_MS, ComputerControl, createControlSilenceSweeper } from "./computer-control.ts"; import { answerBotPointer } from "./bot-pointer.ts";
-import { resetPathCache } from "./env-path.ts"; import { createVaultPlaceholders, maskHeld, TOOL_ARGUMENTS } from "./host/vault-placeholders.ts"; import { createEngineShellIntegrations } from "./host/engine-shell-integrations.ts";
+import { resetPathCache } from "./env-path.ts"; import { createVaultPlaceholders, maskHeld, TOOL_ARGUMENTS } from "./host/vault-placeholders.ts"; import { createEngineShellIntegrations } from "./host/engine-shell-integrations.ts"; import { createVaultPlaceholderRoutes, SECRET_RUN_PATH } from "./routes/vault-placeholders.ts";
 import { registerEnginesBinDir } from "./engine-install.ts";
 import { freeBackupArriving, freeBackupDownloading, startFreeBackupPreinstall } from "./free-backup.ts";
 import { appendUsage, flushUsageLedger, queuedTurnTrigger, usageTriggerFor, type UsageRow, type UsageTrigger } from "./usage-ledger.ts"; import { createUsageAttribution } from "./usage-attribution.ts";
@@ -14212,7 +14212,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
       if (cloudGuestDriven(internalCapability.threadId) && outsideRouteRefused(method, path)) return json(res, 403, { error: OUTSIDE_REFUSAL });
       const requiredCapabilityKind = path === "/api/internal/hook"
         ? "hooks"
-        : path === "/api/internal/secret-run" ? "secrets"
+        : path === SECRET_RUN_PATH ? "secrets"
         : path === "/api/internal/browser/mcp"
         ? "browser"
         : path === DATA_INTERNAL_MCP_PATH
@@ -14324,7 +14324,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         const body = await readInternalBody();
         return json(res, 200, ingestEngineHook(internalCapability, body));
       }
-      if (method === "POST" && (path === "/api/internal/use-secret" || path === "/api/internal/secret-run")) { const answer = await (path === "/api/internal/use-secret" ? vaultPlaceholders.use : vaultPlaceholders.run)(internalCapability, await readInternalBody()); return json(res, answer.status, answer.body); }
+      if (await dispatchRoutes([createVaultPlaceholderRoutes({ placeholders: vaultPlaceholders, owner: internalCapability, readBody: readInternalBody })], { req, res, url, path, method, auth, json, readBody })) return;
       if (method === "POST" && path === "/api/internal/tool-result") {
         const body = await readInternalBody();
         if (!body || typeof body.text !== "string" || !body.text || body.text.length > TOOL_RESULT_MAX_CHARS ||
