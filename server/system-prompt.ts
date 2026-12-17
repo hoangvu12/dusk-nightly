@@ -5,6 +5,7 @@ import { agentsToolBridged } from "./drivers/agents-bridge.ts";
 import { teammateAvailabilityPrompt, type RosterMember } from "./peer-roster.ts";
 import type { ConnectorToolGrant } from "../shared/wire.ts";
 import { loginLabel, type LoginPlace } from "../shared/logins.ts";
+import { SECRET_RUN_COMMAND } from "./secret-run-command.ts";
 import { isConversational, type ReplyStyle } from "../shared/reply-style.ts";
 import { TALK_HABITS_PROMPT, workHabitsPrompt } from "./reply-habits.ts";
 import { characterPrompt, type BotVoice } from "./character.ts";
@@ -170,12 +171,12 @@ export function savedLoginsPrompt(logins: ReadonlyArray<LoginPlace & { username:
   return ` Your saved logins, for fill_login on these sites and their sign-in pages: ${shown.join(", ")}${more}.`;
 }
 
-/** Secrets the person saved to the Vault for this bot, by label only: request_credential with one gets it without a card. */
-export function savedSecretsPrompt(labels: readonly string[]): string {
-  if (!labels.length) return "";
-  const shown = labels.slice(0, 40).map((label) => JSON.stringify(label));
-  const more = labels.length > shown.length ? ` and ${labels.length - shown.length} more` : "";
-  return ` Secrets saved in the person's Vault for you: ${shown.join(", ")}${more}. To use one, call request_credential with that label and a delivery; it comes back at once as a secretRef or a private file, with no card, and you never see the value. If the service refuses one, call request_credential again with failed set to its error.`;
+export function savedSecretsPrompt(labels: readonly string[], logins: ReadonlyArray<LoginPlace & { username: string }>): string {
+  const names = [...labels.map((label) => JSON.stringify(label)), ...logins.map((login) => `${loginLabel(login)} login`)];
+  if (!names.length) return "";
+  const shown = names.slice(0, 40);
+  const more = names.length > shown.length ? ` and ${names.length - shown.length} more` : "";
+  return ` Saved in the person's Vault for you: ${shown.join(", ")}${more}. Use one in a command, typed text or an mcp_server field through use_secret (field for a login): it gives a placeholder, never the value; run a command holding one as ${SECRET_RUN_COMMAND} <command>. If a service refuses it, call request_credential with failed: its error.`;
 }
 
 export function computerPrompt(kind: ComputerPromptKind | null): string {

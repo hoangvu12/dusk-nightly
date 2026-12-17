@@ -16,6 +16,7 @@ import { codexConfigMcp, codexConfigRunsServer, mountedMcpServerName } from "./c
 
 import { DATA_DIR, stripWorkspaceCredentialEnv } from "../config.ts";
 import { botBox } from "../bot-box/box.ts";
+import { secretRunEnv, secretRunFolders } from "../secret-run-command.ts";
 import { engineReadScope } from "./engine-read-scope.ts";
 import { assertProfileApplied, namedApprovalParams, type CodexApprovalParams } from "./codex-read-profile.ts";
 import { laterStartup, openStartupModelCatalog, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
@@ -695,6 +696,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           }]),
         ) } };
 
+        const secretRun = turn.integrations?.secretRun;
+        if (secretRun) Object.assign(env, secretRunEnv(secretRun));
         const commandCwd = permissionLaunchCwd(turn.cwd ?? homedir());
         // A guest's turn never shares a process with another turn.
         const warm = codexWarmEnabled() && !turn.guestConfined;
@@ -707,7 +710,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         let server: NonNullable<typeof reused>;
         try {
           server = reused ?? appServers.adopt(spawnKey, spawnHoldingSlot(releaseSlot, () => spawnCli(...codexLaunch(config.cli, appServerArgs), {
-            cwd: turn.cwd ?? homedir(), env, stdio: ["pipe", "pipe", "pipe"],
+            cwd: turn.cwd ?? homedir(), env, stdio: ["pipe", "pipe", "pipe"], box: { ro: secretRunFolders(secretRun) },
           }, "bot")));
         } catch (error) { renewal?.release(); throw error; }
         renewal?.track(server.child);

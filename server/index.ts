@@ -196,7 +196,9 @@ import {
 import { serveStatic } from "./static-files.ts";
 import { startUpkeep } from "./host/start-upkeep.ts"; import { afterFirstPaint, whenFirstSnapshotServed } from "./after-first-paint.ts";
 import { CONTROL_SILENCE_MS, ComputerControl, createControlSilenceSweeper } from "./computer-control.ts"; import { answerBotPointer } from "./bot-pointer.ts";
-import { resetPathCache } from "./env-path.ts";
+import { registerPathDir, resetPathCache } from "./env-path.ts";
+import { createVaultPlaceholders, maskHeld, TOOL_ARGUMENTS } from "./host/vault-placeholders.ts";
+import { installSecretRunCommand, secretRunTokenFile, writeSecretRunToken } from "./secret-run-command.ts";
 import { registerEnginesBinDir } from "./engine-install.ts";
 import { freeBackupArriving, freeBackupDownloading, startFreeBackupPreinstall } from "./free-backup.ts";
 import { appendUsage, flushUsageLedger, queuedTurnTrigger, usageTriggerFor, type UsageRow, type UsageTrigger } from "./usage-ledger.ts"; import { createUsageAttribution } from "./usage-attribution.ts";
@@ -595,7 +597,7 @@ import { PhoneSecretBridge, PhoneSecretSubmissionRegistry } from "./phone-secret
 // Keep these two last, so loading the route table leaves module start-up order as is.
 import { gzipTunnelReplies, json, onJsonBody, onParsedBody, readBody } from "./harness/http.ts"; import { DECLINED_BEFORE, declinedBefore } from "../shared/declined-sends.ts"; import { declinedInternalSend } from "./host/declined-sends.ts"; import { openEventStream, type EventStreamOut } from "./harness/sse-gzip.ts";
 import { holdBodyDeadline } from "./body-deadline.ts";
-import { createNoAiNotice } from "./host/no-ai-notice.ts"; import { PASS, ROUTES, dispatchRoutes } from "./routes/table.ts"; import { createOwnMcpHttpRoutes, type OwnMcpKind } from "./routes/own-mcp-http.ts"; import { createSecretCards } from "./host/secret-cards.ts"; import { createInternalCredentialRequestRoutes, createSavedSecretRoutes, createSecretCardRoutes } from "./routes/secret-cards.ts"; import { SavedSecretStore, desktopSavedSecretsKey, fileSavedSecretsKey } from "./saved-secrets.ts"; import { createVaultCopyRoutes } from "./vault-copy.ts"; import { applyIncludedPagesMessage } from "./pages/access.ts"; import { createPublishedPages } from "./pages/service.ts"; import { createInternalToolRoutes } from "./routes/internal-tools.ts"; import { createPurchaseRoutes } from "./routes/purchases.ts"; import { createHelperSuggestionRoutes } from "./routes/helper-suggestion.ts"; import { createWatchSuggestionRoutes } from "./routes/watch-suggestion.ts"; import { createXConnectorRoutes } from "./routes/x-connector.ts"; import { createMoveFreeze, switchAutomationsOff } from "./move-freeze.ts"; import { createMoveFreezeRoutes } from "./routes/move-freeze.ts"; import { applyPendingStartFresh, createStartFreshRoutes } from "./start-fresh.ts"; import { createMoveWaits } from "./move-waits.ts"; import { assertBotHere, createBotMoves } from "./bot-moves.ts"; import { createBotMoveRoutes } from "./routes/bot-moves.ts"; import { createTeamMoveIn, moveInRefusal } from "./team-move-in.ts";
+import { createNoAiNotice } from "./host/no-ai-notice.ts"; import { PASS, ROUTES, dispatchRoutes } from "./routes/table.ts"; import { createOwnMcpHttpRoutes, type OwnMcpKind } from "./routes/own-mcp-http.ts"; import { createSecretCards, mcpSecretField } from "./host/secret-cards.ts"; import { createInternalCredentialRequestRoutes, createSavedSecretRoutes, createSecretCardRoutes } from "./routes/secret-cards.ts"; import { SavedSecretStore, desktopSavedSecretsKey, fileSavedSecretsKey } from "./saved-secrets.ts"; import { createVaultCopyRoutes } from "./vault-copy.ts"; import { applyIncludedPagesMessage } from "./pages/access.ts"; import { createPublishedPages } from "./pages/service.ts"; import { createInternalToolRoutes } from "./routes/internal-tools.ts"; import { createPurchaseRoutes } from "./routes/purchases.ts"; import { createHelperSuggestionRoutes } from "./routes/helper-suggestion.ts"; import { createWatchSuggestionRoutes } from "./routes/watch-suggestion.ts"; import { createXConnectorRoutes } from "./routes/x-connector.ts"; import { createMoveFreeze, switchAutomationsOff } from "./move-freeze.ts"; import { createMoveFreezeRoutes } from "./routes/move-freeze.ts"; import { applyPendingStartFresh, createStartFreshRoutes } from "./start-fresh.ts"; import { createMoveWaits } from "./move-waits.ts"; import { assertBotHere, createBotMoves } from "./bot-moves.ts"; import { createBotMoveRoutes } from "./routes/bot-moves.ts"; import { createTeamMoveIn, moveInRefusal } from "./team-move-in.ts";
 import { createCardSealer, loadSealIdentity } from "./card-seal.ts"; import { createSealKeyRoutes } from "./routes/seal-key.ts";
 import { createConnectorDirectoryRoutes } from "./routes/connector-directory.ts"; import { composioConnectActive, composioConnectServer, createComposioConnectRoutes, hasComposioConnectMounted } from "./composio-connect.ts"; import { withMcpSignIn as signedInMcp } from "./mcp-oauth.ts"; import { harnessPort } from "./harness-port.ts"; import { composioProvider } from "./connectors/composio-provider.ts"; import { remoteMcpProvider } from "./connectors/remote-mcp.ts"; import { mcpServersPrompt } from "./mcp-apps-prompt.ts";
 import { createBotPresetRoutes } from "./routes/bot-presets.ts"; import { createWorkspaceBannerRoutes, workspaceBannerStore, workspaceBannerSummary } from "./routes/workspace-banner.ts";
@@ -771,6 +773,13 @@ const vault = homeVaults.runOnHome(vaultOps({ logins, onePassword, secrets: save
 const heldSaved = new HeldSecrets(savedSecrets);
 addHeldSecretScrubber((text) => heldSaved.scrub(text));
 const botLogins = new BotLogins(vault);
+const SECRET_RUN_BIN = join(DATA_DIR, "secret-run-bin");
+installSecretRunCommand(SECRET_RUN_BIN);
+registerPathDir(SECRET_RUN_BIN);
+const vaultPlaceholders = createVaultPlaceholders({ vault, logins: botLogins, maskEverywhere: (value) => heldSecrets.remember(value, "password"), postUsedLines: (owner, names) => {
+  const name = store.bot(owner.botId)?.name ?? "";
+  for (const secret of names) store.appendMessage(owner.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(owner.threadId), "server.vault.used", { bot: name, secret, device: deviceLink.name }), ok: true } });
+} });
 const SESSION_COOKIE = sessionCookieName(PORT, ENVIRONMENT_ID), DESKTOP_MANAGED = process.env.DUSK_DESKTOP_PARENT === "1";
 const thisComputerHere = () => DESKTOP_MANAGED || desktopComputer.granted();
 const LOOPBACK = resolveLoopbackTrust({ desktopManaged: DESKTOP_MANAGED, cloudHome: Boolean(CLOUD_HOME), fromSource: import.meta.url.endsWith(".ts") });
@@ -1550,7 +1559,7 @@ type InternalCapability = {
   threadId: string;
   generation: string;
   depth: number;
-  kind: "agents" | "connectors" | "computer" | "browser" | "hooks" | "phone" | "data" | "email" | "device";
+  kind: "agents" | "connectors" | "computer" | "browser" | "hooks" | "secrets" | "phone" | "data" | "email" | "device";
   skillAuthoring: boolean;
   createdBots: number;
   createdRooms?: number;
@@ -1810,6 +1819,11 @@ function hooksIntegration(botId: string, threadId: string, generation: string): 
     openedThreads: 0,
   });
   return { url: `http://127.0.0.1:${PORT}`, token };
+}
+function secretRunIntegration(botId: string, threadId: string, generation: string): { url: string; tokenFile: string; commandDir: string } {
+  const tokenFile = secretRunTokenFile(DATA_DIR, botId, threadId);
+  writeSecretRunToken(tokenFile, mintInternalCapability({ botId, threadId, generation, depth: 0, kind: "secrets", skillAuthoring: false, createdBots: 0, openedThreads: 0 }));
+  return { url: `http://127.0.0.1:${PORT}`, tokenFile, commandDir: SECRET_RUN_BIN };
 }
 
 type DirectTurnDispatchClaim = {
@@ -3153,7 +3167,7 @@ async function previewSystemPrompt(bot: BotRecord) {
     { id: "mcp", label: "MCP servers", text: caps?.customMcp ? mcpPrompt(bot, engineMcpServers(bot)) : "" }, { id: "to-connect", label: "Connections to make", text: cloudConnections.prompt(bot) },
     { id: "browser", label: "Browser", text: previewPlan.browser ? browserPromptFor(bot, agentsMounted, vaultSays) : "" },
     { id: "coordination", label: "Team", text: agentsMounted && coordination ? ` ${coordination}` : "" },
-    { id: "credential", label: "Credentials", text: agentsMounted ? CREDENTIAL_PROMPT : "" },
+    { id: "credential", label: "Credentials", text: agentsMounted ? CREDENTIAL_PROMPT + vaultSays.secrets : "" },
     { id: "routine", label: "Triggers", text: agentsMounted ? TRIGGER_PROMPT : "" },
     { id: "profile", label: "Profile changes", text: agentsMounted ? PROFILE_PROMPT + workspacePrompt(chiefLevel(bot)) : "" },
     teamAvailabilityPart(agentsMounted && coordination ? peers : []),
@@ -9339,6 +9353,7 @@ async function beginTurn(
       if (instance.adapter.capabilities.hooks === true && hooksEnabled()) {
         integrations.hooks = hooksIntegration(bot.id, threadId, dispatchClaimId);
       }
+      integrations.secretRun = secretRunIntegration(bot.id, threadId, dispatchClaimId);
       // "@Bob" is the teammate Bob (or the writer themselves), never a bot that shares the name.
       const tagged = integrations.agents
         ? mentionedBots(withoutPersonTags(providerText, [...personTagNames(cfg.profile?.name), ...teamMessages.people().flatMap((one) => one.tags)],
@@ -9462,7 +9477,7 @@ async function beginTurn(
         { id: "assignment", label: "Teammate task", text: coordinationNode?.parentId ? `\n${coordinationSystemInstructions()}` : "" },
         { id: "outstanding", label: "Outstanding teammate work", text: teammatePrompts.outstanding(threadId) },
         { id: "teammate-questions", label: "Teammates' questions to the person", text: teammatePrompts.questions(liveBot ?? bot, threadId) },
-        { id: "credential", label: "Credentials", text: credentialPrompt }, { id: "just-do-it", label: "Just do it", text: liveApprovalMode(bot, threadId, commsDepth > 0) === "full" && !isUnattended(bot.id, threadId) && coordinationNode?.origin?.kind !== "outside" ? JUST_DO_IT_PROMPT : "" },
+        { id: "credential", label: "Credentials", text: credentialPrompt + (integrations.agents ? vaultSays.secrets : "") }, { id: "just-do-it", label: "Just do it", text: liveApprovalMode(bot, threadId, commsDepth > 0) === "full" && !isUnattended(bot.id, threadId) && coordinationNode?.origin?.kind !== "outside" ? JUST_DO_IT_PROMPT : "" },
         { id: "recall", label: "Recall", text: recallPrompt },
         { id: "routine", label: "Routines", text: routinePrompt },
         { id: "active-routines", label: "Active automations", text: integrations.agents && !confined && (!CLOUD_HOME || cloudOwnerOnlyThread(threadId)) ? activeRoutinesContext({
@@ -10882,6 +10897,7 @@ async function runClaimedGroupMemberTurn(
   if (instance.adapter.capabilities.hooks === true && hooksEnabled()) {
     integrations.hooks = hooksIntegration(bot.id, threadId, internalGeneration);
   }
+  integrations.secretRun = secretRunIntegration(bot.id, threadId, internalGeneration);
   const latestUser = [...store.activePath(threadId)].reverse().find(
     (message) => message.role === "user" && message.kind === "text" && message.text,
   );
@@ -11312,6 +11328,7 @@ async function runClaimedGroupMemberTurn(
     { id: "files", label: "File locations", text: workspace ? workspaceLocationsPrompt(bot.id, cwd, readyBot.cwd, { attachFile: Boolean(integrations.agents) && !CLOUD_HOME, lostFolder: lostRoomFolder }) : "" },
     { id: "shell", label: "Long-running commands", text: workspace ? longCommandsPrompt(roomComputerPromptKind) : "" },
     { id: "mcp", label: "MCP servers", text: mcpPrompt(bot, integrations.custom ?? {}) + teamConnections.prompt(threadId, internalGeneration, integrations) },
+    { id: "credential", label: "Credentials", text: integrations.agents ? vaultSays.secrets : "" },
     { id: "computer", label: "Computer", text: computerPrompt(roomComputerPromptKind) + (roomComputerPromptKind === "vps" && !integrations.browser && Boolean(integrations.agents) ? vaultSays.logins : "") },
     { id: "team-computer", label: "Team computer", text: teamComputerPrompt(roomTeamComputer) },
     { id: "plan", label: "Surface", text: surfacePrompt({ computer: roomTeamComputer ? "cloud" : roomVmTarget ? "vm" : surfaceOfComputerKind(roomComputerKind), browser: Boolean(integrations.browser) }, { note: roomPlan.note + (roomScreenMissing ? screenAccessMissingNote(Boolean(integrations.browser), missingScreenPermissions(), false, worksInWorkspace) : ""), cloudHome: Boolean(CLOUD_HOME), browserInComputerTab }) },
@@ -12810,14 +12827,14 @@ async function saveLoginFromCard(botId: string, threadId: string, messageId: str
 
 /** Saved logins appear by site and username only. */
 function browserPromptFor(bot: { id: string; browserProfile?: string }, agentsMounted: boolean, vaultSays: VaultLines, localModel = false): string {
-  return browserSystemPrompt(bot.browserProfile, { localModel }) + whichBrowserLine(chromeLauncher.describe(), usesMyChrome(bot.browserProfile)) + (agentsMounted ? vaultSays.logins + vaultSays.secrets : "");
+  return browserSystemPrompt(bot.browserProfile, { localModel }) + whichBrowserLine(chromeLauncher.describe(), usesMyChrome(bot.browserProfile)) + (agentsMounted ? vaultSays.logins : "");
 }
 
 type VaultLines = { logins: string; secrets: string };
 
 async function vaultLines(botId: string): Promise<VaultLines> {
   const [sites, labels] = await Promise.all([botLogins.sitesFor(botId).catch(() => []), vault.secretLabels(botId).catch(() => [])]);
-  return { logins: savedLoginsPrompt(sites), secrets: savedSecretsPrompt(labels) };
+  return { logins: savedLoginsPrompt(sites), secrets: savedSecretsPrompt(labels, sites) };
 }
 
 /** Null while the browser engine is not installed. */
@@ -14218,6 +14235,8 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
       if (cloudGuestDriven(internalCapability.threadId) && outsideRouteRefused(method, path)) return json(res, 403, { error: OUTSIDE_REFUSAL });
       const requiredCapabilityKind = path === "/api/internal/hook"
         ? "hooks"
+        : path === "/api/internal/secret-run"
+        ? "secrets"
         : path === "/api/internal/browser/mcp"
         ? "browser"
         : path === DATA_INTERNAL_MCP_PATH
@@ -14329,6 +14348,11 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         const body = await readInternalBody();
         return json(res, 200, ingestEngineHook(internalCapability, body));
       }
+      if (method === "POST" && (path === "/api/internal/use-secret" || path === "/api/internal/secret-run")) {
+        const body = await readInternalBody();
+        const answer = await (path === "/api/internal/use-secret" ? vaultPlaceholders.use : vaultPlaceholders.run)(internalCapability, body);
+        return json(res, answer.status, answer.body);
+      }
       if (method === "POST" && path === "/api/internal/tool-result") {
         const body = await readInternalBody();
         if (!body || typeof body.text !== "string" || !body.text || body.text.length > TOOL_RESULT_MAX_CHARS ||
@@ -14405,9 +14429,9 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         const result = appendMemoryLog(teamHost.layer(internalSender.id, internalCapability.threadId), body.text, { source: memorySource() });
         return json(res, result.ok ? 200 : 400, result);
       }
-      if (method === "POST" && path === "/api/internal/computer/mcp") { const body = await readInternalBody(), abort = new AbortController(); res.once("close", () => { if (!res.writableEnded) abort.abort(); }); const answer = await computerRelay.request(internalCapability, body, abort.signal); requireActiveInternalCapability(); if (body.method === "tools/call" && "result" in answer) noteVpsTurnActivity(internalCapability); return "error" in answer ? json(res, 502, { error: answer.error }) : json(res, 200, { result: answer.result }); }
+      if (method === "POST" && path === "/api/internal/computer/mcp") { const body = await vaultPlaceholders.swappedOrRefused(internalCapability, await readInternalBody(), TOOL_ARGUMENTS), abort = new AbortController(); res.once("close", () => { if (!res.writableEnded) abort.abort(); }); const answer = await computerRelay.request(internalCapability, body, abort.signal); requireActiveInternalCapability(); if (body.method === "tools/call" && "result" in answer) noteVpsTurnActivity(internalCapability); return "error" in answer ? json(res, 502, { error: answer.error }) : json(res, 200, { result: maskHeld(answer.result) }); }
       if (method === "POST" && path === "/api/internal/browser/mcp") {
-        const body = await readInternalBody();
+        const body = await vaultPlaceholders.swappedOrRefused(internalCapability, await readInternalBody(), TOOL_ARGUMENTS);
         const bot = store.bot(internalCapability.botId);
         if (!bot || bot.browser === false || bot.computer === "off" || !builtInBrowserEnabled(cfg)) {
           return json(res, 403, { error: "browser tools are not enabled for this bot" });
@@ -14467,7 +14491,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         const notes = site && bot.memoryEnabled !== false && !cloudGuestDriven(internalCapability.threadId) && !botApiThread(internalCapability.threadId)
           ? siteNotes({ memoryIds: (id, threadId) => teamHost.memoryIds(id, threadId), lines: memoryLinesMentioning }, internalCapability.botId, internalCapability.threadId, site) : null;
         const landed = withSiteNotes(body.method === "tools/call" ? await myChromeSwitch.after(internalCapability, result, "google.com", abort.signal) : result, notes);
-        return json(res, 200, { result: body.method === "tools/call" && landed && typeof landed === "object" ? browserLoops.answer(internalCapability.threadId, String(params?.name ?? ""), params?.arguments, landed) : landed });
+        return json(res, 200, { result: maskHeld(body.method === "tools/call" && landed && typeof landed === "object" ? browserLoops.answer(internalCapability.threadId, String(params?.name ?? ""), params?.arguments, landed) : landed) });
       }
       // DuckDB runs here on the bot's own database; the agent process holds only the turn's capability.
       if (method === "POST" && path === DATA_INTERNAL_MCP_PATH) {
@@ -15710,7 +15734,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         return json(res, answer.status, answer.body);
       }
       if (await dispatchRoutes([createInternalMcpRoutes({
-        ...mcpServerDeps(internalSender, internalCapability.threadId, internalCapability.generation), readBody: readInternalBody,
+        ...mcpServerDeps(internalSender, internalCapability.threadId, internalCapability.generation), readBody: async () => vaultPlaceholders.swappedOrRefused(internalCapability, await readInternalBody(), mcpSecretField),
       })], { req, res, url, path, method, auth, json, readBody })) return;
       if (await dispatchRoutes([createInternalCredentialRequestRoutes({ readBody: readInternalBody, request: (body) => secretCards.requestCredential(internalSender, internalCapability.threadId, body) })], { req, res, url, path, method, auth, json, readBody })) return;
       if (await dispatchRoutes([createInternalSignInRoutes({

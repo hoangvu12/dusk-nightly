@@ -9,6 +9,7 @@ import { join, dirname, isAbsolute, normalize } from "node:path";
 import { DATA_DIR, stripWorkspaceCredentialEnv } from "../config.ts";
 import { openStartupModelCatalog, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
+import { secretRunEnv, secretRunFolders } from "../secret-run-command.ts";
 import { augmentedPath } from "../env-path.ts";
 import { cliVersionReader, describeSpawnFailure, execCli, killCliTree, lentBotFolders, readOnlyBotFolders, spawnCli } from "../procs.ts";
 import { claudeAuthStatus, type ClaudeAuthStatus } from "./claude-auth-status.ts";
@@ -432,7 +433,7 @@ export function claudeHookSettings(helperPath: string, platform: NodeJS.Platform
     ? { type: "command", command: process.execPath, args: [helperPath], timeout: 5 }
     : { type: "command", command: [process.execPath, helperPath].map(path => `'${path.replace(/'/g, "'\\''")}'`).join(" "), timeout: 5 };
   const entry = [{ matcher: "", hooks: [hook] }];
-  return { PostToolUse: entry, PostToolUseFailure: entry, PreCompact: entry, SessionStart: entry, Stop: entry };
+  return { PreToolUse: [{ matcher: "Bash", hooks: [hook] }], PostToolUse: entry, PostToolUseFailure: entry, PreCompact: entry, SessionStart: entry, Stop: entry };
 }
 
 export function createAskBroker(opts: {
@@ -1038,6 +1039,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         // in the packaged app process.execPath is Electron, run the helper as node
         if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = "1";
       }
+      const secretRun = turn.integrations?.secretRun;
+      if (secretRun) Object.assign(env, secretRunEnv(secretRun));
       const cwd = turn.cwd ?? homedir();
       // Every MCP server without alwaysLoad loads on demand behind ToolSearch (claude-tool-search.ts).
       const toolSearch = claudeToolSearchSetting(cwd, env);
@@ -1077,6 +1080,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         base: env.ANTHROPIC_BASE_URL ?? null,
         configDir: env.CLAUDE_CONFIG_DIR ?? null,
         hooks: Boolean(hooks),
+        secretRun: Boolean(secretRun),
         toolSearch,
         botSettings: createHash("sha256").update(JSON.stringify(botSettings)).digest("hex"),
         // Rotating an account's key/helper must not reuse the old process.
@@ -1216,7 +1220,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       let child: ReturnType<typeof spawnCli>;
       const renewal = await enterClaudeRenewal(env);
       try {
-        child = spawnCli(config.cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], box: hookTokenPath ? { ro: [dirname(hookTokenPath)] } : {} }, "bot");
+        child = spawnCli(config.cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], box: { ro: [...(hookTokenPath ? [dirname(hookTokenPath)] : []), ...secretRunFolders(secretRun)] } }, "bot");
       } catch (error) {
         renewal.release();
         cleanupUnownedLaunch();

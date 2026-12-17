@@ -266,6 +266,7 @@
   "server.vault.loginRemoved": "That {site} password didn't work, so I removed it. Add it again?",
   "server.vault.totpRemoved": "That {site} 2FA key didn't work, so I removed it. Add it again?",
   "server.vault.loginCheck": "That {site} login might not be working. Add a new one?",
+  "server.vault.used": "🔑 {bot} used {secret} on {device}",
   "server.mcp.added": "Added MCP server {name}",
   "server.mcp.changed": "Changed MCP server {name}",
   "server.mcp.turnedOn": "Turned on MCP server {name}",

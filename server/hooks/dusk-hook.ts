@@ -1,8 +1,10 @@
 // Claude Code runs this with the hook's JSON on stdin and waits for it, so it ALWAYS exits 0, stops within
-// DUSK_HOOK_TIMEOUT_MS (default 4000, below Claude Code's own hook timeout) and only forwards to the loopback harness.
+// DUSK_HOOK_TIMEOUT_MS (default 4000, below Claude Code's own hook timeout) and forwards only to the loopback harness.
 // The token is read from DUSK_HOOK_TOKEN_FILE at run time: it rotates per turn while the CLI lives on.
 // stdout is the hook channel: never console.log anything else here.
 import { readFileSync } from "node:fs";
+
+import { PLAIN_PLACEHOLDER_REFUSAL, plainPlaceholder } from "../placeholder-guard.ts";
 
 const CONTEXT_EVENTS = new Set(["SessionStart", "UserPromptSubmit"]);
 const requestedBudget = Number(process.env.DUSK_HOOK_TIMEOUT_MS);
@@ -45,6 +47,10 @@ async function main(): Promise<void> {
     return done();
   }
   const event = typeof payload.hook_event_name === "string" ? payload.hook_event_name : "";
+  if (event === "PreToolUse") {
+    if (!plainPlaceholder((payload.tool_input as { command?: unknown } | undefined)?.command)) return done();
+    return done(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: PLAIN_PLACEHOLDER_REFUSAL } }));
+  }
   if (!event || !/^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(url) || !tokenFile) return done();
   let token = "";
   try {

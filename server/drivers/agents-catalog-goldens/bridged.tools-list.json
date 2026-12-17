@@ -515,6 +515,31 @@
       }
     },
     {
+      "name": "use_secret",
+      "description": "Use a Vault secret (a key, a token, a login) without seeing it: returns a placeholder for you in this conversation, which dusk swaps for the value where it goes, as in dusk-secret <command>. Not saved: request_credential.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its Vault name, or a login's site."
+          },
+          "field": {
+            "type": "string",
+            "enum": [
+              "username",
+              "password"
+            ],
+            "description": "For a login."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    {
       "name": "request_sign_in",
       "description": "Ask the person for a step only they can do, where you work now: a passkey, phone approval, OAuth consent or one-time code you cannot read, or a human check (human_check true). Do everything else yourself. A missing password: request_credential login. A code sent to the person's own email or messages for a sign-in they asked for: read it there and type it yourself. A human check or bot block: call with human_check true at once, no waiting yourself; dusk bot waits, reloads and tries the person's connection, then says what to do next. They get a card and press Done; a human check also hands back once the page clears. Never ask for a password or code in chat. Then end your turn without restating the card; you are resumed when they finish or decline.",
       "inputSchema": {

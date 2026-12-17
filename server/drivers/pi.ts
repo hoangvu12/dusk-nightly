@@ -9,6 +9,7 @@ import { PROVIDER_CREDENTIAL_ENV, stripWorkspaceCredentialEnv } from "../config.
 import { openStartupModelCatalog, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { augmentedPath } from "../env-path.ts";
 import { describeSpawnFailure, execCli, killCliTree, spawnCli } from "../procs.ts";
+import { secretRunEnv, secretRunFolders } from "../secret-run-command.ts";
 import { earlyExitReport } from "./acp/exit-report.ts";
 import {
   deletePromptSplitReceipt,
@@ -495,8 +496,9 @@ export const PiDriver: ProviderDriver<PiConfig> = {
               ...process.env,
               ...input.environment,
               DUSK_MCP_CONFIG: join(mcpTempDir, "mcp.json"),
+              ...(turn.integrations?.secretRun ? secretRunEnv(turn.integrations.secretRun) : {}),
             }),
-            box: { rw: [mcpTempDir] },
+            box: { rw: [mcpTempDir], ro: secretRunFolders(turn.integrations?.secretRun) },
           }, "bot");
         } catch (err) {
           try {

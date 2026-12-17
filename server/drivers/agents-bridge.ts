@@ -47,6 +47,7 @@ export const BRIDGE_HOT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "attach_file",
   "post_to_room",
   "request_credential",
+  "use_secret",
   "request_sign_in",
   "request_screen_access",
   "fill_login",

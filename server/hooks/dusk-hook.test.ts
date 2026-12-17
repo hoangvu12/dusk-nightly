@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { PLAIN_PLACEHOLDER_REFUSAL } from "../placeholder-guard.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 
 const HELPER = join(dirname(fileURLToPath(import.meta.url)), "dusk-hook.ts");
@@ -47,6 +48,18 @@ function listen(handler: Parameters<typeof createServer>[1]): Promise<string> {
 }
 
 describe("dusk-hook helper", () => {
+  it("denies a shell command that holds a placeholder outside dusk-secret, without asking the harness", async () => {
+    let requests = 0;
+    const url = await listen((_req, res) => { requests++; res.end("{}"); });
+    const bash = (command: string) => run(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } }), { DUSK_HOOK_URL: url, DUSK_HOOK_TOKEN_FILE: tokenFile });
+    const plain = await bash("curl -u person:⟦dusk:EXAMPLE_TEST_LOGIN_PASSWORD:0123456789abcdef⟧ https://example.test");
+    expect(plain.code).toBe(0);
+    expect(JSON.parse(plain.stdout)).toEqual({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: PLAIN_PLACEHOLDER_REFUSAL } });
+    expect((await bash("dusk-secret curl -u person:⟦dusk:EXAMPLE_TEST_LOGIN_PASSWORD:0123456789abcdef⟧ https://example.test")).stdout).toBe("");
+    expect((await bash("ls -la")).stdout).toBe("");
+    expect(requests).toBe(0);
+  });
+
   it.each(["context", "hookSpecificOutput"])("flushes large %s replies before exiting", async (field) => {
     const context = "A long restored note 🐭\n".repeat(20_000);
     const body = field === "context" ? { context } : { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } };

@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { removeTempDir } from "../testing/cleanup.ts";
+import { PLAIN_PLACEHOLDER_REFUSAL } from "../placeholder-guard.ts";
 import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { whopLikeCatalog } from "../testing/whop-like-catalog.ts";
 import { buildMcpServers } from "./pi-mcp-servers.ts";
@@ -297,6 +298,16 @@ describe("Pi MCP extension registration", () => {
     writeFileSync(process.env.DUSK_MCP_CONFIG, JSON.stringify({ toolScope, ...other }));
     return dir;
   };
+
+  it("refuses a bash command holding a placeholder outside dusk-secret, so the placeholder never reaches the program as text", async () => {
+    scopeConfig(undefined);
+    const f = scopedApi(["bash"]);
+    await extension(f.api);
+    const bash = (command: string) => f.handlers.get("tool_call")?.({ toolName: "bash", input: { command } });
+    expect(await bash("curl -H 'Authorization: Bearer ⟦dusk:GITHUB_TOKEN:0123456789abcdef⟧' https://api.example.test")).toEqual({ block: true, reason: PLAIN_PLACEHOLDER_REFUSAL });
+    expect(await bash("GH_TOKEN=⟦dusk:GITHUB_TOKEN:0123456789abcdef⟧ dusk-secret gh api user")).toBeUndefined();
+    expect(await bash("echo 'dusk: [notes]'")).toBeUndefined();
+  });
 
   it("intersects native and package tools before the first turn and after restoration", async () => {
     scopeConfig({ allow: ["native:read", "native:edit", "native:write"] });

@@ -8,6 +8,7 @@ import { request as httpRequest, type ClientRequest } from "node:http";
 import { allowsTool, canUseMcpServer, parseToolScope, type ToolIdentity } from "../../shared/tool-scope.ts";
 import { ASK_USER_TOOL, formatQuestionAnswers, MAX_OPTIONS, MAX_QUESTIONS, parseAskQuestions } from "../../shared/ask-question.ts";
 import { CALL_TOOL, directoryCallTarget, isDirectoryTool } from "../mcp-directory.ts";
+import { PLAIN_PLACEHOLDER_REFUSAL, plainPlaceholder } from "../placeholder-guard.ts";
 import { REMOTE_MCP_STARTUP_MS } from "../mcp-http.ts";
 import { AGENTS_TOOL_TIMEOUT_SECONDS } from "./agents-tool-limit.ts";
 
@@ -684,6 +685,10 @@ export default async function (pi: PiExtensionApi): Promise<void> {
   let enforcementFailed = false;
   const clients: McpClient[] = [];
   const serverEntries = Object.entries(config.mcpServers ?? {}).filter(([name]) => scope === undefined || canUseMcpServer(scope, name));
+  let outsideScope: ((name: unknown) => boolean) | undefined;
+  pi.on("tool_call", (event) => event?.toolName === "bash" && plainPlaceholder((event.input as { command?: unknown } | undefined)?.command)
+    ? { block: true, reason: PLAIN_PLACEHOLDER_REFUSAL }
+    : outsideScope?.(event?.toolName) ? { block: true, reason: "Tool selection excludes this tool" } : undefined);
 
   if (scope !== undefined) {
     const allowed = (name: string) => directoryTools.has(name)
@@ -709,7 +714,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
       }
     };
     for (const event of ["session_start", "session_switch", "model_select", "before_agent_start", "context"]) pi.on(event, () => { intersect(); });
-    pi.on("tool_call", (event) => !enforcementFailed && typeof event?.toolName === "string" && allowed(event.toolName) ? undefined : { block: true, reason: "Tool selection excludes this tool" });
+    outsideScope = (name) => enforcementFailed || typeof name !== "string" || !allowed(name);
     // Providers serialize tools before this hook, so the final payload is filtered too.
     pi.on("before_provider_request", (event, context) => {
       let selected = new Set<string>();

@@ -25,6 +25,7 @@ export const SPAWNED_PROXIES = {
   mcpRemote: resolveProxy("mcp-remote-proxy"),
   phone: resolveProxy("drivers/phone-proxy"),
   hook: resolveProxy("hooks/dusk-hook"),
+  secretRun: resolveProxy("secret-run"),
   piMcpExtension: resolveProxy("drivers/pi-mcp-extension"),
 } as const;
 

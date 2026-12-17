@@ -262,6 +262,7 @@
   "server.vault.loginRemoved": "Das Passwort für {site} hat nicht funktioniert, deshalb habe ich es entfernt. Neu hinzufügen?",
   "server.vault.totpRemoved": "Der 2FA-Schlüssel für {site} hat nicht funktioniert, deshalb habe ich ihn entfernt. Neu hinzufügen?",
   "server.vault.loginCheck": "Die Anmeldung für {site} funktioniert vielleicht nicht. Neu hinzufügen?",
+  "server.vault.used": "🔑 {bot} hat {secret} auf {device} verwendet",
   "server.mcp.added": "MCP-Server {name} hinzugefügt",
   "server.mcp.changed": "MCP-Server {name} geändert",
   "server.mcp.turnedOn": "MCP-Server {name} eingeschaltet",

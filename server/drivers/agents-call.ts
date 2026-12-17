@@ -625,6 +625,11 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       text: `A secure ${r.label ?? CREDENTIAL_TARGETS[credentialId].label} request is now in this conversation, and the person was notified. The desktop app and a freshly QR-paired mobile app show its secure entry card; older mobile pairings explain how to pair again or finish on the computer. End this turn; dusk bot will resume the task after the user saves or declines. Never ask them to paste the key into chat.`,
     };
   }
+  if (name === "use_secret") {
+    const r = await apiResponse("/api/internal/use-secret", { method: "POST", body: JSON.stringify({ name: args.name, field: args.field }) });
+    if (!r.ok) return { text: String(r.body.error ?? `use_secret failed (HTTP ${r.status}).`), isError: true };
+    return { text: String(r.body.text ?? "") };
+  }
   if (name === "request_sign_in") {
     const site = typeof args.site === "string" ? args.site.trim() : "";
     if (!site) return { text: "request_sign_in needs site: the page's address or its domain, such as example.com.", isError: true };
