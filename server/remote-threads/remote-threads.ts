@@ -243,7 +243,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
   link.handle(startRemoteThread, async (input, caller) => {
     const picked = deps.checkModel(input.modelSelection);
     if (!picked.ok) throw new DeviceLinkError(400, picked.error);
-    const bot = { ownerDeviceId: caller.id, botId: input.botId };
+    const bot = { ownerDeviceId: input.ownerDeviceId ?? caller.id, botId: input.botId };
     const createdAt = Date.now();
     const task: TaskRecord = {
       threadId: newId(), title: threadTitleFrom(input.title), createdAt, updatedAt: createdAt, resumeCursors: {}, modelSelection: picked.selection,
@@ -321,7 +321,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
       const threadId = worker === from ? fromThreadId : worker.threadId;
       const threadMode = deps.sourceApprovalMode(worker.id, threadId), botMode = approvalModeFor(worker);
       const approvalMode = approvalModeWidens(botMode, threadMode) ? botMode : threadMode;
-      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, computerAllowed: worker.computer !== "off", depth: deps.threadDepth(fromThreadId) + 1, botId: worker.id, botName: worker.name, plain: body.plain === true, modelSelection: (body.modelSelection as { instanceId: string; model: string } | undefined) ?? { instanceId: worker.modelSelection.instanceId, model: worker.modelSelection.model } });
+      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, computerAllowed: worker.computer !== "off", depth: deps.threadDepth(fromThreadId) + 1, botId: worker.id, ownerDeviceId: hosted.get(threadId)?.bot.ownerDeviceId, botName: worker.name, plain: body.plain === true, modelSelection: (body.modelSelection as { instanceId: string; model: string } | undefined) ?? { instanceId: worker.modelSelection.instanceId, model: worker.modelSelection.model } });
     } catch (error) {
       if (!(error instanceof DeviceLinkError)) throw error;
       const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;
