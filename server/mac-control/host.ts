@@ -209,7 +209,7 @@ export function createMacControl(deps: MacControlDeps) {
     }
     const send = (tool: string, input: Record<string, unknown>) => jobs.request({
       tool: "mac_screen", args: { name: tool, arguments: input }, bot: { id: bot.id, name: bot.name }, timeoutMs: SCREEN_JOB_MS,
-      active: () => deps.active(turn) && allowed(deps.bot(turn.botId), turn) === null && policy.screen, offlineText: MAC_OFFLINE_TEXT,
+      active: () => deps.active(turn) && allowed(deps.bot(turn.botId), turn) === null, offlineText: MAC_OFFLINE_TEXT,
       ...(approved ? { approved: true as const } : {}),
     });
     const child: ChildCalls = {
