@@ -4153,7 +4153,7 @@
   "mcp.claude.aria": "自分の Claude Code の MCP サーバーを使う",
   "mcp.claude.error": "この設定を保存できませんでした。もう一度お試しください。",
   "mcp.claudeSkills.title": "Claude Codeのスキルも使用する",
-  "mcp.claudeSkills.desc": "Claude ボットは ~/.claude/skills のスキルも読み込みます。フックやその他の設定は読み込まれません。",
+  "mcp.claudeSkills.desc": "Claude ボットは ~/.claude/skills のスキルも読み込みます。",
   "mcp.claudeSkills.aria": "Claude Codeのスキルを使用",
   "mcp.paste.prompt": "サーバーのリンク、または受け取ったセットアップ用コマンドを貼り付けてください",
   "mcp.paste.label": "サーバーのリンクまたはセットアップ用コマンド",

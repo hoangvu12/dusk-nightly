@@ -4991,7 +4991,7 @@
   "models.place.server": "Đã lưu trên máy chủ này.",
   "models.place.cloud": "Đã lưu trên dusk cloud của bạn.",
   "settings.docs.vault.emptyBody": "Thêm thông tin đăng nhập, hoặc lưu bí mật khi bot yêu cầu. Bot không bao giờ thấy nội dung bên trong.",
-  "mcp.claudeSkills.desc": "Bot Claude cũng tải các kỹ năng trong ~/.claude/skills. Hook và các cài đặt khác của bạn không bị ảnh hưởng.",
+  "mcp.claudeSkills.desc": "Bot Claude cũng tải các kỹ năng trong ~/.claude/skills.",
   "slack.connect": "Kết nối",
   "slack.disconnect": "Ngắt kết nối",
   "slack.reconnect": "Kết nối lại",

@@ -6034,7 +6034,7 @@
   "mcp.claude.error": "Could not save this setting. Try again.",
   "mcp.claude.homeUnavailable": "Home is unavailable, so this stays off until it's back.",
   "mcp.claudeSkills.title": "Also use my Claude Code skills",
-  "mcp.claudeSkills.desc": "Claude bots also load the skills in ~/.claude/skills. Your hooks and other settings stay out.",
+  "mcp.claudeSkills.desc": "Claude bots also load the skills in ~/.claude/skills.",
   "mcp.claudeSkills.aria": "Use my Claude Code skills",
   "mcp.claudeSetup.title": "Also use my Claude Code setup",
   "mcp.claudeSetup.desc": "Claude bots also follow ~/.claude/CLAUDE.md and the hooks, attribution and deny rules in ~/.claude/settings.json. A bot still asks as its access level says.",

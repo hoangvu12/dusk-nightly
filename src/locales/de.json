@@ -5777,7 +5777,7 @@
   "mcp.claude.error": "Diese Einstellung konnte nicht gespeichert werden. Versuch es erneut.",
   "mcp.claude.homeUnavailable": "Home ist nicht erreichbar, deshalb bleibt das aus, bis es wieder da ist.",
   "mcp.claudeSkills.title": "Auch meine Claude Code-Skills verwenden",
-  "mcp.claudeSkills.desc": "Claude-Bots laden außerdem die Skills aus ~/.claude/skills. Deine Hooks und anderen Einstellungen bleiben außen vor.",
+  "mcp.claudeSkills.desc": "Claude-Bots laden außerdem die Skills aus ~/.claude/skills.",
   "mcp.claudeSkills.aria": "Meine Claude Code-Skills verwenden",
   "mcp.claudeSetup.title": "Auch meine Claude Code-Einrichtung verwenden",
   "mcp.claudeSetup.desc": "Claude-Bots folgen außerdem ~/.claude/CLAUDE.md sowie den Hooks, der Attribution und den Deny-Regeln in ~/.claude/settings.json. Ein Bot fragt weiterhin so, wie seine Zugriffsstufe es vorsieht.",

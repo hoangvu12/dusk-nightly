@@ -4436,7 +4436,7 @@
   "mcp.claude.aria": "내 Claude Code MCP 서버 사용",
   "mcp.claude.error": "이 설정을 저장하지 못했어요. 다시 시도하세요.",
   "mcp.claudeSkills.title": "내 Claude Code 스킬도 사용",
-  "mcp.claudeSkills.desc": "Claude 봇은 ~/.claude/skills에 있는 스킬도 불러옵니다. 훅 및 기타 설정은 포함되지 않습니다.",
+  "mcp.claudeSkills.desc": "Claude 봇은 ~/.claude/skills에 있는 스킬도 불러옵니다.",
   "mcp.claudeSkills.aria": "내 Claude Code 스킬 사용",
   "mcp.paste.prompt": "서버 링크나 받은 설정 명령을 붙여 넣으세요",
   "mcp.paste.label": "서버 링크 또는 설정 명령",

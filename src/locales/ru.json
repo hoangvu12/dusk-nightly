@@ -4124,7 +4124,7 @@
   "mcp.claude.aria": "Использовать мои MCP-серверы Claude Code",
   "mcp.claude.error": "Не удалось сохранить этот параметр. Повторите попытку.",
   "mcp.claudeSkills.title": "Также использовать мои навыки Claude Code",
-  "mcp.claudeSkills.desc": "Боты Claude также загружают навыки из ~/.claude/skills. Ваши хуки и другие настройки не затрагиваются.",
+  "mcp.claudeSkills.desc": "Боты Claude также загружают навыки из ~/.claude/skills.",
   "mcp.claudeSkills.aria": "Использовать мои навыки Claude Code",
   "mcp.paste.prompt": "Вставьте ссылку на сервер или команду установки, которую вам выдали",
   "mcp.paste.label": "Ссылка на сервер или команда установки",

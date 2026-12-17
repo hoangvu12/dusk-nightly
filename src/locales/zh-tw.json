@@ -3640,7 +3640,7 @@
   "mcp.claude.desc": "Claude 機器人也會取得您自己 Claude Code 設定中的伺服器。每則訊息會使用較多 token。",
   "mcp.claude.aria": "使用我的 Claude Code MCP 伺服器",
   "mcp.claude.error": "無法儲存此設定，請再試一次。",
-  "mcp.claudeSkills.desc": "Claude 機器人也會載入 ~/.claude/skills 中的技能。您的 hooks 和其他設定不會被載入。",
+  "mcp.claudeSkills.desc": "Claude 機器人也會載入 ~/.claude/skills 中的技能。",
   "mcp.paste.prompt": "貼上伺服器的連結，或你拿到的設定指令",
   "mcp.paste.label": "伺服器連結或設定指令",
   "mcp.paste.foundOne": "可以新增 {name}（{where}）。",

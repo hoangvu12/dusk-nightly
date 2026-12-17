@@ -4991,7 +4991,7 @@
   "models.place.server": "Bu sunucuda kayıtlı.",
   "models.place.cloud": "dusk cloud hesabınızda kayıtlı.",
   "settings.docs.vault.emptyBody": "Bir giriş bilgisi ekleyin veya bir bot istediğinde bir gizli bilgiyi kaydedin. Botlar içeriği asla göremez.",
-  "mcp.claudeSkills.desc": "Claude botları ~/.claude/skills içindeki becerileri de yükler. Hook'larınız ve diğer ayarlarınız dahil edilmez.",
+  "mcp.claudeSkills.desc": "Claude botları ~/.claude/skills içindeki becerileri de yükler.",
   "slack.connect": "Bağlan",
   "slack.disconnect": "Bağlantıyı kes",
   "slack.reconnect": "Yeniden bağlan",

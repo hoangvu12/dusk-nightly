@@ -4095,7 +4095,7 @@
   "mcp.claude.aria": "Używaj moich serwerów MCP z Claude Code",
   "mcp.claude.error": "Nie udało się zapisać tego ustawienia. Spróbuj ponownie.",
   "mcp.claudeSkills.title": "Używaj też moich umiejętności z Claude Code",
-  "mcp.claudeSkills.desc": "Boty Claude wczytują też umiejętności z ~/.claude/skills. Twoje hooki i inne ustawienia nie są uwzględniane.",
+  "mcp.claudeSkills.desc": "Boty Claude wczytują też umiejętności z ~/.claude/skills.",
   "mcp.claudeSkills.aria": "Używaj moich umiejętności z Claude Code",
   "mcp.paste.prompt": "Wklej link do serwera albo otrzymane polecenie konfiguracji",
   "mcp.paste.label": "Link do serwera lub polecenie konfiguracji",

@@ -5731,7 +5731,7 @@
   "mcp.claude.aria": "Usar mis servidores MCP de Claude Code",
   "mcp.claude.error": "No se pudo guardar este ajuste. Inténtalo de nuevo.",
   "mcp.claudeSkills.title": "Usar también mis habilidades de Claude Code",
-  "mcp.claudeSkills.desc": "Los bots de Claude también cargan las habilidades de ~/.claude/skills. Tus hooks y demás ajustes quedan fuera.",
+  "mcp.claudeSkills.desc": "Los bots de Claude también cargan las habilidades de ~/.claude/skills.",
   "mcp.claudeSkills.aria": "Usar mis habilidades de Claude Code",
   "mcp.paste.prompt": "Pega el enlace del servidor o el comando de configuración que te dieron",
   "mcp.paste.label": "Enlace del servidor o comando de configuración",

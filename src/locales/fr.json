@@ -3143,7 +3143,7 @@
   "settings.docs.vault.emptyBody": "Ajoutez un identifiant, ou enregistrez un secret lorsqu’un bot vous le demande. Les bots n’en voient jamais le contenu.",
   "skills.library.empty": "Aucune compétence pour l’instant. Importez-en une ci-dessous.",
   "skills.library.subtitle": "Les compétences que vos bots peuvent utiliser. Tout reste sur cet ordinateur.",
-  "mcp.claudeSkills.desc": "Les bots Claude chargent aussi les compétences de ~/.claude/skills. Vos hooks et autres réglages ne sont pas repris.",
+  "mcp.claudeSkills.desc": "Les bots Claude chargent aussi les compétences de ~/.claude/skills.",
   "mcp.claude.desc": "Les bots Claude utilisent aussi les serveurs de votre propre configuration Claude Code. Consomme plus de jetons par message.",
   "mcp.empty.desc": "Ajoutez un serveur pour donner plus d’outils à vos bots.",
   "mcp.trustNotice": "N’ajoutez que des serveurs de confiance. Les commandes s’exécutent sur cet ordinateur.",

@@ -3996,7 +3996,7 @@
   "mcp.claude.aria": "Usa i miei server MCP di Claude Code",
   "mcp.claude.error": "Impossibile salvare questa impostazione. Riprova.",
   "mcp.claudeSkills.title": "Usa anche le mie abilità di Claude Code",
-  "mcp.claudeSkills.desc": "I bot Claude caricano anche le skill in ~/.claude/skills. Hook e altre impostazioni restano esclusi.",
+  "mcp.claudeSkills.desc": "I bot Claude caricano anche le skill in ~/.claude/skills.",
   "mcp.claudeSkills.aria": "Usa le mie abilità di Claude Code",
   "engineSetup.device.description": "Collega il tuo account ChatGPT a Codex. Completa l'accesso nel tuo browser; non serve il terminale né condividere la password.",
   "engineSetup.chatgpt.start": "Continua con ChatGPT",

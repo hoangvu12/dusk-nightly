@@ -4780,7 +4780,7 @@
   "mcp.claude.aria": "使用我的 Claude Code MCP 服务器",
   "mcp.claude.error": "无法保存此设置，请再试一次。",
   "mcp.claudeSkills.title": "同时使用我的 Claude Code 技能",
-  "mcp.claudeSkills.desc": "Claude 机器人还会加载 ~/.claude/skills 中的技能。你的钩子和其他设置不会被加载。",
+  "mcp.claudeSkills.desc": "Claude 机器人还会加载 ~/.claude/skills 中的技能。",
   "mcp.claudeSkills.aria": "使用我的 Claude Code 技能",
   "mcp.paste.prompt": "粘贴服务器的链接，或你拿到的设置命令",
   "mcp.paste.label": "服务器链接或设置命令",
