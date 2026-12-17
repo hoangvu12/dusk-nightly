@@ -65,7 +65,10 @@ export function startHomeIndex(deps: {
       if (deps.home() !== home) return null;
       reachedHome = home;
       take(view);
-      if (!view.devices.some((device) => device.id === link.id)) writeOwnRowsSoon();
+      if (!view.devices.some((device) => device.id === link.id)) {
+        written = null;
+        writeOwnRowsSoon();
+      }
       return view;
     } catch {
       if (reachedHome === home) reachedHome = null;

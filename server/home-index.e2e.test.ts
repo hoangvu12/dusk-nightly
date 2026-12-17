@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -137,5 +137,21 @@ describe("the Index on Home", () => {
     }
     await expect.poll(async () => (await chat(desktopD)).sharedList, POLL).toBeNull();
     await expect.poll(() => listed(desktopD, scout.id), POLL).toMatchObject({ name: "Ranger" });
+  }, 120_000);
+
+  it("on a Device chosen as Home, lists only rows written since it was chosen, not ones left from an earlier time it held the Index", async () => {
+    await laptopC.stop();
+    writeFileSync(join(laptopC.dataDir, "index.json"), JSON.stringify({
+      devices: { "gone-device": { id: "gone-device", name: "Gone", alwaysOn: false } },
+      owned: { "gone-device": { bots: [{ id: "left-over", owner: "gone-device", name: "Left over" }], groups: [], threads: [], at: 1 } },
+    }));
+    await laptopC.start();
+    expect((await api(desktopD, "PUT", "/api/home", { home: laptopC.id })).status).toBe(200);
+
+    for (const [maker, reader] of [[desktopD, laptopC], [laptopC, desktopD]] as const) {
+      const made = await newBot(maker, `Made on ${maker.host}`);
+      await expect.poll(() => listed(reader, made.id), POLL).toMatchObject({ name: `Made on ${maker.host}` });
+      expect(await listed(reader, "left-over"), reader.host).toBeUndefined();
+    }
   }, 120_000);
 });

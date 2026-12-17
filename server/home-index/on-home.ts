@@ -10,6 +10,7 @@ import type { Store } from "../store.ts";
 import { deviceRow, indexOrder, indexRead, indexWrite, ownRows, type IndexView } from "./rows.ts";
 
 const savedSchema = z.object({
+  term: z.number().optional(),
   devices: z.record(z.string(), deviceRow).default({}),
   owned: z.record(z.string(), ownRows.extend({ at: z.number() })).default({}),
   order: z.array(z.string()).optional(),
@@ -40,7 +41,7 @@ const firstById = <T extends { id: string }>(rows: T[]): T[] => {
   return rows.filter((row) => !seen.has(row.id) && Boolean(seen.add(row.id)));
 };
 
-export function serveIndexOnHome(deps: { dataDir: string; link: DeviceLink; isHome(): boolean; store: Pick<Store, "sections" | "onChange"> }): void {
+export function serveIndexOnHome(deps: { dataDir: string; link: DeviceLink; isHome(): boolean; homeChosenAt(): number; store: Pick<Store, "sections" | "onChange"> }): void {
   const { link, store } = deps;
   const saved = load(deps.dataDir);
   const waiting = new Set<() => void>();
@@ -53,6 +54,9 @@ export function serveIndexOnHome(deps: { dataDir: string; link: DeviceLink; isHo
   };
   const homeOnly = () => {
     if (!deps.isHome()) throw new DeviceLinkError(409, `${link.name} is not Home.`);
+    if (saved.term === deps.homeChosenAt()) return;
+    Object.assign(saved, { term: deps.homeChosenAt(), devices: {}, owned: {} });
+    bump();
   };
 
   const view = (): IndexView => {
