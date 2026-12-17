@@ -6593,7 +6593,10 @@ async function mountBotVps(
   const wake = () => prepareVpsTurn(owner, bot.id, alias, async () => {
     vpsThreadStarted(bot.id, owner.threadId);
     const remote = await provision();
-    if (!current()) throw new DirectTurnSetupCancelled("This turn ended while its computer was starting");
+    if (!current()) {
+      wakeChosenVps(bot);
+      throw new DirectTurnSetupCancelled("This turn ended while its computer was starting");
+    }
     if (!remote.ready || !remote.sshAlias) throw new Error(remote.problem ?? "the VPS computer could not be started");
     return (await attach(remote, remote.sshAlias, true)).bridge;
   }).catch((error: unknown) => { if (turnVpsTargets.get(owner.threadId)?.generation !== owner.generation) vpsThreadEnded(bot.id, owner.threadId); throw error; });
