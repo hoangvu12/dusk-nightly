@@ -24,6 +24,7 @@ describe("built-in agent tool read policy", () => {
       "list_team_library",
       "set_status",
       "send_message",
+      "submit_output",
       "read_thread",
     ]);
     for (const name of READ_ONLY_AGENT_TOOL_NAMES) {

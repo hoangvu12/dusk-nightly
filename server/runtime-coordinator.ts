@@ -5,6 +5,8 @@ import type { WorkOrigin } from "./peer-provenance.ts";
 import { composeEnded, composeEnvelope, composeQuestion, composeReport, composeResume, composeRootTurn, continuationLine, envelopeNote } from "./runtime/envelope.ts";
 import { PARENT_NOT_ACTIVE, Runtime } from "./runtime/runtime.ts";
 import { importLegacyDelegations, importLegacyHandoffs, type LegacyThreadResolver } from "./runtime/import-legacy.ts";
+import { checkOutput } from "./runtime/output-check.ts";
+import { NOT_ASKED_FOR_OUTPUT, OUTPUT_CORRECTIONS, OWED_OUTPUT_NOTE } from "./runtime/output.ts";
 import { openRuntimeStore, type RuntimeStore } from "./runtime/store.ts";
 import { personOnly, requesterDecides } from "./runtime/questions.ts";
 import { isStatusOnly, mayBeStatusOnly, statusReplyPrompt } from "./runtime/status-reply.ts";
@@ -221,6 +223,7 @@ export class RuntimeCoordinator implements Coordinator {
         threadId: target.threadId, ...(target.groupId ? { groupId: target.groupId } : {}) } },
       mode, reply, brief: text, rework,
       ...(options.doneWhen ? { doneWhen: options.doneWhen } : {}),
+      ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
       levels: { own: level.level, ...(level.chief !== undefined ? { chief: level.chief } : {}) },
       ...(level.driverKind !== undefined ? { driverKind: level.driverKind } : {}),
       approved: approvalGranted,
@@ -243,6 +246,26 @@ export class RuntimeCoordinator implements Coordinator {
   status(id: string): StatusView | undefined {
     this.ready();
     return this.runtime.status(id);
+  }
+
+  submitOutput(id: string, json: string): string | undefined {
+    this.ready();
+    const a = this.store.get(id);
+    if (!a?.outputSchema || a.status !== "running") return NOT_ASKED_FOR_OUTPUT;
+    const checked = checkOutput(a.outputSchema, json);
+    if ("problem" in checked) return checked.problem;
+    a.output = checked.value;
+    this.store.update(a);
+    return undefined;
+  }
+
+  private owesOutput(id: string): boolean {
+    const a = this.store.get(id);
+    return a?.outputSchema !== undefined && a.output === undefined;
+  }
+
+  private outputCorrections(id: string): number {
+    return this.store.events(id).filter(e => e.kind === "continued" && e.detail === `queued: ${OWED_OUTPUT_NOTE}`).length;
   }
 
   job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] } {
@@ -577,6 +600,11 @@ export class RuntimeCoordinator implements Coordinator {
     if (result.cards) return { kind: "needs_input", question: result.cards.question, cards: result.cards.ids, ...evidence(result) };
     if (!result.ok) return { kind: "failed", outcome: result.stalled ? "stalled" : "provider_error", text: result.text, ...evidence(result) };
     const question = root ? undefined : needsInputQuestion(result.text);
+    if (question === undefined && this.owesOutput(a.id)) {
+      return this.outputCorrections(a.id) < OUTPUT_CORRECTIONS
+        ? { kind: "continue", text: result.text, note: OWED_OUTPUT_NOTE, ...evidence(result) }
+        : { kind: "failed", outcome: "no_output", text: result.text, ...evidence(result) };
+    }
     if (question === undefined) return { kind: "completed", text: result.text, ...(await this.statusOnly(a, parent, input.turn, result, signal) ? { statusOnly: true } : {}), ...evidence(result) };
     const decide = requesterDecides(a) && !result.privateQuestion && !personOnly(question);
     return { kind: "needs_input", question, ...(decide ? { decide: true as const } : {}), ...evidence(result) };
@@ -593,7 +621,7 @@ export class RuntimeCoordinator implements Coordinator {
    * still to be answered in this one's conversation could only go on after it: neither is joined. */
   private answeredElsewhere(a: Assignment): Assignment | undefined {
     const share = this.host.shareAnswer;
-    if (!share || !a.parentId || a.mode === "notify" || a.rework || a.assignee.destination.groupId !== undefined) return undefined;
+    if (!share || !a.parentId || a.mode === "notify" || a.rework || a.outputSchema || a.assignee.destination.groupId !== undefined) return undefined;
     const mine = this.project(a);
     // In the order they were asked, each still open when this one was asked.
     const rows = this.store.all({ openSince: a.createdAt });
@@ -633,7 +661,7 @@ export class RuntimeCoordinator implements Coordinator {
   private readable(child: Assignment, parent: Assignment, parentView: HandoffView): Assignment {
     const problem = this.host.validate(view(child, parent), parentView);
     if (!problem) return child;
-    const { evidence: _evidence, question: _question, ...rest } = child;
+    const { evidence: _evidence, question: _question, output: _output, ...rest } = child;
     return { ...rest, result: `${child.question === undefined ? "Result" : "Question"} withheld: ${problem}` };
   }
 

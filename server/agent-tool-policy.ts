@@ -21,6 +21,7 @@ export const READ_ONLY_AGENT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "list_team_library",
   "set_status",
   "send_message",
+  "submit_output",
   "read_thread",
 ]);
 

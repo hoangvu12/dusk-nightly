@@ -1,5 +1,6 @@
 // The job runtime's public types: one record for every hand-off between bots, one lifecycle, one wake lane.
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
+import type { OutputSchema } from "./output.ts";
 
 /** Where the work ultimately started. Immutable down the whole tree. */
 export type OriginKind = "person" | "routine" | "outside";
@@ -72,7 +73,8 @@ export type Outcome =
   | "expired"          // a wait on the person ran out: not run, not refused
   | "stopped"          // the person stopped it
   | "refused"          // validation refused it at dispatch
-  | "duplicate";
+  | "duplicate"
+  | "no_output";
 
 export type Level = ApprovalMode;
 export type LevelSource = "own" | "chief" | "engine_cap" | "asker";
@@ -92,6 +94,8 @@ export interface Assignment {
   brief: string;
   /** The requester's own completion criterion, if it gave one. */
   doneWhen?: string;
+  outputSchema?: OutputSchema;
+  output?: unknown;
   /** A root that is one step of a room goal run (the run's id): it neither parks nor continues in
    * place and is not run again after a restart. Never changed after begin. */
   goalRunId?: string;
@@ -200,6 +204,7 @@ export interface EnqueueRequest {
   reply?: Reply;
   brief: string;
   doneWhen?: string;
+  outputSchema?: OutputSchema;
   rework?: boolean;
   /** The requester's own level and, for a Chief lineage, the Chief
    * conversation's level, as the harness knows them. */

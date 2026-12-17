@@ -24,10 +24,11 @@ export function coordinateCall(args: Json): CoordinateCall | ToolCallResult {
     && (canonical.reply === undefined || canonical.reply === "resume" || canonical.reply === "none")
     && optional("consult", "boolean") && optional("in_my_folder", "boolean")
     && optional("done_when", "string") && optional("expecting", "string") && optional("context", "string") && optional("reason", "string") && optional("title", "string") && optional("answers", "string")
-    && (canonical.mode === undefined || canonical.mode === "async" || canonical.mode === "wait");
+    && (canonical.mode === undefined || canonical.mode === "async" || canonical.mode === "wait")
+    && (canonical.output_schema === undefined || (typeof canonical.output_schema === "object" && canonical.output_schema !== null && !Array.isArray(canonical.output_schema)));
   if (!usable) {
     return {
-      text: `coordinate_bots takes snake_case arguments: bot_ids (an array of 1-4 teammate ids) and message are required; group_id, reason, rework, title, thread ("standing", "new" or the id of a thread you opened on that teammate), reply ("resume" or "none"), consult (true or false), in_my_folder (true or false), mode ("async" or "wait"), expecting, context, done_when and answers are optional. Received: ${Object.keys(args).join(", ") || "none"}.`,
+      text: `coordinate_bots takes snake_case arguments: bot_ids (an array of 1-4 teammate ids) and message are required; group_id, reason, rework, title, thread ("standing", "new" or the id of a thread you opened on that teammate), reply ("resume" or "none"), consult (true or false), in_my_folder (true or false), mode ("async" or "wait"), expecting, context, done_when, answers and output_schema (a JSON Schema object) are optional. Received: ${Object.keys(args).join(", ") || "none"}.`,
       isError: true,
     };
   }

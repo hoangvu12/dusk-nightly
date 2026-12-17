@@ -24,7 +24,7 @@ import { RoomContextTracker, roomResetNote } from "./room-context.ts";
 import { createRoomTranscript, GROUP_CONTEXT_MESSAGES } from "./host/room-transcript.ts";
 import { createRoomSessions } from "./host/room-sessions.ts";
 import { ownerTurnRefusal, createCloudRoutineAuthors, ownerOnlyConversation } from "./cloud-owner-turns.ts"; import { createOwnHome } from "./own-home.ts"; import { createPlacesElsewhere } from "./places-elsewhere.ts"; import { createPlacesElsewhereRoutes } from "./routes/places-elsewhere.ts"; import { roomTurnFolder } from "./room-folder.ts"; import { cloudConnectedAppsBrokerUrl, startCloudHomeConnectedApps, stopCloudHomeConnectedApps } from "./cloud-connected-apps.ts"; import { createTeamConnectionsHost } from "./host/team-connections-host.ts"; import { createCloudOwnerTurns } from "./host/cloud-owner-turns.ts"; import { createTeamConnectionRoutes } from "./routes/team-connections.ts";
-import { STATUS_REPLY_TIMEOUT_MS } from "./runtime/status-reply.ts"; import { createCoordinator, type ComposedTurn, type CoordinateBotsCall, type Coordinator, type HandoffOpener, type HandoffOptions, type HandoffView, type HostTurnResult } from "./coordinator.ts";
+import { STATUS_REPLY_TIMEOUT_MS } from "./runtime/status-reply.ts"; import { outputSchemaProblem } from "./runtime/output-check.ts"; import { createSubmitOutputRoutes } from "./routes/submit-output.ts"; import { createCoordinator, type ComposedTurn, type CoordinateBotsCall, type Coordinator, type HandoffOpener, type HandoffOptions, type HandoffView, type HostTurnResult } from "./coordinator.ts";
 import { queuedBehindPersonText, turnWaitedOnPerson, UnansweredApprovals } from "./waiting-on-person.ts";
 import { createPersonWaits } from "./host/person-waits.ts"; import { askToolName, createAskCards } from "./host/ask-cards.ts"; import { createQuestionRouting } from "./host/question-routing.ts"; import { workThreadFor } from "./host/work-thread.ts"; import { anyCardLive, closedByStop, resumableCards as cardsWaitedOn } from "./host/resumable-cards.ts"; import { createMcpChat } from "./host/mcp-chat.ts"; import { isCardOwnerLive, isMcpSignInCard } from "./host/mcp-sign-in-cards.ts";
 import { assertRequestTarget, guardedRequestPath, requestConflict, requestNeedsInput } from "./guarded-requests.ts";
@@ -15119,7 +15119,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
             outsideLineage.carry(address.threadId, routed.threadId);
             const node = coordinator.enqueue(address, generation, internalCapability.roomHandoffId, routed, call.message, {
               mode, reply, thread: lane || (fresh && !home) ? "new" : "standing", approvalGranted, rework: call.rework, ...(lane ? {} : { requestBatchKey }),
-              ...(call.doneWhen ? { doneWhen: call.doneWhen } : {}),
+              ...(call.doneWhen ? { doneWhen: call.doneWhen } : {}), ...(call.outputSchema ? { outputSchema: call.outputSchema } : {}),
             });
             usageTrace.link(node.id, node.parentId, { threadId: internalCapability.threadId, turnId: liveTurnByThread.get(internalCapability.threadId) ?? "" }); actingPeople.handOn(internalCapability, node);
             if (createdThread) {
@@ -15171,7 +15171,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
       const shape = (a: Row) => ({
         id: a.id, botId: a.assignee.botId, botName: store.bot(a.assignee.botId)?.name ?? a.assignee.botId, status: a.status,
         ...(a.outcome !== undefined ? { outcome: a.outcome } : {}), ...(a.outcomeDetail !== undefined ? { outcomeDetail: a.outcomeDetail } : {}),
-        result: a.result, ...(a.question !== undefined ? { question: a.question } : {}), ...(a.decide ? { asksYou: true } : {}), mode: a.mode, reply: a.reply, ...queuedWaiting(a.id),
+        result: a.result, ...(a.output !== undefined ? { output: a.output } : {}), ...(a.question !== undefined ? { question: a.question } : {}), ...(a.decide ? { asksYou: true } : {}), mode: a.mode, reply: a.reply, ...queuedWaiting(a.id),
         createdAt: a.createdAt, ...(a.startedAt !== undefined ? { startedAt: a.startedAt } : {}), ...(a.finishedAt !== undefined ? { finishedAt: a.finishedAt } : {}),
       });
       if (method === "GET" && path === "/api/internal/assignment-status") {
@@ -15227,13 +15227,16 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
           inMyFolder: z.boolean().optional(),
           done_when: z.string().trim().max(1000).optional(), answers: z.string().trim().min(1).max(128).optional(),
           mode: z.enum(["async", "wait"]).default("async"),
+          outputSchema: z.record(z.string(), z.unknown()).optional(),
         }).safeParse(await readInternalBody());
         if (!parsed.success) return json(res, 400, { error: `Provide 1-4 distinct botIds and a message of 1-${PEER_MESSAGE_MAX} characters; thread is standing, new or the id of a thread you opened on that teammate, title one line of at most 80 characters, reply is resume or none, consult is a boolean, done_when at most 1000 characters, mode is async or wait.` });
-        const { groupId, botIds, message, reason, rework, thread, title, reply, consult, inMyFolder, done_when: doneWhen, answers, mode } = parsed.data;
+        const { groupId, botIds, message, reason, rework, thread, title, reply, consult, inMyFolder, done_when: doneWhen, answers, mode, outputSchema } = parsed.data;
+        const unusableSchema = outputSchema && outputSchemaProblem(outputSchema);
+        if (unusableSchema) return json(res, 400, { error: unusableSchema });
         if (mode === "wait" && reply === "none") return json(res, 400, { error: "mode wait waits for a result, and reply none sends nothing back: leave one of them out" });
         const speakingIn = store.groupByThread(internalCapability.threadId);
         if (mode === "wait" && speakingIn && (groupId ?? speakingIn.id) === speakingIn.id) return json(res, 400, { error: WAIT_IN_ROOM });
-        const result = await coordinateBots({ groupId, botIds, message, reason: reason || undefined, rework, thread, title: title || undefined, reply, consult, inMyFolder, doneWhen: doneWhen || undefined, ...(answers ? { answers } : {}) }); refusedHandoffs.settled(internalCapability.threadId, internalSender, botIds, result.status);
+        const result = await coordinateBots({ groupId, botIds, message, reason: reason || undefined, rework, thread, title: title || undefined, reply, consult, inMyFolder, doneWhen: doneWhen || undefined, ...(answers ? { answers } : {}), ...(outputSchema ? { outputSchema } : {}) }); refusedHandoffs.settled(internalCapability.threadId, internalSender, botIds, result.status);
         const runsNothing = result.status < 300 && !consult && !answers ? botIds.map(id => store.bot(id)).filter(b => b && !runsCommands(b, registry.get(b.modelSelection.instanceId)?.driverKind)).map(b => b!.name) : [];
         if (runsNothing.length) result.body.note = `${runsNothing.join(", ")} cannot run code, tests or commands (no computer): if this work needs running, do that part yourself or with a teammate that can, and never say it was run or tested.`;
         const waitIds = mode === "wait" && result.status < 300 ? (result.body.receipts as PeerDeliveryReceipt[]).flatMap(r => r.outcome !== "failed" && r.requestId ? [r.requestId] : []) : [];
@@ -15244,6 +15247,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         }
         return json(res, result.status, result.body);
       }
+      if (await dispatchRoutes([createSubmitOutputRoutes({ readBody: readInternalBody, assignmentId: internalCapability.roomHandoffId, submit: (id, text) => coordinator.submitOutput(id, text) })], { req, res, url, path, method, auth, json, readBody })) return;
       if (method === "GET" && path === "/api/internal/room-targets") {
         const source = store.groupByThread(internalCapability.threadId);
         if (source && (source.dm || !source.memberIds.includes(internalSender.id))) {

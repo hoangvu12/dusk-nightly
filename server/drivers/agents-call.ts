@@ -1,6 +1,8 @@
 // Runs one agents tool: check arguments, call the harness, render the model's text. Stateless;
 // per-turn limits are the harness's, since one proxy can serve many turns of a warm engine.
 import { coordinateCall } from "./agents-coordinate-call.ts";
+import { callSubmitOutput } from "./agents-submit-output.ts";
+import { SUBMIT_OUTPUT_TOOL } from "../runtime/output.ts";
 import { execStopText, type ExecStop } from "../exec-outcome.ts";
 import { otherChatMessage, otherChatsText } from "./other-chats-text.ts";
 import { listChatsCall, readChatCall } from "./past-chats-text.ts";
@@ -130,6 +132,7 @@ function renderAssignmentStatus(r: Json, id: string): string {
   const result = typeof a.result === "string" ? a.result.trim() : "";
   if (report) lines.push(report);
   else if (result) lines.push(`Result: ${result}`);
+  if (Object.hasOwn(a, "output")) lines.push(`Output: ${JSON.stringify(a.output)}`);
   const children = Array.isArray(r.children) ? r.children.filter(jsonRecord) : [];
   if (children.length) lines.push("Its own hand-offs:", ...children.map((child) => `- ${assignmentLine(child)}`));
   if (state !== "result_available") lines.push("Its end wakes you; do not wait on it or poll it.");
@@ -299,9 +302,11 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       done_when: typeof canonical.done_when === "string" && canonical.done_when.trim() ? canonical.done_when.trim() : undefined,
       answers: typeof canonical.answers === "string" && canonical.answers.trim() ? canonical.answers.trim() : undefined,
       mode: canonical.mode,
+      outputSchema: canonical.output_schema,
     }) });
     return { text: JSON.stringify(r), ...(r.error ? { isError: true } : {}) };
   }
+  if (name === SUBMIT_OUTPUT_TOOL) return callSubmitOutput(args, context);
   if (name === "assignment_status") {
     const id = args.id === undefined || args.id === null || args.id === "" ? "" : String(args.id).trim();
     if (id && !/^[\w-]{4,64}$/.test(id)) {

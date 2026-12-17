@@ -1,6 +1,7 @@
 import { RuntimeCoordinator } from "./runtime-coordinator.ts";
 import type { WorkOrigin } from "./peer-provenance.ts";
 import type { LegacyThreadResolver } from "./runtime/import-legacy.ts";
+import type { OutputSchema } from "./runtime/output.ts";
 import type { Answerer, Assignment, EnvelopeNames, Level, Limits, Mode, Origin, Outcome, Owner, Reply, Requester, StatusView, TurnEvidence } from "./runtime/types.ts";
 
 /** One coordinate_bots call, as the internal route hands it to the server. */
@@ -17,6 +18,7 @@ export type CoordinateBotsCall = {
   consult: boolean;
   inMyFolder?: boolean;
   doneWhen?: string;
+  outputSchema?: OutputSchema;
   title?: string;
   projectId?: string;
   /** The assignment whose question the message answers, instead of new work. */
@@ -107,6 +109,7 @@ export interface HandoffOptions {
   rework?: boolean;
   requestBatchKey?: string;
   doneWhen?: string;
+  outputSchema?: OutputSchema;
 }
 
 export type RoomAddress = Pick<HandoffView, "groupId" | "threadId" | "botId">;
@@ -176,6 +179,7 @@ export interface Coordinator {
   status(id: string): StatusView | undefined;
   /** The ended assignment's report for its requester; reading it during the requester's turn marks it delivered, so no wake is sent for it. */
   report(id: string): string | undefined;
+  submitOutput(id: string, json: string): string | undefined;
   /** Every assignment this conversation was given that was open at `since` or began after, with all handed out under it; rows oldest first. */
   job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] };
   /** Undelivered inbox items for a polling requester, marked delivered. */
