@@ -78,6 +78,14 @@ describe("where a bot works", () => {
     expect(patch).toHaveBeenCalledWith({ computer: null });
   });
 
+  it("still offers Let it choose to a bot switched Off, so it can go back", () => {
+    headlessServer();
+    expect(choices({ ...bot, computer: "off" })).toEqual(["auto", "cloud", "off"]);
+    expect(checked()).toBe("off");
+    flushSync(() => (document.querySelector('[data-panel-choice="auto"]') as HTMLElement).click());
+    expect(patch).toHaveBeenCalledWith({ computer: null });
+  });
+
   it("offers This PC in the Windows desktop app", () => {
     fixture.server = { offersThisComputer: true };
     fixture.capabilities = {
