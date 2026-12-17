@@ -57,6 +57,7 @@ function world(options: { inboxThread?: string; live?: string[] } = {}) {
       return { ok: true as const };
     }),
     answeredIn: (threadId, requestId) => (threadId === "inbox" && requestId.startsWith("req") ? "work" : threadId),
+    elsewhere: () => undefined,
     answerNode: (id, text) => {
       const parked = nodes.get(id);
       if (!parked || parked.status !== "waiting") return false;

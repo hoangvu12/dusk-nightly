@@ -8,7 +8,7 @@ import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
 import type { Used } from "../coordinator.ts";
 import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
-import type { ListedRow } from "../home-index/rows.ts";
+import type { BotRow } from "../home-index/rows.ts";
 import { openQuestion } from "../host/ask-cards.ts";
 import { workThreadFor } from "../host/work-thread.ts";
 import { reachRefusal, type RosterMember } from "../peer-roster.ts";
@@ -55,7 +55,7 @@ type Opened = { state: "running" } | { state: "queued"; position: number } | { s
 export interface TeammatesDeps {
   dataDir: string;
   link: DeviceLink;
-  rows(): ListedRow[];
+  rows(): BotRow[];
   store: Pick<Store, "ownBot" | "taskByThread" | "createTask" | "workThread" | "activePath" | "messagesFor" | "patchMessage" | "onChange">;
   start(botId: string, threadId: string, text: string, origin: WorkOrigin, asker: { botId: string; name: string }): Promise<Opened>;
   unsettled(botId: string, threadId: string): boolean;

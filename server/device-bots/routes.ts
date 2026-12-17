@@ -16,7 +16,7 @@ import { reorderStable } from "../../shared/bot-order.ts";
 import { ON_DEVICE_PARAM, UPLOAD_THREAD_PARAM } from "../../shared/device-link.ts";
 import type { SharedListGap } from "../../shared/home.ts";
 import { startHomeIndex, type HomeIndex } from "../home-index/device.ts";
-import { botRow, groupRow, type IndexView, type ListedRow, type OwnRows, type ThreadRow } from "../home-index/rows.ts";
+import { botRow, groupRow, type BotRow, type IndexView, type ListedRow, type OwnRows, type ThreadRow } from "../home-index/rows.ts";
 import type { Store, StoreChange } from "../store.ts";
 import { APP_STREAM, appEvents, appRequest, appStreamRequest, endToEnd, ownRequest, OWN_ONLY_HEADER, RELAYED_FIELD, THREAD_ROUTED_HEADER, type Loopback } from "./serve.ts";
 
@@ -60,7 +60,7 @@ function rawBody(req: IncomingMessage): Promise<Buffer> {
 export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payload: Record<string, unknown>) => void; here: (botId: string) => boolean;
   store: Pick<Store, "bots" | "reorderBots" | "onChange">; own: Loopback; home(): string | null; chosenHome(): string | null;
   hostedHere: HostedHere; localBot(id: string): object | null }):
-  { routes: RouteHandler; index: HomeIndex; botsElsewhere(): ListedRow[]; shapeFrame(payload: Record<string, unknown>): Record<string, unknown> | null } {
+  { routes: RouteHandler; index: HomeIndex; botsElsewhere(): BotRow[]; shapeFrame(payload: Record<string, unknown>): Record<string, unknown> | null } {
   const { link, broadcast, here, store, hostedHere } = deps;
   const online = new Set<string>();
   const heard = new Set<string>();

@@ -155,8 +155,9 @@ export function createAskCards(deps: AskCardsDeps) {
   /** `restored`: a restart parks it again, and nothing already shown is shown twice. */
   function park(node: HandoffView, question: string, restored?: boolean) {
     if (!node.parentId && node.cards?.length) return;
-    const away = store.bot(node.botId) ? undefined : deps.elsewhere(node.botId);
-    const bot = store.bot(node.botId) ?? away;
+    const own = store.bot(node.botId);
+    const away = own ? undefined : deps.elsewhere(node.botId);
+    const bot = own ?? away;
     if (!bot || (away && node.decide)) return;
     if (node.decide) {
       const parent = node.parentId ? deps.node(node.parentId) : undefined;
@@ -192,7 +193,7 @@ export function createAskCards(deps: AskCardsDeps) {
     if (node.cards?.length) return;
     const room = node.groupId ? store.group(node.groupId) : undefined;
     notify(buildNotification(asksWithCard ? "question" : "delegation-settled", bot, node.threadId, withDefault(question).question,
-      { avatarUrl: bot.avatarUrl, ...(room ? { group: { id: room.id, name: room.name } } : {}) }));
+      { avatarUrl: own?.avatarUrl, ...(room ? { group: { id: room.id, name: room.name } } : {}) }));
   }
 
   /** A question its requester decided, or that went on with its asker's default: its card says what was picked, and by
