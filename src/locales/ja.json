@@ -239,6 +239,8 @@
   "threads.children": "ここで開始したスレッド",
   "threads.parent": "#{title} から",
   "threads.parentUnknown": "別のスレッドから",
+  "threads.elsewhere": "別のスレッド",
+  "threads.hiddenLevels": "上位のスレッド",
   "server.subagents.row": "サブエージェント #{title}",
   "threads.subagent.running": "サブエージェントが作業中です。見ることはできますが、ここには書き込めません。",
   "threads.subagent.done": "サブエージェントは完了しました。作業内容は読めますが、ここには書き込めません。",

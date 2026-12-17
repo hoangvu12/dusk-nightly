@@ -238,6 +238,8 @@
   "threads.children": "Thread avviati qui",
   "threads.parent": "Da #{title}",
   "threads.parentUnknown": "Da un altro thread",
+  "threads.elsewhere": "Un altro thread",
+  "threads.hiddenLevels": "Thread superiori",
   "server.subagents.row": "Subagente #{title}",
   "threads.subagent.running": "Il subagente sta lavorando. Puoi guardare, ma non scrivere qui.",
   "threads.subagent.done": "Il subagente ha finito. Puoi leggere il suo lavoro, ma non scrivere qui.",

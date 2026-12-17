@@ -231,6 +231,8 @@
   "threads.children": "Conversas iniciadas aqui",
   "threads.parent": "De #{title}",
   "threads.parentUnknown": "De outra conversa",
+  "threads.elsewhere": "Outra conversa",
+  "threads.hiddenLevels": "Conversas acima",
   "server.subagents.row": "Subagente #{title}",
   "threads.subagent.running": "O subagente está trabalhando. Você pode acompanhar, mas não escrever aqui.",
   "threads.subagent.done": "O subagente terminou. Você pode ler o trabalho dele, mas não escrever aqui.",

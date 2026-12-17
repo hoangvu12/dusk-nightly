@@ -239,6 +239,8 @@
   "threads.children": "Ветки, запущенные здесь",
   "threads.parent": "Из #{title}",
   "threads.parentUnknown": "Из другой ветки",
+  "threads.elsewhere": "Другая ветка",
+  "threads.hiddenLevels": "Ветки выше",
   "server.subagents.row": "Субагент #{title}",
   "threads.subagent.running": "Субагент работает. Можно смотреть, но писать здесь нельзя.",
   "threads.subagent.done": "Субагент закончил. Его работу можно читать, но писать здесь нельзя.",

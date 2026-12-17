@@ -10,7 +10,7 @@ import { useLongPress } from "@/mobile/ContextMenu";
 import { askConfirm } from "./ConfirmDialog";
 import { MENU_ITEM, MENU_SHEET } from "./menu-recipe";
 import { useHeldMenuMotion } from "./MenuMotion";
-import { stampClock, threadUpdatedLabel, useRelativeNow } from "./SidebarThreadRow"; import { ChildThreads } from "./ChildThreads";
+import { stampClock, threadUpdatedLabel, useRelativeNow } from "./SidebarThreadRow"; import { ChildThreads, type SwitcherMenu } from "./ChildThreads";
 
 interface ConversationRowsProps {
   conversations: readonly BotConversation[];
@@ -25,6 +25,7 @@ interface ConversationRowsProps {
   onRename?: (threadId: string, title: string) => void;
   /** Archive was picked in a row's menu; absent where rows are not archived. */
   onArchive?: (threadId: string) => void;
+  childMenu?: SwitcherMenu;
 }
 
 const ROW_MENU_WIDTH = 220;
@@ -42,12 +43,12 @@ export function confirmConversationDelete(conversation: Pick<BotConversation, "m
 /** One conversation per row, its title and how long ago it moved, the same in the header switcher and the bot panel. The
  * main chat wears a filled star; any other row offers that star to make it main. A row's ⋯ (a hold on a touch screen)
  * offers Rename and Archive where the list allows them, and Delete. */
-export function ConversationRows({ conversations, kind, onOpen, onSetMain, onDelete, onRename, onArchive }: ConversationRowsProps) {
+export function ConversationRows({ conversations, kind, onOpen, onSetMain, onDelete, onRename, onArchive, childMenu }: ConversationRowsProps) {
   const now = useRelativeNow();
   return (
     <>
       {conversations.map((conversation) => (
-        <Fragment key={conversation.threadId}><ConversationRow conversation={conversation} menu={kind === "menu"} now={now} onOpen={onOpen} onSetMain={onSetMain} onDelete={onDelete} onRename={onRename} onArchive={onArchive} />{kind === "list" && <ChildThreads parentThreadId={conversation.threadId} />}</Fragment>
+        <Fragment key={conversation.threadId}><ConversationRow conversation={conversation} menu={kind === "menu"} now={now} onOpen={onOpen} onSetMain={onSetMain} onDelete={onDelete} onRename={onRename} onArchive={onArchive} />{(kind === "list" || childMenu) && <ChildThreads parentThreadId={conversation.threadId} menu={childMenu} />}</Fragment>
       ))}
     </>
   );

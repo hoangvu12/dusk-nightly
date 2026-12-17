@@ -233,6 +233,8 @@
   "threads.children": "Burada başlatılan konular",
   "threads.parent": "#{title} konusundan",
   "threads.parentUnknown": "Başka bir konudan",
+  "threads.elsewhere": "Başka bir konu",
+  "threads.hiddenLevels": "Üstteki konular",
   "server.subagents.row": "Alt ajan #{title}",
   "threads.subagent.running": "Alt ajan çalışıyor. İzleyebilirsin ama buraya yazamazsın.",
   "threads.subagent.done": "Alt ajan bitirdi. Çalışmasını okuyabilirsin ama buraya yazamazsın.",

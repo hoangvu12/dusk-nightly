@@ -289,6 +289,8 @@
   "threads.children": "从这里开始的对话",
   "threads.parent": "来自 #{title}",
   "threads.parentUnknown": "来自另一个对话",
+  "threads.elsewhere": "另一个对话",
+  "threads.hiddenLevels": "上级对话",
   "server.subagents.row": "子代理 #{title}",
   "threads.subagent.running": "子代理正在工作。你可以查看，但不能在这里输入。",
   "threads.subagent.done": "子代理已完成。你可以阅读它的工作内容，但不能在这里输入。",

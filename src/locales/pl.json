@@ -239,6 +239,8 @@
   "threads.children": "Wątki uruchomione tutaj",
   "threads.parent": "Z #{title}",
   "threads.parentUnknown": "Z innego wątku",
+  "threads.elsewhere": "Inny wątek",
+  "threads.hiddenLevels": "Wątki nadrzędne",
   "server.subagents.row": "Subagent #{title}",
   "threads.subagent.running": "Subagent pracuje. Możesz patrzeć, ale nie możesz tu pisać.",
   "threads.subagent.done": "Subagent skończył. Możesz przeczytać jego pracę, ale nie możesz tu pisać.",

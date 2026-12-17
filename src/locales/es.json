@@ -395,6 +395,8 @@
   "threads.children": "Hilos iniciados aquí",
   "threads.parent": "Desde #{title}",
   "threads.parentUnknown": "Desde otro hilo",
+  "threads.elsewhere": "Otro hilo",
+  "threads.hiddenLevels": "Hilos superiores",
   "server.subagents.row": "Subagente #{title}",
   "threads.subagent.running": "El subagente está trabajando. Puedes mirar, pero no escribir aquí.",
   "threads.subagent.done": "El subagente terminó. Puedes leer su trabajo, pero no escribir aquí.",

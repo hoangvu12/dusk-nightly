@@ -266,6 +266,8 @@
   "threads.children": "여기서 시작한 스레드",
   "threads.parent": "#{title}에서",
   "threads.parentUnknown": "다른 스레드에서",
+  "threads.elsewhere": "다른 스레드",
+  "threads.hiddenLevels": "상위 스레드",
   "server.subagents.row": "서브에이전트 #{title}",
   "threads.subagent.running": "서브에이전트가 작업 중이에요. 볼 수는 있지만 여기에 쓸 수는 없어요.",
   "threads.subagent.done": "서브에이전트가 끝났어요. 작업 내용은 읽을 수 있지만 여기에 쓸 수는 없어요.",

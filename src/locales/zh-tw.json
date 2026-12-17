@@ -265,6 +265,8 @@
   "threads.children": "從這裡開啟的對話",
   "threads.parent": "來自 #{title}",
   "threads.parentUnknown": "來自另一個對話",
+  "threads.elsewhere": "另一個對話",
+  "threads.hiddenLevels": "上層對話",
   "server.subagents.row": "子代理 #{title}",
   "threads.subagent.running": "子代理正在工作。你可以觀看，但不能在這裡輸入。",
   "threads.subagent.done": "子代理已完成。你可以閱讀它的工作內容，但不能在這裡輸入。",

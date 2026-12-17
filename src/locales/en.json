@@ -442,6 +442,8 @@
   "threads.children": "Threads started here",
   "threads.parent": "From #{title}",
   "threads.parentUnknown": "From another thread",
+  "threads.elsewhere": "Another thread",
+  "threads.hiddenLevels": "Threads above",
   "server.subagents.row": "Subagent #{title}",
   "threads.subagent.running": "The subagent is working. You can watch but not write here.",
   "threads.subagent.done": "The subagent is done. You can read its work but not write here.",

@@ -9905,7 +9905,9 @@
       "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
       "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
-      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+      "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
     },
     "es": {
       "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
@@ -19765,7 +19767,9 @@
       "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
       "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
-      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+      "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
     },
     "fr": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -23206,7 +23210,9 @@
       "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
       "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
-      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+      "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
     },
     "hi": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -26645,7 +26651,9 @@
       "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
       "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
-      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+      "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
     },
     "it": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -32755,7 +32763,9 @@
       "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
       "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
-      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+      "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
     },
     "ja": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -39051,7 +39061,9 @@
       "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
       "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
-      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+      "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
     },
     "ko": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -45732,7 +45744,9 @@
       "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
       "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
-      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+      "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
     },
     "pl": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -52002,7 +52016,9 @@
       "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
       "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
-      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+      "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
     },
     "pt-br": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -58149,7 +58165,9 @@
       "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
       "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
-      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+      "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
     },
     "ru": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -64426,7 +64444,9 @@
       "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
       "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
-      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+      "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
     },
     "tr": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -69688,7 +69708,9 @@
       "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
       "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
-      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+      "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
     },
     "uk": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -73428,7 +73450,9 @@
       "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
       "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
-      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+      "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
     },
     "vi": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -78690,7 +78714,9 @@
       "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
       "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
-      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+      "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
     },
     "zh": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -86478,7 +86504,9 @@
       "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
       "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
-      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+      "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
     },
     "zh-tw": {
       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
@@ -92717,7 +92745,9 @@
       "server.subagents.row": "78639557052836d61756392cf18294e337bcc8543f88eae259ed68b63655f769",
       "threads.subagent.running": "09596a68bbf8c133e9019009013bf58cb03a3db35b789fb7012460f883a4dc26",
       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
-      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505"
+      "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+      "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
     }
   }
 }

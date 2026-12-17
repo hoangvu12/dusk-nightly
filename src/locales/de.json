@@ -438,6 +438,8 @@
   "threads.children": "Hier gestartete Threads",
   "threads.parent": "Aus #{title}",
   "threads.parentUnknown": "Aus einem anderen Thread",
+  "threads.elsewhere": "Ein anderer Thread",
+  "threads.hiddenLevels": "Übergeordnete Threads",
   "server.subagents.row": "Subagent #{title}",
   "threads.subagent.running": "Der Subagent arbeitet. Du kannst zusehen, aber hier nicht schreiben.",
   "threads.subagent.done": "Der Subagent ist fertig. Du kannst seine Arbeit lesen, aber hier nicht schreiben.",

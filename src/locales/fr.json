@@ -200,6 +200,8 @@
   "threads.children": "Fils lancés ici",
   "threads.parent": "Depuis #{title}",
   "threads.parentUnknown": "Depuis un autre fil",
+  "threads.elsewhere": "Un autre fil",
+  "threads.hiddenLevels": "Fils au-dessus",
   "server.subagents.row": "Sous-agent #{title}",
   "threads.subagent.running": "Le sous-agent travaille. Tu peux suivre, mais pas écrire ici.",
   "threads.subagent.done": "Le sous-agent a terminé. Tu peux lire son travail, mais pas écrire ici.",

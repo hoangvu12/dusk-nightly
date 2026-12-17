@@ -200,6 +200,8 @@
   "threads.children": "यहाँ शुरू किए गए थ्रेड",
   "threads.parent": "#{title} से",
   "threads.parentUnknown": "किसी दूसरे थ्रेड से",
+  "threads.elsewhere": "कोई दूसरा थ्रेड",
+  "threads.hiddenLevels": "ऊपर के थ्रेड",
   "server.subagents.row": "सबएजेंट #{title}",
   "threads.subagent.running": "सबएजेंट काम कर रहा है। आप देख सकते हैं, पर यहाँ लिख नहीं सकते।",
   "threads.subagent.done": "सबएजेंट का काम पूरा हो गया। आप उसका काम पढ़ सकते हैं, पर यहाँ लिख नहीं सकते।",

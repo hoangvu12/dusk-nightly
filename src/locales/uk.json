@@ -201,6 +201,8 @@
   "threads.children": "Гілки, запущені тут",
   "threads.parent": "З #{title}",
   "threads.parentUnknown": "З іншої гілки",
+  "threads.elsewhere": "Інша гілка",
+  "threads.hiddenLevels": "Гілки вище",
   "server.subagents.row": "Субагент #{title}",
   "threads.subagent.running": "Субагент працює. Можна дивитися, але писати тут не можна.",
   "threads.subagent.done": "Субагент закінчив. Його роботу можна читати, але писати тут не можна.",

@@ -233,6 +233,8 @@
   "threads.children": "Các luồng bắt đầu từ đây",
   "threads.parent": "Từ #{title}",
   "threads.parentUnknown": "Từ một luồng khác",
+  "threads.elsewhere": "Một luồng khác",
+  "threads.hiddenLevels": "Các luồng phía trên",
   "server.subagents.row": "Tác tử phụ #{title}",
   "threads.subagent.running": "Tác tử phụ đang làm việc. Bạn có thể xem nhưng không thể viết ở đây.",
   "threads.subagent.done": "Tác tử phụ đã xong. Bạn có thể đọc công việc của nó nhưng không thể viết ở đây.",
