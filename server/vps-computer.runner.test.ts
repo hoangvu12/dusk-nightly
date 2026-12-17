@@ -34,6 +34,8 @@ function fakeChild(): FakeChild {
   return child;
 }
 
+const spawned = () => vi.waitFor(() => expect(spawnMock).toHaveBeenCalled());
+
 describe("default VPS command runner", () => {
   beforeEach(() => {
     spawnMock.mockReset();
@@ -47,6 +49,7 @@ describe("default VPS command runner", () => {
   it("collects output and resolves after the child closes", async () => {
     const child = fakeChild();
     const result = defaultRunner(["info"], { input: "request" });
+    await spawned();
 
     child.stdout.write("out");
     child.stderr.write("err");
@@ -65,6 +68,7 @@ describe("default VPS command runner", () => {
   it("turns stdin EPIPE into a rejected command instead of an unhandled error", async () => {
     const child = fakeChild();
     const result = defaultRunner(["build", "-"], { input: "Dockerfile" });
+    await spawned();
 
     child.stdin.emit("error", new Error("write EPIPE"));
 
@@ -128,8 +132,10 @@ describe("default VPS command runner", () => {
     const helperCode = `process.on('SIGTERM', () => {}); console.log(process.pid); ${idle}`;
     const dockerCode = `const c = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(helperCode)}], { stdio: ['ignore', 'inherit', 'inherit'] }); ${idle}`;
     let docker!: ChildProcess;
+    let helperPid!: Promise<string>;
     spawnMock.mockImplementation((_command, _args, options) => {
       docker = realSpawn(process.execPath, ["-e", dockerCode], options);
+      helperPid = new Promise((resolve) => docker.stdout!.once("data", (chunk) => resolve(String(chunk).trim())));
       return docker;
     });
     const master = realSpawn(process.execPath, ["-e", idle], { detached: true, stdio: "ignore" });
@@ -140,7 +146,8 @@ describe("default VPS command runner", () => {
     const result = defaultRunner(["info"], { timeoutMs: failure === "timeout" ? 1_000 : 20_000, signal: abort.signal });
     const rejected = expect(result).rejects.toThrow(failure === "timeout" ? "command timed out" : failure === "abort" ? "command cancelled" : "stdin failed");
     try {
-      helper = Number(await new Promise<string>((resolve) => docker.stdout!.once("data", (chunk) => resolve(String(chunk).trim()))));
+      await spawned();
+      helper = Number(await helperPid);
       expect(alive(helper)).toBe(true);
       if (failure === "stdin") docker.stdin!.emit("error", new Error("write EPIPE"));
       if (failure === "abort") abort.abort();
