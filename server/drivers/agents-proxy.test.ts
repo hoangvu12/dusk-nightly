@@ -720,6 +720,7 @@ describe("agents-proxy MCP surface", () => {
       "manage_bot_skills",
       "connect_ai_key",
       "chat_app_bots",
+      "list_devices",
       "run_command",
       "memory_update",
       "retry_thread",
@@ -818,7 +819,7 @@ describe("agents-proxy MCP surface", () => {
     const readNames = [
       "set_status", "send_message", "tool_result_read", "list_room_targets",
       "assignment_status", "list_bots", "usage_limits", "list_documents", "list_rooms", "list_threads", "read_thread", "list_engines", "list_models",
-      "list_team_setup", "list_team_library", "decide", "extract",
+      "list_team_setup", "list_team_library", "decide", "extract", "list_devices",
       "session_search", "trigger_info", "list_waits", "skills_list",
     ];
     const openWorld = new Set(["decide", "extract"]);

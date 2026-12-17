@@ -235,7 +235,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (RESEARCH_TOOL_NAMES.has(name)) return callResearchTool(name, args, context);
   if (name === READ_PAGES_TOOL) return callReadPages(args);
   if (HELPER_TOOL_NAMES.has(name)) return callHelperTool(name, args, context);
-  if (DEVICE_TOOL_NAMES.has(name)) return callDeviceTool(args, context);
+  if (DEVICE_TOOL_NAMES.has(name)) return callDeviceTool(name, args, context);
   if (DUSK_TOOL_NAMES.has(name)) return callDuskTool(name, args, context);
   if (PAGE_TOOL_NAMES.has(name)) return callPageTool(name, args, context);
   if (SLACK_TOOL_NAMES.has(name)) return callSlackTool(name, args, context);
