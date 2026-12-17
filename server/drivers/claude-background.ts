@@ -7,9 +7,12 @@ type BackgroundFlag = "--tools" | "--no-session-persistence" | "--strict-mcp-con
 
 export const BACKGROUND_CALL_TIMEOUT_MS = 60_000;
 
-/** No extended thinking and none of the person's hooks. Claude CLI 2.1.303: only this setting keeps Haiku 5.5 from thinking;
- * MAX_THINKING_TOKENS=0 still left it thinking on about half the calls, and any --effort turns thinking back on. */
-export const BACKGROUND_SETTINGS = JSON.stringify({ alwaysThinkingEnabled: false, disableAllHooks: true });
+/** None of the person's hooks, and no extended thinking on Haiku. Claude CLI 2.1.303: only alwaysThinkingEnabled keeps
+ * Haiku 5.5 from thinking; MAX_THINKING_TOKENS=0 still left it thinking on about half the calls, and any --effort turns
+ * thinking back on. */
+function backgroundSettings(model: string): string {
+  return JSON.stringify(/haiku/i.test(model) ? { alwaysThinkingEnabled: false, disableAllHooks: true } : { disableAllHooks: true });
+}
 
 /** Isolated like a turn (no MCP servers, user or local settings) and with no built-in tools, each flag only where the CLI accepts it. */
 export function backgroundCallArgs(input: {
@@ -19,7 +22,7 @@ export function backgroundCallArgs(input: {
   /** False while DUSK_CLAUDE_INHERIT_USER_CONFIG asks for the person's own setup. */
   isolated: boolean;
 }): string[] {
-  const args = ["-p", "--model", input.model, "--output-format", input.outputFormat, "--settings", BACKGROUND_SETTINGS];
+  const args = ["-p", "--model", input.model, "--output-format", input.outputFormat, "--settings", backgroundSettings(input.model)];
   if (input.supports("--tools")) args.push("--tools", "");
   if (input.supports("--no-session-persistence")) args.push("--no-session-persistence");
   if (input.supports("--disable-slash-commands")) args.push("--disable-slash-commands");

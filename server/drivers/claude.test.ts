@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { DATA_DIR, ensureDirs, instanceConfigs, NATIVE_DIR, type AppConfig } from "../config.ts";
 import { TurnAuthenticationRefusedError, type ProviderInstance } from "../contracts.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
-import { BACKGROUND_CALL_TIMEOUT_MS, BACKGROUND_SETTINGS, backgroundCallArgs } from "./claude-background.ts";
+import { BACKGROUND_CALL_TIMEOUT_MS, backgroundCallArgs } from "./claude-background.ts";
 import {
   autoCompactWindow,
   claudeCliSupports,
@@ -3960,10 +3960,11 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   });
 
   it("passes only the background flags the installed CLI accepts", () => {
+    const HAIKU_SETTINGS = JSON.stringify({ alwaysThinkingEnabled: false, disableAllHooks: true });
     const base = { model: "claude-haiku-5-5", outputFormat: "text" as const };
     const cli = (version: [number, number, number]) => (flag: Parameters<typeof claudeCliSupports>[1]) => claudeCliSupports(version, flag);
     expect(backgroundCallArgs({ ...base, supports: cli([2, 1, 296]), isolated: true })).toEqual([
-      "-p", "--model", "claude-haiku-5-5", "--output-format", "text", "--settings", BACKGROUND_SETTINGS,
+      "-p", "--model", "claude-haiku-5-5", "--output-format", "text", "--settings", HAIKU_SETTINGS,
       "--tools", "", "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config", "--setting-sources", "project",
     ]);
     // DUSK_CLAUDE_INHERIT_USER_CONFIG keeps the person's own setup, still without tools or slash commands
@@ -3971,8 +3972,18 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(inherited).not.toContain("--strict-mcp-config");
     expect(inherited).toContain("--disable-slash-commands");
     expect(backgroundCallArgs({ ...base, supports: cli([1, 0, 100]), isolated: true })).toEqual([
-      "-p", "--model", "claude-haiku-5-5", "--output-format", "text", "--settings", BACKGROUND_SETTINGS, "--strict-mcp-config",
+      "-p", "--model", "claude-haiku-5-5", "--output-format", "text", "--settings", HAIKU_SETTINGS, "--strict-mcp-config",
     ]);
+  });
+
+  it("turns thinking off only for Haiku: a background call on a larger model keeps its own thinking", () => {
+    const settingsFor = (model: string) => {
+      const args = backgroundCallArgs({ model, outputFormat: "text", supports: () => true, isolated: true });
+      return JSON.parse(args[args.indexOf("--settings") + 1]!);
+    };
+    expect(settingsFor("claude-haiku-5-5")).toEqual({ alwaysThinkingEnabled: false, disableAllHooks: true });
+    expect(settingsFor("claude-opus-5-5")).toEqual({ disableAllHooks: true });
+    expect(settingsFor("claude-sonnet-5-5")).toEqual({ disableAllHooks: true });
   });
 
   it("never falls back to personal authentication for API-key-only helper calls", async () => {
