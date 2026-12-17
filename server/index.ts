@@ -4283,7 +4283,7 @@ const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoor
       const away = teammateAway(node.botId);
       if (away) {
         const parent = coordinator.node(node.parentId ?? "")!, root = coordinator.node(node.rootId)!;
-        const spent = coordinator.spent(node.id, teammates.carriedInto(root.threadId))!;
+        const spent = coordinator.used(node.id, teammates.carriedInto(root.threadId))!;
         return teammates.run(away, node, store.bot(parent.botId)!, parent.threadId, composed.text, actingPeople.handedOrigin(root.origin ?? OUTSIDE, node.id), spent, signal);
       }
       const group = node.groupId ? store.group(node.groupId) : undefined;
@@ -13394,7 +13394,7 @@ const workerBatches = createWorkerBatches({ startQueuedTurns: drainQueuedSends, 
 } });
 const teammates = createTeammates({ dataDir: DATA_DIR, link: deviceLink, rows: deviceBots.botsElsewhere, store, progress: (threadId) => coordinator.progress(threadId),
   start: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, false, origin, () => {}, asker), stop: (botId, threadId) => stopThreadForPerson(botId, threadId),
-  live: (botId, threadId) => threadBusy(botId, threadId) || queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId) || coordinator.awaitingAnswer(threadId) || coordinator.awaitingTeammateThreads().has(threadId) || coordinator.outstandingFor(threadId).length > 0 });
+  unsettled: (botId, threadId) => threadBusy(botId, threadId) || queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId) || coordinator.awaitingAnswer(threadId) || coordinator.awaitingTeammateThreads().has(threadId) || coordinator.outstandingFor(threadId).length > 0 });
 setInterval(() => retireDuskBotOffHome({ store, self: deviceLink.id, chosenHome: () => home?.home() ?? null, index: deviceBots.index, keepUnder: remoteThreads.keepUnder, moveTo: deviceMoves.moveDuskTo }), 2_000).unref();
 // `routines` is assigned at boot, so it is read per request.
 serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },

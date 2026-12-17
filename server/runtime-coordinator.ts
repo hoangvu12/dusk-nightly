@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import type { BeginTurnRequest, Carried, Coordinator, CoordinatorHost, CoordinatorOptions, HandoffOptions, HandoffView, HostTurnResult, LiveHandoffEdge, RoomAddress } from "./coordinator.ts";
+import type { BeginTurnRequest, Used, Coordinator, CoordinatorHost, CoordinatorOptions, HandoffOptions, HandoffView, HostTurnResult, LiveHandoffEdge, RoomAddress } from "./coordinator.ts";
 import type { WorkOrigin } from "./peer-provenance.ts";
 import { composeEnvelope, composeQuestion, composeReport, composeResume, composeRootTurn, continuationLine, envelopeNote } from "./runtime/envelope.ts";
 import { Runtime } from "./runtime/runtime.ts";
@@ -277,15 +277,15 @@ export class RuntimeCoordinator implements Coordinator {
     return { node: view(result.assignment, parent), duplicate: result.duplicate };
   }
 
-  spent(id: string, carried: Carried = { depth: 0, requests: 0 }): Carried | undefined {
+  used(id: string, carried: Used = { depth: 0, requests: 0 }): Used | undefined {
     this.ready();
     const node = this.store.get(id);
     if (!node) return undefined;
     return { depth: carried.depth + node.depth, requests: carried.requests + (this.store.get(node.rootId)?.budgets?.requests ?? 0) };
   }
 
-  carriedRefusal(id: string, carried: Carried, adding: number): string | undefined {
-    const spent = this.spent(id, carried);
+  carriedRefusal(id: string, carried: Used, adding: number): string | undefined {
+    const spent = this.used(id, carried);
     if (!spent) return undefined;
     if (spent.depth + 1 > this.limits.depth) return DEPTH;
     if (spent.requests + adding > this.limits.requests) return BUDGET;

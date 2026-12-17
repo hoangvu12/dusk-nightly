@@ -5,7 +5,7 @@ import { APPROVAL_MODES, approvalModeFor, type ApprovalMode } from "../../shared
 import type { DefaultBotFields } from "../../shared/default-bot.ts";
 import type { BotActivity } from "../../shared/wire.ts";
 import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
-import type { Carried } from "../coordinator.ts";
+import type { Used } from "../coordinator.ts";
 import type { DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
 import type { ListedRow } from "../home-index/rows.ts";
@@ -40,7 +40,6 @@ const savedRun = z.object({
 });
 type Run = z.infer<typeof savedRun>;
 
-/** A bot that lives on another of the person's Devices, as its Index row lists it. */
 export interface Teammate extends RosterMember {
   owner: string;
   device: string;
@@ -57,8 +56,7 @@ export interface TeammatesDeps {
   rows(): ListedRow[];
   store: Pick<Store, "ownBot" | "taskByThread" | "createTask" | "workThread" | "activePath">;
   start(botId: string, threadId: string, text: string, origin: WorkOrigin, asker: { botId: string; name: string }): Promise<Opened>;
-  /** Whether the work in this thread is still going: running, queued, waiting on the person or on its own teammates. */
-  live(botId: string, threadId: string): boolean;
+  unsettled(botId: string, threadId: string): boolean;
   stop(botId: string, threadId: string): Promise<void>;
   progress(threadId: string): void;
 }
@@ -105,7 +103,7 @@ export function createTeammates(deps: TeammatesDeps) {
     }
   }
 
-  async function run(to: Teammate, node: { id: string; threadId: string }, from: BotRecord, fromThreadId: string, brief: string, origin: WorkOrigin, carry: Carried, signal: AbortSignal): Promise<{ ok: boolean; text: string }> {
+  async function run(to: Teammate, node: { id: string; threadId: string }, from: BotRecord, fromThreadId: string, brief: string, origin: WorkOrigin, carry: Used, signal: AbortSignal): Promise<{ ok: boolean; text: string }> {
     try {
       await link.call(to.owner, teammateRun, { nodeId: node.id, botId: to.id, threadId: node.threadId, from: askerOf(from, fromThreadId), text: brief, origin, carried: carry });
     } catch (error) {
@@ -177,7 +175,7 @@ export function createTeammates(deps: TeammatesDeps) {
   link.handle(teammateState, async ({ nodeId }, caller) => {
     const record = handedBy(nodeId, caller.id);
     if (!record.done) {
-      if (deps.live(record.botId, record.threadId)) return { state: "running" as const };
+      if (deps.unsettled(record.botId, record.threadId)) return { state: "running" as const };
       const path = store.activePath(record.threadId);
       const ended = lastOutcome(record.since ? path.slice(path.findIndex((message) => message.id === record.since) + 1) : path);
       record.done = ended ? { ok: ended.ok, result: ended.result } : { ok: false, result: "The thread ended without a reply." };
@@ -189,12 +187,11 @@ export function createTeammates(deps: TeammatesDeps) {
 
   link.handle(teammateStop, async ({ nodeId }, caller) => {
     const record = handedBy(nodeId, caller.id);
-    if (!record.done && deps.live(record.botId, record.threadId)) await deps.stop(record.botId, record.threadId);
+    if (!record.done && deps.unsettled(record.botId, record.threadId)) await deps.stop(record.botId, record.threadId);
     return {};
   });
 
-  /** What the work running in this thread had already used on the Device that handed it here. */
-  const carriedInto = (threadId: string): Carried | undefined => [...runs.values()].findLast((record) => record.threadId === threadId && !record.done)?.carried;
+  const carriedInto = (threadId: string): Used | undefined => [...runs.values()].findLast((record) => record.threadId === threadId && !record.done)?.carried;
 
   return { elsewhere, row, offline, open, run, level: (threadId: string) => levels.get(threadId), carriedInto };
 }
