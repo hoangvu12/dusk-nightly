@@ -40,7 +40,7 @@ import type {
   TaskClosedBy, TaskOpenedBy, TaskUsage, WireBot, WireGroup,
   WireMessage, WireTask, BotProject as BotProjectRecord,
 } from "../shared/wire.ts";
-import { apartThread, movesThreadToTop, nextOpenThread } from "../shared/wire.ts";
+import { apartThread, movesThreadToTop, nextOpenThread, type BotMovedTo } from "../shared/wire.ts";
 import { parseConnectorTools } from "./connector-tools.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
 import { initialGreetingMessage } from "./initial-greeting.ts"; import { createDefaultBot, defaultBotRefusal } from "./default-bot.ts";
@@ -142,6 +142,7 @@ export { UNTITLED_TASK, UNTITLED_THREAD, threadTitleFrom, titleFromMessage, titl
 export interface BotRecord extends Omit<WireBot, "avatarUrl" | "tasks"> {
   tasks?: TaskRecord[];
   avatarUrl?: string;
+  movedTo?: BotMovedTo & { held?: string[] };
   resumeCursors: Record<string, unknown>; mainThreadChoice?: string; // mainThreadChoice ("Set as main thread") is host-only; clients get mainThreadId.
   /** Elevation journal: Full/Custom runs as Ask until Electron confirms the prepared reply; a marker surviving a restart is revoked on load. */
   approvalGrant?: {
@@ -678,7 +679,7 @@ export class Store {
 
   rememberSections(names: (string | undefined)[]) {
     try {
-      if (this.sectionList.add(names)) this.emit({ type: "sections" });
+      if (this.sectionList.addedNew(names)) this.emit({ type: "sections" });
     } catch (error) {
       if (!this.registeringInitialSections) throw error;
       console.warn(`[teams] Startup could not register team names; saved teams and shared instructions were left unchanged: ${(error as Error).message}`);

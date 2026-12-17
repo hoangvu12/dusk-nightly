@@ -50,11 +50,10 @@ describe("live browser route authorization", () => {
     const crossOrigin = await call(method, path, body, { ...remote, cookie: ownerCookie, origin: "https://attacker.invalid" });
     expect(crossOrigin.status).toBe(403);
     expect(crossOrigin.body.error).toContain("cross-origin");
-    // The fixture names an agent-browser that is not there, so with the built-in browser on the first gate met is the missing engine.
     expect((await call("PATCH", "/api/config", { features: { browser: true } })).status).toBe(200);
-    const onByDefault = await call(method, path, body, { ...remote, cookie: ownerCookie });
-    expect(onByDefault.status).toBe(503);
-    expect(onByDefault.body.error).toContain("Install the browser");
+    const noEngine = await call(method, path, body, { ...remote, cookie: ownerCookie });
+    expect(noEngine.status).toBe(503);
+    expect(noEngine.body.error).toContain("Install the browser");
     expect((await call("PATCH", "/api/config", { features: { browser: false } })).status).toBe(200);
     const owner = await call(method, path, body, { ...remote, cookie: ownerCookie });
     expect(owner.status).toBe(409);

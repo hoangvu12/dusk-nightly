@@ -42,7 +42,7 @@ beforeAll(async () => {
   expect((await api(serverA, "PUT", "/api/home", { home: serverA.id })).status).toBe(200);
   scout = (await api(laptopC, "POST", "/api/bots", { name: "Scout" })).body.bot;
   duskBot = (await ownBots(serverA)).find((bot) => bot.defaultBot)!;
-  expect((await api(serverA, "PATCH", `/api/bots/${duskBot.id}`, { approvalMode: "ask", applyToAllThreads: true, memoryUpkeep: false, computer: "off" })).status).toBe(200);
+  expect((await api(serverA, "PATCH", `/api/bots/${duskBot.id}`, { approvalMode: "ask", applyToAllThreads: true })).status).toBe(200);
   await vi.waitFor(async () => {
     if (!(await api(serverA, "GET", "/api/bots?messages=0")).body.bots.some((bot: { id: string }) => bot.id === scout.id)) throw new Error("Scout is not listed on Home yet");
   }, { timeout: 20_000, interval: 100 });
@@ -55,23 +55,31 @@ afterAll(async () => {
 }, 60_000);
 
 describe("dusk_action", () => {
-  it("adds an SSH computer only after the person approves the card naming it", async () => {
-    const turn = duskBotTurn("T30-SSH", [
+  it("is refused adding an SSH computer, which takes a secret, and told where the person does it", async () => {
+    const [found, refused] = await duskBotTurn("T30-SSH", [
       { tool: "dusk_action", arguments: { search: "add ssh computer" } },
-      { tool: "dusk_action", arguments: { action: "computer-host.add-ssh", input: { kind: "ssh", name: "Build box", address: "me@10.0.0.9", login: "key", secret: KEY } } },
+      { tool: "dusk_action", arguments: { action: "computer-host.add-ssh", input: { kind: "ssh", name: "Build box", address: "me@10.0.0.9", login: "key", secret: KEY } }, expectError: true },
+    ]);
+    expect(found).toContain("computer-host.add-ssh: Add an SSH computer (the person's to do, in Settings → Computer → Add a computer");
+    expect(refused).toContain("is the person's to do, never a bot's");
+    expect(refused).toContain("Settings → Computer → Add a computer");
+    expect(await openCard()).toBeUndefined();
+    expect(await computers()).not.toContain("Build box");
+  }, 120_000);
+
+  it("turns a bot's browser on only after the person approves the card naming that bot", async () => {
+    const turn = duskBotTurn("T30-BROWSER-ON", [
+      { tool: "dusk_action", arguments: { action: "bot.set-browser", input: { id: scout.id, browser: true } } },
     ]);
     await expect.poll(openCard, { timeout: 60_000 }).toBeDefined();
     const card = (await openCard())!;
-    expect(card.title).toBe("Add an SSH computer");
-    expect(card.subtitle).toContain("name: \"Build box\"");
-    expect(card.subtitle).toContain("address: \"me@10.0.0.9\"");
-    expect(card.subtitle).not.toContain("fake");
-    expect(await computers()).not.toContain("Build box");
+    expect(card.title).toBe("Turn a bot's browser on or off");
+    expect(card.subtitle).toContain("bot: Scout");
+    expect(card.subtitle).not.toContain(scout.id);
     expect((await api(serverA, "POST", `/api/threads/${duskBot.threadId}/respond`, { requestId: card.requestId, behavior: "allow" })).status).toBeLessThan(300);
-    const [found, added] = await turn;
-    expect(found).toContain("computer-host.add-ssh: Add an SSH computer (asks the person first");
-    expect(added).toContain("Add an SSH computer: done.");
-    expect(await computers()).toContain("Build box");
+    const [on] = await turn;
+    expect(on).toContain("Turn a bot's browser on or off: done.");
+    expect((await ownBots(laptopC)).find((bot) => bot.id === scout.id)).toMatchObject({ browser: true });
   }, 120_000);
 
   it("renames a thread on another Device at once, with no card", async () => {

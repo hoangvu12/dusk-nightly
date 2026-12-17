@@ -13,6 +13,12 @@ import type { RequestAuth } from "../request-auth.ts";
 const MAX_ANSWER = 6_000;
 const HIDDEN_FIELDS: ReadonlySet<string> = new Set(["secret", "base64"]);
 
+export type NamedKind = "bot" | "room" | "conversation" | "computer" | "device" | "engine account";
+const NAMED_BY_SEGMENT: Readonly<Record<string, NamedKind>> = {
+  bots: "bot", "bot-moves": "bot", "device-moves": "bot", groups: "room", threads: "conversation", tasks: "conversation",
+  computers: "computer", devices: "device", instances: "engine account",
+};
+
 const bodySchema = z.union([
   z.strictObject({ search: z.string().min(1).max(200) }),
   z.strictObject({ action: z.string().min(1).max(80), input: z.record(z.string(), z.unknown()).default({}), device: z.string().min(1).max(128).optional() }),
@@ -23,6 +29,7 @@ export interface DuskActionsDeps {
   workspaceMoving(): boolean;
   actingAs(threadId: string, generation: string): { auth: RequestAuth; person: boolean } | { refused: string };
   device(nameOrId: string): { id: string; name: string } | undefined;
+  nameOf(kind: NamedKind, id: string): string | undefined;
   answer(auth: RequestAuth, call: RouteCall): Promise<RouteAnswer>;
   decided(row: { threadId: string; botId: string; botName: string; tool: string; summary: string; asked?: Exclude<AskFirstOutcome, "deny"> }): void;
 }
@@ -41,6 +48,7 @@ export interface DuskActionsContext {
 
 const NOT_ALLOWED = "The person did not allow this, so nothing changed. Do not ask again in chat unless they bring it up.";
 const shown = (name: string, value: unknown) => `${name}: ${HIDDEN_FIELDS.has(name) ? "(hidden)" : JSON.stringify(value).slice(0, 300)}`;
+const kindsByParam = (path: string) => new Map([...path.matchAll(/\/([\w-]+)\/:(\w+)/g)].flatMap(([, segment, param]) => NAMED_BY_SEGMENT[segment!] ? [[param!, NAMED_BY_SEGMENT[segment!]!] as const] : []));
 const answerText = (answer: RouteAnswer) => (typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body)).slice(0, MAX_ANSWER);
 const errorOf = (answer: RouteAnswer) => {
   const error = (answer.body as { error?: unknown } | null)?.error;
@@ -72,7 +80,13 @@ export function createDuskActions(deps: DuskActionsDeps) {
       if (refused) return ctx.json(ctx.res, 403, { error: refused });
       const writes = action.method !== "GET";
       if (writes && deps.workspaceMoving()) return ctx.json(ctx.res, 409, { error: "dusk bot is moving or restoring this workspace; try again when it is done." });
-      const change = [...Object.entries(input.data).map(([name, value]) => shown(name, value)), ...(device ? [`on: ${device.name}`] : [])].join("\n");
+      const kinds = kindsByParam(action.path);
+      const line = (name: string, value: unknown) => {
+        const kind = kinds.get(name);
+        const named = kind && typeof value === "string" ? deps.nameOf(kind, value) : undefined;
+        return named ? `${kind}: ${named}` : shown(name, value);
+      };
+      const change = [...Object.entries(input.data).map(([name, value]) => line(name, value)), ...(device ? [`on: ${device.name}`] : [])].join("\n");
       const asked = action.asksFirst(input.data) ? await ctx.ask({ tool: DUSK_ACTION_CARD, subject: action.title, change }) : undefined;
       if (asked === "deny") return ctx.json(ctx.res, 403, { error: NOT_ALLOWED });
       const answer = await deps.answer(acting.auth, routeCall(action, input.data, device?.id));

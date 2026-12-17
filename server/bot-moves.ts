@@ -22,18 +22,17 @@ export interface BotMovesDeps {
 }
 
 type Team = BotMovedTo["team"];
-/** What the move switched off here, by key ("routine:<id>"), to switch back on if it stops. */
-type Held = BotMovedTo & { held?: string[] };
+type Held = NonNullable<BotRecord["movedTo"]>;
 
 /** Why this bot takes no turn here, or null. */
-export function botMoveRefusal(bot: Pick<BotRecord, "name"> & { movedTo?: BotMovedTo } | null | undefined): string | null {
+export function botMoveRefusal(bot: Pick<BotRecord, "name" | "movedTo"> | null | undefined): string | null {
   const moved = bot?.movedTo;
   if (!moved) return null;
   return moved.state === "moved" ? `${bot!.name} lives in ${moved.team.name} now.` : `${bot!.name} is moving to ${moved.team.name}. It's ready there in a moment.`;
 }
 
 /** A turn of this bot starts here only while it is not moving or moved. */
-export function assertBotHere(bot: Pick<BotRecord, "name"> & { movedTo?: BotMovedTo } | null | undefined): void {
+export function assertBotHere(bot: Pick<BotRecord, "name" | "movedTo"> | null | undefined): void {
   const said = botMoveRefusal(bot);
   if (said) throw Object.assign(new Error(said), { status: 409, code: "moved" });
 }
@@ -51,7 +50,6 @@ export function createBotMoves(deps: BotMovesDeps) {
     else if (kind === "webhook") deps.webhooks()?.update(id, { enabled: on });
     else if (kind === "app-event") await deps.appEvents()?.update(id, { enabled: on });
   }
-  const movedOf = (bot: BotRecord | null | undefined): Held | undefined => (bot as (BotRecord & { movedTo?: Held }) | null | undefined)?.movedTo;
   const cancelWaits = (botId: string) => {
     const waits = deps.waits();
     for (const wait of waits?.all() ?? []) if (wait.botId === botId) waits!.cancel(wait.id, botId);
@@ -64,44 +62,44 @@ export function createBotMoves(deps: BotMovesDeps) {
       const bot = deps.store.bot(botId);
       if (!bot) return { refused: "This bot is no longer here." };
       if (bot.defaultBot && !deps.duskMoves) return { refused: `${bot.name} stays here: everyone on a team gets their own.` };
-      const held = movedOf(bot);
+      const held = bot.movedTo;
       if (held?.state === "moved") return held.team.id === team.id ? { movedTo: held } : { refused: botMoveRefusal(bot)! };
       if (held && held.team.id !== team.id) return { refused: botMoveRefusal(bot)! };
       if (!held && deps.busy(botId)) return { busy: bot.name };
       const off = held?.held ?? [];
       const next: Held = { team, state: "moving", at: held?.at ?? now(), held: off };
-      deps.store.patchBot(botId, { movedTo: next } as Partial<BotRecord>);
+      deps.store.patchBot(botId, { movedTo: next });
       for (const automation of automations(botId)) {
         if (!automation.on) continue;
         // Kept before it is switched off, so a stop half-way still switches it back on.
         if (!off.includes(automation.key)) off.push(automation.key);
-        deps.store.patchBot(botId, { movedTo: { ...next, held: [...off] } } as Partial<BotRecord>);
+        deps.store.patchBot(botId, { movedTo: { ...next, held: [...off] } });
         await switchTo(automation.key, false);
       }
       cancelWaits(botId);
-      return { movedTo: movedOf(deps.store.bot(botId))! };
+      return { movedTo: deps.store.bot(botId)?.movedTo! };
     },
     /** The move stopped before the bot arrived: it is here again as it was, its automations back on. */
     async release(botId: string): Promise<{ released: true } | { refused: string }> {
       const bot = deps.store.bot(botId);
-      const held = movedOf(bot);
+      const held = bot?.movedTo;
       if (!bot || !held) return { released: true };
       if (held.state === "moved") return { refused: botMoveRefusal(bot)! };
       for (const key of held.held ?? []) await switchTo(key, true);
-      deps.store.patchBot(botId, { movedTo: undefined } as Partial<BotRecord>);
+      deps.store.patchBot(botId, { movedTo: undefined });
       return { released: true };
     },
     /** The bot lives in the team now: archived here as the line that opens it there, its routines and waits gone from here. */
     moved(botId: string, team: Team): { movedTo: Held } | { refused: string } {
       const bot = deps.store.bot(botId);
-      const held = movedOf(bot);
+      const held = bot?.movedTo;
       if (!bot || !held || held.team.id !== team.id) return { refused: "This bot is not moving to that team." };
       if (held.state !== "moved") {
         deps.routines()?.removeForBot(botId);
         cancelWaits(botId);
-        deps.store.patchBot(botId, { movedTo: { ...held, state: "moved", at: now() }, hidden: true } as Partial<BotRecord>);
+        deps.store.patchBot(botId, { movedTo: { ...held, state: "moved", at: now() }, hidden: true });
       }
-      return { movedTo: movedOf(deps.store.bot(botId))! };
+      return { movedTo: deps.store.bot(botId)?.movedTo! };
     },
   };
 }

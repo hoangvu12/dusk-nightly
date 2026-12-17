@@ -163,7 +163,6 @@ it("shows each report's status on the message that sent it, and once the team fi
   expect(questions.at(-1)!.body.ids.sort()).toEqual(["report-1", "report-2"]);
   expect(questions.at(-1)!.body.installId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
   expect(questions.every((question) => !question.signed)).toBe(true);
-  // The team marks both fixed in a release this server includes.
   Object.assign(team, { status: "fixed", fixedIn: RELEASE_IN_THIS_BUILD });
   const line = `notice: Fixed in ${RELEASE_IN_THIS_BUILD}. Want to try again?`;
   await until(async () => (await rows()).filter((row) => row.kind === "activity" && row.tool?.name === line).length === 2, 20_000);

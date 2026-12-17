@@ -1,11 +1,10 @@
-import { readFileSync } from "node:fs";
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
 import type { DeviceSettings, DevicesView, WireDevice } from "../../shared/device-link.ts";
-import { writeFileAtomicIfChanged } from "../atomic.ts";
+import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
 import { json, readBody } from "../harness/http.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import { DeviceLinkError, deviceIdentity, deviceSettings, linkRoute, type LinkCaller, type LinkRoute } from "./route.ts";
@@ -51,13 +50,7 @@ function linkPort(): number {
   return Number.isInteger(port) && port > 0 && port < 65_536 ? port : DEFAULT_LINK_PORT;
 }
 
-function loadSaved(file: string): z.infer<typeof savedSchema> {
-  try {
-    return savedSchema.parse(JSON.parse(readFileSync(file, "utf8")));
-  } catch {
-    return savedSchema.parse({});
-  }
-}
+const loadSaved = (file: string): z.infer<typeof savedSchema> => readSavedStateOrEmpty(file, savedSchema, savedSchema.parse({}));
 
 function errorText(body: unknown): string | null {
   const error = body && typeof body === "object" ? Reflect.get(body, "error") : undefined;

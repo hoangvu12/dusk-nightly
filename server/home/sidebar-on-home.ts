@@ -104,8 +104,8 @@ export function startSidebarOnHome(deps: {
 
   store.keepSectionsIn({
     read: () => (ownedHere() ? FILE_SECTIONS.read() : mirrored()),
-    add(added) {
-      if (ownedHere()) return FILE_SECTIONS.add(added);
+    addedNew(added) {
+      if (ownedHere()) return FILE_SECTIONS.addedNew(added);
       const here = mirrored();
       const fresh = added.map((one) => one?.trim() ?? "").filter((one) => one && !here.includes(one));
       if (!fresh.length) return false;

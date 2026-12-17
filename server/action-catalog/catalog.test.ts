@@ -78,6 +78,7 @@ describe("the Action catalog", () => {
     expect(personOnly("POST", "/api/bots/:id/respond")).toBe(true);
     expect(personOnly("POST", "/api/bots/:id/secret-cards/:messageId/save")).toBe(true);
     expect(personOnly("POST", "/api/logins")).toBe(true);
+    expect(personOnly("POST", "/api/computers")).toBe(true);
     expect(personOnly("POST", "/api/bots/:id/computer/control")).toBe(true);
     expect(personOnly("POST", "/api/bots/:id/computer/join")).toBe(true);
     expect(personOnly("POST", "/api/bots/:id/browser/action")).toBe(true);

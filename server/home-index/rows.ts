@@ -15,7 +15,13 @@ export type ThreadRow = z.infer<typeof threadRow>;
 export const ownRows = z.object({ bots: z.array(listedRow), groups: z.array(listedRow), threads: z.array(threadRow) });
 export type OwnRows = z.infer<typeof ownRows>;
 
+const botRow = owned.extend({
+  defaultBot: z.object({ person: z.string().optional() }).passthrough().optional(),
+  movedTo: z.object({ state: z.enum(["moving", "moved"]) }).passthrough().optional(),
+}).passthrough();
+
 export const indexView = ownRows.extend({
+  bots: z.array(botRow),
   version: z.number(),
   devices: z.array(deviceRow),
   order: z.array(z.string()),

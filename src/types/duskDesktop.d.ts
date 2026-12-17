@@ -589,7 +589,7 @@ const __APP_VERSION__: string;
       openAtLogin?: {
         state(): Promise<{ available: boolean; on: boolean }>;
         set(on: boolean): Promise<{ available: boolean; on: boolean }>;
-        /** Changed from anywhere: this switch, the app menu, or this computer's own server. Older apps lack it. */
+        /** Changed from anywhere: this switch, the app menu, or this computer's own server. */
         onChanged?(cb: (state: { available: boolean; on: boolean }) => void): () => void;
       };
       /** An AppImage's entry in this computer's app menu. `available`: false anywhere else (and with the .deb installed). */

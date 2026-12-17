@@ -90,9 +90,8 @@ export function changeEmptySection(name: string, nextName: string | null): void 
 
 export interface SectionList {
   read(): string[];
-  /** True when one of `names` was new. */
-  add(names: (string | undefined)[]): boolean;
+  addedNew(names: (string | undefined)[]): boolean;
   change(name: string, nextName: string | null): void;
 }
 
-export const FILE_SECTIONS: SectionList = { read: readSections, add: ensureSections, change: changeEmptySection };
+export const FILE_SECTIONS: SectionList = { read: readSections, addedNew: ensureSections, change: changeEmptySection };

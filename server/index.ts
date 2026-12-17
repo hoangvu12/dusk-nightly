@@ -13682,6 +13682,16 @@ const duskActions = createDuskActions({ refusal: ownerControl, workspaceMoving: 
     return session ? { auth: { kind: "session", session, via: "bearer", scopes: session.scopes }, person: true } : { refused: "No one person's own request started this turn, so it acts for nobody on this team. Tell the person what to do in the app." };
   },
   device: (wanted) => deviceLink.devices().find((device) => device.id === wanted || device.name.toLowerCase() === wanted.toLowerCase()),
+  nameOf(kind, id) {
+    const view = deviceBots.index.lastRead();
+    const listed = (rows: readonly { id: string; name?: unknown }[] | undefined) => { const name = rows?.find((row) => row.id === id)?.name; return typeof name === "string" ? name : undefined; };
+    if (kind === "bot") return store.bot(id)?.name ?? listed(view?.bots);
+    if (kind === "room") return store.group(id)?.name ?? listed(view?.groups);
+    if (kind === "conversation") { const bot = store.botByThread(id); return (bot && store.taskByThread(bot.id, id)?.title) ?? view?.threads.find((row) => row.id === id)?.title; }
+    if (kind === "computer") return computers.computerName(id);
+    if (kind === "device") return deviceLink.devices().find((device) => device.id === id)?.name;
+    return registry.get(id)?.displayName;
+  },
   decided: ({ asked, ...row }) => appendDecision(DATA_DIR, { ...row, decision: asked === "allow" ? "user-approved" : "auto-approved", source: asked === "allow" ? "user" : asked === "allowed-by-full-access" ? "full-access" : "level" }) }); const botSkillManage = createBotSkillManage({ bots: () => store.bots, refusal: ownerControl });
 // after the save's own reload of cfg, which the same tick finishes
 onConfigSaved(() => { setImmediate(() => settingsSync.touch()); });

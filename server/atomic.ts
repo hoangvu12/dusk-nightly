@@ -14,6 +14,8 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import type { z } from "zod";
+
 import { withRoom } from "./disk-room.ts";
 
 export type AtomicWriteOptions = {
@@ -137,5 +139,21 @@ export class OwnedFile {
     writeFileAtomic(this.path, text, this.options);
     this.last = text;
     return true;
+  }
+}
+
+export function readSavedStateOrEmpty<T>(path: string, schema: z.ZodType<T>, empty: T): T {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return empty;
+    throw error;
+  }
+  try {
+    return schema.parse(JSON.parse(text));
+  } catch (error) {
+    console.error(`${path} could not be read, so it starts empty: ${error instanceof Error ? error.message : String(error)}`);
+    return empty;
   }
 }

@@ -1,9 +1,8 @@
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
 import type { HomeView } from "../../shared/home.ts";
-import { writeFileAtomicIfChanged } from "../atomic.ts";
+import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
 import type { DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
@@ -34,13 +33,7 @@ const stateSchema = z.object({
 });
 type State = z.infer<typeof stateSchema>;
 
-function load(file: string): State {
-  try {
-    return stateSchema.parse(JSON.parse(readFileSync(file, "utf8")));
-  } catch {
-    return stateSchema.parse({});
-  }
-}
+const load = (file: string): State => readSavedStateOrEmpty(file, stateSchema, stateSchema.parse({}));
 
 export const savedHome = (dataDir: string): string | null => load(join(dataDir, "home.json")).home;
 

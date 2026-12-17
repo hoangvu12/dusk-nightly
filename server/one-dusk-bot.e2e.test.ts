@@ -1,3 +1,6 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
@@ -28,6 +31,8 @@ async function opened(server: LinkedServer, botId: string, threadId: string): Pr
   return { bot: answer.body.bot, texts: (answer.body.bot.messages as Array<{ text?: string }>).map((message) => message.text ?? "") };
 }
 const texts = async (server: LinkedServer, botId: string, threadId: string) => (await opened(server, botId, threadId)).texts;
+const devices = async (server: LinkedServer): Promise<Array<{ id: string; online: boolean }>> => (await api(server, "GET", "/api/devices")).body.devices;
+const failedMoves = (server: LinkedServer) => readFileSync(server.logPath, "utf8").split("\n").filter((line) => line.startsWith("device move: ") && line.includes(" did not move to "));
 
 beforeAll(async () => {
   linked = await launchLinkedServers(["home", "laptop-c", "server-a"]);
@@ -100,13 +105,35 @@ describe("one dusk bot, on Home", () => {
     expect((await ownRecords(home)).find((bot) => bot.id === nova.id)?.tasks?.map((task) => task.threadId)).not.toContain(threadId);
   }, 180_000);
 
-  it("moves the dusk bot, with its chats, to a cleaned-up Device chosen as the new Home", async () => {
+  it("moves the dusk bot, with its chats, to a cleaned-up Device chosen as the new Home, trying again only once that Device has been away", async () => {
     const homeChat = `Water the basil ${Date.now()}`;
     const ownThread = (await ownRecords(home)).find((bot) => bot.id === homeDusk)!.threadId;
     expect((await api(home, "POST", `/api/bots/${homeDusk}/messages`, { text: homeChat, threadId: ownThread })).status).toBeLessThan(300);
     await expect.poll(() => texts(home, homeDusk, ownThread), POLL).toContain(homeChat);
 
+    const laptopCBots = join(laptopC.dataDir, "bots.json");
+    const before = readFileSync(laptopCBots, "utf8");
+    const tailnet = join(dirname(dirname(laptopC.dataDir)), "tailnet.json");
+    const laptopCOnline = (online: boolean) => {
+      const { nodes } = JSON.parse(readFileSync(tailnet, "utf8")) as { nodes: Array<{ host: string; online?: boolean }> };
+      writeFileSync(tailnet, JSON.stringify({ nodes: nodes.map((node) => (node.host === laptopC.host ? { ...node, online } : node)) }));
+    };
+    const homeRecord = (JSON.parse(readFileSync(join(home.dataDir, "bots.json"), "utf8")) as Listed[]).find((bot) => bot.id === homeDusk)!;
+    await laptopC.stop();
+    writeFileSync(laptopCBots, JSON.stringify([...JSON.parse(before), { ...homeRecord, defaultBot: undefined, chiefOfStaff: undefined, name: "Same id" }]));
+    await laptopC.start();
+    await expect.poll(async () => (await devices(home)).find((device) => device.id === laptopC.id)?.online, POLL).toBe(true);
+
     expect((await api(home, "PUT", "/api/home", { home: laptopC.id })).status).toBe(200);
+    await expect.poll(async () => (await api(home, "GET", `/api/device-moves/${homeDusk}`)).body.move, { ...POLL, timeout: 60_000 }).toMatchObject({ state: "failed" });
+    await new Promise((resolve) => setTimeout(resolve, 8_000));
+    expect(failedMoves(home)).toHaveLength(1);
+
+    expect((await api(laptopC, "DELETE", `/api/bots/${homeDusk}`)).status).toBeLessThan(300);
+    expect(failedMoves(home)).toHaveLength(1);
+    laptopCOnline(false);
+    await expect.poll(async () => (await devices(home)).find((device) => device.id === laptopC.id)?.online, POLL).toBe(false);
+    laptopCOnline(true);
 
     await expect.poll(async () => (await ownRecords(laptopC)).filter((bot) => bot.defaultBot).map((bot) => bot.id), { ...POLL, timeout: 90_000 }).toEqual([homeDusk]);
     for (const server of [home, laptopC, serverA]) {

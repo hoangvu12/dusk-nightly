@@ -10,7 +10,7 @@ import { createAutoComputer, probeBox, type Trouble } from "./auto-computer.ts";
 import { createE2bComputers, type SandboxPlan } from "./e2b-computers.ts";
 import { installKeyWithPassword } from "./ssh-password.ts";
 import { createComputerChoice } from "./computer-choice.ts";
-import { writeFileAtomicIfChanged } from "../atomic.ts";
+import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
 import type { SharedDoc } from "../home/docs.ts";
 import type { HomeVault } from "../home/vault.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
@@ -105,13 +105,7 @@ export function startComputers(deps: ComputersDeps) {
   const file = join(deps.dataDir, "computers.json");
   const sshDir = join(deps.dataDir, VPS_SSH_DIR);
 
-  const load = (): List => {
-    try {
-      return listSchema.parse(JSON.parse(readFileSync(file, "utf8")));
-    } catch {
-      return listSchema.parse({});
-    }
-  };
+  const load = (): List => readSavedStateOrEmpty(file, listSchema, listSchema.parse({}));
   const save = (list: List) => writeFileAtomicIfChanged(file, `${JSON.stringify(list, null, 2)}\n`);
   const secretOf = (computerId: string): string | null => {
     try { return deps.homeStore.find(secretLabel({ id: computerId }), VAULT_OWNER)?.value ?? null; }
@@ -249,7 +243,7 @@ export function startComputers(deps: ComputersDeps) {
 
   let settling: Promise<void> | null = null;
   const sandboxPlan = (computerId: string, botId: string): SandboxPlan => {
-    const bot = deps.store.bot(botId) as (BotRecord & { movedTo?: unknown }) | null | undefined;
+    const bot = deps.store.bot(botId);
     if (!bot) return "remove";
     if (bot.movedTo) return "leave";
     const onCloud = bot.computer === undefined || bot.computer === "cloud";
@@ -337,5 +331,5 @@ export function startComputers(deps: ComputersDeps) {
     return json(res, removed.status, removed.body);
   };
 
-  return { doc, routes, choice: choice.route };
+  return { doc, routes, choice: choice.route, computerName: (computerId: string) => current().computers.find((one) => one.id === computerId)?.name };
 }

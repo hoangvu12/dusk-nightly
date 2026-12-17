@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 // Spied, not replaced: every call still reaches the real filesystem, and the
 // tests can count the fsyncs and reads a save costs. The shared test setup
@@ -24,7 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("node:fs", { spy: true });
 vi.resetModules();
 const spied = await import("node:fs");
-const { renameWithRetry, writeFileAtomic, writeFileAtomicIfChanged } = await import("./atomic.ts");
+const { readSavedStateOrEmpty, renameWithRetry, writeFileAtomic, writeFileAtomicIfChanged } = await import("./atomic.ts");
 
 describe("writeFileAtomic", () => {
   let dir: string;
@@ -248,5 +249,27 @@ describe("renameWithRetry", () => {
       expect(() => renameWithRetry("a.tmp", "a", stub.rename)).toThrow(new RegExp(code));
       expect(stub.calls).toBe(1);
     }
+  });
+});
+
+describe("readSavedStateOrEmpty", () => {
+  const schema = z.record(z.string(), z.number());
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "dusk-saved-")); });
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }); vi.restoreAllMocks(); });
+
+  it("reads what was saved, and empty with nothing said when there is no file yet", () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    writeFileSync(join(dir, "saved.json"), '{"a":1}');
+    expect(readSavedStateOrEmpty(join(dir, "saved.json"), schema, {})).toEqual({ a: 1 });
+    expect(readSavedStateOrEmpty(join(dir, "none.json"), schema, {})).toEqual({});
+    expect(said).not.toHaveBeenCalled();
+  });
+
+  it("says which file it couldn't read when the file is damaged", () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    writeFileSync(join(dir, "moves.json"), '{"a":');
+    expect(readSavedStateOrEmpty(join(dir, "moves.json"), schema, {})).toEqual({});
+    expect(said).toHaveBeenCalledWith(expect.stringContaining(join(dir, "moves.json")));
   });
 });

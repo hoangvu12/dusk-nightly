@@ -2,12 +2,11 @@ import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync 
 import { join } from "node:path";
 import { z } from "zod";
 
-import type { BotMovedTo } from "../../shared/wire.ts";
-import { writeFileAtomic } from "../atomic.ts";
+import { readSavedStateOrEmpty, writeFileAtomic } from "../atomic.ts";
 import type { DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
 import type { RoutineManager } from "../routines.ts";
-import type { BotRecord, Store } from "../store.ts";
+import type { Store } from "../store.ts";
 import { moveInRefusal } from "../team-move-in.ts";
 import { moveAbandon, moveBegin, moveDone, movePart, moveRequest } from "./link-routes.ts";
 import { openSelfApi, type SelfApi, type SelfSessions } from "./self-api.ts";
@@ -43,10 +42,7 @@ function refusal(bot: string, method: string, route: string): string | null {
 export function startReceiving(deps: ReceiveDeps): void {
   const file = join(deps.dataDir, "device-moves-in.json");
   const staging = join(deps.dataDir, "tmp", "device-move");
-  const read = (): Record<string, Arrival> => {
-    try { return fileSchema.parse(JSON.parse(readFileSync(file, "utf8"))); } catch { return {}; }
-  };
-  const arrivals = read();
+  const arrivals: Record<string, Arrival> = readSavedStateOrEmpty(file, fileSchema, {});
   const save = () => writeFileAtomic(file, `${JSON.stringify(arrivals)}\n`, { mode: 0o600 });
   const apis = new Map<string, SelfApi>();
   const selfName = () => deps.link.devices().find((device) => device.self)?.name ?? "this device";
@@ -66,7 +62,7 @@ export function startReceiving(deps: ReceiveDeps): void {
   };
 
   function remove(bot: string): void {
-    const held = deps.store.bot(bot) as (BotRecord & { movedTo?: BotMovedTo }) | null | undefined;
+    const held = deps.store.bot(bot);
     if (held?.movedTo?.state === "moving" && held.movedTo.team.id === deps.link.id) deps.store.deleteBot(bot);
     closeApi(bot);
     for (const name of readdirSync(staging, { withFileTypes: true }).filter((entry) => entry.name.startsWith(`${bot}-`))) rmSync(join(staging, name.name), { force: true });
@@ -86,7 +82,7 @@ export function startReceiving(deps: ReceiveDeps): void {
 
   deps.link.handle(moveBegin, async ({ bot }, caller) => {
     if (arrivals[bot]?.state === "arriving" && arrivals[bot].from === caller.id) return {};
-    const held = deps.store.bot(bot) as (BotRecord & { movedTo?: BotMovedTo }) | null | undefined;
+    const held = deps.store.bot(bot);
     const leftBehindByEarlierMoveOut = held?.movedTo?.state === "moved";
     if (leftBehindByEarlierMoveOut) deps.store.deleteBot(bot);
     else if (held) throw new DeviceLinkError(409, `${selfName()} already has this bot.`);
@@ -118,7 +114,7 @@ export function startReceiving(deps: ReceiveDeps): void {
     let parsed: unknown = null;
     try { parsed = JSON.parse(text); } catch { parsed = null; }
     if (method === "POST" && route === "/api/bots" && response.ok) {
-      deps.store.patchBot(bot, { movedTo: { team: { id: deps.link.id, name: selfName() }, state: "moving", at: Date.now() } } as Partial<BotRecord>);
+      deps.store.patchBot(bot, { movedTo: { team: { id: deps.link.id, name: selfName() }, state: "moving", at: Date.now() } });
     }
     return { status: response.status, body: parsed };
   });
@@ -135,7 +131,7 @@ export function startReceiving(deps: ReceiveDeps): void {
       const routine = id ? routines?.listRoutines().find((held) => held.id === id && held.botId === bot) : undefined;
       if (routine && !routine.enabled && routines!.update(routine.id, { enabled: true })) switched++;
     }
-    deps.store.patchBot(bot, { movedTo: undefined } as Partial<BotRecord>);
+    deps.store.patchBot(bot, { movedTo: undefined });
     arrivals[bot] = { ...arrival!, state: "done", at: Date.now() };
     save();
     closeApi(bot);

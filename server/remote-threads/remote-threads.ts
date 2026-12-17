@@ -1,10 +1,10 @@
-import { readFileSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
 import { DEVICE_THREAD_CARD } from "../../shared/ask-first.ts";
 import type { AskFirstOutcome, AskFirstRequest } from "../ask-first.ts";
-import { writeFileAtomicIfChanged } from "../atomic.ts";
+import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
 import { botMoveRefusal } from "../bot-moves.ts";
 import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
@@ -78,13 +78,7 @@ export interface RemoteThreadsDeps {
   roomReply(groupId: string, threadId: string, botId: string, text: string): boolean;
 }
 
-function load(file: string): z.infer<typeof savedSchema> {
-  try {
-    return savedSchema.parse(JSON.parse(readFileSync(file, "utf8")));
-  } catch {
-    return savedSchema.parse({});
-  }
-}
+const load = (file: string): z.infer<typeof savedSchema> => readSavedStateOrEmpty(file, savedSchema, savedSchema.parse({}));
 
 function lastOutcome(path: readonly Message[]): { messageId: string; ok: boolean; result: string } | null {
   const sent = path.findLastIndex((message) => message.role === "user");

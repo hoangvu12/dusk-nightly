@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 
 import { defaultBotPerson } from "../shared/default-bot.ts";
-import type { BotMovedTo } from "../shared/wire.ts";
 import type { HomeIndex } from "./home-index/device.ts";
 import type { HostedBot } from "./remote-threads/persona.ts";
 import type { BotRecord, Store } from "./store.ts";
@@ -19,11 +18,11 @@ export function retireDuskBotOffHome(deps: {
   const { store } = deps;
   const home = deps.chosenHome();
   if (!home || !homeElsewhere(home, deps.self)) return;
-  const own = store.bots.find((bot) => bot.defaultBot && !defaultBotPerson(bot) && !(bot as BotRecord & { movedTo?: BotMovedTo }).movedTo);
+  const own = store.bots.find((bot) => bot.defaultBot && !defaultBotPerson(bot) && !bot.movedTo);
   if (!own) return;
   const view = deps.index.lastRead();
   if (!view || deps.index.gap()) return;
-  const homeDusk = view.bots.find((row) => row.owner === home && row.defaultBot && !(row.defaultBot as { person?: string }).person);
+  const homeDusk = view.bots.find((row) => row.owner === home && row.defaultBot && !defaultBotPerson(row));
   if (!homeDusk) {
     if (view.devices.some((device) => device.id === home)) deps.moveTo(own.id, home);
     return;
