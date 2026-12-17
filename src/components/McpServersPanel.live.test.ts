@@ -11,6 +11,7 @@ vi.mock("@/state/store", () => ({
   useStore: () => ({ state: { config: null }, dispatch: vi.fn() }),
 }));
 vi.mock("./ConfirmDialog", () => ({ askConfirm: async () => true }));
+vi.mock("./ClaudeCodeSwitches", () => ({ ClaudeCodeSwitches: () => null }));
 import { publishLiveFrame } from "@/lib/live-events";
 import { McpServersPanel } from "./McpServersPanel";
 
