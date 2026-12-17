@@ -118,7 +118,7 @@ it("shows a UI card in a bot's own conversation, refuses it in a room, and a tap
     const sendId = "ui-tap-0123456789";
     const tap = { threadId: bot.threadId, sendId, uiAction: { messageId: created.messageId, componentId: "book", version: 1 } };
     expect(await api("POST", `/api/bots/${bot.id}/messages`, { ...tap, uiAction: { ...tap.uiAction, version: 2 } }, 409))
-      .toEqual({ error: "This card changed. Check it and tap again." });
+      .toEqual({ error: "This card changed. Check it and tap again.", message: expect.objectContaining({ id: created.messageId, ui: expect.objectContaining({ version: 1 }) }) });
     expect(await api("POST", `/api/bots/${bot.id}/messages`, { ...tap, uiAction: { ...tap.uiAction, componentId: "title" } }, 404))
       .toEqual({ error: "That button is not on this card." });
     expect(await api("POST", `/api/bots/${bot.id}/messages`, { ...tap, uiAction: { ...tap.uiAction, name: "cancel_everything" } }, 400))
@@ -181,6 +181,85 @@ it("shows a UI card in a bot's own conversation, refuses it in a room, and a tap
     expect(users).toEqual([["Find me a table for Friday", undefined], ["Book it", created.messageId], ["Seat Bea", seats.messageId]]);
   } finally {
     const evidencePath = `${fixture.info.logPath}.ui-cards.json`;
+    writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
+    console.info(JSON.stringify({ evidencePath, logPath: fixture.info.logPath }));
+    await fixture.close();
+    await removeTempDir(gates);
+  }
+}, 120_000);
+
+it("updates a UI card in place with a higher version, refuses a tap on an older one, finishes it read-only, and deletes a card", async () => {
+  const gates = mkdtempSync(join(tmpdir(), "dusk-ui-cards-"));
+  const gate = join(gates, "finish");
+  const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate, FAKE_CLAUDE_VERSION: "2.1.270" });
+  const evidence: unknown[] = [];
+  const api = async (method: string, path: string, body?: unknown, expected = 200, token?: string) => {
+    const response = await fetch(fixture.info.url + path, {
+      method, headers: { "content-type": "application/json", origin: fixture.info.url,
+        ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const result = await response.json() as any;
+    evidence.push({ method, path, body, status: response.status, result });
+    expect(response.status, JSON.stringify(result)).toBe(expected);
+    return result;
+  };
+  try {
+    const bot = (await api("POST", "/api/bots", { name: "Scout" }, 201)).bot;
+    const cards = async (): Promise<any[]> => (await api("GET", `/api/threads/${bot.threadId}/messages`)).messages.filter((message: any) => message.kind === "ui");
+    await runControlDusk(["send", "--bot", bot.id, "--task", bot.threadId, "--text", "Find me a table for Friday", "--url", fixture.info.url]);
+    let token = "";
+    await expect.poll(() => {
+      try {
+        const env = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.agents.env;
+        token = env.DUSK_THREAD_ID === bot.threadId ? env.DUSK_COMMS_TOKEN : "";
+      } catch { return false; }
+      return Boolean(token);
+    }, { timeout: 15_000 }).toBe(true);
+    const show = (input: Record<string, unknown>, expected: number) => api("POST", "/api/internal/options-card", { tool: "show_ui", ...input }, expected, token);
+    const change = (components: unknown[]) => [{ version: "1.0", updateComponents: { surfaceId: "booking", components } }];
+    const tap = (messageId: string, version: number, expected: number) => api("POST", `/api/bots/${bot.id}/messages`,
+      { threadId: bot.threadId, sendId: `ui-tap-${messageId}-${version}`, uiAction: { messageId, componentId: "book", version } }, expected);
+
+    const created = await show({ messages: surface(BOOKING) }, 201);
+    expect(created).toEqual({ messageId: expect.any(String), version: 1 });
+
+    const later = { id: "when", component: "Text", text: "Friday at 20:00", variant: "caption" };
+    const note = { id: "note", component: "Text", text: "Window seat" };
+    const body = { id: "body", component: "Column", children: ["title", "when", "note", "actions"] };
+    expect(await show({ card_id: created.messageId, messages: change([later, note, body]) }, 201)).toEqual({ messageId: created.messageId, version: 2 });
+    const updated = BOOKING.map((one) => (one.id === "when" ? later : one.id === "body" ? body : one)).concat(note);
+    expect(await cards()).toEqual([expect.objectContaining({
+      id: created.messageId, text: "Table for two\nFriday at 20:00\nWindow seat\nNot now\nBook it",
+      ui: { v: 1, version: 2, surfaceId: "booking", catalogId: BASIC, components: updated },
+    })]);
+
+    expect((await show({ card_id: created.messageId, messages: change([{ ...body, children: ["title", "ghost"] }]) }, 400)).error)
+      .toBe('component "body": child "ghost" is not a component in this card.');
+    expect((await show({ card_id: "nope", messages: change([note]) }, 404)).error).toBe("No UI card with that card_id in this conversation.");
+    expect((await cards())[0].ui.version).toBe(2);
+
+    const stale = await tap(created.messageId, 1, 409);
+    expect(stale.error).toBe("This card changed. Check it and tap again.");
+    expect(stale.message).toMatchObject({ id: created.messageId, kind: "ui", ui: { version: 2, components: updated } });
+
+    expect(await show({ card_id: created.messageId, done: true, messages: [] }, 201)).toEqual({ messageId: created.messageId, version: 3 });
+    expect(await cards()).toEqual([expect.objectContaining({ id: created.messageId, ui: { v: 1, version: 3, done: true, surfaceId: "booking", catalogId: BASIC, components: updated } })]);
+    expect(await show({ card_id: created.messageId, messages: change([note]) }, 409))
+      .toEqual({ error: "That card is done and can no longer change. Show a new card with show_ui." });
+    expect(await tap(created.messageId, 3, 409)).toEqual({ error: "This card is done." });
+    expect((await cards())[0].ui.version).toBe(3);
+
+    const mistake = await show({ messages: surface(BOOKING) }, 201);
+    expect(await show({ card_id: mistake.messageId, messages: [{ version: "1.0", deleteSurface: { surfaceId: "booking" } }] }, 201))
+      .toEqual({ messageId: mistake.messageId, version: 2, deleted: true });
+    const gone = (await cards()).find((message) => message.id === mistake.messageId);
+    expect(gone).toMatchObject({ text: "", ui: { deleted: true, components: [] } });
+    expect((await show({ card_id: mistake.messageId, messages: change([note]) }, 404)).error).toBe("No UI card with that card_id in this conversation.");
+    expect(await tap(mistake.messageId, 2, 404)).toEqual({ error: "That card is not in this conversation." });
+    writeFileSync(gate, "finish");
+  } finally {
+    const evidencePath = `${fixture.info.logPath}.ui-cards-update.json`;
     writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
     console.info(JSON.stringify({ evidencePath, logPath: fixture.info.logPath }));
     await fixture.close();

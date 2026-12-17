@@ -4,6 +4,7 @@ import type { Message } from "../../../src/state/store";
 import { CUSTOM_SECRET_TARGET } from "../../../shared/credential-request";
 import { WIDGET_SAMPLES } from "../../../shared/widget-samples";
 import { parseWidgetInput, widgetToText, type WidgetPayload } from "../../../shared/widget";
+import { parseShowUi, UI_BASIC_CATALOG, uiCardText, type UiCardPayload } from "../../../shared/ui-card";
 import { ADVANCED_SCENARIOS } from "./advanced-fixtures";
 import type { ChatArtifactCard } from "../../../shared/artifacts";
 
@@ -56,6 +57,33 @@ function widget(name: string, settled?: WidgetPayload["settled"]): Message {
   const parsed = parseWidgetInput(WIDGET_SAMPLES[name]);
   if (!parsed.ok) throw new Error(`${name}: ${parsed.error}`);
   return row("widget", { text: widgetToText(parsed.value), widget: { v: 1, root: parsed.value, ...(settled ? { settled } : {}) } });
+}
+
+const BOOKING_CARD = [
+  { id: "root", component: "Card", child: "body" },
+  { id: "body", component: "Column", children: ["title", "where", "slot", "actions"] },
+  { id: "title", component: "Text", text: "#### Table for 2 at Osteria Lume" },
+  { id: "where", component: "Text", text: "14 Calle Nueva. Tables free Friday from 18:00 to 21:30.", variant: "caption" },
+  { id: "slot", component: "Card", child: "slot_text" },
+  { id: "slot_text", component: "Column", children: ["when", "party"] },
+  { id: "when", component: "Text", text: "Friday 18 December at 19:30" },
+  { id: "party", component: "Text", text: "Party of 2, window table if free", variant: "caption" },
+  { id: "actions", component: "Row", justify: "end", children: ["skip", "book"] },
+  { id: "skip_label", component: "Text", text: "Not now" },
+  { id: "skip", component: "Button", child: "skip_label", variant: "borderless", action: { event: { name: "skip" } } },
+  { id: "book_label", component: "Text", text: "Book table" },
+  { id: "book", component: "Button", child: "book_label", variant: "primary", action: { event: { name: "book_table" } } },
+];
+
+const BOOKING_AT_EIGHT = BOOKING_CARD.map((one) => (one.id === "when" ? { ...one, text: "Friday 18 December at 20:00" } : one));
+
+function uiCard(components: unknown[], state: Pick<UiCardPayload, "version" | "done" | "deleted">): Message {
+  const parsed = parseShowUi([
+    { version: "1.0", createSurface: { surfaceId: "booking", catalogId: UI_BASIC_CATALOG } },
+    { version: "1.0", updateComponents: { surfaceId: "booking", components } },
+  ]);
+  if (!parsed.ok) throw new Error(parsed.error);
+  return row("ui", { text: state.deleted ? "" : uiCardText(parsed.value), ui: { v: 1, ...parsed.value, ...state, ...(state.deleted ? { components: [] } : {}) } });
 }
 
 const secret = (overrides: Partial<NonNullable<Message["secret"]>> = {}): NonNullable<Message["secret"]> => ({
@@ -243,6 +271,19 @@ const RAW_SCENARIOS: GalleryScenario[] = [
       ...Object.keys(WIDGET_SAMPLES).flatMap((name) => [bot(`Here is the ${name} widget.`), widget(name)]),
       bot("And one already answered:"),
       widget("dinnerChoice", { ref: "n2", label: "Pick", tone: "submit", at: base, values: { dish: "pasta" } }),
+    ],
+  },
+  {
+    id: "ui-cards",
+    title: "UI cards: one updated in place, one done, one deleted",
+    messages: () => [
+      user("Can you book us a table at Osteria Lume on Friday? Two of us, around half seven."),
+      bot("19:30 was gone, so I moved it to 20:00. Tap Book table if that works."),
+      uiCard(BOOKING_AT_EIGHT, { version: 2 }),
+      uiCard([{ id: "root", component: "Text", text: "Shown by mistake" }], { version: 2, deleted: true }),
+      user("Book table"),
+      bot("Booked. Osteria Lume has you down for Friday at 20:00."),
+      uiCard(BOOKING_AT_EIGHT.map((one) => (one.id === "title" ? { ...one, text: "#### Booked: table for 2 at Osteria Lume" } : one)), { version: 3, done: true }),
     ],
   },
   {

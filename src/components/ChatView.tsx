@@ -786,9 +786,10 @@ function hiddenChatRow(message: Message, botId: string, showToolCalls: boolean, 
       return !message.call;
     case "options":
       return Boolean(message.helperFollowup || (settledCardGoes(message) && !showsSettledChange(message.card)));
+    case "ui":
+      return Boolean(message.ui?.deleted);
     case "widget":
     case "app":
-    case "ui":
     case "routine.run":
       return false;
     default:

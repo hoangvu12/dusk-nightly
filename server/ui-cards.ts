@@ -1,7 +1,8 @@
 import { isRecord, type JsonValue } from "../shared/json.ts";
-import { parseShowUi, uiCardAction, uiCardText, type UiCardAction, type UiComponent } from "../shared/ui-card.ts";
+import { parseShowUi, parseUiUpdate, uiCardAction, uiCardText, type UiCard, type UiCardAction, type UiCardPayload, type UiComponent } from "../shared/ui-card.ts";
 import type { AgentCardStore } from "./chat-widgets.ts";
 import { isSecretName, mask, redactSecretsInText } from "./redact.ts";
+import type { Message } from "./store.ts";
 
 const ROOM_REFUSAL = "UI cards are not available in rooms. Answer in text.";
 const STRUCTURE = new Set(["id", "component", "child", "children"]);
@@ -21,28 +22,66 @@ function redactComponent(component: UiComponent): UiComponent {
 }
 
 export type UiCardResult =
-  | { ok: true; messageId: string; version: number; masked?: true }
-  | { ok: false; status: 400 | 409; error: string };
+  | { ok: true; messageId: string; version: number; masked?: true; deleted?: true }
+  | { ok: false; status: 400 | 404 | 409; error: string };
 
-export function createUiCard(args: {
-  store: Pick<AgentCardStore, "groupByThread" | "appendMessage">;
+const NO_SUCH_CARD = "No UI card with that card_id in this conversation.";
+
+function stored(card: UiCard, version: number, done: boolean): { text: string; ui: UiCardPayload; masked: boolean } {
+  const { dataModel, ...shown } = card;
+  const scrubbed = { ...shown, components: shown.components.map(redactComponent), ...(dataModel !== undefined ? { dataModel: redact(dataModel, true) } : {}) };
+  return {
+    text: uiCardText(scrubbed) || "[UI card]",
+    ui: { v: 1, version, ...scrubbed, ...(done ? { done: true as const } : {}) },
+    masked: JSON.stringify(scrubbed) !== JSON.stringify(card),
+  };
+}
+
+export function showUiCard(args: {
+  store: Pick<AgentCardStore, "groupByThread" | "appendMessage" | "messagesFor" | "patchMessage">;
   threadId: string;
-  messages: unknown;
+  input: Record<string, unknown>;
   authored?(messageId: string): void;
 }): UiCardResult {
-  if (args.store.groupByThread(args.threadId)) return { ok: false, status: 409, error: ROOM_REFUSAL };
-  const parsed = parseShowUi(args.messages);
+  const { store, threadId, input } = args;
+  if (store.groupByThread(threadId)) return { ok: false, status: 409, error: ROOM_REFUSAL };
+  if (input.done !== undefined && typeof input.done !== "boolean") return { ok: false, status: 400, error: "done: must be true or false." };
+  if (input.card_id !== undefined && typeof input.card_id !== "string") return { ok: false, status: 400, error: "card_id: must be the card id show_ui returned." };
+  const done = input.done === true;
+  if (input.card_id === undefined) {
+    const parsed = parseShowUi(input.messages);
+    if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
+    const card = stored(parsed.value, 1, done);
+    const message = store.appendMessage(threadId, { role: "bot", kind: "ui", text: card.text, ui: card.ui });
+    args.authored?.(message.id);
+    return { ok: true, messageId: message.id, version: 1, ...(card.masked ? { masked: true as const } : {}) };
+  }
+  const existing = store.messagesFor(threadId).find((message) => message.id === input.card_id && message.kind === "ui")?.ui;
+  if (!existing || existing.deleted) return { ok: false, status: 404, error: NO_SUCH_CARD };
+  const parsed = parseUiUpdate(existing, input.messages);
+  const deleting = parsed.ok && parsed.value === "deleted";
+  if (existing.done && !deleting) return { ok: false, status: 409, error: "That card is done and can no longer change. Show a new card with show_ui." };
   if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
-  const { dataModel, ...shown } = parsed.value;
-  const card = { ...shown, components: shown.components.map(redactComponent), ...(dataModel !== undefined ? { dataModel: redact(dataModel, true) } : {}) };
-  const message = args.store.appendMessage(args.threadId, { role: "bot", kind: "ui", text: uiCardText(card) || "[UI card]", ui: { v: 1, version: 1, ...card } });
-  args.authored?.(message.id);
-  return { ok: true, messageId: message.id, version: 1, ...(JSON.stringify(card) !== JSON.stringify(parsed.value) ? { masked: true as const } : {}) };
+  if (parsed.value === "deleted") {
+    if (done) return { ok: false, status: 400, error: "deleteSurface removes the card; send it without done." };
+    const version = existing.version + 1;
+    store.patchMessage(threadId, input.card_id, { text: "", ui: { v: 1, version, surfaceId: existing.surfaceId, components: [], deleted: true } });
+    return { ok: true, messageId: input.card_id, version, deleted: true };
+  }
+  if (!done && Array.isArray(input.messages) && input.messages.length === 0) {
+    return { ok: false, status: 400, error: "messages: send updateComponents to change the card, done:true to finish it, or deleteSurface to remove it." };
+  }
+  const version = existing.version + 1;
+  const card = stored(parsed.value, version, done);
+  const patched = store.patchMessage(threadId, input.card_id, { text: card.text, ui: card.ui });
+  if (!patched) return { ok: false, status: 404, error: NO_SUCH_CARD };
+  args.authored?.(patched.id);
+  return { ok: true, messageId: patched.id, version, ...(card.masked ? { masked: true as const } : {}) };
 }
 
 export type UiCardTap =
   | { ok: true; messageId: string; text: string; action: UiCardAction }
-  | { ok: false; status: 400 | 404 | 409; error: string };
+  | { ok: false; status: 400 | 404 | 409; error: string; latest?: Message };
 
 const BAD_TAP = "uiAction must be {messageId, componentId, version, scope?}.";
 
@@ -54,9 +93,11 @@ export function prepareUiCardTap(store: Pick<AgentCardStore, "messagesFor">, thr
       (scope !== undefined && (typeof scope !== "string" || !scope.startsWith("/")))) {
     return { ok: false, status: 400, error: BAD_TAP };
   }
-  const card = store.messagesFor(threadId).find((message) => message.id === messageId && message.kind === "ui")?.ui;
-  if (!card) return { ok: false, status: 404, error: "That card is not in this conversation." };
-  if (version !== card.version) return { ok: false, status: 409, error: "This card changed. Check it and tap again." };
+  const latest = store.messagesFor(threadId).find((message) => message.id === messageId && message.kind === "ui");
+  const card = latest?.ui;
+  if (!card || card.deleted) return { ok: false, status: 404, error: "That card is not in this conversation." };
+  if (version !== card.version) return { ok: false, status: 409, error: "This card changed. Check it and tap again.", latest };
+  if (card.done) return { ok: false, status: 409, error: "This card is done." };
   const tapped = uiCardAction(card, { cardId: messageId, componentId, ...(scope !== undefined ? { scope } : {}) }, new Date());
   if (!tapped) return { ok: false, status: 404, error: "That button is not on this card." };
   return { ok: true, messageId, text: tapped.label, action: tapped.action };

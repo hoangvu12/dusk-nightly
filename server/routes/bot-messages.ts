@@ -313,7 +313,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const press = pressed && !tapped ? prepareWidgetPress(store, threadId, body.widgetAction, sendId) : null;
       if (press && !press.ok) return json(res, press.status, { error: press.error });
       const tap = tapped ? prepareUiCardTap(store, threadId, body.uiAction) : null;
-      if (tap && !tap.ok) return json(res, tap.status, { error: tap.error });
+      if (tap && !tap.ok) return json(res, tap.status, { error: tap.error, ...(tap.latest ? { message: tap.latest } : {}) });
       const onCard = press ?? tap;
       const answered = press ? serverPress(bot, threadId, press.messageId, press.action, auth) : null;
       if (answered === "handled") return json(res, 202, { ok: true, threadId, handled: true });

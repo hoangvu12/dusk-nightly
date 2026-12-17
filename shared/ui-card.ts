@@ -17,11 +17,14 @@ export interface UiCard {
   sendDataModel?: true;
 }
 
-/** A UI card row (kind "ui"): the card a bot built with show_ui. `version` starts at 1; a card action names the version it
- * was tapped on. `text` on the message is the card's readable fallback. */
+/** A UI card row (kind "ui"): the card a bot built with show_ui. `version` starts at 1 and goes up with every update; a
+ * card action names the version it was tapped on. A `done` card is read-only; a `deleted` one is gone from the chat.
+ * `text` on the message is the card's readable fallback. */
 export interface UiCardPayload extends UiCard {
   v: 1;
   version: number;
+  done?: true;
+  deleted?: true;
 }
 
 const COMPONENTS = ["Text", "Row", "Column", "Card", "Button"] as const;
@@ -405,24 +408,60 @@ function dataUpdate(body: Record<string, unknown>, at: string, data: JsonValue |
   return { ok: true, value: updateDataModel(data, path ?? "/", value as JsonValue) };
 }
 
+function sizeProblem(value: unknown): Problem {
+  const bytes = new TextEncoder().encode(JSON.stringify(value ?? null)).length;
+  return bytes > UI_CARD_LIMITS.bytes ? `the card is ${bytes} bytes; the limit is ${UI_CARD_LIMITS.bytes}.` : undefined;
+}
+
+function readMessage(message: unknown, at: string): UiParse<{ kind: string; body: Record<string, unknown> }> {
+  if (!isRecord(message)) return fail(`${at}: must be an A2UI message object.`);
+  if (message.version !== "1.0") return fail(`${at}.version: must be "1.0".`);
+  const kinds = Object.keys(message).filter((key) => key !== "version");
+  if (kinds.length !== 1 || !MESSAGE_KINDS.includes(kinds[0]!)) return fail(`${at}: must hold exactly one of ${MESSAGE_KINDS.join(", ")}.`);
+  const kind = kinds[0]!;
+  const body = message[kind];
+  if (!isRecord(body)) return fail(`${at}.${kind}: must be an object.`);
+  return { ok: true, value: { kind, body } };
+}
+
+interface CardInProgress {
+  components: Map<string, UiComponent>;
+  data: JsonValue | undefined;
+}
+
+function applyUpdate(kind: string, body: Record<string, unknown>, at: string, surfaceId: string, card: CardInProgress): Problem {
+  if (kind !== "updateComponents" && kind !== "updateDataModel") return `${at}.${kind}: is not supported yet.`;
+  if (body.surfaceId !== surfaceId) return `${at}.${kind}.surfaceId: must be "${surfaceId}", this card's surface.`;
+  if (kind === "updateDataModel") {
+    const updated = dataUpdate(body, at, card.data);
+    if (!updated.ok) return updated.error;
+    card.data = updated.value;
+    return undefined;
+  }
+  const unknown = Object.keys(body).find((key) => key !== "surfaceId" && key !== "components");
+  if (unknown) return `${at}.updateComponents: unknown field "${unknown}".`;
+  return readComponents(body.components, `${at}.updateComponents.components`, card.components);
+}
+
+function builtCard(surface: Omit<UiCard, "components" | "dataModel">, { components, data }: CardInProgress): UiParse<UiCard> {
+  const problem = treeProblem(components, data);
+  if (problem) return fail(problem);
+  return { ok: true, value: { ...surface, components: [...components.values()], ...(data !== undefined ? { dataModel: data } : {}) } };
+}
+
 /** Validates the show_ui messages of one new card: A2UI v1.0 createSurface, then any updateComponents and updateDataModel
  * for its surface, applied in order. */
 export function parseShowUi(messages: unknown): UiParse<UiCard> {
-  const bytes = new TextEncoder().encode(JSON.stringify(messages ?? null)).length;
-  if (bytes > UI_CARD_LIMITS.bytes) return fail(`the card is ${bytes} bytes; the limit is ${UI_CARD_LIMITS.bytes}.`);
+  const big = sizeProblem(messages);
+  if (big) return fail(big);
   if (!Array.isArray(messages) || messages.length === 0) return fail("messages: must be a non-empty list of A2UI v1.0 messages.");
-  const components = new Map<string, UiComponent>();
+  const card: CardInProgress = { components: new Map(), data: undefined };
   let surface: Omit<UiCard, "components" | "dataModel"> | undefined;
-  let data: JsonValue | undefined;
   for (const [index, message] of messages.entries()) {
     const at = `messages[${index}]`;
-    if (!isRecord(message)) return fail(`${at}: must be an A2UI message object.`);
-    if (message.version !== "1.0") return fail(`${at}.version: must be "1.0".`);
-    const kinds = Object.keys(message).filter((key) => key !== "version");
-    if (kinds.length !== 1 || !MESSAGE_KINDS.includes(kinds[0]!)) return fail(`${at}: must hold exactly one of ${MESSAGE_KINDS.join(", ")}.`);
-    const kind = kinds[0]!;
-    const body = message[kind];
-    if (!isRecord(body)) return fail(`${at}.${kind}: must be an object.`);
+    const read = readMessage(message, at);
+    if (!read.ok) return read;
+    const { kind, body } = read.value;
     if (kind === "createSurface") {
       if (surface) return fail(`${at}.createSurface: a card has one createSurface.`);
       const { surfaceId, catalogId, components: inline, dataModel, sendDataModel, metadata, ...rest } = body;
@@ -433,29 +472,46 @@ export function parseShowUi(messages: unknown): UiParse<UiCard> {
       if (sendDataModel !== undefined && typeof sendDataModel !== "boolean") return fail(`${at}.createSurface.sendDataModel: must be true or false.`);
       if (metadata !== undefined && !isRecord(metadata)) return fail(`${at}.createSurface.metadata: must be an object.`);
       surface = { surfaceId, ...(catalogId !== undefined ? { catalogId } : {}), ...(sendDataModel ? { sendDataModel: true as const } : {}) };
-      data = dataModel as JsonValue | undefined;
-      const problem = inline === undefined ? undefined : readComponents(inline, `${at}.createSurface.components`, components);
+      card.data = dataModel as JsonValue | undefined;
+      const problem = inline === undefined ? undefined : readComponents(inline, `${at}.createSurface.components`, card.components);
       if (problem) return fail(problem);
       continue;
     }
+    if (kind === "deleteSurface") return fail(`${at}.deleteSurface: removes a card already shown; send it with that card's card_id.`);
     if (!surface) return fail(`${at}: the first message must be createSurface.`);
-    if (kind !== "updateComponents" && kind !== "updateDataModel") return fail(`${at}.${kind}: is not supported yet.`);
-    if (body.surfaceId !== surface.surfaceId) return fail(`${at}.${kind}.surfaceId: must be "${surface.surfaceId}", the surface createSurface made.`);
-    if (kind === "updateDataModel") {
-      const updated = dataUpdate(body, at, data);
-      if (!updated.ok) return updated;
-      data = updated.value;
-      continue;
-    }
-    const unknown = Object.keys(body).find((key) => key !== "surfaceId" && key !== "components");
-    if (unknown) return fail(`${at}.updateComponents: unknown field "${unknown}".`);
-    const problem = readComponents(body.components, `${at}.updateComponents.components`, components);
+    const problem = applyUpdate(kind, body, at, surface.surfaceId, card);
     if (problem) return fail(problem);
   }
   if (!surface) return fail("messages: the first message must be createSurface.");
-  const problem = treeProblem(components, data);
-  if (problem) return fail(problem);
-  return { ok: true, value: { ...surface, components: [...components.values()], ...(data !== undefined ? { dataModel: data } : {}) } };
+  return builtCard(surface, card);
+}
+
+export function parseUiUpdate(shown: UiCard, messages: unknown): UiParse<UiCard | "deleted"> {
+  const big = sizeProblem(messages);
+  if (big) return fail(big);
+  if (!Array.isArray(messages)) return fail("messages: must be a list of A2UI v1.0 messages.");
+  const card: CardInProgress = { components: new Map(shown.components.map((component) => [component.id, component])), data: shown.dataModel };
+  for (const [index, message] of messages.entries()) {
+    const at = `messages[${index}]`;
+    const read = readMessage(message, at);
+    if (!read.ok) return read;
+    const { kind, body } = read.value;
+    if (kind === "deleteSurface") {
+      if (messages.length !== 1) return fail(`${at}.deleteSurface: send it on its own.`);
+      const { surfaceId, ...rest } = body;
+      if (Object.keys(rest).length) return fail(`${at}.deleteSurface: unknown field "${Object.keys(rest)[0]}".`);
+      if (surfaceId !== shown.surfaceId) return fail(`${at}.deleteSurface.surfaceId: must be "${shown.surfaceId}", this card's surface.`);
+      return { ok: true, value: "deleted" };
+    }
+    if (kind === "createSurface") return fail(`${at}.createSurface: this card is already shown; send updateComponents or updateDataModel to change it, or call show_ui without card_id for a new card.`);
+    const problem = applyUpdate(kind, body, at, shown.surfaceId, card);
+    if (problem) return fail(problem);
+  }
+  const surface = { surfaceId: shown.surfaceId, ...(shown.catalogId !== undefined ? { catalogId: shown.catalogId } : {}), ...(shown.sendDataModel ? { sendDataModel: true as const } : {}) };
+  const updated = builtCard(surface, card);
+  if (!updated.ok) return updated;
+  const grown = sizeProblem(updated.value);
+  return grown ? fail(grown) : updated;
 }
 
 /** A2UI v1.0 writes a heading as Markdown heading markers (`#` to `#####`) at the start of a Text's text. */

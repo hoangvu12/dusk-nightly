@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseShowUi } from "./ui-card.ts";
+import { parseShowUi, parseUiUpdate, type UiCard } from "./ui-card.ts";
 
 const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 
@@ -89,6 +89,51 @@ describe("parseShowUi", () => {
 
   it("refuses messages that are not A2UI v1.0", () => {
     expect(refusal([{ version: "0.9", createSurface: { surfaceId: "s" } }])).toBe('messages[0].version: must be "1.0".');
+  });
+});
+
+describe("parseUiUpdate", () => {
+  const shown: UiCard = { surfaceId: "booking", catalogId: BASIC, components: BOOKING.map((one) => (one.id === "title" ? { ...one, variant: "body" } : one)) as UiCard["components"] };
+  const change = (components: unknown[]) => [{ version: "1.0", updateComponents: { surfaceId: "booking", components } }];
+  const refused = (messages: unknown): string => {
+    const result = parseUiUpdate(shown, messages);
+    expect(result.ok).toBe(false);
+    return result.ok ? "" : result.error;
+  };
+
+  it("replaces the components it names by id and adds the new ones", () => {
+    const when = { id: "when", component: "Text", text: "Friday at 20:00" };
+    const note = { id: "note", component: "Text", text: "Window seat" };
+    const body = { id: "body", component: "Column", children: ["title", "when", "note", "actions"] };
+    const result = parseUiUpdate(shown, change([when, note, body]));
+    expect(result).toEqual({ ok: true, value: { ...shown, components: [...shown.components.map((one) => (one.id === "when" ? when : one.id === "body" ? body : one)), note] } });
+  });
+
+  it("checks the card the update makes", () => {
+    expect(refused(change([{ id: "body", component: "Column", children: ["ghost"] }]))).toBe('component "body": child "ghost" is not a component in this card.');
+    const filler = Array.from({ length: 17 }, (_, index) => ({ id: `t${index}`, component: "Text", text: "x".repeat(1_900) }));
+    const grown = parseUiUpdate({ ...shown, components: [...shown.components, ...filler.slice(0, 16)] as UiCard["components"] }, change([filler[16]]));
+    expect(grown.ok ? "" : grown.error).toMatch(/^the card is \d+ bytes; the limit is 32000\.$/);
+  });
+
+  it("takes a deleteSurface for this card on its own", () => {
+    expect(parseUiUpdate(shown, [{ version: "1.0", deleteSurface: { surfaceId: "booking" } }])).toEqual({ ok: true, value: "deleted" });
+    expect(refused([{ version: "1.0", deleteSurface: { surfaceId: "other" } }])).toBe('messages[0].deleteSurface.surfaceId: must be "booking", this card\'s surface.');
+    expect(refused([...change([{ id: "when", component: "Text", text: "x" }]), { version: "1.0", deleteSurface: { surfaceId: "booking" } }]))
+      .toBe("messages[1].deleteSurface: send it on its own.");
+  });
+
+  it("refuses a second createSurface and another surface's components", () => {
+    expect(refused([{ version: "1.0", createSurface: { surfaceId: "booking", catalogId: BASIC } }]))
+      .toBe("messages[0].createSurface: this card is already shown; send updateComponents or updateDataModel to change it, or call show_ui without card_id for a new card.");
+    expect(refused([{ version: "1.0", updateComponents: { surfaceId: "other", components: [{ id: "when", component: "Text", text: "x" }] } }]))
+      .toBe('messages[0].updateComponents.surfaceId: must be "booking", this card\'s surface.');
+  });
+
+  it("applies updateDataModel to the card data the card already has", () => {
+    const priced: UiCard = { ...shown, dataModel: { price: "40 euro", party: 2 } };
+    const result = parseUiUpdate(priced, [{ version: "1.0", updateDataModel: { surfaceId: "booking", path: "/price", value: "45 euro" } }]);
+    expect(result).toEqual({ ok: true, value: { ...shown, dataModel: { price: "45 euro", party: 2 } } });
   });
 });
 

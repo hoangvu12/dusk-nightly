@@ -260,6 +260,22 @@ describe("show_ui", () => {
     expect(apiResponse).not.toHaveBeenCalled();
   });
 
+  it("sends an update with its card_id to the harness to check against the stored card, and returns the new version", async () => {
+    const change = [{ version: "1.0", updateComponents: { surfaceId: "pick", components: [{ id: "label", component: "Text", text: "Pick this" }] } }];
+    const { apiResponse, context } = harness({ ok: true, status: 201, body: { messageId: "m9", version: 2 } });
+    const result = await callTool("show_ui", { card_id: "m9", messages: change }, context);
+    expect(apiResponse).toHaveBeenCalledWith("/api/internal/options-card", { method: "POST", body: JSON.stringify({ tool: "show_ui", messages: change, card_id: "m9" }) });
+    expect(result.text).toMatch(/^Updated UI card m9, version 2\. /);
+  });
+
+  it("tells the model a finished card is read-only and a deleted one is gone", async () => {
+    const done = harness({ ok: true, status: 201, body: { messageId: "m9", version: 3 } });
+    expect((await callTool("show_ui", { card_id: "m9", done: true, messages: [] }, done.context)).text).toBe("UI card m9 is done at version 3: read-only now, and it can no longer change.");
+    expect(done.apiResponse).toHaveBeenCalledWith("/api/internal/options-card", { method: "POST", body: JSON.stringify({ tool: "show_ui", messages: [], card_id: "m9", done: true }) });
+    const deleted = harness({ ok: true, status: 201, body: { messageId: "m9", version: 4, deleted: true } });
+    expect((await callTool("show_ui", { card_id: "m9", messages: [{ version: "1.0", deleteSurface: { surfaceId: "pick" } }] }, deleted.context)).text).toBe("UI card m9 is removed from the chat.");
+  });
+
   it("hands the harness's refusal to the model as an error", async () => {
     const room = harness({ ok: false, status: 409, body: { error: "UI cards are not available in rooms. Answer in text." } });
     expect(await callTool("show_ui", { messages }, room.context)).toEqual({ text: "UI cards are not available in rooms. Answer in text.", isError: true });

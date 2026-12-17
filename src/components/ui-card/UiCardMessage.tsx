@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CircleAlert, LoaderCircle } from "../../icons";
-import { api, type Message } from "@/state/store";
+import { api, ApiError, currentTaskBot, useStore, type Message } from "@/state/store";
+import { isRecord } from "../../../shared/json";
 import { cn } from "@/lib/cn";
 import { friendlyError } from "@/lib/plain-error";
 import { randomUuid } from "@/lib/random-uuid";
@@ -101,7 +102,7 @@ function UiNode({ id, scope, at }: { id: string; scope: UiScope; at: Tap }): Rea
           type="button"
           data-ui-component={id}
           style={style}
-          disabled={at.pending !== undefined}
+          disabled={at.card.done || at.pending !== undefined}
           aria-busy={busy || undefined}
           aria-label={accessibleLabel(component)}
           onClick={() => at.tap(id, scope)}
@@ -118,32 +119,64 @@ function UiNode({ id, scope, at }: { id: string; scope: UiScope; at: Tap }): Rea
 }
 
 export function UiCardMessage({ botId, threadId, message }: { botId: string; threadId?: string; message: Message }) {
+  const [refusal, setRefusal] = useState<{ version: number; text: string }>();
   if (!message.ui) return null;
-  return <UiCard key={message.ui.version} botId={botId} threadId={threadId} messageId={message.id} card={message.ui} name={message.text?.split("\n")[0]} />;
+  const notice = refusal?.version === message.ui.version ? refusal.text : undefined;
+  return <UiCard key={message.ui.version} botId={botId} threadId={threadId} messageId={message.id} card={message.ui} name={message.text?.split("\n")[0]} notice={notice} onStale={setRefusal} />;
 }
 
-function UiCard({ botId, threadId, messageId, card, name }: { botId: string; threadId?: string; messageId: string; card: UiCardPayload; name?: string }) {
+function UiCard({ botId, threadId, messageId, card, name, notice, onStale }: {
+  botId: string; threadId?: string; messageId: string; card: UiCardPayload; name?: string; notice?: string; onStale(refusal: { version: number; text: string }): void;
+}) {
+  const { state, dispatch } = useStore();
+  const bot = state.bots?.find((candidate) => candidate.id === botId);
+  const botBusy = Boolean(bot && currentTaskBot(bot, threadId).busy);
   const components = useMemo(() => new Map(card.components.map((component) => [component.id, component])), [card.components]);
   const [pending, setPending] = useState<string>();
-  const [problem, setProblem] = useState<string>();
+  const [accepted, setAccepted] = useState(false);
+  const [problem, setProblem] = useState(notice);
   const sending = useRef(false);
+  const turnSeen = useRef(false);
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    if (pending === undefined) return;
+    if (botBusy) turnSeen.current = true;
+    else if (accepted && turnSeen.current) {
+      setPending(undefined);
+      setAccepted(false);
+    }
+  }, [botBusy, pending, accepted]);
 
   const tap = (componentId: string, scope: UiScope) => {
     if (sending.current) return;
     sending.current = true;
+    turnSeen.current = false;
     setPending(tapKey(componentId, scope));
     setProblem(undefined);
     void api(`/api/bots/${botId}/messages`, {
       method: "POST",
       body: JSON.stringify({ threadId, sendId: randomUuid(), uiAction: { messageId, componentId, version: card.version, ...(scope.path ? { scope: scope.path } : {}) } }),
     }).then(() => undefined, (error: unknown) => {
+      const latest = error instanceof ApiError && isRecord(error.body?.message) ? error.body.message as unknown as Message : undefined;
       const refused = typeof (error as { status?: unknown } | null)?.status === "number";
-      return refused && error instanceof Error && error.message ? friendlyError(error) : t("widget.sendFailed");
+      const failure = refused && error instanceof Error && error.message ? friendlyError(error) : t("widget.sendFailed");
+      const owner = threadId ?? bot?.threadId;
+      if (latest?.ui && owner) {
+        onStale({ version: latest.ui.version, text: failure });
+        dispatch({ type: "messagePatched", threadId: owner, message: latest });
+      }
+      return failure;
     }).then((failure) => {
       sending.current = false;
       if (!mounted.current) return;
+      if (failure === undefined) {
+        setAccepted(true);
+        return;
+      }
       setPending(undefined);
       setProblem(failure);
     });

@@ -14411,7 +14411,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
           input: (body?.tool === "show_html" || body?.tool === "update_html") && cloudGuestDriven(internalCapability.threadId) ? { ...body, frameless: false } : body, authored: (id) => handoffs.authored(internalCapability.threadId, internalCapability.generation, id),
         });
         return result.ok
-          ? json(res, 201, { messageId: result.messageId, ...("version" in result ? { version: result.version } : {}), ...("masked" in result && result.masked ? { masked: true } : {}) })
+          ? json(res, 201, { messageId: result.messageId, ...("version" in result ? { version: result.version } : {}), ...("deleted" in result && result.deleted ? { deleted: true } : {}), ...("masked" in result && result.masked ? { masked: true } : {}) })
           : json(res, result.status, { error: result.error });
       } if (await dispatchRoutes([remoteThreads.personas.memoryRoutes({ threadId: internalCapability.threadId, trust: () => memoryWriteTrust(internalSender.id, internalCapability.threadId), source: memorySource, readBody: readInternalBody })], { req, res, url, path, method, auth, json, readBody })) return;
       // Notes from a room fewer people can see than this bot would carry its words to everyone who can see the bot.

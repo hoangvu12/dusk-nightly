@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Message } from "@/state/store";
+import { BotEditorStore, type Message, type useStore } from "@/state/store";
 import { parseShowUi, uiCardText } from "../../../shared/ui-card";
 import { UiCardMessage } from "./UiCardMessage";
 
@@ -11,13 +11,13 @@ import { UiCardMessage } from "./UiCardMessage";
 
 const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 
-function stored(components: unknown[], version = 1, dataModel?: Record<string, unknown>): Message {
+function stored(components: unknown[], version = 1, dataModel?: Record<string, unknown>, done = false): Message {
   const parsed = parseShowUi([
     { version: "1.0", createSurface: { surfaceId: "booking", catalogId: BASIC, ...(dataModel ? { dataModel } : {}) } },
     { version: "1.0", updateComponents: { surfaceId: "booking", components } },
   ]);
   if (!parsed.ok) throw new Error(parsed.error);
-  return { id: "u1", role: "bot", kind: "ui", at: 1, text: uiCardText(parsed.value), ui: { v: 1, version, ...parsed.value } };
+  return { id: "u1", role: "bot", kind: "ui", at: 1, text: uiCardText(parsed.value), ui: { v: 1, version, ...parsed.value, ...(done ? { done: true as const } : {}) } };
 }
 
 const BOOKING = [
@@ -40,12 +40,15 @@ const fetchMock = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>
 let host: HTMLDivElement;
 let root: Root;
 
-const mount = (message: Message) => act(() => root.render(createElement(UiCardMessage, { botId: "scout", threadId: "t1", message })));
+const dispatch = vi.fn();
+const storeWith = (busy: boolean) => ({ state: { bots: [{ id: "scout", threadId: "t1", busy }] }, dispatch, flushBotPatches: vi.fn() }) as unknown as ReturnType<typeof useStore>;
+const mount = (message: Message, busy = false) => act(() => root.render(createElement(BotEditorStore, { value: storeWith(busy), children: createElement(UiCardMessage, { botId: "scout", threadId: "t1", message }) })));
 const part = (id: string) => host.querySelector<HTMLElement>(`[data-ui-component="${id}"]`);
 const tap = (id: string) => act(async () => { part(id)!.click(); });
 
 beforeEach(() => {
   fetchMock.mockReset();
+  dispatch.mockReset();
   fetchMock.mockImplementation(async () => reply(202, { ok: true }));
   vi.stubGlobal("fetch", fetchMock);
   host = document.createElement("div");
@@ -104,10 +107,11 @@ describe("a UI card in the chat", () => {
     expect(part("root")!.getAttribute("aria-label")).toBe("Refresh");
   });
 
-  it("sends a tap as the card, the button and the version only, and is busy until the send is answered", async () => {
+  it("sends a tap as the card, the button and the version only, and stays busy until the bot's turn for it ends", async () => {
     let answer!: (response: Response) => void;
     fetchMock.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
-    mount(stored(BOOKING, 3));
+    const card = stored(BOOKING, 3);
+    mount(card);
     await tap("book");
     const [path, init] = fetchMock.mock.calls[0]!;
     expect(path).toBe("/api/bots/scout/messages");
@@ -119,8 +123,43 @@ describe("a UI card in the chat", () => {
     await tap("skip");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await act(async () => answer(reply(202, { ok: true })));
+    expect(part("book")!.getAttribute("aria-busy")).toBe("true");
+    mount(card, true);
+    expect(part("book")!.getAttribute("aria-busy")).toBe("true");
+    mount(card, false);
     expect(part("book")!.getAttribute("aria-busy")).toBeNull();
     expect((part("skip") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("stops being busy when the bot answers by updating the card", async () => {
+    mount(stored(BOOKING));
+    await tap("book");
+    mount(stored(BOOKING.map((one) => (one.id === "when" ? { ...one, text: "Friday at 20:00" } : one)), 2), true);
+    expect(part("when")!.textContent).toBe("Friday at 20:00");
+    expect(part("book")!.getAttribute("aria-busy")).toBeNull();
+    expect((part("book") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("puts the latest card in the chat with the refusal on it when the server refuses a tap on an older version, until the card changes again", async () => {
+    const latest = stored(BOOKING.map((one) => (one.id === "when" ? { ...one, text: "Friday at 20:00" } : one)), 2);
+    fetchMock.mockImplementationOnce(async () => reply(409, { error: "This card changed. Check it and tap again.", message: latest }));
+    mount(stored(BOOKING));
+    await tap("book");
+    expect(dispatch).toHaveBeenCalledWith({ type: "messagePatched", threadId: "t1", message: latest });
+    mount(latest);
+    expect(part("when")!.textContent).toBe("Friday at 20:00");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("This card changed. Check it and tap again.");
+    mount(stored(BOOKING, 3));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("draws a done card with every button disabled, and a tap on it sends nothing", async () => {
+    mount(stored(BOOKING, 4, undefined, true));
+    expect(part("title")!.textContent).toBe("Table for two");
+    expect((part("book") as HTMLButtonElement).disabled).toBe(true);
+    expect((part("skip") as HTMLButtonElement).disabled).toBe(true);
+    await tap("book");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("shows a Text bound to a path and follows a data-only update", () => {
