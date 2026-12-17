@@ -78,25 +78,25 @@ const FULL = "skills+voice+x+team";
  * either: lock a saving in by lowering the number. A Chief's list is longer
  * than another bot's only by the Chief-only names in find_tool's description. */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 28867,
-  "voice": 29645,
-  "skills": 28894,
-  "skills+voice": 29672,
-  "non-chief": 28781,
-  "voice+non-chief": 29559,
-  "skills+non-chief": 28808,
-  "skills+voice+non-chief": 29586,
-  "skills+voice+cloud-home": 29605,
-  "skills+voice+non-chief+cloud-home": 29519,
-  "skills+voice+x": 30929,
-  "skills+voice+x+team": 31345,
-  "skills+skill-reader": 29310,
-  "default+legacy-switches": 28867,
-  "default+dusk": 28919,
-  "skills+voice+dusk": 29724,
-  "default+no-computer-pick": 27426,
-  "default+room": 27257,
-  "non-chief+room": 27171,
+  "default": 9120,
+  "voice": 9898,
+  "skills": 9147,
+  "skills+voice": 9925,
+  "non-chief": 9034,
+  "voice+non-chief": 9812,
+  "skills+non-chief": 9061,
+  "skills+voice+non-chief": 9839,
+  "skills+voice+cloud-home": 9916,
+  "skills+voice+non-chief+cloud-home": 9830,
+  "skills+voice+x": 11088,
+  "skills+voice+x+team": 11100,
+  "skills+skill-reader": 9159,
+  "default+legacy-switches": 9120,
+  "default+dusk": 9172,
+  "skills+voice+dusk": 9977,
+  "default+no-computer-pick": 9103,
+  "default+room": 8934,
+  "non-chief+room": 8848,
 };
 
 type RpcAnswer = { id: number; result?: { tools?: unknown[]; content?: Array<{ text: string }>; isError?: boolean }; error?: { code: number; message: string } };
@@ -262,21 +262,13 @@ describe("agents proxy tools/list golden with the tool bridge on", () => {
     }
   });
 
-  it("keeps the same hot tools whatever the role and features, except the ones a profile does not have", () => {
+  it("keeps the same hot tools whatever the role and features, plus voice notes for a bot with a voice", () => {
     const hotOf = (name: string) => toolsOf(wires[name]!).slice(0, -2).map((tool) => tool.name);
-    const base = hotOf("default");
-    expect(base).toEqual(["set_status", "send_message", "tool_result_read", "list_room_targets", "coordinate_bots", "list_bots", "create_document", "list_rooms", "select_computer", "attach_file", "publish_page", "confirm_purchase", "post_to_room", "request_credential", "use_secret", "request_sign_in", "fill_login", "message_person", "memory_update", "trigger_info", "trigger", "delete_trigger"]);
+    const base = ["set_status", "send_message", "publish_page", "confirm_purchase", "post_to_room", "request_credential", "use_secret"];
     for (const name of Object.keys(PROFILES)) {
-      const selects = PROFILES[name]!.DUSK_COMPUTER_SELECTION === "1";
-      // with artifacts on, create_artifact is listed in create_document's place
-      const artifacts = PROFILES[name]!.DUSK_ARTIFACTS === "1";
-      expect(hotOf(name).includes("create_artifact"), name).toBe(artifacts);
       // share_artifact changes who can open an artifact: the host counts it as outbound, so it is always listed
-      expect(hotOf(name).includes("share_artifact"), name).toBe(artifacts);
-      expect(hotOf(name).filter((tool) => tool !== "send_voice_note" && tool !== "read_skill" && tool !== "share_artifact").map((tool) => tool === "create_artifact" ? "create_document" : tool), name)
-        .toEqual(selects ? base : base.filter((tool) => tool !== "select_computer"));
-      expect(hotOf(name).includes("send_voice_note"), name).toBe(PROFILES[name]!.DUSK_VOICE_NOTES === "1");
-      expect(hotOf(name).includes("read_skill"), name).toBe(PROFILES[name]!.DUSK_SKILL_READER === "1");
+      expect(hotOf(name).includes("share_artifact"), name).toBe(PROFILES[name]!.DUSK_ARTIFACTS === "1");
+      expect(hotOf(name).filter((tool) => tool !== "share_artifact"), name).toEqual(PROFILES[name]!.DUSK_VOICE_NOTES === "1" ? [...base, "send_voice_note"] : base);
     }
   });
 

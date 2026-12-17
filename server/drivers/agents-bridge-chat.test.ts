@@ -82,9 +82,8 @@ it("a bridged turn on the chat-completions runtime carries on after use_tool nam
 
   // The model was handed the bridged list.
   const handed = requests[0]!.tools!.map((tool) => tool.function.name);
-  expect(handed).toEqual(expect.arrayContaining(["agents_coordinate_bots", "agents_find_tool", "agents_use_tool"]));
-  expect(handed).not.toContain("agents_create_trigger");
-  expect(handed).toContain("agents_trigger");
+  expect(handed).toEqual(expect.arrayContaining(["agents_set_status", "agents_find_tool", "agents_use_tool"]));
+  expect(handed).not.toContain("agents_trigger");
 
   // The wrong guess came back as a failed call it could read...
   expect(requests[1]!.messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "call_guess" });

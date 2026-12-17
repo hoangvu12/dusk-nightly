@@ -30,36 +30,14 @@ export interface BridgeAnswer {
 /** What one bridge call comes to: the tool to run, or the answer to give. */
 export type BridgeRoute = { name: string; arguments: Json } | { answer: BridgeAnswer };
 
-/** The tools that stay listed: ones most turns need, or must reach without a detour to stay inside the
- * rules. Every tool the host counts as outbound is listed as well (calledByItsOwnName). Each hidden tool costs a
- * find_tool round (one more model request) the first time a turn uses it, so the ones routines, documents and page
- * reads reach for on most work turns stay listed. */
+/** The tools that stay listed: the status line and a mid-turn message, which nearly every work turn uses, and
+ * request_credential and use_secret, without which a bot asks for a secret in the chat. Every tool the host counts as
+ * outbound is listed as well on a bridged turn (calledByItsOwnName). */
 export const BRIDGE_HOT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "set_status",
   "send_message",
-  "create_options_card",
-  "tool_result_read",
-  "list_room_targets",
-  "coordinate_bots",
-  "list_bots",
-  "list_rooms",
-  "select_computer",
-  "attach_file",
-  "post_to_room",
   "request_credential",
   "use_secret",
-  "request_sign_in",
-  "request_screen_access",
-  "fill_login",
-  "message_person",
-  "send_voice_note",
-  "memory_update",
-  "read_skill",
-  "trigger",
-  "trigger_info",
-  "delete_trigger",
-  "create_document",
-  "read_pages",
 ]);
 
 /** A listed tool bigger than this goes in short: the lead of its description and of each field's, with every type,
@@ -186,16 +164,10 @@ export interface ToolBridge {
   route(name: string, args: Json): Promise<BridgeRoute | undefined>;
 }
 
-/** With artifacts on, a document to keep is an artifact, so create_artifact takes create_document's place up front. */
-export function listedUpFront(name: string, profile: ReadonlySet<string>): boolean {
-  if (profile.has("create_artifact") && (name === "create_document" || name === "create_artifact")) return name === "create_artifact";
-  return BRIDGE_HOT_TOOL_NAMES.has(name);
-}
-
 /** The bridge over one turn's profile: `tools` is the whole of what the turn may call. */
 export function createToolBridge(tools: readonly BridgeTool[]): ToolBridge {
   const profile = new Set(tools.map((tool) => tool.name));
-  const hot = tools.filter((tool) => listedUpFront(tool.name, profile) || calledByItsOwnName(tool.name));
+  const hot = tools.filter((tool) => BRIDGE_HOT_TOOL_NAMES.has(tool.name) || calledByItsOwnName(tool.name));
   const hotNames = new Set(hot.map((tool) => tool.name));
   const hidden = tools.filter((tool) => !hotNames.has(tool.name));
 

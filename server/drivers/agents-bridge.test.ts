@@ -12,7 +12,6 @@ import { toolDetailPreview } from "../tool-summary.ts";
 import { availableTools, catalogProfileFromEnv, type CatalogProfile } from "./agents-catalog.ts";
 import {
   BRIDGE_HOT_TOOL_NAMES,
-  listedUpFront,
   BRIDGE_NAMES_MAX_CHARS,
   FIND_MATCHES_MAX,
   FIND_TOOL,
@@ -75,90 +74,39 @@ const found = async (bridge: ReturnType<typeof createToolBridge>, query: string)
 const reportedAs = (name: string) => [name, `mcp__agents__${name}`, `agents__${name}`, `agents_${name}`];
 
 describe("what a bridged turn is listed", () => {
-  it("keeps the hot tools, in catalog order, then find_tool and use_tool", () => {
-    // A bot that is not a Chief, with nothing optional on: the smallest turn.
-    expect(names(bridgeFor().listed)).toEqual([
+  it("keeps the hot tools and the outward ones, in catalog order, then find_tool and use_tool", () => {
+    const smallest = [
       "set_status",
       "send_message",
-      "tool_result_read",
-      "list_room_targets",
-      "coordinate_bots",
-      "list_bots",
-      "create_document",
-      "list_rooms",
-      "select_computer",
-      "attach_file",
       "publish_page",
       "confirm_purchase",
       "post_to_room",
       "request_credential",
       "use_secret",
-      "request_sign_in",
-      "fill_login",
-      "message_person",
-      "memory_update",
-      "trigger_info",
-      "trigger",
-      "delete_trigger",
       FIND_TOOL,
       USE_TOOL,
-    ]);
-    // and the fullest: a Watcher with a voice, whatever its role and features
-    expect(names(bridgeFor({ ...FULL_CHIEF, botId: WATCHER_OPTIONS_CARD_BOT_ID }).listed)).toEqual([
-      "set_status",
-      "send_message",
-      "create_options_card",
-      "tool_result_read",
-      "list_room_targets",
-      "coordinate_bots",
-      "list_bots",
-      "create_document",
-      "list_rooms",
-      "select_computer",
-      "attach_file",
-      "publish_page",
-      "confirm_purchase",
-      "post_to_room",
-      "request_credential",
-      "use_secret",
-      "request_sign_in",
-      "fill_login",
-      "send_voice_note",
-      "message_person",
-      "memory_update",
-      "trigger_info",
-      "trigger",
-      "delete_trigger",
-      FIND_TOOL,
-      USE_TOOL,
-    ]);
+    ];
+    expect(names(bridgeFor().listed)).toEqual(smallest);
+    expect(names(bridgeFor({ ...FULL_CHIEF, botId: WATCHER_OPTIONS_CARD_BOT_ID }).listed)).toEqual([...smallest.slice(0, 7), "send_voice_note", FIND_TOOL, USE_TOOL]);
   });
 
   it("names every hot tool the catalog really has, so a renamed tool cannot fall out of the list unnoticed", () => {
     const everyName = new Set(everyProfile().flatMap(({ profile: turn }) => names(availableTools(turn))));
     for (const hot of BRIDGE_HOT_TOOL_NAMES) expect(everyName.has(hot), hot).toBe(true);
-    // 15 to 24 of them on any one turn, always fewer than the turn has
     for (const { name, profile: turn } of everyProfile()) {
       const tools = availableTools(turn);
       const hot = createToolBridge(tools as BridgeTool[]).listed.length - 2;
-      expect(hot, name).toBeGreaterThanOrEqual(15);
-      expect(hot, name).toBeLessThanOrEqual(24);
+      expect(hot, name).toBeGreaterThanOrEqual(BRIDGE_HOT_TOOL_NAMES.size);
+      expect(hot, name).toBeLessThanOrEqual(8);
       expect(hot, name).toBeLessThan(tools.length / 2);
     }
   });
 
-  it("adds a hot tool only where the profile has it: a voice, the Watcher's card, memory", () => {
+  it("lists the same tools whatever the role and features, plus voice notes for a bot with a voice", () => {
     expect(names(bridgeFor({ voice: true }).listed)).toContain("send_voice_note");
     expect(names(bridgeFor().listed)).not.toContain("send_voice_note");
-    expect(names(bridgeFor({ botId: WATCHER_OPTIONS_CARD_BOT_ID }).listed)[2]).toBe("create_options_card");
-    expect(names(bridgeFor().listed)).not.toContain("create_options_card");
-    expect(names(bridgeFor({ memory: false }).listed)).not.toContain("memory_update");
-    expect(names(bridgeFor({ screenAccess: true }).listed)).toContain("request_screen_access");
-    expect(names(bridgeFor().listed)).not.toContain("request_screen_access");
-    expect(names(bridgeFor({ skillReader: true }).listed)).toContain("read_skill");
-    expect(names(bridgeFor().listed)).not.toContain("read_skill");
     // A role and the other features change only what sits behind use_tool.
-    for (const options of [{ chief: true }, { skills: true }, { cloudHome: true }]) {
+    for (const options of [{ chief: true }, { skills: true }, { cloudHome: true }, { memory: false }, { screenAccess: true }, { skillReader: true }, { botId: WATCHER_OPTIONS_CARD_BOT_ID }]) {
       expect(names(bridgeFor(options).listed), JSON.stringify(options)).toEqual(names(bridgeFor().listed));
     }
   });
@@ -175,17 +123,16 @@ describe("what a bridged turn is listed", () => {
       const together = [...listed, ...bridge.hidden].sort((a, b) => order.get(a.name)! - order.get(b.name)!);
       expect(names(together), name).toEqual(names(tools));
       expect(names(bridge.listed).slice(-2), name).toEqual([FIND_TOOL, USE_TOOL]);
-      const profile = new Set(names(tools));
-      expect(names(bridge.hidden).some((hidden) => listedUpFront(hidden, profile)), name).toBe(false);
+      expect(names(bridge.hidden).some((hidden) => BRIDGE_HOT_TOOL_NAMES.has(hidden)), name).toBe(false);
     }
   });
 
-  it("lists create_artifact up front in create_document's place once artifacts are on", () => {
+  it("leaves documents and artifacts to find_tool, with artifacts on or off", () => {
     const listed = (artifacts: boolean) => names(createToolBridge(availableTools(catalogProfileFromEnv({ DUSK_ARTIFACTS: artifacts ? "1" : "0" })) as BridgeTool[]).listed);
-    expect(listed(false)).toContain("create_document");
-    expect(listed(false)).not.toContain("create_artifact");
-    expect(listed(true)).toContain("create_artifact");
-    expect(listed(true)).not.toContain("create_document");
+    for (const artifacts of [false, true]) {
+      expect(listed(artifacts)).not.toContain("create_document");
+      expect(listed(artifacts)).not.toContain("create_artifact");
+    }
   });
 
   it("never hides a tool the host counts as an outward action by its name", () => {
@@ -284,7 +231,6 @@ describe("find_tool", () => {
   it.each([
     ["cancel a wait I set", "cancel_wait"],
     ["search my earlier conversations", "session_search"],
-    ["read the whole message from an old conversation", "session_search"],
     ["change my name and title", "propose_profile"],
     ["switch this bot to a different model", "propose_model"],
     ["run a shell command in the VM", "vm_exec"],
@@ -304,6 +250,7 @@ describe("find_tool", () => {
   it.each([
     // each of these lands second, behind a tool that does nearly the same
     ["check how a hand-off is going", "assignment_status"],
+    ["read the whole message from an old conversation", "session_search"],
     ["make a new room", "manage_room"],
     ["delete a teammate", "propose_bot_deletion"],
     ["my skills", "skills_list"],
@@ -311,11 +258,8 @@ describe("find_tool", () => {
     expect(names((await found(bridgeFor(FULL_CHIEF), query)).matches)).toContain(expected);
   });
 
-  it("matches on words, not meaning: a request that shares none with any tool gets the names instead", async () => {
-    // A known limit of a lexical search: no word of "nudge me" is in any tool.
-    const payload = await found(bridgeFor(FULL_CHIEF), "nudge me tomorrow at 9");
-    expect(payload.matches).toEqual([]);
-    expect(payload.next).toContain("wait_until");
+  it("finds the reminder tool from how a person asks for a reminder", async () => {
+    expect(names((await found(bridgeFor(FULL_CHIEF), "nudge me tomorrow at 9")).matches)[0]).toBe("trigger");
   });
 
   it("puts a tool asked for by its exact name first, with what the unbridged turn would have listed: its name, its one-line description and its full input schema", async () => {
@@ -376,7 +320,7 @@ describe("find_tool", () => {
   });
 
   it("points at the tool list for a tool that is already in it", async () => {
-    for (const listed of ["post_to_room", "list_bots", "select_computer"]) {
+    for (const listed of ["post_to_room", "set_status", "request_credential"]) {
       const answer = await bridgeFor().find({ query: listed });
       expect(answer.isError).toBeFalsy();
       expect(answer.text).toBe(`${listed} is in your tool list: call it directly.`);
@@ -572,10 +516,11 @@ describe("a big listed tool in short", () => {
   });
 
   it("answers find_tool with the whole tool when it names a listed one in short", async () => {
-    const bridge = createToolBridge([big, { name: "set_status", description: "Status.", inputSchema: { type: "object" } }]);
-    expect(bridge.listed.find((tool) => tool.name === "trigger")).toEqual(compactBridgeTool(big));
-    const found = JSON.parse((await bridge.find({ query: "trigger" })).text);
-    expect(found.matches).toEqual([{ name: big.name, description: big.description, inputSchema: big.inputSchema }]);
+    const bigListed = { ...big, name: "send_message" };
+    const bridge = createToolBridge([bigListed, { name: "set_status", description: "Status.", inputSchema: { type: "object" } }]);
+    expect(bridge.listed.find((tool) => tool.name === "send_message")).toEqual(compactBridgeTool(bigListed));
+    const found = JSON.parse((await bridge.find({ query: "send_message" })).text);
+    expect(found.matches).toEqual([{ name: "send_message", description: big.description, inputSchema: big.inputSchema }]);
     expect((await bridge.find({ query: "set_status" })).text).toBe("set_status is in your tool list: call it directly.");
   });
 });

@@ -93,8 +93,7 @@ it("keeps a turn on the whole catalog until the switch is on, then mounts the br
       const listed = (await ask("tools/list")).result!.tools! as Array<BridgeTool & { _meta?: Record<string, unknown> }>;
       // a Claude turn loads only the hot tools up front; the rest are found through tool search
       const upFront = listed.filter((tool) => tool._meta?.["anthropic/alwaysLoad"] !== false).map((tool) => tool.name);
-      expect(upFront).toEqual(expect.arrayContaining(["coordinate_bots", "memory_update"]));
-      expect(upFront).toContain("trigger_info");
+      expect(upFront).toEqual(["set_status", "send_message", "request_credential", "use_secret"]);
       expect(upFront).not.toContain("cancel_wait");
       whole = listed.map(({ _meta, ...tool }) => tool);
       expect(whole.map((tool) => tool.name)).toEqual(expect.arrayContaining(["coordinate_bots", "trigger", "trigger_info", "session_search"]));
@@ -126,9 +125,8 @@ it("keeps a turn on the whole catalog until the switch is on, then mounts the br
       // exactly what the bridge makes of this turn's own unbridged list
       expect(JSON.stringify(list.result!.tools)).toBe(JSON.stringify(createToolBridge(whole).listed));
       expect(namesOf(list).slice(-2)).toEqual(["find_tool", "use_tool"]);
-      expect(namesOf(list)).toEqual(expect.arrayContaining(["coordinate_bots", "post_to_room", "memory_update", "request_sign_in"]));
-      expect(namesOf(list)).toContain("trigger");
-      expect(namesOf(list)).toContain("trigger_info");
+      expect(namesOf(list)).toEqual(expect.arrayContaining(["set_status", "send_message", "post_to_room", "request_credential"]));
+      expect(namesOf(list)).not.toContain("trigger");
       expect(namesOf(list)).not.toContain("cancel_wait");
       expect(JSON.stringify(list.result!.tools).length).toBeLessThan(JSON.stringify(whole).length / 2);
 
