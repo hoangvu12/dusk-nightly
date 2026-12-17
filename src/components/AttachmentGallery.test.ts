@@ -80,9 +80,9 @@ describe("audio attachments", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("audio", {
       headers: { "content-type": "audio/mpeg", "content-length": String(FILE_MAX_BYTES + 1) },
     })));
-    await expect(loadMessageAudio(clip, message, new AbortController().signal)).rejects.toThrow("25 MB");
+    await expect(loadMessageAudio(clip, message, new AbortController().signal)).rejects.toThrow("100 MB");
     vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(FILE_MAX_BYTES + 1), { headers: { "content-type": "audio/mpeg" } })));
-    await expect(loadMessageAudio(clip, message, new AbortController().signal)).rejects.toThrow("25 MB");
+    await expect(loadMessageAudio(clip, message, new AbortController().signal)).rejects.toThrow("100 MB");
   });
 });
 
@@ -203,9 +203,9 @@ describe("explicit local video preview", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("video", {
       headers: { "content-type": "video/mp4", "content-length": String(FILE_MAX_BYTES + 1) },
     })));
-    await expect(loadMessageVideo(file, message, new AbortController().signal)).rejects.toThrow("25 MB");
+    await expect(loadMessageVideo(file, message, new AbortController().signal)).rejects.toThrow("100 MB");
     vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(FILE_MAX_BYTES + 1), { headers: { "content-type": "video/mp4" } })));
-    await expect(loadMessageVideo(file, message, new AbortController().signal)).rejects.toThrow("25 MB");
+    await expect(loadMessageVideo(file, message, new AbortController().signal)).rejects.toThrow("100 MB");
   });
 
   it("cancels a partially read video when the preview is closed", async () => {

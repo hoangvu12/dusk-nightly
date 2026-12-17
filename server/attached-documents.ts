@@ -7,7 +7,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 
 import { ATTACHMENTS_DIR, SCRIPT_EXTENSIONS } from "./attachments.ts";
 import type { TurnImageInput } from "./contracts.ts";
-import { DOCUMENT_EXTENSIONS, DOCUMENT_TEXT_MAX_BYTES, documentText, DocumentTextError, pdfPagePictures } from "./document-text.ts";
+import { DOCUMENT_EXTENSIONS, DOCUMENT_TEXT_MAX_BYTES, documentText, DocumentTextError, pdfPagePictures, refuseLargeDocument } from "./document-text.ts";
 import { headOf, outlineOf } from "./document-excerpts.ts";
 import { decodeAttachmentAttribute } from "./message-file.ts";
 import { unpackAttachedZip, zipBlock, ZipUnpackError } from "./attached-zip.ts";
@@ -52,9 +52,10 @@ async function ownedDocument(path: string, attachmentsDir: string): Promise<stri
 }
 
 async function plainText(path: string): Promise<Read> {
+  const size = (await lstat(path).catch(() => null))?.size;
+  if (size !== undefined && size > DOCUMENT_TEXT_MAX_BYTES) return { unopenable: "it is too large to read here; ask for the part that matters" };
   const bytes = await readFile(path).catch(() => null);
   if (!bytes) return { problem: "That file could not be read." };
-  if (bytes.length > DOCUMENT_TEXT_MAX_BYTES) return { unopenable: "it is too large to read here; ask for the part that matters" };
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     if (text.includes("\0")) throw new Error("binary");
@@ -73,6 +74,7 @@ async function readOnce(path: string, cacheDir: string): Promise<Read> {
   const kept = await readFile(cached, "utf8").catch(() => null);
   if (kept !== null) return { text: kept };
   try {
+    refuseLargeDocument((await lstat(path)).size);
     const text = await documentText(await readFile(path), extname(path));
     await mkdir(cacheDir, { recursive: true, mode: 0o700 });
     const partial = `${cached}.${process.pid}.partial`;

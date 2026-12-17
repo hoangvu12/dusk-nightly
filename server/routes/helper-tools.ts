@@ -9,7 +9,7 @@ import type { Decider } from "../decider/index.ts";
 import { relayAccepts } from "../decider/relay.ts";
 import type { DeciderAnswer, DeciderFailure, DeciderProvider, DeciderQuestion } from "../decider/types.ts";
 import { EXTRACT_LIMITS, extractRequestProblem } from "../extractor/contract.ts";
-import { FILE_MAX_BYTES } from "../attachments.ts";
+import { PDF_TEXT_LIMITS } from "../pdf-text-contract.ts";
 import type { Extractor } from "../extractor/index.ts";
 import type { ExtractImage, ExtractInput, FieldSchema } from "../extractor/types.ts";
 import type { json as sendJson } from "../harness/http.ts";
@@ -127,7 +127,7 @@ async function readInput(body: Record<string, unknown>, fields: FieldSchema, ctx
   if (!opened) {
     const info = await stat(target);
     if (!info.isFile()) return "file must be a file, not a folder.";
-    if (info.size > FILE_MAX_BYTES) return "The file is over 25 MB. Split it into smaller files.";
+    if (info.size > PDF_TEXT_LIMITS.fileBytes) return "The file is over 25 MB. Split it into smaller files.";
     const { roots, vmWorkspace } = await ctx.folders();
     opened = await openMessageFile(target, vmWorkspace ? [vmWorkspace, ...roots] : roots);
   }

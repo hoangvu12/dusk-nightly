@@ -162,7 +162,7 @@ describe("intakeFiles", () => {
       uploadFile: async (f) => { throw new AttachmentTooLargeError(f.name, FILE_MAX_BYTES); },
     });
     expect(out.attachments).toEqual([]);
-    expect(out.notice?.text).toBe("huge.png is over 25 MB.");
+    expect(out.notice?.text).toBe("huge.png is over 100 MB.");
   });
 
   it("names an empty file in one plain sentence and keeps the rest", async () => {

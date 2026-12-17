@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { FILE_MAX_BYTES } from "../shared/upload-limits.ts";
+
 // attachments.ts reads DATA_DIR at import time.
 const DATA_ROOT = mkdtempSync(join(tmpdir(), "dusk-bot-attachment-"));
 process.env.DUSK_DATA_DIR = join(DATA_ROOT, "data");
@@ -201,7 +203,7 @@ describe("saveBotAttachment for a file a turn saved outside its folders", () => 
     await expect(saveBotAttachment({ path: join(DESIGNS, "bundle.zip"), ...turn })).rejects.toMatchObject({ status: 415 });
     const big = join(DESIGNS, "big.mp4");
     writeFileSync(big, "x");
-    truncateSync(big, 25 * 1024 * 1024 + 1);
+    truncateSync(big, FILE_MAX_BYTES + 1);
     await expect(saveBotAttachment({ path: big, ...turn })).rejects.toMatchObject({ status: 413 });
     await expect(saveBotAttachment({ path: "nope.pdf", ...turn })).rejects.toMatchObject({ status: 404 });
     await expect(saveBotAttachment({ path: join(DESIGNS, "nope.pdf"), ...turn })).rejects.toMatchObject({ status: 404 });

@@ -151,11 +151,15 @@ async function pdftotext(bytes: Buffer): Promise<string | null> {
   }
 }
 
+export function refuseLargeDocument(size: number): void {
+  if (size > PDF_TEXT_LIMITS.fileBytes) throw new DocumentTextError("The file is over 25 MB. Split it into smaller files.");
+}
+
 /** A document's text from its bytes and extension, or a DocumentTextError in words a bot can pass on; `scanned` marks a
  * PDF with no text layer. */
 export async function documentText(bytes: Buffer, extension: string, signal?: AbortSignal): Promise<string> {
   if (!DOCUMENT_EXTENSIONS.has(extension)) throw new DocumentTextError("That is not a PDF, Word, Excel, PowerPoint or OpenDocument file.");
-  if (bytes.length > PDF_TEXT_LIMITS.fileBytes) throw new DocumentTextError("The file is over 25 MB. Split it into smaller files.");
+  refuseLargeDocument(bytes.length);
   if (extension === ".pdf") {
     try {
       return await pdfText(bytes, signal);
