@@ -17,18 +17,19 @@ let desktopD: LinkedServer;
 let serverA: LinkedServer;
 let scratch: string;
 let desktopDBot: string;
+let serverAOwn: Array<{ id: string; hidden?: boolean }>;
 const files = () => ({
   tools: join(scratch, "desktop-d-tools.json"), results: join(scratch, "desktop-d-results.jsonl"), desktopDDumps: join(scratch, "desktop-d-dumps"),
   release: join(scratch, "server-a-release"), serverADumps: join(scratch, "server-a-dumps"),
 });
 
-type Bot = { id: string; name: string; threadId: string; hostsThreads?: true; tasks: Array<{ threadId: string; title: string; busy?: boolean; modelSelection?: { instanceId: string; model: string } }> };
+type Task = { threadId: string; title: string; busy?: boolean; hostedOn?: string; modelSelection?: { instanceId: string; model: string } };
+type Bot = { id: string; name: string; threadId: string; hidden?: boolean; tasks: Task[] };
 
 const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
 const serverARecords = async (): Promise<Bot[]> => ((await (await fetch(`${serverA.url}/api/bots?messages=0`, { headers: { "x-dusk-own-only": "1" } })).json()) as { bots: Bot[] }).bots;
-const serverAHolder = async () => (await serverARecords()).find((bot) => bot.hostsThreads)!;
-const serverATasks = async () => (await serverAHolder()).tasks;
-const serverATitles = async () => ((await serverARecords()).find((bot) => bot.hostsThreads)?.tasks ?? []).map((task) => task.title);
+const serverATasks = async (): Promise<Task[]> => (await bots(serverA)).flatMap((bot) => bot.tasks.filter((task) => task.hostedOn === serverA.id));
+const serverATitles = async () => (await serverATasks()).map((task) => task.title);
 const messages = async (server: LinkedServer, botId: string, threadId: string): Promise<Array<{ role: string; kind: string; text?: string }>> =>
   ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: never[] }).messages;
 
@@ -76,6 +77,7 @@ beforeAll(async () => {
   const patched = await fetch(`${serverA.url}/api/config`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ threads: { maxConcurrentPerBot: 16 } }) });
   expect(patched.status).toBe(200);
   desktopDBot = (await bots(desktopD))[0]!.id;
+  serverAOwn = (await serverARecords()).map((bot) => ({ id: bot.id, hidden: bot.hidden }));
 }, 180_000);
 
 afterAll(async () => {
@@ -106,7 +108,7 @@ describe("threads on another device", () => {
 
       const [allowed] = await Promise.all([desktopDTurn([startOnServerA("Asked first")]), answer("allow")]).then(([texts]) => texts);
       expect(allowed).toMatch(/^Started thread #Asked first on server-a/);
-      expect(await serverATitles()).toContain("Asked first");
+      await expect.poll(serverATitles, { timeout: 15_000 }).toContain("Asked first");
     } finally {
       writeFileSync(files().release, "");
       expect((await patch("full")).status).toBe(200);
@@ -121,8 +123,9 @@ describe("threads on another device", () => {
     expect(started).toMatch(/^Started thread #Count files on server-a \[thread id: [\w-]+\]\. It is running now\./);
     const threadId = /thread id: ([\w-]+)/.exec(started!)![1]!;
 
-    const task = (await serverATasks()).find((one) => one.threadId === threadId);
-    expect(task).toMatchObject({ title: "Count files", busy: true, modelSelection: CHOSEN });
+    await expect.poll(async () => (await bots(serverA)).find((bot) => bot.tasks.some((task) => task.threadId === threadId)), { timeout: 15_000 })
+      .toMatchObject({ id: desktopDBot, tasks: expect.arrayContaining([expect.objectContaining({ threadId, title: "Count files", busy: true, modelSelection: CHOSEN, hostedOn: serverA.id })]) });
+    expect((await serverARecords()).map((bot) => ({ id: bot.id, hidden: bot.hidden }))).toEqual(serverAOwn);
     await expect.poll(() => existsSync(files().serverADumps) ? readdirSync(files().serverADumps).length : 0, { timeout: 30_000 }).toBeGreaterThan(0);
     const dump = JSON.parse(readFileSync(join(files().serverADumps, readdirSync(files().serverADumps)[0]!), "utf8")) as { argv: string[] };
     expect(dump.argv[dump.argv.indexOf("--model") + 1]).toBe(CHOSEN.model);
@@ -148,7 +151,7 @@ describe("threads on another device", () => {
     const ids = started.map((text) => /thread id: ([\w-]+)/.exec(text)![1]!);
 
     const batch = async () => (await serverATasks()).filter((task) => ids.includes(task.threadId));
-    expect((await batch()).filter((task) => task.busy)).toHaveLength(16);
+    await expect.poll(async () => (await batch()).filter((task) => task.busy).length, { timeout: 15_000 }).toBe(16);
     const listed = (await desktopDTurn([{ tool: "list_threads" }]))[0]!;
     expect(listed.match(/#Batch \d+ \(on device server-a, running\)/g)).toHaveLength(16);
     expect(listed.match(/#Batch \d+ \(on device server-a, queued\)/g)).toHaveLength(4);
@@ -177,12 +180,44 @@ describe("threads on another device", () => {
           expect(await response.json()).toMatchObject({ state: i < 16 ? "running" : "queued" });
         }
       }
-      expect((await serverATasks()).filter((task) => task.busy)).toHaveLength(32);
+      await expect.poll(async () => (await serverATasks()).filter((task) => task.busy).length, { timeout: 15_000 }).toBe(32);
     } finally {
       writeFileSync(files().release, "");
     }
     await expect.poll(async () => (await serverATasks()).some((task) => task.busy), { timeout: 60_000 }).toBe(false);
   }, 300_000);
+
+  it("takes an earlier version's hidden holder away on restart, its threads still opening and running as their bot's", async () => {
+    const main = (await bots(desktopD)).find((bot) => bot.id === desktopDBot)!.threadId;
+    const started = await fetch(`${desktopD.url}/api/bots/${desktopDBot}/device-threads`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ device: serverA.id, threadId: main, message: "Do Older version." }) });
+    const { threadId } = (await started.json()) as { threadId: string };
+    const finished = async () => (await messages(desktopD, desktopDBot, main)).filter((message) => message.role === "user" && message.text?.includes(`#Do Older version. on server-a finished [thread id: ${threadId}]`)).length;
+    await expect.poll(finished, { timeout: 30_000 }).toBe(1);
+    await runControlDusk(["wait", "--bot", desktopDBot, "--task", main, "--timeout", "60", "--url", desktopD.url]);
+
+    await serverA.stop();
+    const threadsFile = join(serverA.dataDir, "remote-threads.json"), botsFile = join(serverA.dataDir, "bots.json");
+    const saved = JSON.parse(readFileSync(threadsFile, "utf8")) as { hosted: Array<Record<string, unknown> & { task: object }> };
+    const holder = {
+      id: "legacy-holder", threadId: "legacy-holder-main", name: "Threads from other devices", title: "", description: "", soul: "", notifications: true, color: "green", unread: false,
+      modelSelection: CHOSEN, resumeCursors: {}, createdAt: Date.now(), cloudBackend: "vps", hidden: true, hostsThreads: true, tasks: saved.hosted.map((row) => row.task),
+    };
+    writeFileSync(threadsFile, JSON.stringify({ ...saved, hosted: saved.hosted.map(({ task: _task, botName: _name, computerAllowed: _computer, ...row }) => ({ ...row, botId: holder.id })) }));
+    writeFileSync(botsFile, JSON.stringify([...JSON.parse(readFileSync(botsFile, "utf8")) as unknown[], holder]));
+    await serverA.start();
+    await bothOnline();
+
+    expect((await serverARecords()).map((bot) => ({ id: bot.id, hidden: bot.hidden }))).toEqual(serverAOwn);
+    expect(readFileSync(botsFile, "utf8")).not.toContain(holder.id);
+    for (const server of [desktopD, serverA]) {
+      await expect.poll(async () => (await bots(server)).filter((bot) => bot.tasks.some((task) => task.threadId === threadId)).map((bot) => bot.id), { timeout: 30_000 }).toEqual([desktopDBot]);
+      expect((await messages(server, desktopDBot, threadId)).map((message) => message.text)).toEqual(expect.arrayContaining(["Do Older version.", "released"]));
+    }
+    const sent = await fetch(`${desktopD.url}/api/bots/${desktopDBot}/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId, text: "Once more." }) });
+    expect(sent.status).toBeLessThan(300);
+    await expect.poll(finished, { timeout: 60_000 }).toBe(2);
+    await runControlDusk(["wait", "--bot", desktopDBot, "--task", main, "--timeout", "60", "--url", desktopD.url]);
+  }, 240_000);
 
   it("refuses to start a thread on an offline Device, naming it", async () => {
     await serverA.stop();

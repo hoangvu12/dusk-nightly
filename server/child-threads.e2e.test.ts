@@ -13,7 +13,7 @@ const QUIET = { instanceId: "quiet", model: "claude-opus-5" };
 const POLL = { timeout: 30_000, interval: 250 };
 
 type Task = { threadId: string; title: string; parent?: { botId: string; threadId: string }; openedBy?: { botId: string; threadId?: string } };
-type Bot = { id: string; name: string; threadId: string; mainThreadId?: string; defaultBot?: unknown; hostsThreads?: true; hidden?: boolean; tasks: Task[] };
+type Bot = { id: string; name: string; threadId: string; mainThreadId?: string; defaultBot?: unknown; hidden?: boolean; tasks: Task[] };
 type Child = { botId: string; threadId: string; title: string };
 
 let linked: LinkedServers;
@@ -91,7 +91,7 @@ describe("child threads", () => {
     expect(tree).toContainEqual({ botId: helper.id, threadId: remote, title: "Count files" });
     await expect.poll(() => childrenOf(serverA, parent), POLL).toEqual(tree);
 
-    expect((await bots(desktopD)).filter((bot) => bot.hostsThreads)).toEqual([]);
+    expect((await bots(desktopD)).filter((bot) => bot.hidden)).toEqual([]);
     expect((await bots(desktopD)).filter((bot) => bot.defaultBot).map((bot) => bot.id)).toEqual([helper.id]);
 
     const chip = (await messages(desktopD, parent)).find((message) => message.threadRef?.threadId === remote);

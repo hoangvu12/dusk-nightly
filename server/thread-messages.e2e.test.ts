@@ -13,7 +13,7 @@ const HELD = [{ name: "Bash", input: { command: "sleep 600" }, hold: true }];
 
 type Host = "desktopD" | "serverA" | "serverB";
 type Call = { tool: string; arguments: Record<string, unknown> };
-type Bot = { id: string; name: string; threadId: string; busy?: boolean; hostsThreads?: true; tasks: Array<{ threadId: string; title: string; busy?: boolean }> };
+type Bot = { id: string; name: string; threadId: string; busy?: boolean; tasks: Array<{ threadId: string; title: string; busy?: boolean; hostedOn?: string }> };
 type Line = { role: string; kind: string; text?: string; tool?: { name: string }; peerAsk?: { name: string } };
 
 let linked: LinkedServers;
@@ -25,7 +25,7 @@ const file = (name: string) => join(scratch, name);
 const bots = async (host: Host): Promise<Bot[]> => ((await (await fetch(`${servers[host].url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
 const history = async (host: Host, botId: string, threadId: string): Promise<Line[]> =>
   ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", servers[host].url])) as { messages: Line[] }).messages;
-const holder = async (host: Host) => ((await (await fetch(`${servers[host].url}/api/bots?messages=0`, { headers: { "x-dusk-own-only": "1" } })).json()) as { bots: Bot[] }).bots.find((bot) => bot.hostsThreads)!;
+const hostedTasks = async (host: Host) => (await bots(host)).flatMap((bot) => bot.tasks.filter((task) => task.hostedOn === servers[host].id));
 const userLines = async (host: Host, botId: string, threadId: string) => (await history(host, botId, threadId)).filter((line) => line.role === "user").map((line) => line.text ?? "");
 const activities = async (host: Host, botId: string, threadId: string) => (await history(host, botId, threadId)).filter((line) => line.kind === "activity").map((line) => line.tool?.name ?? "");
 const threadLabel = async (host: Host, threadId: string) => {
@@ -109,7 +109,7 @@ describe("messages between threads on different devices", () => {
     const parent = helpers.desktopD;
     tools("serverA", HELD);
     steered = threadIdIn((await desktopDTurn(parent, [startOn("server-a", "Steer me")]))[0]!);
-    await expect.poll(async () => (await holder("serverA")).tasks.find((task) => task.threadId === steered)?.busy, { timeout: 30_000 }).toBe(true);
+    await expect.poll(async () => (await hostedTasks("serverA")).find((task) => task.threadId === steered)?.busy, { timeout: 30_000 }).toBe(true);
 
     const [sent] = await scripted("desktopD", [message(steered, "Also count the folders.")], () => runControlDusk(["send", "--bot", parent.id, "--text", "go", "--url", servers.desktopD.url]));
     expect(sent).toBe("Sent to #Steer me on server-a. It is running, so it reads this when its current turn ends.");
@@ -177,7 +177,8 @@ describe("messages between threads on different devices", () => {
     await runControlDusk(["new-bot", "--name", "Other", "--url", servers.desktopD.url]);
     const other = (await bots("desktopD")).find((bot) => bot.name === "Other")!;
     const stranger = threadIdIn((await desktopDTurn(other, [startOn("server-a", "Stranger")]))[0]!);
-    const left = (await holder("serverA")).tasks.find((task) => task.title === "Left")!.threadId;
+    await expect.poll(async () => (await userLines("desktopD", other.id, other.threadId)).some((text) => text.startsWith("#Stranger on server-a finished")), { timeout: 30_000 }).toBe(true);
+    const left = (await hostedTasks("serverA")).find((task) => task.title === "Left")!.threadId;
     const refusal = (threadId: string) => `Couldn't send that message: Thread ${threadId} is not in this thread's family. A thread can message only its parent, the threads it started on other devices, and its siblings (the other threads its parent started there).`;
 
     expect(await desktopDTurn(parent, [message(stranger, "Hi."), message(helpers.serverA.threadId, "Hi.")])).toEqual([refusal(stranger), refusal(helpers.serverA.threadId)]);

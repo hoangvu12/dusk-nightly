@@ -38,7 +38,7 @@ export interface TurnPersona { name?: string; persona: string; soul: string; mem
 
 export interface PersonasDeps {
   link: DeviceLink;
-  store: Pick<Store, "bot">;
+  store: Pick<Store, "ownBot">;
   skills: { listBotSkills(bot: BotRecord): Array<{ name: string; enabled: boolean }>; readBotSkillFile(bot: BotRecord, name: string): string | null };
   mcp(bot: BotRecord): Promise<Record<string, McpServerSpec>>;
 }
@@ -52,7 +52,7 @@ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hoste
   const thisTurn = new Map<string, TurnPersona>();
 
   function ownBot(botId: string): BotRecord {
-    const bot = store.bot(botId);
+    const bot = store.ownBot(botId);
     if (!bot) throw new DeviceLinkError(404, "That bot is no longer on its device.");
     const moved = botMoveRefusal(bot);
     if (moved) throw new DeviceLinkError(409, moved);

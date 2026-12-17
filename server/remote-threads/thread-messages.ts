@@ -11,7 +11,7 @@ type Parent = { botId: string; threadId: string };
 
 export interface ThreadFamilies {
   started: ReadonlyArray<{ threadId: string; deviceId: string; parent: Parent }>;
-  hosted: ReadonlyArray<{ threadId: string; botId: string; parentDeviceId: string; parent: Parent }>;
+  hosted: ReadonlyArray<{ threadId: string; bot: { botId: string }; parentDeviceId: string; parent: Parent }>;
 }
 
 export const threadMessage = linkRoute("thread-message",
@@ -68,7 +68,7 @@ export function createThreadMessages({ link, store, families, threadBusy, drainQ
 
   link.handle(threadMessage, async (input, caller) => {
     const toChild = families.hosted.find((record) => record.threadId === input.toThreadId && record.parentDeviceId === caller.id && record.parent.threadId === (input.siblingOf ?? input.from.threadId));
-    if (toChild) return deliver(toChild.botId, toChild.threadId, input.siblingOf ? "sibling" : "parent", input);
+    if (toChild) return deliver(toChild.bot.botId, toChild.threadId, input.siblingOf ? "sibling" : "parent", input);
     const sender = input.siblingOf ? undefined : families.started.find((record) => record.threadId === input.from.threadId && record.deviceId === caller.id);
     if (sender && input.toThreadId === sender.parent.threadId) return deliver(sender.parent.botId, sender.parent.threadId, "child", input);
     const sibling = sender && families.started.find((record) => record.threadId === input.toThreadId && record.threadId !== sender.threadId
@@ -82,7 +82,7 @@ export function createThreadMessages({ link, store, families, threadBusy, drainQ
     const text = typeof body.message === "string" ? body.message.trim() : "";
     if (!toThreadId || !text) return { status: 400, body: { error: "thread_id and message are required" } };
     const child = families.started.find((record) => record.threadId === toThreadId && record.parent.botId === from.id && record.parent.threadId === fromThreadId);
-    const deviceId = child?.deviceId ?? families.hosted.find((record) => record.threadId === fromThreadId && record.botId === from.id)?.parentDeviceId;
+    const deviceId = child?.deviceId ?? families.hosted.find((record) => record.threadId === fromThreadId && record.bot.botId === from.id)?.parentDeviceId;
     if (!deviceId) return { status: 403, body: { error: notFamily(toThreadId) } };
     let sent: Sent;
     try {

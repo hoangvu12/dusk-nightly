@@ -122,6 +122,8 @@ function persistedPin<T extends { pinned?: boolean }>(task: T): T {
   return rest as T;
 }
 
+export const savedTask = ({ busy: _busy, activity: _activity, turnStartedAt: _turnStartedAt, ...task }: TaskRecord): TaskRecord => persistedPin(task);
+
 export const ACTIVITY_BUSY: ReadonlySet<BotActivity> = new Set(["working", "waiting-on-you", "no-signal"]);
 
 export type StoreChange =
@@ -166,6 +168,13 @@ export type BotWirePrivateKeys = "resumeCursors" | "mainThreadChoice" | "tasks" 
 export type BotWireProjection = Pick<BotRecord, Exclude<keyof BotRecord, BotWirePrivateKeys>>;
 export type BotWireProjectionIsExact = AssertExact<Omit<WireBot, "avatarUrl" | "tasks">, BotWireProjection> & AssertSameKeys<Omit<WireBot, "avatarUrl" | "tasks">, BotWireProjection>;
 export const botWireProjectionIsExact: BotWireProjectionIsExact = true;
+
+export interface HostedThreads {
+  bot(id: string): BotRecord | undefined;
+  botByThread(threadId: string): BotRecord | undefined;
+  computerAllowed(threadId: string): boolean | undefined;
+  save(): void;
+}
 
 const BOTS_FILE = join(DATA_DIR, "bots.json");
 /** Task fields every turn rewrites (store.saveBotsLater). */
@@ -260,6 +269,7 @@ export class Store {
   private readonly botsFile = new OwnedFile(BOTS_FILE, { mode: 0o600 }); private readonly groupsFile = new OwnedFile(GROUPS_FILE, { mode: 0o600 });
   /** Clearing this slot must not clear a concurrently running task's activity. */
   private legacyActivities = new Map<string, BotActivity>();
+  private hosted?: HostedThreads;
 
   constructor(
     defaultSelection: () => ModelSelection,
@@ -661,8 +671,9 @@ export class Store {
   private saveBots(bots: BotRecord[] = this.bots, registerSections = true) {
     if (registerSections) this.rememberSections([...this.bots, ...bots].map((bot) => bot.section));
     this.botsFile.write(JSON.stringify(bots.map(({ busy: _busy, activity: _activity, ...bot }) => ({ ...bot,
-      tasks: bot.tasks?.map(({ busy: _taskBusy, activity: _taskActivity, turnStartedAt: _taskTurnStarted, ...task }) => persistedPin(task)),
+      tasks: bot.tasks?.map(savedTask),
     }))));
+    this.hosted?.save();
   }
 
   private saveGroups(groups: GroupRecord[] = this.groups, registerSections = true) {
@@ -1338,12 +1349,21 @@ export class Store {
     return next;
   }
 
+  hostThreads(hosted: HostedThreads): void {
+    this.hosted = hosted;
+  }
+
   bot(id: string) {
+    return this.ownBot(id) ?? this.hosted?.bot(id) ?? null;
+  }
+
+  ownBot(id: string) {
     return this.bots.find((b) => b.id === id) ?? null;
   }
 
+
   botByThread(threadId: string) {
-    return this.bots.find((b) => b.threadId === threadId || b.tasks?.some((t) => t.threadId === threadId)) ?? null;
+    return this.bots.find((b) => b.threadId === threadId || b.tasks?.some((t) => t.threadId === threadId)) ?? this.hosted?.botByThread(threadId) ?? null;
   }
 
   private newBotSelection(requested?: ModelSelection): ModelSelection {
@@ -1501,7 +1521,7 @@ export class Store {
   }
 
   deleteBot(id: string, setupRequest?: TeamSetupRequest): boolean {
-    const bot = this.bot(id);
+    const bot = this.ownBot(id);
     if (!bot) return false;
     const kept = defaultBotRefusal(bot, this.bots);
     if (kept) throw Object.assign(new Error(kept), { status: 409 });
@@ -2079,7 +2099,7 @@ export class Store {
   }
 
   taskByThread(botId: string, threadId: string): TaskRecord | undefined {
-    return this.bot(botId)?.tasks?.find((t) => t.threadId === threadId);
+    return this.bot(botId)?.tasks?.find((t) => t.threadId === threadId) ?? this.hosted?.bot(botId)?.tasks?.find((t) => t.threadId === threadId);
   }
 
   workThread(botId: string, fromBotId: string, fromThreadId: string, roomLane = false, also: (task: TaskRecord) => boolean = () => true): TaskRecord | undefined {
@@ -2091,7 +2111,7 @@ export class Store {
     const bot = this.bot(botId);
     const task = this.taskByThread(botId, threadId);
     if (!bot || !task) return null;
-    return {
+    const projected: BotRecord = {
       ...bot,
       threadId: task.threadId,
       approvalGrant: bot.approvalGrant?.threadOnly && bot.approvalGrant.threadId !== threadId ? undefined : bot.approvalGrant,
@@ -2105,6 +2125,9 @@ export class Store {
       activity: task.activity ?? "idle",
       busy: Boolean(task.busy),
     };
+    const hostedHere = !this.ownBot(botId)?.tasks?.some((t) => t.threadId === threadId);
+    if (hostedHere && this.hosted?.computerAllowed(threadId) === false) projected.computer = "off";
+    return projected;
   }
 
   patchTask(botId: string, threadId: string, patch: TaskPatch): TaskRecord | null {

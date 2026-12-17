@@ -15,7 +15,7 @@ let laptopC: LinkedServer;
 let serverA: LinkedServer;
 
 type Task = { threadId: string; title: string; archivedAt?: number; hostedOn?: string };
-type Listed = { id: string; name: string; threadId: string; defaultBot?: object; hidden?: boolean; hostsThreads?: true; color?: string; tasks?: Task[] };
+type Listed = { id: string; name: string; threadId: string; defaultBot?: object; hidden?: boolean; color?: string; tasks?: Task[] };
 
 async function api(server: LinkedServer, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
   const response = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json", ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -95,7 +95,7 @@ describe("one dusk bot, on Home", () => {
         .toMatchObject({ title: "UI cards: implement-spec", hostedOn: serverA.id });
       const listed = await shown(server);
       expect(listed.filter((bot) => bot.tasks?.some((task) => task.threadId === threadId)).map((bot) => bot.id)).toEqual([nova.id]);
-      expect(listed.filter((bot) => bot.hostsThreads)).toEqual([]);
+      expect(listed.filter((bot) => bot.hidden)).toEqual([]);
       expect(await opened(server, nova.id, threadId)).toMatchObject({ bot: { id: nova.id, name: "Nova", color: nova.color, threadId }, texts: expect.arrayContaining(["UI cards: implement-spec"]) });
     }
 

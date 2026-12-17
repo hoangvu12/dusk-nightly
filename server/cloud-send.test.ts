@@ -89,7 +89,7 @@ describe("what a server reports for Send to My Cloud", () => {
 });
 
 describe("a bot sent from the person's other computer keeps its id", () => {
-  const store = { bot: (id: string) => (id === "taken-0001" ? ({} as BotRecord) : null), botByThread: (id: string) => (id === "thread-taken" ? ({} as BotRecord) : null), groupByThread: () => undefined };
+  const store = { ownBot: (id: string) => (id === "taken-0001" ? ({} as BotRecord) : null), bot: () => null, botByThread: (id: string) => (id === "thread-taken" ? ({} as BotRecord) : null), groupByThread: () => undefined };
   it("takes the server's own id form, only while nothing here uses it", () => {
     expect(keptBotIds({}, store)).toEqual({});
     expect(keptBotIds({ id: "ember-0001", threadId: "thread-0001" }, store)).toEqual({ id: "ember-0001", threadId: "thread-0001" });

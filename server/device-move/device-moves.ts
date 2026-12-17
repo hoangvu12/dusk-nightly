@@ -10,9 +10,9 @@ export function createDeviceMoves(deps: Omit<SendDeps, "link"> & Omit<ReceiveDep
   return createDeviceMoveSender(deps);
 }
 
-export function botRunsHere(store: Pick<Store, "bot">, deviceId: string): (botId: string) => boolean {
+export function botRunsHere(store: Pick<Store, "ownBot">, deviceId: string): (botId: string) => boolean {
   return (botId) => {
-    const bot = store.bot(botId);
+    const bot = store.ownBot(botId);
     if (!bot) return false;
     return bot.movedTo?.state !== "moved" && bot.movedTo?.team.id !== deviceId;
   };

@@ -13,7 +13,7 @@ import { openSelfApi, type SelfApi, type SelfSessions } from "./self-api.ts";
 
 export interface ReceiveDeps {
   link: Pick<DeviceLink, "id" | "devices" | "handle">;
-  store: Pick<Store, "bot" | "patchBot" | "deleteBot">;
+  store: Pick<Store, "ownBot" | "patchBot" | "deleteBot">;
   routines(): Pick<RoutineManager, "listRoutines" | "update"> | null;
   sessions: SelfSessions;
   loopbackUrl: string;
@@ -62,7 +62,7 @@ export function startReceiving(deps: ReceiveDeps): void {
   };
 
   function remove(bot: string): void {
-    const held = deps.store.bot(bot);
+    const held = deps.store.ownBot(bot);
     if (held?.movedTo?.state === "moving" && held.movedTo.team.id === deps.link.id) deps.store.deleteBot(bot);
     closeApi(bot);
     for (const name of readdirSync(staging, { withFileTypes: true }).filter((entry) => entry.name.startsWith(`${bot}-`))) rmSync(join(staging, name.name), { force: true });
@@ -82,7 +82,7 @@ export function startReceiving(deps: ReceiveDeps): void {
 
   deps.link.handle(moveBegin, async ({ bot }, caller) => {
     if (arrivals[bot]?.state === "arriving" && arrivals[bot].from === caller.id) return {};
-    const held = deps.store.bot(bot);
+    const held = deps.store.ownBot(bot);
     const leftBehindByEarlierMoveOut = held?.movedTo?.state === "moved";
     if (leftBehindByEarlierMoveOut) deps.store.deleteBot(bot);
     else if (held) throw new DeviceLinkError(409, `${selfName()} already has this bot.`);
@@ -123,7 +123,7 @@ export function startReceiving(deps: ReceiveDeps): void {
     const arrival = arrivals[bot];
     if (arrival?.state === "done" && arrival.from === caller.id) return { switched: 0 };
     arriving(bot, caller.id);
-    if (!deps.store.bot(bot)) throw new DeviceLinkError(409, "This bot did not arrive here.");
+    if (!deps.store.ownBot(bot)) throw new DeviceLinkError(409, "This bot did not arrive here.");
     let switched = 0;
     const routines = deps.routines();
     for (const key of on) {
