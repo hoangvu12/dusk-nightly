@@ -162,6 +162,11 @@ describe("teammates on another Device", () => {
     const { threadId, requestId } = handed.receipts[0]!;
     writeFileSync(gate, "");
     await vi.waitFor(() => { if (assignment(serverA, requestId)?.status !== "needs_input") throw new Error("the assignment on server-a does not wait on the question yet"); }, POLL);
+    type Row = { kind: string; text?: string; tool?: { name: string; output?: string }; threadRef?: { threadId: string } };
+    const plannerRows = async () => (await api(serverA, "GET", `/api/threads/${planner.threadId}/messages?limit=300`)).messages as Row[];
+    const noteAt = async () => (await plannerRows()).findIndex((one) => one.kind === "activity" && one.threadRef?.threadId === threadId
+      && one.tool?.name === "Archivist needs your input: Which of your accounts holds the payroll ledger 8e8e?");
+    await vi.waitFor(async () => { if (await noteAt() < 0) throw new Error("the Planner's chat shows no note that the Archivist needs the person's input"); }, POLL);
 
     type Card = { requestId: string; subtitle?: string; answered?: string };
     const card = await vi.waitFor(async () => {
@@ -175,6 +180,9 @@ describe("teammates on another Device", () => {
     await vi.waitFor(() => { if (!turn(serverB, "person-answered")) throw new Error("the person's answer did not reach the Archivist's work"); }, POLL);
     expect(turn(serverB, "person-answered")).toMatchObject({ botId: archivist.id, threadId });
     await vi.waitFor(() => { if (!turn(serverA, "person-back")) throw new Error("the Planner was not resumed with the result of the work the person answered"); }, POLL);
+    const rows = await plannerRows();
+    const resumedAt = rows.findIndex((one) => one.kind === "text" && one.text === "Archivist found 33 lines.");
+    expect(resumedAt).toBeGreaterThan(await noteAt());
     expect(turns(serverB).filter((one) => one.botId === archivist.id && one.threadId === threadId).map((one) => one.planKey)).toEqual(["ask-person", "person-answered"]);
   }, 180_000);
 

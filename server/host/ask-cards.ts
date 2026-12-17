@@ -42,6 +42,8 @@ export interface AskCardsDeps {
   answerCard(input: { auth: RequestAuth; threadId: string; requestId: string; behavior: "answer"; message: string; engineMessage?: string }): Promise<{ ok: true } | { ok: false; status: number; error: string }>;
   /** The conversation a card in `threadId` was asked in: an inbox copy's original. */
   answeredIn(threadId: string, requestId: string): string;
+  /** A bot on another Device: its card and its chat live on its Owner. */
+  elsewhere(botId: string): (Pick<BotRecord, "id" | "name" | "color"> & { device: string }) | undefined;
 }
 
 /** The name a bot's model calls its question tool by: its engine's, unless the bot's tool selection leaves it out. The
@@ -153,8 +155,9 @@ export function createAskCards(deps: AskCardsDeps) {
   /** `restored`: a restart parks it again, and nothing already shown is shown twice. */
   function park(node: HandoffView, question: string, restored?: boolean) {
     if (!node.parentId && node.cards?.length) return;
-    const bot = store.bot(node.botId);
-    if (!bot) return;
+    const away = store.bot(node.botId) ? undefined : deps.elsewhere(node.botId);
+    const bot = store.bot(node.botId) ?? away;
+    if (!bot || (away && node.decide)) return;
     if (node.decide) {
       const parent = node.parentId ? deps.node(node.parentId) : undefined;
       const decider = parent ? store.bot(parent.botId) : undefined;
@@ -163,25 +166,27 @@ export function createAskCards(deps: AskCardsDeps) {
     }
     const parent = node.parentId ? deps.node(node.parentId) : undefined;
     const title = store.taskByThread(bot.id, node.threadId)?.title ?? "Teammate work";
+    const device = away ? { device: away.device } : {};
     const chip = `${bot.name} needs your input: ${withDefault(question).question.slice(0, 180)}`;
     const group = parent?.groupId ? store.group(parent.groupId) : undefined;
     let liveParent: HandoffView | undefined;
     if (parent?.groupId) liveParent = group && store.groupTaskByThread(group.id, parent.threadId) ? parent : undefined;
     else if (parent) liveParent = store.taskByThread(parent.botId, parent.threadId) ? parent : undefined;
     const asksWithCard = Boolean(node.parentId && !node.cards?.length);
-    const posted = asksWithCard && questionCard(node, question);
-    if (restored && (asksWithCard ? !posted : !liveParent || chipShown(liveParent.threadId, node, chip))) return;
+    const posted = asksWithCard && !away && questionCard(node, question);
+    if (restored && (asksWithCard && !away ? !posted : !liveParent || chipShown(liveParent.threadId, node, chip))) return;
     if (liveParent && !(asksWithCard && deps.copiedInto(liveParent.threadId, bot.id, node.threadId))) {
       store.appendMessage(liveParent.threadId, {
         role: "bot", kind: "activity",
         from: { botId: bot.id, name: bot.name, color: bot.color },
         tool: { name: chip, ok: true },
         ...(node.groupId ? { comm: { groupId: node.groupId, threadId: node.threadId, withBotId: bot.id, withName: bot.name, withColor: bot.color } }
-          : { threadRef: { botId: bot.id, threadId: node.threadId, title } }),
+          : { threadRef: { botId: bot.id, threadId: node.threadId, title, ...device } }),
       });
       if (group) store.patchGroup(group.id, { unread: true });
       else store.patchTask(liveParent.botId, liveParent.threadId, { unread: true });
     }
+    if (away) return;
     if (node.groupId) store.patchGroup(node.groupId, { unread: true });
     else store.patchTask(bot.id, node.threadId, { unread: true });
     if (node.cards?.length) return;
