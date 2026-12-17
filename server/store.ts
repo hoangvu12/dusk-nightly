@@ -6,7 +6,7 @@ import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 import { OwnedFile, writeFileAtomic } from "./atomic.ts"; import { readRegistryFile } from "./registry-file.ts"; import { saveDeferred, saveSoon } from "./save-batch.ts"; import { backupsWithout } from "./own-models.ts"; import { discardNativeLog } from "./drivers/native.ts";
 import { commitRegistryChange, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
 import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts";
-import { reorderStable } from "../shared/bot-order.ts"; import { normalizeGroupDefaultResponder } from "./group-responder.ts";
+import { reorderStable } from "../shared/bot-order.ts"; import { mentionedBots, normalizeGroupDefaultResponder, roomResponders } from "./group-responder.ts";
 import { botOwner, chiefConflict, chiefScope, ownerEmail } from "../shared/bot-owner.ts";
 import { FILE_SECTIONS, type SectionList } from "./section-context.ts";
 import type { TeamComputers } from "./team-computers.ts";
@@ -32,7 +32,6 @@ import { lastChangeRequestUrl } from "../shared/thread-link.ts";
 import { REMOVED_COMPUTER_DRIVER, type ComputerEngineMove } from "./computer-engine-removal.ts";
 import type { TeamSetupRequest, TeamSetupResult } from "../shared/team-setup.ts";
 import type { GroupGoalRunCardData } from "../shared/group-goal-run.ts";
-import { isMentionBoundary, isMentionNameContinuation } from "../shared/mention-boundary.ts"; import { resolveMentions } from "../shared/room-mentions.ts";
 import type { HandedState } from "./delta-context.ts";
 import type { AgentPart, PartPair, RoomPart } from "./package-parts.ts";
 import type {
@@ -195,11 +194,7 @@ const messagesFile = (threadId: string) => join(DATA_DIR, `messages-${threadId}.
 
 export const sectionKey = (section?: string | null): string => section?.trim() || "";
 
-export function mentionedBots<T extends { id?: string; name: string; hidden?: boolean }>(text: string, peers: T[], picked: readonly string[] = []): T[] {
-  return resolveMentions(text, peers, picked).bots;
-}
-
-export { normalizeGroupDefaultResponder };
+export { mentionedBots, normalizeGroupDefaultResponder, roomResponders };
 
 /** Rooms from before everyone answered at once: the first member was the default, so that choice becomes everyone. */
 export function migratedDefaultResponder(group: Pick<GroupRecord, "dm" | "memberIds" | "defaultResponder" | "respondersAtOnce">): GroupDefaultResponder {
@@ -207,39 +202,6 @@ export function migratedDefaultResponder(group: Pick<GroupRecord, "dm" | "member
   if (group.dm || group.respondersAtOnce) return value ?? { kind: "mentions" };
   if (!value || (value.kind === "member" && value.botId === group.memberIds[0])) return { kind: "everyone" };
   return value;
-}
-
-export function roomResponders<T extends { id: string; name: string; hidden?: boolean }>(
-  text: string,
-  members: T[],
-  defaultResponder: GroupDefaultResponder,
-  picked: readonly string[] = [],
-): T[] {
-  const available = members.filter((member) => !member.hidden);
-  const everyone = "everyone";
-  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
-    const candidate = text.slice(at + 1, at + 1 + everyone.length);
-    if (
-      isMentionBoundary(text, at) &&
-      candidate.toLocaleLowerCase() === everyone &&
-      !isMentionNameContinuation(text.slice(at + 1 + everyone.length))
-    ) {
-      return available;
-    }
-  }
-  const { bots, ambiguous } = resolveMentions(text, available, picked);
-  const mentioned = bots.filter((bot) => !ambiguous.some((sharing) => sharing.includes(bot)));
-  if (mentioned.length) return mentioned;
-  if (defaultResponder.kind === "everyone") return available;
-  if (defaultResponder.kind === "member") {
-    const lead = available.find((member) => member.id === defaultResponder.botId);
-    return lead ? [lead] : [];
-  }
-  if (defaultResponder.kind === "auto") {
-    const fallback = available.find((member) => member.id === defaultResponder.fallbackBotId) ?? available[0];
-    return fallback ? [fallback] : [];
-  }
-  return [];
 }
 
 export function pruneRoomHolds(group: Pick<GroupRecord, "memberIds" | "holds" | "heldMessages">): void {
@@ -1360,7 +1322,6 @@ export class Store {
   ownBot(id: string) {
     return this.bots.find((b) => b.id === id) ?? null;
   }
-
 
   botByThread(threadId: string) {
     return this.bots.find((b) => b.threadId === threadId || b.tasks?.some((t) => t.threadId === threadId)) ?? this.hosted?.botByThread(threadId) ?? null;

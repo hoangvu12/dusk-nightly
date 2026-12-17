@@ -46,7 +46,7 @@ import { callDevsTool, DEVS_TOOL_NAMES } from "./agents-devs-tools.ts";
 import { STATUS_TOOL } from "../../shared/turn-progress.ts";
 import { callStatusTool } from "./agents-status-tool.ts";
 import { callSendMessageTool, SEND_MESSAGE_TOOL } from "./agents-send-message-tool.ts";
-import { recallLink } from "./recall-link.ts";
+import { recallLink } from "./recall-link.ts"; import { callEngineList } from "./agents-thread-tools.ts";
 import { callRemoteThread, coordinateRemoteBots, remoteThreadLines } from "./agents-remote-threads.ts"; import { callMessageThread, callWorkerThread, MESSAGE_THREAD_TOOL, READ_THREAD_TOOL, STOP_THREAD_TOOL } from "./agents-thread-messages.ts";
 
 /** What a turn with no computer still does: most "use your computer" asks are reads a page fetch answers. */
@@ -429,17 +429,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (r.error) return { text: `Couldn't close that thread: ${String(r.error)}`, isError: true };
     return { text: `Closed #${String(r.title)}${r.botName ? ` on @${String(r.botName)}` : ""}. It stays in the person's sidebar, idle, with a note that you closed it.` };
   }
-  if (name === "list_engines" || name === "list_models") {
-    const query = new URLSearchParams();
-    if (typeof args.device === "string" && args.device.trim()) query.set("device", args.device.trim());
-    if (name === "list_models") {
-      const engine = typeof args.engine === "string" ? args.engine.trim() : "";
-      if (!engine) return { text: "list_models needs engine: an id from list_engines.", isError: true };
-      query.set("engine", engine);
-    }
-    const { ok, body } = await apiResponse(`/api/internal/engines?${query.toString()}`);
-    return ok ? { text: String(body.text) } : { text: String(body.error ?? "Couldn't read the engines."), isError: true };
-  }
+  if (name === "list_engines" || name === "list_models") return callEngineList(name, args, context);
   if (name === "start_thread") {
     const title = String(args.title ?? "").trim();
     const message = String(args.message ?? "").trim();

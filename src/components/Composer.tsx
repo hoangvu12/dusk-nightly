@@ -191,9 +191,7 @@ export const Composer = memo(function Composer({
       (groupWorking ? t("composer.busy.team") : t("composer.busy.aBot")))
     : (bot?.name ?? t("composer.busy.theBot"));
   const draftThreadId = group ? group.threadId : bot?.threadId;
-  const draftId = group
-    ? `group:${group.id}:${group.threadId}`
-    : `bot:${bot?.id ?? ""}:${bot?.threadId ?? ""}`;
+  const draftId = group ? `group:${group.id}:${draftThreadId}` : `bot:${bot?.id ?? ""}:${draftThreadId ?? ""}`;
   const [text, setText, attachments, setAttachments] = useComposerDraft(
     draftId,
     !group && bot ? `bot:${bot.id}` : undefined,

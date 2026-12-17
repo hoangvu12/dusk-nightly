@@ -26,11 +26,9 @@ import { SLACK_TOOL_DEFINITIONS, SLACK_TOOL_NAMES } from "./agents-slack-tools.t
 import { STATUS_TOOL_DEFINITION } from "./agents-status-tool.ts";
 import { SEND_MESSAGE_TOOL_DEFINITION } from "./agents-send-message-tool.ts";
 import type { CatalogProfile } from "./agents-catalog-profile.ts";
-import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption } from "./agents-remote-threads.ts"; import { withOfferedPlaces } from "./agents-offered-places.ts"; import { withWorkerThreadTools } from "./agents-thread-messages.ts";
+import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption } from "./agents-remote-threads.ts"; import { withOfferedPlaces } from "./agents-offered-places.ts"; import { withWorkerThreadTools } from "./agents-thread-messages.ts"; import { ENGINE_IDS, THREAD_TOOL_DEFINITIONS } from "./agents-thread-tools.ts";
 import { OTHER_CHATS, withoutOtherChats } from "./other-chats-catalog.ts"; import { CHAIN_FIELDS_SCHEMA, SCRIPT_SAVE_SCHEMA } from "./trigger-chain-schema.ts";
 export { catalogProfileFromEnv, type CatalogProfile } from "./agents-catalog-profile.ts";
-
-const ENGINE_IDS = "Valid ids: instance ids from list_engines, model ids from list_models; not an engine CLI's own model names.";
 
 export const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
 
@@ -321,45 +319,7 @@ const TOOL_DEFINITIONS = [
       required: ["thread_id"],
     },
   },
-  {
-    name: "start_thread",
-    description:
-      "Open a thread of your own under this conversation and hand it work: one conversation with its own history and its own run, working apart from this one, on this conversation's engine or another one (model_selection). Use it when separate or parallel work helps: one thread per independent job (one review per pull request), or another engine for part of the work. Its result comes back into this conversation and resumes you, so after starting threads end your turn instead of waiting. The title names the thread, so make it short and specific, and write it as #Title when you mention it to the person; give complete instructions, since the thread will not see this conversation. A thread can open threads of its own, down to 3 levels below a top-level conversation. For a teammate, use coordinate_bots instead. If a call is refused, do not retry it: say what you still wanted started.",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        title: { type: "string", description: "The thread's name: one short line, at most 80 characters, specific enough to tell it apart from the others (for example \"QA: PR #412 login fix\")." },
-        message: { type: "string", description: "The complete first message of the thread: everything the run needs, since it will not see this conversation." },
-        folder: { type: "string", description: "Optional: the name of one of your existing folders to file the thread under. Leave out unless the person named one." },
-        model_selection: {
-          type: "object",
-          additionalProperties: false,
-          properties: { instanceId: { type: "string", minLength: 1 }, model: { type: "string", minLength: 1 } },
-          required: ["instanceId", "model"],
-          description: `Optional: the engine instance and model id the thread runs on. Leave out for this conversation's model. ${ENGINE_IDS}`,
-        },
-      },
-      required: ["title", "message"],
-    },
-  },
-  {
-    name: "list_engines",
-    description:
-      "List the AI engines on this device: each one's id (the instanceId for model_selection), its name, whether it can run now or why not (not installed, switched off, signed out), and its default model. A read: it changes nothing.",
-    inputSchema: { type: "object", additionalProperties: false, properties: {} },
-  },
-  {
-    name: "list_models",
-    description:
-      "List the model ids an engine offers, default first, with their labels: pass one as model_selection.model exactly as written. A read: it changes nothing.",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      properties: { engine: { type: "string", description: "An engine id from list_engines." } },
-      required: ["engine"],
-    },
-  },
+  ...THREAD_TOOL_DEFINITIONS,
   {
     name: "vm_exec",
     description:
