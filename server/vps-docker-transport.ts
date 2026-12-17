@@ -1,4 +1,7 @@
 import { existsSync } from "node:fs";
+import { augmentedPath } from "./env-path.ts";
+import { killCliTree, spawnCli } from "./procs.ts";
+import type { VpsCommandOptions } from "./vps-computer.ts";
 import { hostLabel } from "./computer-hosts.ts";
 import { COMPUTER_UNREACHABLE } from "../shared/computer-unreachable.ts";
 
@@ -64,4 +67,99 @@ export function gateDockerHost(host: string | undefined, socketExists: (path: st
 /** Whether DOCKER_HOST is a docker gate's socket, under either name. */
 export function isGateSocket(host: string | undefined): boolean {
   return /\/(?:duskbot|openmausbot)-docker\/docker\.sock$/.test(host?.trim() ?? "");
+}
+
+// ssh + docker need this long to tear down a remote exec over a WAN; an orphaned exec keeps the driver socket busy.
+export const COMMAND_TIMEOUT_TERM_GRACE_MS = 5_000;
+
+const STREAM_CAP_CHARS = 16 * 1024 * 1024;
+
+function tailCollector() {
+  const chunks: string[] = [];
+  let total = 0;
+  return {
+    push(chunk: string) {
+      chunks.push(chunk);
+      total += chunk.length;
+      for (;;) {
+        const first = chunks[0];
+        if (chunks.length < 2 || first === undefined || total - first.length < STREAM_CAP_CHARS) break;
+        chunks.shift();
+        total -= first.length;
+      }
+    },
+    text(): string {
+      return chunks.join("").slice(-STREAM_CAP_CHARS);
+    },
+  };
+}
+
+export const cancelledCommand = () => Object.assign(new Error("Docker-over-SSH command cancelled"), { name: "AbortError", status: 499 });
+
+export function runDocker(docker: { command: string; args: string[] }, options: VpsCommandOptions): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawnCli(docker.command, docker.args, {
+      shell: false,
+      env: { ...process.env, PATH: augmentedPath(), ...(process.env.DOCKER_HOST ? { DOCKER_HOST: gateDockerHost(process.env.DOCKER_HOST) } : {}) },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const stdout = tailCollector();
+    const stderr = tailCollector();
+    let settled = false;
+    let failure: Error | null = null;
+    let timeout: ReturnType<typeof setTimeout>;
+    const settle = (finish: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      options.signal?.removeEventListener("abort", abort);
+      finish();
+    };
+    const fail = (error: Error) => {
+      if (settled || failure) return;
+      failure = error;
+      clearTimeout(timeout);
+      // ssh can hold these pipes after Docker exits; stop only this command's process group (SSH masters detach from it).
+      const cleaned = () => {
+        child.stdin.destroy();
+        child.stdout.destroy();
+        child.stderr.destroy();
+        settle(() => reject(error));
+      };
+      void killCliTree(child, COMMAND_TIMEOUT_TERM_GRACE_MS).then(cleaned, cleaned);
+    };
+    const abort = () => fail(cancelledCommand());
+    timeout = setTimeout(() => fail(new Error("Docker-over-SSH command timed out")), options.timeoutMs ?? 120_000);
+    timeout.unref?.();
+
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout.push(chunk);
+    });
+    child.stderr.on("data", (chunk: string) => {
+      stderr.push(chunk);
+    });
+    child.stdin.on("error", (error) => {
+      fail(new Error(`Docker-over-SSH stdin failed: ${error.message}`));
+    });
+    child.on("error", (error) => {
+      fail(new Error(`Docker-over-SSH could not start: ${error.message}`));
+    });
+    child.on("close", (code, signal) => {
+      if (failure) return;
+      settle(() => {
+        if (code === 0) return resolve({ stdout: stdout.text(), stderr: stderr.text() });
+        const detail = stderr.text().trim().slice(-1000);
+        reject(new Error(detail || `Docker-over-SSH exited ${code ?? signal ?? "without a status"}`));
+      });
+    });
+    options.signal?.addEventListener("abort", abort, { once: true });
+    if (options.signal?.aborted) abort();
+    try {
+      if (!failure) child.stdin.end(options.input);
+    } catch (error) {
+      fail(new Error(`Docker-over-SSH stdin failed: ${error instanceof Error ? error.message : String(error)}`));
+    }
+  });
 }

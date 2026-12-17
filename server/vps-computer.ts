@@ -37,11 +37,10 @@ import {
 } from "./bot-desktop.ts";
 import { DATA_DIR, isValidSshAlias, vpsSshAlias, type AppConfig } from "./config.ts";
 import { augmentedPath } from "./env-path.ts";
-import { killCliTree, spawnCli } from "./procs.ts";
 import { sshForConnection, sshHostOf, vpsDockerCommand } from "./vps-ssh.ts"; import { awaitsFirstStart, prepareHostForDesktop } from "./computer-hosts.ts";
 import { boxChromeExecArgs, boxChromeRelay, forwardViewer, isThisServerVps } from "./vps-local.ts";
 import { sshViewer } from "./vps-viewer.ts";
-import { dockerUnreachableProblem, gateDockerHost, retryTransient } from "./vps-docker-transport.ts";
+import { cancelledCommand, COMMAND_TIMEOUT_TERM_GRACE_MS, dockerUnreachableProblem, gateDockerHost, retryTransient, runDocker } from "./vps-docker-transport.ts";
 import { loadEnvironmentId } from "./environment.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { MANAGED_VPS_CONTAINER_NAME, VPS_CONTAINER_LABEL, VPS_MANAGED_LABEL, isRenamedManagedCopy } from "./vps-managed-names.ts";
@@ -57,8 +56,6 @@ function vpsEnvironmentId(): string {
   if (!vpsEnvironmentIdCache) vpsEnvironmentIdCache = loadEnvironmentId(DATA_DIR);
   return vpsEnvironmentIdCache;
 }
-// ssh + docker need this long to tear down a remote exec over a WAN; an orphaned exec keeps the driver socket busy.
-const COMMAND_TIMEOUT_TERM_GRACE_MS = 5_000;
 // killCliTree also waits up to one second for the forced group exit.
 const COMMAND_TIMEOUT_KILL_GRACE_MS = COMMAND_TIMEOUT_TERM_GRACE_MS + 1_000;
 
@@ -271,28 +268,6 @@ export function vpsSshTunnelArgs(alias: string, localPort: number, privateIp: st
   ];
 }
 
-const STREAM_CAP_CHARS = 16 * 1024 * 1024;
-
-function tailCollector() {
-  const chunks: string[] = [];
-  let total = 0;
-  return {
-    push(chunk: string) {
-      chunks.push(chunk);
-      total += chunk.length;
-      for (;;) {
-        const first = chunks[0];
-        if (chunks.length < 2 || first === undefined || total - first.length < STREAM_CAP_CHARS) break;
-        chunks.shift();
-        total -= first.length;
-      }
-    },
-    text(): string {
-      return chunks.join("").slice(-STREAM_CAP_CHARS);
-    },
-  };
-}
-
 export async function defaultRunner(args: string[], options: VpsCommandOptions = {}): Promise<{ stdout: string; stderr: string }> {
   if (options.signal?.aborted) throw cancelledCommand();
   const ssh = await sshForConnection(DATA_DIR, sshHostOf(args));
@@ -301,76 +276,6 @@ export async function defaultRunner(args: string[], options: VpsCommandOptions =
   } finally {
     ssh.removeLogin();
   }
-}
-
-const cancelledCommand = () => Object.assign(new Error("Docker-over-SSH command cancelled"), { name: "AbortError", status: 499 });
-
-function runDocker(docker: { command: string; args: string[] }, options: VpsCommandOptions): Promise<{ stdout: string; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawnCli(docker.command, docker.args, {
-      shell: false,
-      env: { ...process.env, PATH: augmentedPath(), ...(process.env.DOCKER_HOST ? { DOCKER_HOST: gateDockerHost(process.env.DOCKER_HOST) } : {}) },
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    const stdout = tailCollector();
-    const stderr = tailCollector();
-    let settled = false;
-    let failure: Error | null = null;
-    let timeout: ReturnType<typeof setTimeout>;
-    const settle = (finish: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      options.signal?.removeEventListener("abort", abort);
-      finish();
-    };
-    const fail = (error: Error) => {
-      if (settled || failure) return;
-      failure = error;
-      clearTimeout(timeout);
-      // ssh can hold these pipes after Docker exits; stop only this command's process group (SSH masters detach from it).
-      const cleaned = () => {
-        child.stdin.destroy();
-        child.stdout.destroy();
-        child.stderr.destroy();
-        settle(() => reject(error));
-      };
-      void killCliTree(child, COMMAND_TIMEOUT_TERM_GRACE_MS).then(cleaned, cleaned);
-    };
-    const abort = () => fail(cancelledCommand());
-    timeout = setTimeout(() => fail(new Error("Docker-over-SSH command timed out")), options.timeoutMs ?? 120_000);
-    timeout.unref?.();
-
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      stdout.push(chunk);
-    });
-    child.stderr.on("data", (chunk: string) => {
-      stderr.push(chunk);
-    });
-    child.stdin.on("error", (error) => {
-      fail(new Error(`Docker-over-SSH stdin failed: ${error.message}`));
-    });
-    child.on("error", (error) => {
-      fail(new Error(`Docker-over-SSH could not start: ${error.message}`));
-    });
-    child.on("close", (code, signal) => {
-      if (failure) return;
-      settle(() => {
-        if (code === 0) return resolve({ stdout: stdout.text(), stderr: stderr.text() });
-        const detail = stderr.text().trim().slice(-1000);
-        reject(new Error(detail || `Docker-over-SSH exited ${code ?? signal ?? "without a status"}`));
-      });
-    });
-    options.signal?.addEventListener("abort", abort, { once: true });
-    if (options.signal?.aborted) abort();
-    try {
-      if (!failure) child.stdin.end(options.input);
-    } catch (error) {
-      fail(new Error(`Docker-over-SSH stdin failed: ${error instanceof Error ? error.message : String(error)}`));
-    }
-  });
 }
 
 function emptyStatus(botId: string, alias: string | null, desktop = preferredVpsDesktop()): VpsComputerStatus {
