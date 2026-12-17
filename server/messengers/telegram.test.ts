@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Message } from "../store.ts";
 import { startFakeTelegram, type FakeTelegram } from "../testing/fake-telegram.ts";
 import { createMessengerHost, messengerSendAs, type MessengerHost } from "./host.ts";
+import { createTelegramApi, type TelegramApi } from "./telegram.ts";
 import { markdownToTelegramHtml } from "./text.ts";
 
 const TOKEN = "7000001:AAH" + "x".repeat(32);
@@ -28,7 +29,7 @@ async function until<T>(read: () => T | undefined | null | false, ms = 8_000): P
 
 interface Sent { botId: string; threadId: string; text: string; sendId: string; outside: boolean; person: { name: string } }
 
-async function fixture(options: { dataDir?: string; fake?: FakeTelegram; hookBase?: string; failThreadOnce?: boolean } = {}) {
+async function fixture(options: { dataDir?: string; fake?: FakeTelegram; hookBase?: string; failThreadOnce?: boolean; moved?: boolean; heldPolls?: boolean } = {}) {
   const fake = options.fake ?? await startFakeTelegram({ token: TOKEN });
   if (!options.fake) cleanups.push(() => fake.close());
   const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), "dusk-messengers-"));
@@ -44,10 +45,21 @@ async function fixture(options: { dataDir?: string; fake?: FakeTelegram; hookBas
   const left: string[] = [];
   const state: { compactOutcome: "started" | "busy" | "failed" } = { compactOutcome: "started" };
   const change = (threadId: string) => { for (const listener of listeners) listener({ type: "message", threadId }); };
+  let moved = options.moved ?? false;
+  const move = () => { moved = true; for (const listener of listeners) listener({ type: "bot", botId: "bot-nova" }); };
+  const env = { DUSK_TELEGRAM_API_URL: fake.origin, DUSK_TELEGRAM_POLL_SECONDS: "1" };
+  const asked: string[] = [];
+  const heldPolls: Array<() => void> = [];
+  const releasePolls = () => { for (const release of heldPolls.splice(0)) release(); };
+  const real = createTelegramApi({ env });
+  const telegramApi: TelegramApi = { ...real, call: <T,>(token: string, method: string, params?: Record<string, unknown>, timeoutMs?: number) => {
+    asked.push(method);
+    return method === "getUpdates" ? new Promise<T>((resolve) => heldPolls.push(() => resolve([] as T))) : real.call<T>(token, method, params, timeoutMs);
+  } };
   const host: MessengerHost = createMessengerHost({
     dataDir, key: { get: () => keyValue, peek: () => keyValue },
-    env: { DUSK_TELEGRAM_API_URL: fake.origin, DUSK_TELEGRAM_POLL_SECONDS: "1" },
-    bot: (id) => (id === "bot-nova" ? { id, name: "Nova" } : null),
+    env, ...(options.heldPolls ? { telegramApi } : {}),
+    bot: (id) => (id === "bot-nova" ? { id, name: "Nova", moved } : null),
     onStoreChange: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     messages: (threadId) => threads.get(threadId) ?? [],
     createThread: (_botId, title) => { if (failThread) { failThread = false; throw new Error("temporary store failure"); } const id = `thread-${++threadCount}`; threads.set(id, []); titles.set(id, title); return id; },
@@ -73,7 +85,7 @@ async function fixture(options: { dataDir?: string; fake?: FakeTelegram; hookBas
     log: () => {},
   });
   const titles = new Map<string, string>();
-  cleanups.push(() => host.stop());
+  cleanups.push(() => { const stopping = host.stop(); releasePolls(); return stopping; });
   host.start();
   const reply = (threadId: string, text: string, extra: Partial<Message> = {}) => {
     threads.get(threadId)!.push({ id: `r-${randomBytes(4).toString("hex")}`, role: "bot", kind: "text", text, turnTerminal: true, ...extra } as unknown as Message);
@@ -85,7 +97,7 @@ async function fixture(options: { dataDir?: string; fake?: FakeTelegram; hookBas
     change(threadId);
     return message;
   };
-  return { fake, host, sent, threads, titles, reply, dataDir, answers, card, change, compacted, left, state };
+  return { fake, host, sent, threads, titles, reply, dataDir, answers, card, change, compacted, left, state, move, asked, releasePolls };
 }
 
 async function claimed() {
@@ -319,6 +331,28 @@ describe("Telegram chat channel", () => {
     expect(next.text).toBe("second");
     expect(next.threadId).toBe(turn.threadId);
     expect(next.outside).toBe(false);
+  });
+
+  it("stops polling for a bot that moves away: no getUpdates after the one it was waiting on", async () => {
+    const f = await fixture({ heldPolls: true });
+    await f.host.connect("bot-nova", "telegram", TOKEN);
+    await expect.poll(() => f.asked.filter((method) => method === "getUpdates")).toHaveLength(1);
+    f.move();
+    f.releasePolls();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(f.asked.filter((method) => method === "getUpdates")).toHaveLength(1);
+  });
+
+  it("starts no poller at start for a bot that has moved away, and one for the same link once it has not", async () => {
+    const f = await fixture();
+    await f.host.connect("bot-nova", "telegram", TOKEN);
+    await f.host.stop();
+    const away = await fixture({ dataDir: f.dataDir, fake: f.fake, heldPolls: true, moved: true });
+    expect(away.asked).toEqual([]);
+    await away.host.stop();
+    const back = await fixture({ dataDir: f.dataDir, fake: f.fake, heldPolls: true });
+    expect(back.asked).toContain("getWebhookInfo");
+    await expect.poll(() => back.asked).toContain("getUpdates");
   });
 
   it("on a Cloud home takes updates by webhook through the public door, checking Telegram's secret", async () => {

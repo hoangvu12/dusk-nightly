@@ -17,7 +17,7 @@ import { createSlackSockets, type SlackSocketState } from "./socket.ts";
 import { createSlackToolRoutes } from "./tools.ts";
 import { createSlackHandover } from "./handover.ts";
 
-export interface SlackHostBot { id: string; name: string; description?: string; color?: string; avatarUrl?: string }
+export interface SlackHostBot { id: string; name: string; description?: string; color?: string; avatarUrl?: string; moved?: boolean }
 
 export interface SlackHostDeps extends Pick<SlackBridgeDeps, "createThread" | "threadExists" | "send" | "react"> {
   dataDir: string;
@@ -151,6 +151,10 @@ export function createSlackHost(deps: SlackHostDeps) {
       return;
     }
     if (change.type !== "bot") return;
+    if (deps.bot(botId)?.moved) {
+      sockets.stop(botId);
+      socketStates.delete(botId);
+    }
     clearTimeout(updates.get(botId));
     updates.set(botId, setTimeout(() => {
       updates.delete(botId);
@@ -180,7 +184,7 @@ export function createSlackHost(deps: SlackHostDeps) {
     stopReadyWait?.();
     stopReadyWait = null;
     tokens.start();
-    for (const one of store.bots()) if (one.botToken && one.appToken) sockets.ensure(one.botId);
+    for (const one of store.bots()) if (one.botToken && one.appToken && !deps.bot(one.botId)?.moved) sockets.ensure(one.botId);
     handover.start();
   }
 

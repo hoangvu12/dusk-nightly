@@ -41,7 +41,7 @@ export const TELEGRAM_COMMANDS: ReadonlyArray<{ command: string; description: st
 export interface MessengerHostDeps extends Pick<MessengerBridgeDeps, "createThread" | "threadExists" | "messages" | "saveAttachment" | "readAttachment" | "compact" | "leftConversation" | "newChatLine"> {
   dataDir: string;
   key: SavedSecretsKey;
-  bot(botId: string): { id: string; name: string } | null;
+  bot(botId: string): { id: string; name: string; moved?: boolean } | null;
   send: MessengerBridgeDeps["send"];
   answerCard: MessengerBridgeDeps["answerCard"];
   onStoreChange(listener: (change: { type: string; botId?: string; threadId?: string }) => void): () => void;
@@ -741,7 +741,10 @@ export function createMessengerHost(deps: MessengerHostDeps) {
     readyTimer = null;
     stopReadyWait?.();
     stopReadyWait = null;
-    for (const one of secrets.links()) if (deps.bot(one.botId)) void start(one.botId, one.platform, false).catch(() => {});
+    for (const one of secrets.links()) {
+      const bot = deps.bot(one.botId);
+      if (bot && !bot.moved) void start(one.botId, one.platform, false).catch(() => {});
+    }
     bridge.resume();
   }
 
@@ -771,6 +774,9 @@ export function createMessengerHost(deps: MessengerHostDeps) {
         if (change.type === "thread.deleted" && change.threadId) bridge.forgetThread(change.threadId);
         if (change.type === "bot.deleted" && change.botId) {
           for (const platform of MESSENGER_PLATFORMS) if (secrets.ready() && link(change.botId, platform)) void disconnect(change.botId, platform);
+        }
+        if (change.type === "bot" && change.botId && deps.bot(change.botId)?.moved) {
+          for (const platform of MESSENGER_PLATFORMS) stopRunner(change.botId, platform);
         }
       });
       begin();
