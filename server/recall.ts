@@ -243,9 +243,11 @@ export async function buildRecall(input: RecallInput): Promise<RecallResult | nu
   const today = input.today ?? memoryDate();
   let facts: RecalledFact[] = [];
   let current: FactRow[] = [];
+  let factsSearched = false;
   try {
     ({ facts, current } = await recallFacts({ memoryIds, ...(input.about ? { about: input.about } : {}), query, today, loaded: input.loaded ?? [] }));
     if (input.hides) ({ facts, current } = { facts: facts.filter((item) => !input.hides!(item.fact)), current: current.filter((fact) => !input.hides!(fact)) });
+    factsSearched = true;
   } catch (error) {
     console.warn(`memory recall: fact search failed, using conversations only: ${(error as Error).message}`);
   }
@@ -262,7 +264,7 @@ export async function buildRecall(input: RecallInput): Promise<RecallResult | nu
   if (rendered) return rendered;
   // the answer is already in the prompt: "nothing matches" would send the bot to search old chats instead
   if (current.length) return null;
-  return asksMemory(query) ? { text: `${RECALL_NONE}\n${RECALL_CLOSE}`, notes: 0, conversations: 0 } : null;
+  return factsSearched && asksMemory(query) ? { text: `${RECALL_NONE}\n${RECALL_CLOSE}`, notes: 0, conversations: 0 } : null;
 }
 
 export function withRecalled(recalled: string, text: string): string {
