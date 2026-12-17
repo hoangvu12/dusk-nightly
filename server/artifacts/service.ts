@@ -1,6 +1,6 @@
 import { ARTIFACT_ID, type ChatArtifactCard } from "../../shared/artifacts.ts";
 import { createArtifactRoutes } from "../routes/artifacts.ts";
-import { applyIncludedArtifactsMessage, artifactsAccess, artifactsEnabled, artifactsNotOffered, HOME_RECHECK_MS, onArtifactsOfferChange, requestDesktopAccess } from "./access.ts";
+import { applyIncludedArtifactsMessage, artifactsAccess, artifactsAvailable, artifactsEnabled, artifactsNotOffered, HOME_RECHECK_MS, onArtifactsOfferChange, requestDesktopAccess } from "./access.ts";
 import { createArtifactsClient } from "./client.ts";
 import type { ServerLink } from "./server-link.ts";
 
@@ -57,6 +57,7 @@ export function createArtifacts(options: {
   const named = (threadId: string, artifactId: string) => namesArtifact(options.lastAsk?.(threadId) ?? null, artifactId);
   const internal = createArtifactRoutes({ client, botName: options.botName, post: options.post, named, ...(options.chatArtifacts ? { chatArtifacts: options.chatArtifacts } : {}), ...(options.exportDir ? { exportDir: options.exportDir } : {}) });
   return { client, internal, receive: applyIncludedArtifactsMessage, serverLink,
+    available: () => artifactsAvailable(options.cloudHome) || (artifactsEnabled() && Boolean(serverLink?.access())),
     /** A self-hosted server with no working link: the apps offer to link it rather than to sign in. */
     linkNeeded: () => options.selfHosted === true && !options.cloudHome && !serverLink?.access() };
 }
