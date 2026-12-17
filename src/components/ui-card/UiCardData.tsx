@@ -48,7 +48,6 @@ export function UiTable({ component, scope, data, name, style }: { component: Ui
     <div data-ui-component={component.id} style={style} className="min-w-0">
       <RichTable
         name={title}
-        card={false}
         columns={columns.map((column) => ({ text: column.header, align: column.align }))}
         rows={rows.map((row) => columns.map((column) => ({ text: uiString(row[column.field], scope, data) })))}
       />
@@ -62,7 +61,7 @@ export function UiChart({ component, scope, data, style }: { component: UiCompon
   const xField = String(component.xField);
   const title = uiString(component.title, scope, data);
   return (
-    <figure data-ui-component={component.id} style={style} className="m-0 flex min-w-0 flex-col gap-2">
+    <figure data-ui-component={component.id} style={style} className="m-0 flex min-w-0 flex-col gap-2 not-first:mt-1 not-last:mb-1">
       {title && <figcaption dir="auto" className="text-[13px] leading-[18px] text-ink-secondary">{title}</figcaption>}
       {component.type === "pie"
         ? <PieChart rows={rows} xField={xField} series={series[0]!} />
@@ -94,7 +93,7 @@ function pieSpec(rows: Row[], xField: string, series: Field): Record<string, unk
     padding: { top: 4, right: 0, bottom: 0, left: 0 },
     params: [{ name: "sliceNames", value: names }],
     data: { values },
-    mark: { type: "arc" },
+    mark: { type: "arc", stroke: null },
     encoding: {
       theta: { field: "value", type: "quantitative", stack: true },
       color: {
