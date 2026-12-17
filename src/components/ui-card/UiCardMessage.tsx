@@ -275,9 +275,9 @@ function UiCarousel({ id, scope, at }: Place) {
           <button type="button" aria-label={t("uiCard.carousel.previous")} disabled={current === 0} onClick={() => go(current - 1)} className={cn(formCloseCls, STEP)}>
             <ChevronLeft aria-hidden="true" size={16} />
           </button>
-          <div className="flex gap-0.5">
+          <div className="flex">
             {slides.map((_, index) => (
-              <button key={index} type="button" aria-label={t("uiCard.carousel.show", { index: index + 1 })} aria-current={index === current || undefined} onClick={() => go(index)} className="flex size-5 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+              <button key={index} type="button" aria-label={t("uiCard.carousel.show", { index: index + 1 })} aria-current={index === current || undefined} onClick={() => go(index)} className="flex size-6 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
                 <span className={cn("size-1.5 rounded-full", index === current ? "bg-ink" : "bg-ink/20")} />
               </button>
             ))}

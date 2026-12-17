@@ -34,6 +34,7 @@ export const KEY_SMALL = [
   "tooltip-mic", "toast-done", "toast-error",
 ].map((id) => `small:${id}`);
 export const KEY_CHATS = ["cards-pending", "cards-settled", "text"];
+const UI_CARD_CHATS = ["ui-cards", "ui-card-inputs", "ui-card-functions", "ui-card-components"];
 const SKINS = "grok,grok-dark";
 const VIEWPORTS = "desktop,min";
 
@@ -56,6 +57,7 @@ function capture() {
     // the move done sheet is left out until its preview gets past "Connecting to your bots"
     { test: "scripts/testing/cloud-sheets.e2e.test.ts", env: { DUSK_SURFACES_SKINS: SKINS, DUSK_CLOUD_SKIP: "move=done" } },
     { test: "scripts/testing/chat-gallery.e2e.test.ts", env: { DUSK_GALLERY_ONLY: KEY_CHATS.join(","), DUSK_GALLERY_SKINS: SKINS, DUSK_GALLERY_VIEWPORTS: VIEWPORTS, DUSK_GALLERY_MODES: "still" } },
+    { test: "scripts/testing/chat-gallery.e2e.test.ts", env: { DUSK_GALLERY_ONLY: UI_CARD_CHATS.join(","), DUSK_GALLERY_SKINS: SKINS, DUSK_GALLERY_VIEWPORTS: `${VIEWPORTS},phone`, DUSK_GALLERY_MODES: "still" } },
   ];
   const failed: string[] = [];
   for (const run of runs) {
