@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { AnimatePresence } from "motion/react";
 import { ChevronLeft, ChevronRight, CircleAlert, LoaderCircle } from "../../icons";
 import { api, ApiError, currentTaskBot, useStore, type Message } from "@/state/store";
 import { isRecord, type JsonValue } from "../../../shared/json";
@@ -209,13 +210,13 @@ function UiModal({ id, scope, at }: Place) {
   return (
     <>
       <UiNode id={trigger} scope={scope} at={at} opens={() => setOpen(true)} />
-      {open && (
-        <GrokDialog title={button ? uiButtonLabel(at.card, button, scope) : ""} onClose={() => setOpen(false)}>
+      <AnimatePresence>{open && (
+        <GrokDialog key="modal" title={button ? uiButtonLabel(at.card, button, scope) : ""} onClose={() => setOpen(false)}>
           <div data-ui-component={id} className="flex min-w-0 flex-col px-2.5 pb-2 text-[14px] leading-5">
             <UiNode id={String(component.content)} scope={scope} at={inside} />
           </div>
         </GrokDialog>
-      )}
+      )}</AnimatePresence>
     </>
   );
 }

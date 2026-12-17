@@ -481,7 +481,7 @@ describe("UI card layout components", () => {
     { id: "confirm_label", component: "Text", text: "Cancel it" },
     { id: "confirm", component: "Button", child: "confirm_label", action: { event: { name: "cancel_booking" } } },
   ];
-  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+  const dialog = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find((open) => !open.closest("[data-leaving]")) ?? null;
 
   it("opens a Modal over the card from its Button without sending, and closes it on Escape with focus back on the Button", async () => {
     mount(stored(MODAL));
@@ -492,7 +492,7 @@ describe("UI card layout components", () => {
     expect(host.contains(dialog())).toBe(false);
     press(document.activeElement ?? document.body, "Escape");
     expect(dialog()).toBeNull();
-    expect(document.activeElement).toBe(part("open"));
+    await vi.waitFor(() => expect(document.activeElement).toBe(part("open")));
   });
 
   it("closes a Modal on a click outside it", async () => {
@@ -500,7 +500,7 @@ describe("UI card layout components", () => {
     await tap("open");
     act(() => { document.querySelector("[data-modal-scrim]")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
     expect(dialog()).toBeNull();
-    expect(document.activeElement).toBe(part("open"));
+    await vi.waitFor(() => expect(document.activeElement).toBe(part("open")));
   });
 
   it("sends a tap on a Button inside a Modal and closes the Modal", async () => {
