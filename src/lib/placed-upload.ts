@@ -52,7 +52,7 @@ export async function sendPlacedUpload(draftId: string, placed: Placed, file: Fi
   if (completed.kind === "image") handoffAttachmentImagePreview(completed.path, completed.previewUrl);
   if (!replaceDraftAttachment(draftId, id, completed)) {
     if (completed.kind === "image") releaseAttachmentImagePreview(completed);
-    discardUnsentUpload(completed);
+    discardUnsentUpload(completed, threadId);
   } else feature("file_uploaded");
 }
 

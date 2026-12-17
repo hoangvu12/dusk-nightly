@@ -234,10 +234,10 @@ export const Composer = memo(function Composer({
       const removed = attachments.find((attachment) => attachment.id === id);
       cancelUpload(id);
       if (removed?.kind === "image") releaseAttachmentImagePreview(removed);
-      if (removed) discardUnsentUpload(removed);
+      if (removed) discardUnsentUpload(removed, draftThreadId);
       editAttachments((prev) => prev.filter((attachment) => attachment.id !== id));
     },
-    [attachments, editAttachments],
+    [attachments, editAttachments, draftThreadId],
   );
   const displayPasteInChatBox = useCallback(
     function displayPasteInChatBox(attachment: PasteAttachment) {

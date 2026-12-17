@@ -287,6 +287,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
       res.writeHead(answer.statusCode ?? 502, endToEnd(answer));
       pipeline(answer, res, () => {});
     } catch (error) {
+      if (req.destroyed) return void res.destroy();
       const status = Number(Reflect.get(Object(error), "status")) || 502;
       if (status >= 502) heardFrom(deviceId, false);
       const name = link.devices().find((device) => device.id === deviceId)?.name ?? "That device";
@@ -463,7 +464,8 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     if (req.headers[OWN_ONLY_HEADER]) return PASS;
     const stored = /^\/api\/attachments\/([\w-]+\.\w+)$/.exec(path)?.[1];
     if (stored && (method === "GET" || method === "HEAD") && !existsSync(join(ATTACHMENTS_DIR, stored))) return fromHolder(stored, ctx);
-    const uploadFor = method === "POST" && (path === "/api/attachments" || path === "/api/files") ? ctx.url.searchParams.get(UPLOAD_THREAD_PARAM) : null;
+    const uploading = method === "POST" && (path === "/api/attachments" || path === "/api/files");
+    const uploadFor = uploading || (method === "DELETE" && stored) ? ctx.url.searchParams.get(UPLOAD_THREAD_PARAM) : null;
     const uploadHost = uploadFor && !here(threadBots.get(uploadFor) ?? uploadFor) ? owners.threads.get(uploadFor) : undefined;
     if (uploadHost && uploadHost !== link.id) return forward(uploadHost, ctx);
     if (path === "/api/bots/order" && method === "PUT" && deps.home()) return reorder(ctx);

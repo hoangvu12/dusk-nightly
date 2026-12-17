@@ -828,11 +828,12 @@ export function splitTranscriptAttachments(
 }
 
 /** A file uploaded for a message and taken off it before sending: the server keeps it only while a message uses it. */
-export function discardUnsentUpload(attachment: Attachment): void {
+export function discardUnsentUpload(attachment: Attachment, threadId?: string): void {
   if ((attachment.kind !== "image" && attachment.kind !== "file") || !attachment.path) return;
   const name = attachmentBasename(attachment.path);
   if (!/^[A-Za-z0-9-]+\.[A-Za-z0-9]{1,10}$/.test(name)) return;
-  void fetch(`/api/attachments/${encodeURIComponent(name)}`, { method: "DELETE" }).catch(() => undefined);
+  const forThread = threadId ? `?${UPLOAD_THREAD_PARAM}=${encodeURIComponent(threadId)}` : "";
+  void fetch(`/api/attachments/${encodeURIComponent(name)}${forThread}`, { method: "DELETE" }).catch(() => undefined);
 }
 
 export function attachmentBasename(path: string): string {

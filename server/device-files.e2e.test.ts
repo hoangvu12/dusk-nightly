@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
@@ -80,6 +80,30 @@ async function read(server: LinkedServer, path: string, init: RequestInit = {}):
   return { status: res.status, bytes: Buffer.from(await res.arrayBuffer()), headers: res.headers };
 }
 
+function holdingBack(file: Buffer) {
+  const uploadId = randomUUID();
+  const cancelled = new AbortController();
+  let sendRest!: () => void;
+  const rest = new Promise<void>((resolve) => { sendRest = resolve; });
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      controller.enqueue(file.subarray(0, file.length / 2));
+      await rest;
+      controller.enqueue(file.subarray(file.length / 2));
+      controller.close();
+    },
+  });
+  const answer = fetch(`${desktopD.url}/api/files?name=more.xlsx&threadId=${scout.threadId}&uploadId=${uploadId}`, {
+    method: "POST", headers: { "content-type": SHEET_TYPE }, body, duplex: "half", signal: cancelled.signal,
+  } as RequestInit);
+  return { uploadId, answer, sendRest, cancel: () => cancelled.abort() };
+}
+
+function onServerA(uploadId: string): number {
+  const inbox = join(serverA.dataDir, "attachments");
+  return readdirSync(inbox).filter((name) => name.startsWith(`.dusk-upload-${uploadId}-`)).reduce((bytes, name) => bytes + statSync(join(inbox, name)).size, 0);
+}
+
 beforeAll(async () => {
   scratch = mkdtempSync(join(tmpdir(), "dusk-device-files-"));
   const before = KNOBS.map((key) => process.env[key]);
@@ -132,28 +156,30 @@ describe("files and pictures in a chat with a bot on another Device", () => {
 
   it("streams an upload for server-a's thread through desktop-d, so its first bytes are on server-a's disk before the rest is sent", async () => {
     const file = spreadsheet(16 * MB);
-    const half = file.length / 2;
-    const uploadId = randomUUID();
-    let sendRest!: () => void;
-    const rest = new Promise<void>((resolve) => { sendRest = resolve; });
-    const body = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        controller.enqueue(file.subarray(0, half));
-        await rest;
-        controller.enqueue(file.subarray(half));
-        controller.close();
-      },
-    });
-    const answer = fetch(`${desktopD.url}/api/files?name=more.xlsx&threadId=${scout.threadId}&uploadId=${uploadId}`, {
-      method: "POST", headers: { "content-type": SHEET_TYPE }, body, duplex: "half",
-    } as RequestInit);
-    const inbox = join(serverA.dataDir, "attachments");
-    const arrived = () => readdirSync(inbox).filter((name) => name.startsWith(`.dusk-upload-${uploadId}-`)).reduce((bytes, name) => bytes + statSync(join(inbox, name)).size, 0);
-    await vi.waitFor(() => { if (arrived() < half / 2) throw new Error("server-a has not got the first half yet"); }, POLL);
-    sendRest();
-    const saved = await (await answer).json() as { path: string };
+    const held = holdingBack(file);
+    await vi.waitFor(() => { if (onServerA(held.uploadId) < file.length / 4) throw new Error("server-a has not got the first half yet"); }, POLL);
+    held.sendRest();
+    const saved = await (await held.answer).json() as { path: string };
     expect(saved.path.startsWith(serverA.dataDir)).toBe(true);
     expect(sha(readFileSync(saved.path))).toBe(sha(file));
+  }, 120_000);
+
+  it("deletes an upload taken off the message from server-a, where it went", async () => {
+    const file = await upload(desktopD, `/api/files?name=dropped.xlsx&threadId=${scout.threadId}`, SHEET_TYPE, spreadsheet(MB));
+    expect(file.path!.startsWith(serverA.dataDir)).toBe(true);
+    const removed = await api(desktopD, "DELETE", `/api/attachments/${basename(file.path!)}?threadId=${scout.threadId}`);
+    expect(removed.status).toBe(200);
+    expect(existsSync(file.path!)).toBe(false);
+  });
+
+  it("leaves no partial file on server-a when an upload for its thread is cancelled midway", async () => {
+    const file = spreadsheet(16 * MB);
+    const held = holdingBack(file);
+    await vi.waitFor(() => { if (onServerA(held.uploadId) < file.length / 4) throw new Error("server-a has not got the first half yet"); }, POLL);
+    held.cancel();
+    await held.answer.catch(() => undefined);
+    await vi.waitFor(() => { if (onServerA(held.uploadId) > 0) throw new Error("server-a still has a partial file"); }, POLL);
+    expect(readdirSync(join(serverA.dataDir, "attachments")).filter((name) => name.includes(held.uploadId))).toEqual([]);
   }, 120_000);
 
   it("refuses a 120 MB file with the message a local upload over the limit gets", async () => {

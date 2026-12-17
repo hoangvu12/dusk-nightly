@@ -45,6 +45,17 @@ describe("discardUnsentUpload", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("names the chat the file was uploaded for, so the Device that has it drops it", () => {
+    const fetchMock = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      discardUnsentUpload(fileAttachment("notes.txt", "/home/b/.duskbot/attachments/0f1e2d3c-aaaa-4bbb-8ccc-123456789abc.txt", 3), "thread one");
+      expect(fetchMock.mock.calls).toEqual([["/api/attachments/0f1e2d3c-aaaa-4bbb-8ccc-123456789abc.txt?threadId=thread%20one", { method: "DELETE" }]]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("the viewed Data result and the words", () => {
