@@ -4,7 +4,7 @@ import { parseShowUi, parseUiUpdate, uiCardAction, type UiCard } from "./ui-card
 
 const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 const DUSK = "https://dusk.bot/a2ui/v1_0/catalog.json";
-const CAN_USE = "This card can use Text, Image, Icon, Video, AudioPlayer, Row, Column, List, Card, Tabs, Divider, Modal, Button, and from dusk's catalog Badge, Progress, Markdown, CodeBlock, Table, Chart and Carousel.";
+const CAN_USE = "This card can use Text, Image, Icon, Video, AudioPlayer, Row, Column, List, Card, Tabs, Divider, Modal, Button, TextField, CheckBox, ChoicePicker, Slider, DateTimeInput, and from dusk's catalog Badge, Progress, Markdown, CodeBlock, Table, Chart, Carousel and NumberStepper.";
 
 function card(components: unknown[]): unknown[] {
   return [
@@ -50,10 +50,6 @@ describe("parseShowUi", () => {
 
   it("names an unknown component", () => {
     expect(refusal(card([{ id: "root", component: "Spinner" }]))).toBe(`component "root": unknown component "Spinner". ${CAN_USE}`);
-  });
-
-  it("names a basic catalog component this card cannot use yet", () => {
-    expect(refusal(card([{ id: "root", component: "Slider", value: 3 }]))).toBe(`component "root": "Slider" is not in the UI catalog yet. ${CAN_USE}`);
   });
 
   it("refuses an icon name dusk cannot draw and takes a lucide one", () => {
@@ -291,5 +287,58 @@ describe("parseShowUi with card data", () => {
     expect(refusal(dusk([{ ...CHART, type: "radar" }]))).toBe('component "root": type must be one of bar, line, area, pie; got "radar".');
     expect(refusal(dusk([{ ...CHART, series: [] }]))).toBe('component "root": series must be a list of 1 to 4 series, each {field, label?}.');
     expect(refusal(dusk([{ ...CHART, type: "pie", series: [{ field: "cost" }, { field: "tokens" }] }]))).toBe('component "root": a pie Chart has one series.');
+  });
+});
+
+describe("parseShowUi with inputs", () => {
+  const DUSK = "https://dusk.bot/a2ui/v1_0/catalog.json";
+  const FORM = [
+    { id: "root", component: "Column", children: ["note", "texts", "seating", "budget", "when", "party"] },
+    { id: "note", component: "TextField", label: "Note for the restaurant", value: { "@path": "/form/note" }, placeholder: "Allergies, a birthday", variant: "longText" },
+    { id: "texts", component: "CheckBox", label: "Text me if an earlier table opens", value: { "@path": "/form/texts" } },
+    { id: "seating", component: "ChoicePicker", label: "Seating", variant: "mutuallyExclusive", displayStyle: "chips", options: [{ label: "Inside", value: "in" }, { label: "Terrace", value: "out" }], value: { "@path": "/form/seating" } },
+    { id: "budget", component: "Slider", label: "Budget per person", min: 20, max: 120, steps: 20, value: { "@path": "/form/budget" } },
+    { id: "when", component: "DateTimeInput", label: "When", enableDate: true, enableTime: true, min: "2026-12-17", value: { "@path": "/form/when" } },
+    { id: "party", component: "NumberStepper", "@catalogId": DUSK, label: "Party size", min: 1, max: 10, value: { "@path": "/form/party" } },
+  ];
+  const form = (components: unknown[]) => [
+    { version: "1.0", createSurface: { surfaceId: "booking", catalogId: BASIC, dataModel: { form: { party: 2 } } } },
+    { version: "1.0", updateComponents: { surfaceId: "booking", components } },
+  ];
+  const swap = (id: string, change: Record<string, unknown>) =>
+    FORM.map((one) => (one.id === id ? Object.fromEntries(Object.entries({ ...one, ...change }).filter(([, value]) => value !== undefined)) : one));
+
+  it("takes the six inputs, each bound to card data", () => {
+    const result = parseShowUi(form(FORM));
+    expect(result).toEqual({ ok: true, value: { surfaceId: "booking", catalogId: BASIC, components: FORM, dataModel: { form: { party: 2 } } } });
+  });
+
+  it("names an input whose value is not bound to card data", () => {
+    expect(refusal(form(swap("note", { value: "Window seat" }))))
+      .toBe('component "note": value must be a data binding {"@path": "/where/it/goes"}, so what the person enters is kept in card data.');
+  });
+
+  it("names NumberStepper as dusk's own component", () => {
+    expect(refusal(form(swap("party", { "@catalogId": undefined }))))
+      .toBe(`component "party": "NumberStepper" is in dusk's catalog; set catalogId on createSurface, or @catalogId on this component, to ${DUSK}.`);
+  });
+
+  it("names an input without a label a screen reader can read", () => {
+    expect(refusal(form(swap("budget", { label: undefined }))))
+      .toBe('component "budget": a Slider needs a label or an @accessibility label.');
+  });
+
+  it("names a DateTimeInput that picks neither a date nor a time", () => {
+    expect(refusal(form(swap("when", { enableDate: undefined, enableTime: undefined }))))
+      .toBe('component "when": a DateTimeInput needs enableDate, enableTime or both.');
+  });
+
+  it("names a range whose max is not above its min", () => {
+    expect(refusal(form(swap("budget", { min: 120, max: 20 })))).toBe('component "budget": max must be more than min.');
+  });
+
+  it("names a ChoicePicker option value used twice", () => {
+    expect(refusal(form(swap("seating", { options: [{ label: "Inside", value: "in" }, { label: "In", value: "in" }] }))))
+      .toBe('component "seating": options has the value "in" twice.');
   });
 });

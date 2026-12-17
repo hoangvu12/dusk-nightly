@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, CircleAlert, LoaderCircle } from "../../icons";
 import { api, ApiError, currentTaskBot, useStore, type Message } from "@/state/store";
-import { isRecord } from "../../../shared/json";
+import { isRecord, type JsonValue } from "../../../shared/json";
 import { cn } from "@/lib/cn";
 import { friendlyError } from "@/lib/plain-error";
 import { randomUuid } from "@/lib/random-uuid";
 import { t } from "@/lib/i18n";
-import { UI_ROOT_SCOPE, uiButtonLabel, uiChildIds, uiChildren, uiHeading, uiString, type UiCardPayload, type UiComponent, type UiScope } from "../../../shared/ui-card";
+import { UI_INPUTS, UI_ROOT_SCOPE, uiButtonLabel, uiChildIds, uiChildren, uiHeading, uiInputWrite, uiString, type UiCardPayload, type UiComponent, type UiScope } from "../../../shared/ui-card";
 import { ASK_CARD_LIFT, ASK_CARD_RING } from "../AskCard";
 import { formCloseCls, GrokDialog } from "../ui/GrokDialog";
 import { SegmentedTabs } from "../ui/SegmentedTabs";
 import { WIDGET_ROW } from "../widget/WidgetNodes";
+import { UiCardInput, type UiInputPlace } from "./UiCardInputs";
 import { UiAudioPlayer, UiBadge, UiCodeBlock, UiDivider, UiIcon, UiImage, UiMarkdown, UiProgress, UiVideo } from "./UiCardDisplay";
 import { UiChart, UiTable } from "./UiCardData";
 
@@ -42,7 +43,7 @@ const BUTTON_LOOK: Record<string, string> = {
   borderless: "px-2.5 text-ink-secondary enabled:hover:bg-ink/[0.07] enabled:hover:text-ink",
 };
 
-interface Tap {
+interface Tap extends UiInputPlace {
   components: ReadonlyMap<string, UiComponent>;
   card: UiCardPayload;
   pending?: string;
@@ -69,6 +70,7 @@ function UiNode({ id, scope, at, opens }: Place & { opens?: () => void }): React
   if (!component) return null;
   const kids = () => uiChildren(component, scope, at.card.dataModel).map((child, index) => <UiNode key={`${child.id}-${child.scope.path}-${index}`} id={child.id} scope={child.scope} at={at} />);
   const style = weighted(component);
+  if (UI_INPUTS.has(component.component)) return <UiCardInput component={component} scope={scope} at={at} style={style} />;
   switch (component.component) {
     case "Text": {
       const heading = uiHeading(uiString(component.text, scope, at.card.dataModel));
@@ -286,13 +288,19 @@ export function UiCardMessage({ botId, threadId, message }: { botId: string; thr
   return <UiCard key={message.ui.version} botId={botId} threadId={threadId} messageId={message.id} card={message.ui} name={message.text?.split("\n")[0]} notice={notice} onStale={setRefusal} />;
 }
 
-function UiCard({ botId, threadId, messageId, card, name, notice, onStale }: {
+const SAVE_AFTER_MS = 400;
+
+
+function UiCard({ botId, threadId, messageId, card: stored, name, notice, onStale }: {
   botId: string; threadId?: string; messageId: string; card: UiCardPayload; name?: string; notice?: string; onStale(refusal: { version: number; text: string }): void;
 }) {
   const { state, dispatch } = useStore();
   const bot = state.bots?.find((candidate) => candidate.id === botId);
   const botBusy = Boolean(bot && currentTaskBot(bot, threadId).busy);
-  const components = useMemo(() => new Map(card.components.map((component) => [component.id, component])), [card.components]);
+  const components = useMemo(() => new Map(stored.components.map((component) => [component.id, component])), [stored.components]);
+  const [dataModel, setDataModel] = useState(stored.dataModel);
+  const card = useMemo(() => ({ ...stored, dataModel }), [stored, dataModel]);
+  const uid = useId();
   const [pending, setPending] = useState<string>();
   const [accepted, setAccepted] = useState(false);
   const [problem, setProblem] = useState(notice);
@@ -300,10 +308,61 @@ function UiCard({ botId, threadId, messageId, card, name, notice, onStale }: {
   const sending = useRef(false);
   const turnSeen = useRef(false);
   const mounted = useRef(true);
+  const unsaved = useRef(new Map<string, { componentId: string; scope: UiScope; value: JsonValue }>());
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const saved = useRef<Promise<string | undefined>>(Promise.resolve(undefined));
+
+  const failed = (error: unknown) => {
+    const latest = error instanceof ApiError && isRecord(error.body?.message) ? error.body.message as unknown as Message : undefined;
+    const refused = typeof (error as { status?: unknown } | null)?.status === "number";
+    const failure = refused && error instanceof Error && error.message ? friendlyError(error) : t("widget.sendFailed");
+    const owner = threadId ?? bot?.threadId;
+    if (latest?.ui && owner) {
+      onStale({ version: latest.ui.version, text: failure });
+      dispatch({ type: "messagePatched", threadId: owner, message: latest });
+    }
+    return failure;
+  };
+
+  const save = () => {
+    clearTimeout(timer.current);
+    const entries = [...unsaved.current.values()];
+    unsaved.current.clear();
+    saved.current = saved.current.then(async () => {
+      for (const { componentId, scope, value } of entries) {
+        try {
+          await api(`/api/bots/${botId}/ui-input`, {
+            method: "POST",
+            body: JSON.stringify({ threadId, uiInput: { messageId, componentId, version: stored.version, value, ...(scope.path ? { scope: scope.path } : {}) } }),
+          });
+        } catch (error) {
+          return failed(error);
+        }
+      }
+      return undefined;
+    });
+    void saved.current.then((failure) => { if (failure && mounted.current) setProblem(failure); });
+    return saved.current;
+  };
+  const saveRef = useRef(save);
+  saveRef.current = save;
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+      if (unsaved.current.size) void saveRef.current();
+    };
   }, []);
+
+  const enter = (componentId: string, scope: UiScope, value: JsonValue) => {
+    setDataModel((data) => {
+      const written = uiInputWrite({ components: stored.components, dataModel: data }, { componentId, value, ...(scope.path ? { scope: scope.path } : {}) });
+      return written.ok ? written.value : data;
+    });
+    unsaved.current.set(`${componentId}@${scope.path}`, { componentId, scope, value });
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => void save(), SAVE_AFTER_MS);
+  };
   useEffect(() => {
     if (pending === undefined) return;
     if (botBusy) turnSeen.current = true;
@@ -319,20 +378,10 @@ function UiCard({ botId, threadId, messageId, card, name, notice, onStale }: {
     turnSeen.current = false;
     setPending(tapKey(componentId, scope));
     setProblem(undefined);
-    void api(`/api/bots/${botId}/messages`, {
+    void save().then((saveFailure) => saveFailure ?? api(`/api/bots/${botId}/messages`, {
       method: "POST",
       body: JSON.stringify({ threadId, sendId: randomUuid(), uiAction: { messageId, componentId, version: card.version, ...(scope.path ? { scope: scope.path } : {}) } }),
-    }).then(() => undefined, (error: unknown) => {
-      const latest = error instanceof ApiError && isRecord(error.body?.message) ? error.body.message as unknown as Message : undefined;
-      const refused = typeof (error as { status?: unknown } | null)?.status === "number";
-      const failure = refused && error instanceof Error && error.message ? friendlyError(error) : t("widget.sendFailed");
-      const owner = threadId ?? bot?.threadId;
-      if (latest?.ui && owner) {
-        onStale({ version: latest.ui.version, text: failure });
-        dispatch({ type: "messagePatched", threadId: owner, message: latest });
-      }
-      return failure;
-    }).then((failure) => {
+    }).then(() => undefined, failed)).then((failure) => {
       sending.current = false;
       if (!mounted.current) return;
       if (failure === undefined) {
@@ -350,7 +399,7 @@ function UiCard({ botId, threadId, messageId, card, name, notice, onStale }: {
     <div role="group" aria-label={name || t("widget.aria.card")} aria-busy={pending !== undefined || undefined} data-ui-card={messageId} className="@container/uicard -mt-1 w-full max-w-[560px] text-start">
       <div className={SURFACE}>
         <div className="flex min-w-0 flex-col p-4">
-          <UiNode id={body} scope={UI_ROOT_SCOPE} at={{ components, card, pending, tap, imagesAllowed, allowImages: () => setImagesAllowed(true) }} />
+          <UiNode id={body} scope={UI_ROOT_SCOPE} at={{ components, card, pending, tap, imagesAllowed, allowImages: () => setImagesAllowed(true), uid, enter }} />
         </div>
         {problem && (
           <div role="alert" className="mx-4 flex items-start gap-2 pb-3.5 text-[13px] leading-[18px] text-danger">

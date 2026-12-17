@@ -4,7 +4,7 @@ import type { Message } from "../../../src/state/store";
 import { CUSTOM_SECRET_TARGET } from "../../../shared/credential-request";
 import { WIDGET_SAMPLES } from "../../../shared/widget-samples";
 import { parseWidgetInput, widgetToText, type WidgetPayload } from "../../../shared/widget";
-import { parseShowUi, UI_BASIC_CATALOG, uiCardText, type UiCardPayload } from "../../../shared/ui-card";
+import { parseShowUi, UI_BASIC_CATALOG, UI_DUSK_CATALOG, uiCardText, type UiCardPayload } from "../../../shared/ui-card";
 import { ADVANCED_SCENARIOS } from "./advanced-fixtures";
 import type { ChatArtifactCard } from "../../../shared/artifacts";
 
@@ -77,14 +77,45 @@ const BOOKING_CARD = [
 
 const BOOKING_AT_EIGHT = BOOKING_CARD.map((one) => (one.id === "when" ? { ...one, text: "Friday 18 December at 20:00" } : one));
 
-function uiCard(components: unknown[], state: Pick<UiCardPayload, "version" | "done" | "deleted">): Message {
+function uiCard(components: unknown[], state: Pick<UiCardPayload, "version" | "done" | "deleted">, surface: Record<string, unknown> = {}): Message {
   const parsed = parseShowUi([
-    { version: "1.0", createSurface: { surfaceId: "booking", catalogId: UI_BASIC_CATALOG } },
+    { version: "1.0", createSurface: { surfaceId: "booking", catalogId: UI_BASIC_CATALOG, ...surface } },
     { version: "1.0", updateComponents: { surfaceId: "booking", components } },
   ]);
   if (!parsed.ok) throw new Error(parsed.error);
   return row("ui", { text: state.deleted ? "" : uiCardText(parsed.value), ui: { v: 1, ...parsed.value, ...state, ...(state.deleted ? { components: [] } : {}) } });
 }
+
+const BOOKING_FORM = [
+  { id: "root", component: "Card", child: "body" },
+  { id: "body", component: "Column", children: ["title", "where", "slot", "party", "note", "texts", "actions"] },
+  { id: "title", component: "Text", text: "#### Table for 2 at Osteria Lume" },
+  { id: "where", component: "Text", text: "14 Calle Nueva. Tables free Friday from 18:00 to 21:30.", variant: "caption" },
+  { id: "slot", component: "Row", children: ["date", "time"] },
+  { id: "date", component: "DateTimeInput", label: "Date", enableDate: true, min: "2026-12-17", value: { "@path": "/booking/date" }, weight: 1 },
+  { id: "time", component: "DateTimeInput", label: "Time", enableTime: true, min: "18:00", max: "21:30", value: { "@path": "/booking/time" }, weight: 1 },
+  { id: "party", component: "NumberStepper", label: "Party size", min: 1, max: 10, value: { "@path": "/booking/party" } },
+  { id: "note", component: "TextField", label: "Note for the restaurant", placeholder: "Allergies, a birthday, a high chair", variant: "longText", value: { "@path": "/booking/note" } },
+  { id: "texts", component: "CheckBox", label: "Text me if an earlier table opens", value: { "@path": "/booking/texts" } },
+  { id: "actions", component: "Row", justify: "end", children: ["skip", "book"] },
+  { id: "skip_label", component: "Text", text: "Not now" },
+  { id: "skip", component: "Button", child: "skip_label", variant: "borderless", action: { event: { name: "skip" } } },
+  { id: "book_label", component: "Text", text: "Book table" },
+  { id: "book", component: "Button", child: "book_label", variant: "primary", action: { event: { name: "book_table" } } },
+];
+const BOOKING_PICKED = { booking: { date: "2026-12-18", time: "19:30", party: 2 } };
+
+const PREFERENCES = [
+  { id: "root", component: "Card", child: "body" },
+  { id: "body", component: "Column", children: ["title", "seating", "budget", "extras", "course", "send"] },
+  { id: "title", component: "Text", text: "#### How you like to eat out" },
+  { id: "seating", component: "ChoicePicker", label: "Seating", displayStyle: "chips", options: [{ label: "Inside", value: "in" }, { label: "Terrace", value: "out" }, { label: "Bar", value: "bar" }], value: { "@path": "/likes/seating" } },
+  { id: "budget", component: "Slider", label: "Budget per person, in euro", min: 20, max: 120, steps: 20, value: { "@path": "/likes/budget" } },
+  { id: "extras", component: "ChoicePicker", label: "Extras", variant: "multipleSelection", options: [{ label: "High chair", value: "chair" }, { label: "Birthday cake", value: "cake" }], value: { "@path": "/likes/extras" } },
+  { id: "course", component: "ChoicePicker", label: "Usual first course", options: [{ label: "Antipasti", value: "antipasti" }, { label: "Soup", value: "soup" }, { label: "Salad", value: "salad" }], value: { "@path": "/likes/course" } },
+  { id: "send_label", component: "Text", text: "Save" },
+  { id: "send", component: "Button", child: "send_label", variant: "primary", action: { event: { name: "save" } } },
+];
 
 const secret = (overrides: Partial<NonNullable<Message["secret"]>> = {}): NonNullable<Message["secret"]> => ({
   target: CUSTOM_SECRET_TARGET, label: "Stripe API key", description: "Used to read this month's payouts.", placeholder: "sk_live_...",
@@ -284,6 +315,21 @@ const RAW_SCENARIOS: GalleryScenario[] = [
       user("Book table"),
       bot("Booked. Osteria Lume has you down for Friday at 20:00."),
       uiCard(BOOKING_AT_EIGHT.map((one) => (one.id === "title" ? { ...one, text: "#### Booked: table for 2 at Osteria Lume" } : one)), { version: 3, done: true }),
+    ],
+  },
+  {
+    id: "ui-card-inputs",
+    title: "UI cards: a booking form and a preferences card being filled in, and one done",
+    messages: () => [
+      user("Can you book us a table at Osteria Lume on Friday? Two of us, around half seven."),
+      bot("Sure. They have tables for 2 on Friday from 18:00 to 21:30. I picked 19:30, change anything you like and tap Book table."),
+      uiCard(BOOKING_FORM, { version: 1 }, { catalogId: UI_DUSK_CATALOG, dataModel: BOOKING_PICKED }),
+      user("Also remember how we like to eat out."),
+      bot("Tell me here and I will keep it for next time."),
+      uiCard(PREFERENCES, { version: 1 }, { dataModel: { likes: { seating: ["out"], budget: 45, extras: ["cake"], course: ["soup"] } } }),
+      user("Book table"),
+      bot("Booked. Osteria Lume has you down for Friday at 19:30."),
+      uiCard(BOOKING_FORM, { version: 2, done: true }, { catalogId: UI_DUSK_CATALOG, dataModel: { booking: { ...BOOKING_PICKED.booking, note: "Window seat if possible", texts: true } } }),
     ],
   },
   {

@@ -32,17 +32,23 @@ export interface UiCardPayload extends UiCard {
 export const UI_DUSK_CATALOG = "https://dusk.bot/a2ui/v1_0/catalog.json";
 const CATALOGS = [UI_BASIC_CATALOG, UI_DUSK_CATALOG];
 
-const BASIC_COMPONENTS = ["Text", "Image", "Icon", "Video", "AudioPlayer", "Row", "Column", "List", "Card", "Tabs", "Divider", "Modal", "Button"] as const;
-const DUSK_COMPONENTS = ["Badge", "Progress", "Markdown", "CodeBlock", "Table", "Chart", "Carousel"] as const;
+const BASIC_COMPONENTS = [
+  "Text", "Image", "Icon", "Video", "AudioPlayer", "Row", "Column", "List", "Card", "Tabs", "Divider", "Modal", "Button",
+  "TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput",
+] as const;
+const DUSK_COMPONENTS = ["Badge", "Progress", "Markdown", "CodeBlock", "Table", "Chart", "Carousel", "NumberStepper"] as const;
 type UiComponentName = (typeof BASIC_COMPONENTS)[number] | (typeof DUSK_COMPONENTS)[number];
-const LATER = new Set(["TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput", "NumberStepper"]);
 const CAN_USE = `This card can use ${BASIC_COMPONENTS.join(", ")}, and from dusk's catalog ${DUSK_COMPONENTS.slice(0, -1).join(", ")} and ${DUSK_COMPONENTS.at(-1)}.`;
+export const UI_INPUTS: ReadonlySet<string> = new Set(["TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput", "NumberStepper"]);
 const MESSAGE_KINDS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface", "callRendererFunction", "agentFunctionResponse"];
 
 export const UI_TEXT_VARIANTS = ["caption", "body"] as const;
 export const UI_ROW_JUSTIFY = ["center", "end", "spaceAround", "spaceBetween", "spaceEvenly", "start", "stretch"] as const;
 export const UI_ALIGN = ["start", "center", "end", "stretch"] as const;
 export const UI_BUTTON_VARIANTS = ["default", "primary", "borderless"] as const;
+export const UI_TEXT_FIELD_VARIANTS = ["shortText", "longText", "number"] as const;
+export const UI_CHOICE_VARIANTS = ["mutuallyExclusive", "multipleSelection"] as const;
+export const UI_CHOICE_STYLES = ["checkbox", "chips"] as const;
 export const UI_IMAGE_FIT = ["contain", "cover", "fill", "none", "scaleDown"] as const;
 export const UI_IMAGE_VARIANTS = ["icon", "avatar", "smallFeature", "mediumFeature", "largeFeature", "header"] as const;
 export const UI_BADGE_COLORS = ["secondary", "success", "warning", "danger", "info"] as const;
@@ -111,6 +117,32 @@ const tabs: Check = (value) => {
 };
 
 const weight: Check = (value) => (typeof value === "number" && Number.isFinite(value) ? undefined : "must be a number");
+const number = weight;
+const flag: Check = (value) => (typeof value === "boolean" ? undefined : "must be true or false");
+const positive: Check = (value) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? undefined : "must be a number above 0");
+const wholeCount: Check = (value) => (typeof value === "number" && Number.isInteger(value) && value >= 1 ? undefined : "must be a whole number from 1");
+
+const inputValue: Check = (value) =>
+  isRecord(value) && typeof value["@path"] === "string" && Object.keys(value).length === 1
+    ? undefined
+    : 'must be a data binding {"@path": "/where/it/goes"}, so what the person enters is kept in card data';
+
+const textFieldVariant: Check = (value) =>
+  value === "obscured" ? "obscured is not supported: a card stays in the chat, so never ask for a password or key in one" : oneOf(UI_TEXT_FIELD_VARIANTS)(value);
+
+const options: Check = (value) => {
+  if (!Array.isArray(value) || value.length === 0) return "must be a non-empty list of {label, value}";
+  const seen = new Set<string>();
+  for (const option of value) {
+    if (!isRecord(option) || Object.keys(option).some((key) => key !== "label" && key !== "value")) return "must be a list of {label, value}";
+    if (typeof option.value !== "string" || !option.value) return "value must be a non-empty string";
+    if (seen.has(option.value)) return `has the value ${JSON.stringify(option.value)} twice`;
+    seen.add(option.value);
+    const problem = dynamicString(option.label);
+    if (problem) return `label ${problem}`;
+  }
+  return undefined;
+};
 
 const httpsUrl: Check = (value) => literalString(value) ?? (/^https:\/\/[^\s]+$/i.test(value as string) ? undefined : "must be an https:// address");
 
@@ -235,6 +267,15 @@ const FIELDS: Record<UiComponentName, { required: string[]; fields: Record<strin
     fields: { type: oneOf(UI_CHART_TYPES), data: rowList, xField: (value) => (fieldName(value) ? undefined : "must be the name of a field in each row"), series, title: dynamicString, weight },
     whole: (chart) => (chart.type === "pie" && Array.isArray(chart.series) && chart.series.length > 1 ? "a pie Chart has one series" : undefined),
   },
+  TextField: { required: ["label", "value"], fields: { label: dynamicString, value: inputValue, placeholder: dynamicString, variant: textFieldVariant, weight } },
+  CheckBox: { required: ["label", "value"], fields: { label: dynamicString, value: inputValue, weight } },
+  ChoicePicker: {
+    required: ["options", "value"],
+    fields: { label: dynamicString, variant: oneOf(UI_CHOICE_VARIANTS), options, value: inputValue, displayStyle: oneOf(UI_CHOICE_STYLES), filterable: () => "is not supported yet", weight },
+  },
+  Slider: { required: ["value", "max"], fields: { label: dynamicString, min: number, max: number, value: inputValue, steps: wholeCount, weight } },
+  DateTimeInput: { required: ["value"], fields: { label: dynamicString, value: inputValue, enableDate: flag, enableTime: flag, min: dynamicString, max: dynamicString, weight } },
+  NumberStepper: { required: ["value"], fields: { label: dynamicString, value: inputValue, min: number, max: number, step: positive, weight } },
 };
 
 export type UiParse<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -385,11 +426,19 @@ function bindingsOf(component: Record<string, unknown>): Array<{ field: string; 
   return found;
 }
 
+function inputProblem(raw: Record<string, unknown>, name: string): Problem {
+  if (raw.label === undefined && !accessibleLabel(raw as UiComponent)) return `a ${name} needs a label or an @accessibility label`;
+  if (name === "DateTimeInput" && raw.enableDate !== true && raw.enableTime !== true) return "a DateTimeInput needs enableDate, enableTime or both";
+  const { max } = raw;
+  const min = name === "Slider" ? raw.min ?? 0 : raw.min;
+  if (typeof min === "number" && typeof max === "number" && max <= min) return "max must be more than min";
+  return undefined;
+}
+
 function componentProblem(raw: Record<string, unknown>, surfaceCatalog: string | undefined): Problem {
   const name = raw.component;
   if (name === "Surface") return '"Surface" is made by createSurface; start the tree at a component with id "root"';
   if (typeof name !== "string") return "component must be a component name";
-  if (LATER.has(name)) return `"${name}" is not in the UI catalog yet. ${CAN_USE}`;
   if (!isUiComponentName(name)) return `unknown component "${name}". ${CAN_USE}`;
   if ((DUSK_COMPONENTS as readonly string[]).includes(name) && (raw["@catalogId"] ?? surfaceCatalog) !== UI_DUSK_CATALOG) {
     return `"${name}" is in dusk's catalog; set catalogId on createSurface, or @catalogId on this component, to ${UI_DUSK_CATALOG}`;
@@ -405,6 +454,8 @@ function componentProblem(raw: Record<string, unknown>, surfaceCatalog: string |
   }
   const whole = spec.whole?.(raw);
   if (whole) return whole;
+  const input = UI_INPUTS.has(name) ? inputProblem(raw, name) : undefined;
+  if (input) return input;
   for (const { field, path } of bindingsOf(raw)) {
     const problem = path === undefined ? undefined : pointerProblem(path);
     if (problem) return `${field} path ${JSON.stringify(path)} ${problem}`;
@@ -683,4 +734,47 @@ export function uiCardAction(card: UiCardPayload, tap: { cardId: string; compone
     },
     label: uiButtonLabel(card, place.component, place.scope),
   };
+}
+
+const DATE_TIME_FORMS = { date: /^\d{4}-\d{2}-\d{2}$/, time: /^\d{2}:\d{2}$/, both: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/ };
+
+function inputValueProblem(component: UiComponent, value: unknown): Problem {
+  const inRange = (low: JsonValue | undefined, high: JsonValue | undefined) =>
+    typeof value === "number" && Number.isFinite(value) && !(typeof low === "number" && value < low) && !(typeof high === "number" && value > high)
+      ? undefined : "must be a number in the input's range";
+  switch (component.component) {
+    case "TextField":
+      return typeof value === "string" && value.length <= UI_CARD_LIMITS.text ? undefined : `must be text of at most ${UI_CARD_LIMITS.text} characters`;
+    case "CheckBox":
+      return typeof value === "boolean" ? undefined : "must be true or false";
+    case "ChoicePicker": {
+      const offered = Array.isArray(component.options) ? component.options.map((option) => (isRecord(option) ? option.value : undefined)) : [];
+      if (!Array.isArray(value) || !value.every((one) => typeof one === "string" && offered.includes(one))) return "must be a list of the picker's option values";
+      return component.variant === "multipleSelection" || value.length <= 1 ? undefined : "must hold one value at most";
+    }
+    case "Slider":
+      return inRange(component.min ?? 0, component.max);
+    case "NumberStepper":
+      return inRange(component.min, component.max);
+    case "DateTimeInput": {
+      const forms = [component.enableDate === true && DATE_TIME_FORMS.date, component.enableTime === true && DATE_TIME_FORMS.time,
+        component.enableDate === true && component.enableTime === true && DATE_TIME_FORMS.both].filter((form) => form !== false);
+      return typeof value === "string" && (value === "" || forms.some((form) => form.test(value))) ? undefined : "must be an ISO 8601 date or time the input can pick";
+    }
+    default:
+      return "is not an input";
+  }
+}
+
+export function uiInputValue(card: CardData, input: UiComponent, scope: UiScope): JsonValue | undefined {
+  return uiValue(input.value, scope, card.dataModel);
+}
+
+export function uiInputWrite(card: CardData, input: { componentId: string; scope?: UiScope["path"]; value: unknown }): UiParse<JsonValue> {
+  const place = [...uiDrawn(card)].find(({ component, scope }) => component.id === input.componentId && UI_INPUTS.has(component.component) && scope.path === (input.scope ?? ""));
+  const binding = place && isRecord(place.component.value) ? place.component.value["@path"] : undefined;
+  if (!place || typeof binding !== "string") return fail("That input is not on this card.");
+  const problem = inputValueProblem(place.component, input.value);
+  if (problem) return fail(`The value for ${place.component.component} "${place.id}" ${problem}.`);
+  return { ok: true, value: writeAt(card.dataModel, keysOf(binding, place.scope), input.value as JsonValue) ?? {} };
 }

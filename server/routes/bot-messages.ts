@@ -14,7 +14,7 @@ import { admit } from "../admission.ts";
 import { dismissQuestionCard } from "../card-dismissal.ts";
 import { AppMessageRate, appContextBlock, prepareAppMessage } from "../chat-apps.ts";
 import { prepareWidgetPress, reopenCancelledPress } from "../chat-widgets.ts";
-import { prepareUiCardTap } from "../ui-cards.ts";
+import { prepareUiCardTap, writeUiCardInput } from "../ui-cards.ts";
 import type { ModelSelection, RequestOutcome, SteerOutcome } from "../contracts.ts";
 import { parseDataContext, type DataContext } from "../data-context.ts";
 import { preparePointed } from "../pointed.ts";
@@ -557,6 +557,24 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         threadId: bot.threadId, compactOnly: true, cardContinuation: true, trigger: usageTriggerFor(auth), ...(focus ? { compactFocus: focus } : {}),
       });
       return json(res, 202, { ok: true, threadId: bot.threadId });
+    }
+
+    m = path.match(/^\/api\/bots\/([\w-]+)\/ui-input$/);
+    if (m && method === "POST") {
+      const body = await readBody(req);
+      if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be a JSON object" });
+      const bot = store.bot(m[1]);
+      if (!bot) return json(res, 404, { error: "no such bot" });
+      requirePinnedClientThread(bot.id, body.threadId);
+      if (body.threadId !== undefined && (typeof body.threadId !== "string" || !/^[\w-]+$/.test(body.threadId))) {
+        return json(res, 400, { error: "threadId must be a task id" });
+      }
+      const threadId = body.threadId ?? bot.threadId;
+      const notYours = cloudGuestSendRefusal(auth, threadId);
+      if (notYours) return json(res, 403, { error: notYours });
+      if (!store.taskByThread(bot.id, threadId)) return json(res, 404, { error: "That card is not in this conversation." });
+      const written = writeUiCardInput(store, threadId, body.uiInput);
+      return written.ok ? json(res, 200, { ok: true }) : json(res, written.status, { error: written.error, ...(written.latest ? { message: written.latest } : {}) });
     }
 
     m = path.match(/^\/api\/bots\/([\w-]+)\/messages\/([\w-]+)\/edit$/);

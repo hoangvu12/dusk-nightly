@@ -65,8 +65,9 @@ beforeEach(() => {
   root = createRoot(host);
 });
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root.unmount());
+  await new Promise((resolve) => setTimeout(resolve, 0));
   host.remove();
   vi.unstubAllGlobals();
 });
@@ -268,6 +269,140 @@ describe("a UI card in the chat", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("This card changed. Check it and tap again.");
   });
 });
+
+describe("inputs on a UI card", () => {
+  const DUSK = "https://dusk.bot/a2ui/v1_0/catalog.json";
+  const FORM = [
+    { id: "root", component: "Column", children: ["note", "texts", "seating", "extras", "budget", "when", "party", "seen", "book"] },
+    { id: "note", component: "TextField", label: "Note for the restaurant", value: { "@path": "/form/note" }, variant: "longText" },
+    { id: "texts", component: "CheckBox", label: "Text me if an earlier table opens", value: { "@path": "/form/texts" } },
+    { id: "seating", component: "ChoicePicker", label: "Seating", displayStyle: "chips", options: [{ label: "Inside", value: "in" }, { label: "Terrace", value: "out" }], value: { "@path": "/form/seating" } },
+    { id: "extras", component: "ChoicePicker", label: "Extras", variant: "multipleSelection", options: [{ label: "High chair", value: "chair" }, { label: "Cake", value: "cake" }], value: { "@path": "/form/extras" } },
+    { id: "budget", component: "Slider", label: "Budget per person", min: 20, max: 120, steps: 20, value: { "@path": "/form/budget" } },
+    { id: "when", component: "DateTimeInput", label: "When", enableDate: true, enableTime: true, value: { "@path": "/form/when" } },
+    { id: "party", component: "NumberStepper", "@catalogId": DUSK, label: "Party size", min: 1, max: 10, value: { "@path": "/form/party" } },
+    { id: "seen", component: "Text", text: { "@path": "/form" } },
+    { id: "book_label", component: "Text", text: "Book table" },
+    { id: "book", component: "Button", child: "book_label", action: { event: { name: "book" } } },
+  ];
+  const ENTERED = { party: 3, note: "Window seat", texts: true, seating: ["out"], extras: ["cake"], budget: 45, when: "2026-12-18T19:30" };
+  const control = <T extends HTMLElement>(id: string, selector: string) => part(id)!.querySelector<T>(selector)!;
+  const type = (element: HTMLInputElement | HTMLTextAreaElement, value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")!.set!.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const key = (element: Element, name: string) => act(() => { element.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); });
+  const seen = () => JSON.parse(part("seen")!.textContent!);
+  const posted = () => fetchMock.mock.calls.map(([path, init]) => [path, JSON.parse(String(init?.body))]);
+
+  const entries: Array<[string, () => Promise<void> | void, Record<string, unknown>]> = [
+    ["TextField", () => type(control("note", "textarea"), "Window seat"), { note: "Window seat" }],
+    ["CheckBox", () => act(() => control("texts", "input").click()), { texts: true }],
+    ["ChoicePicker chips", () => act(() => control("seating", 'input[value="out"]').click()), { seating: ["out"] }],
+    ["ChoicePicker of check boxes", () => act(() => part("extras")!.querySelectorAll("input")[1]!.click()), { extras: ["cake"] }],
+    ["Slider", () => type(control("budget", 'input[type="range"]'), "45"), { budget: 45 }],
+    ["DateTimeInput date", () => type(control("when", 'input[type="date"]'), "2026-12-18"), { when: "2026-12-18" }],
+    ["NumberStepper", () => act(() => control("party", 'button[aria-label="One more"]').click()), { party: 3 }],
+  ];
+  for (const [name, change, written] of entries) {
+    it(`writes a change to a ${name} into card data at once`, async () => {
+      mount(stored(FORM, 1, { form: { party: 2 } }));
+      await change();
+      expect(seen()).toEqual({ party: 2, ...written });
+    });
+  }
+
+  it("picks a time with the keyboard and keeps the date picked with it", async () => {
+    mount(stored(FORM, 1, { form: { when: "2026-12-18" } }));
+    const time = control<HTMLButtonElement>("when", 'button[role="combobox"]');
+    time.focus();
+    await key(time, "1");
+    await key(time, "9");
+    await key(time, ":");
+    await key(time, "3");
+    await key(time, "Enter");
+    expect(seen()).toEqual({ when: "2026-12-18T19:30" });
+  });
+
+  it("saves what the person entered to the card before the next card action is sent", async () => {
+    mount(stored(FORM, 4, { form: { party: 2 } }));
+    await type(control("note", "textarea"), "Window seat");
+    await act(() => control("party", 'button[aria-label="One more"]').click());
+    await tap("book");
+    expect(posted()).toEqual([
+      ["/api/bots/scout/ui-input", { threadId: "t1", uiInput: { messageId: "u1", componentId: "note", version: 4, value: "Window seat" } }],
+      ["/api/bots/scout/ui-input", { threadId: "t1", uiInput: { messageId: "u1", componentId: "party", version: 4, value: 3 } }],
+      ["/api/bots/scout/messages", { threadId: "t1", sendId: expect.any(String), uiAction: { messageId: "u1", componentId: "book", version: 4 } }],
+    ]);
+  });
+
+  it("does not send the card action when saving an entry is refused, and says why", async () => {
+    fetchMock.mockImplementationOnce(async () => reply(409, { error: "This card changed. Check it and enter that again." }));
+    mount(stored(FORM, 1, { form: { party: 2 } }));
+    await type(control("note", "textarea"), "Window seat");
+    await tap("book");
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(["/api/bots/scout/ui-input"]);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("This card changed. Check it and enter that again.");
+  });
+
+  it("shows the entries saved on the card when the chat is opened again", () => {
+    mount(stored(FORM, 1, { form: ENTERED }));
+    expect(control<HTMLTextAreaElement>("note", "textarea").value).toBe("Window seat");
+    expect(control<HTMLInputElement>("texts", "input").checked).toBe(true);
+    expect(control<HTMLInputElement>("seating", 'input[value="out"]').checked).toBe(true);
+    expect([...part("extras")!.querySelectorAll("input")].map((box) => box.checked)).toEqual([false, true]);
+    expect(control<HTMLInputElement>("budget", 'input[type="range"]').value).toBe("45");
+    expect(part("budget")!.querySelector("output")!.textContent).toBe("45");
+    expect(control<HTMLInputElement>("when", 'input[type="date"]').value).toBe("2026-12-18");
+    expect(control("when", 'button[role="combobox"]').textContent).toMatch(/7:30|19:30/);
+    expect(control<HTMLInputElement>("party", 'input[inputmode="decimal"]').value).toBe("3");
+  });
+
+  it("names every input for a screen reader and lets the keyboard reach it", () => {
+    mount(stored(FORM, 1, { form: { party: 2 } }));
+    const name = (element: HTMLElement) => element.getAttribute("aria-label")
+      ?? (element.id ? host.querySelector(`label[for="${CSS.escape(element.id)}"]`)?.textContent : undefined)
+      ?? element.closest("label")?.textContent;
+    const controls = [...host.querySelectorAll<HTMLElement>("input, textarea, select, button")].filter((element) => !element.closest('[data-ui-component="book"]'));
+    expect(controls.map((element) => [name(element), element.tabIndex >= 0 && !(element as HTMLInputElement).disabled])).toEqual([
+      ["Note for the restaurant", true],
+      ["Text me if an earlier table opens", true],
+      ["Inside", true],
+      ["Terrace", true],
+      ["High chair", true],
+      ["Cake", true],
+      ["Budget per person", true],
+      ["Date for When", true],
+      ["Time for When", true],
+      ["One fewer", true],
+      ["Party size", true],
+      ["One more", true],
+    ]);
+    expect(part("seating")!.querySelector("legend")!.textContent).toBe("Seating");
+    expect(part("extras")!.querySelector('[role="group"]')!.getAttribute("aria-labelledby")).toBe(part("extras")!.querySelector("[id$=-label]")!.id);
+  });
+
+  it("draws every input of a done card disabled, still showing what was entered", () => {
+    mount(stored(FORM, 2, { form: ENTERED }, true));
+    const controls = [...host.querySelectorAll<HTMLInputElement>("input, textarea, select, button")];
+    expect(controls.filter((element) => !element.disabled && !element.closest("fieldset:disabled"))).toEqual([]);
+    expect(control<HTMLTextAreaElement>("note", "textarea").value).toBe("Window seat");
+    expect(control<HTMLInputElement>("party", "input").value).toBe("3");
+  });
+
+  it("steps a NumberStepper with the arrow keys within its range", async () => {
+    mount(stored(FORM, 1, { form: { party: 9 } }));
+    const input = control<HTMLInputElement>("party", "input");
+    await key(input, "ArrowUp");
+    await key(input, "ArrowUp");
+    expect(seen()).toEqual({ party: 10 });
+    expect(control<HTMLButtonElement>("party", 'button[aria-label="One more"]').disabled).toBe(true);
+    await key(input, "ArrowDown");
+    expect(seen()).toEqual({ party: 9 });
+  });
+});
+
+
 
 const press = (target: Element, key: string) => act(() => { target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
 

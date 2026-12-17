@@ -1,5 +1,5 @@
 import { isRecord, type JsonValue } from "../shared/json.ts";
-import { parseShowUi, parseUiUpdate, uiCardAction, uiCardText, type UiCard, type UiCardAction, type UiCardPayload, type UiComponent } from "../shared/ui-card.ts";
+import { parseShowUi, parseUiUpdate, uiCardAction, uiCardText, uiInputWrite, UI_CARD_LIMITS, type UiCard, type UiCardAction, type UiCardPayload, type UiComponent } from "../shared/ui-card.ts";
 import type { AgentCardStore } from "./chat-widgets.ts";
 import { isSecretName, mask, redactSecretsInText } from "./redact.ts";
 import { conversationLanguage, serverLine } from "./server-lines.ts";
@@ -102,4 +102,28 @@ export function prepareUiCardTap(store: Pick<AgentCardStore, "messagesFor">, thr
   const tapped = uiCardAction(card, { cardId: messageId, componentId, ...(scope !== undefined ? { scope } : {}) }, new Date());
   if (!tapped) return { ok: false, status: 404, error: "That button is not on this card." };
   return { ok: true, messageId, text: tapped.label, action: tapped.action };
+}
+
+export type UiInputWrite = { ok: true } | { ok: false; status: 400 | 404 | 409; error: string; latest?: Message };
+
+const BAD_INPUT = "uiInput must be {messageId, componentId, version, scope?, value}.";
+
+export function writeUiCardInput(store: Pick<AgentCardStore, "messagesFor" | "patchMessage">, threadId: string, uiInput: unknown): UiInputWrite {
+  if (!isRecord(uiInput)) return { ok: false, status: 400, error: BAD_INPUT };
+  const { messageId, componentId, version, scope, value, ...rest } = uiInput;
+  if (Object.keys(rest).length || typeof messageId !== "string" || typeof componentId !== "string" || typeof version !== "number" ||
+      !("value" in uiInput) || (scope !== undefined && (typeof scope !== "string" || !scope.startsWith("/")))) {
+    return { ok: false, status: 400, error: BAD_INPUT };
+  }
+  const latest = store.messagesFor(threadId).find((message) => message.id === messageId && message.kind === "ui");
+  const card = latest?.ui;
+  if (!card || card.deleted) return { ok: false, status: 404, error: "That card is not in this conversation." };
+  if (version !== card.version) return { ok: false, status: 409, error: "This card changed. Check it and enter that again.", latest };
+  if (card.done) return { ok: false, status: 409, error: "This card is done." };
+  const written = uiInputWrite(card, { componentId, value, ...(scope !== undefined ? { scope } : {}) });
+  if (!written.ok) return { ok: false, status: 400, error: written.error };
+  const ui = { ...card, dataModel: written.value };
+  if (new TextEncoder().encode(JSON.stringify(ui)).length > UI_CARD_LIMITS.bytes) return { ok: false, status: 400, error: "This card cannot hold any more. Shorten what you entered." };
+  store.patchMessage(threadId, messageId, { ui });
+  return { ok: true };
 }

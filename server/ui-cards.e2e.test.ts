@@ -36,6 +36,20 @@ const GUESTS = [
 ];
 const DINNER = { title: "Seats for Friday", guests: [{ name: "Ana", pick: "Seat Ana" }, { name: "Bea", pick: "Seat Bea" }] };
 
+const DUSK = "https://dusk.bot/a2ui/v1_0/catalog.json";
+const FORM = [
+  { id: "root", component: "Column", children: ["note", "texts", "seating", "budget", "when", "party", "book"] },
+  { id: "note", component: "TextField", label: "Note for the restaurant", value: { "@path": "/form/note" } },
+  { id: "texts", component: "CheckBox", label: "Text me if an earlier table opens", value: { "@path": "/form/texts" } },
+  { id: "seating", component: "ChoicePicker", label: "Seating", options: [{ label: "Inside", value: "in" }, { label: "Terrace", value: "out" }], value: { "@path": "/form/seating" } },
+  { id: "budget", component: "Slider", label: "Budget per person", min: 20, max: 120, steps: 20, value: { "@path": "/form/budget" } },
+  { id: "when", component: "DateTimeInput", label: "When", enableDate: true, enableTime: true, value: { "@path": "/form/when" } },
+  { id: "party", component: "NumberStepper", label: "Party size", min: 1, max: 10, value: { "@path": "/form/party" } },
+  { id: "book_label", component: "Text", text: "Book table" },
+  { id: "book", component: "Button", child: "book_label", action: { event: { name: "book", context: { note: { "@path": "/form/note" }, party: { "@path": "/form/party" } } } } },
+];
+const ENTERED = { note: "Window seat", texts: true, seating: ["out"], budget: 45, when: "2026-12-18T19:30", party: 3 };
+
 it("shows a UI card in a bot's own conversation, refuses it in a room, and a tap reaches the bot as the person's request", async () => {
   const gates = mkdtempSync(join(tmpdir(), "dusk-ui-cards-"));
   const gate = join(gates, "finish");
@@ -84,7 +98,7 @@ it("shows a UI card in a bot's own conversation, refuses it in a room, and a tap
     let token = await turnToken(bot.threadId);
 
     const refused: Array<[unknown, string | RegExp]> = [
-      [surface([{ id: "root", component: "Spinner" }]), `component "root": unknown component "Spinner". This card can use Text, Image, Icon, Video, AudioPlayer, Row, Column, List, Card, Tabs, Divider, Modal, Button, and from dusk's catalog Badge, Progress, Markdown, CodeBlock, Table, Chart and Carousel.`],
+      [surface([{ id: "root", component: "Spinner" }]), `component "root": unknown component "Spinner". This card can use Text, Image, Icon, Video, AudioPlayer, Row, Column, List, Card, Tabs, Divider, Modal, Button, TextField, CheckBox, ChoicePicker, Slider, DateTimeInput, and from dusk's catalog Badge, Progress, Markdown, CodeBlock, Table, Chart, Carousel and NumberStepper.`],
       [surface([{ id: "root", component: "Column", children: ["title", "ghost"] }, BOOKING[2]]), 'component "root": child "ghost" is not a component in this card.'],
       [surface([{ id: "root", component: "Card", child: "inner" }, { id: "inner", component: "Column", children: ["root"] }]), "components form a cycle: root > inner > root."],
       [surface([{ id: "root", component: "Text", text: "x".repeat(40_000) }]), /^the card is \d+ bytes; the limit is 32000\.$/],
@@ -177,8 +191,44 @@ it("shows a UI card in a bot's own conversation, refuses it in a room, and a tap
     writeFileSync(gate, "finish");
     await settledTurn();
 
+    unlinkSync(gate);
+    await control("send", "--bot", bot.id, "--task", bot.threadId, "--text", "Let me fill in the details");
+    token = await turnToken(bot.threadId);
+    expect((await show(surface(FORM, { sendDataModel: true, dataModel: { form: { party: 2 } } }), 400, token)).error)
+      .toBe(`component "party": "NumberStepper" is in dusk's catalog; set catalogId on createSurface, or @catalogId on this component, to ${DUSK}.`);
+    const form = await show(surface(FORM, { catalogId: DUSK, sendDataModel: true, dataModel: { form: { party: 2 } } }), 201, token);
+    writeFileSync(gate, "finish");
+    await settledTurn();
+
+    const enter = (componentId: string, value: unknown, expected = 200, version = 1) =>
+      api("POST", `/api/bots/${bot.id}/ui-input`, { threadId: bot.threadId, uiInput: { messageId: form.messageId, componentId, version, value } }, expected);
+    for (const [id, value] of Object.entries(ENTERED)) expect(await enter(id, value)).toEqual({ ok: true });
+    expect(await enter("note", "Late", 409, 2)).toMatchObject({ error: "This card changed. Check it and enter that again.", message: { id: form.messageId, ui: { version: 1 } } });
+    expect(await enter("party", 11, 400)).toEqual({ error: 'The value for NumberStepper "party" must be a number in the input\'s range.' });
+    expect(await enter("seating", ["bar"], 400)).toEqual({ error: 'The value for ChoicePicker "seating" must be a list of the picker\'s option values.' });
+    expect(await enter("book", "x", 400)).toEqual({ error: "That input is not on this card." });
+
+    expect((await transcript()).find((message) => message.id === form.messageId)).toMatchObject({ ui: { version: 1, dataModel: { form: ENTERED } } });
+
+    unlinkSync(gate);
+    const bookTap = { threadId: bot.threadId, sendId: "ui-tap-book-0123456789", uiAction: { messageId: form.messageId, componentId: "book", version: 1 } };
+    expect(await api("POST", `/api/bots/${bot.id}/messages`, bookTap, 202)).toMatchObject({ message: { text: "Book table", replyToId: form.messageId } });
+    await expect.poll(turnPrompt, { timeout: 15_000 }).toContain('action: "book"');
+    const bookPrompt = turnPrompt();
+    evidence.push({ bookPrompt });
+    expect(bookPrompt).toContain([
+      'context: {"note":"Window seat","party":3}',
+      'card data: {"form":{"party":3,"note":"Window seat","texts":true,"seating":["out"],"budget":45,"when":"2026-12-18T19:30"}}',
+      "--- end card action ---",
+    ].join("\n"));
+    writeFileSync(gate, "finish");
+    await settledTurn();
+
     const users = (await transcript()).filter((message) => message.role === "user").map((message) => [message.text, message.replyToId]);
-    expect(users).toEqual([["Find me a table for Friday", undefined], ["Book it", created.messageId], ["Seat Bea", seats.messageId]]);
+    expect(users).toEqual([
+      ["Find me a table for Friday", undefined], ["Book it", created.messageId], ["Seat Bea", seats.messageId],
+      ["Let me fill in the details", undefined], ["Book table", form.messageId],
+    ]);
   } finally {
     const evidencePath = `${fixture.info.logPath}.ui-cards.json`;
     writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
@@ -248,6 +298,8 @@ it("updates a UI card in place with a higher version, refuses a tap on an older 
     expect(await show({ card_id: created.messageId, messages: change([note]) }, 409))
       .toEqual({ error: "That card is done and can no longer change. Show a new card with show_ui." });
     expect(await tap(created.messageId, 3, 409)).toEqual({ error: "This card is done." });
+    expect(await api("POST", `/api/bots/${bot.id}/ui-input`, { threadId: bot.threadId, uiInput: { messageId: created.messageId, componentId: "note", version: 3, value: "x" } }, 409))
+      .toEqual({ error: "This card is done." });
     expect((await cards())[0].ui.version).toBe(3);
 
     const mistake = await show({ messages: surface(BOOKING) }, 201);
