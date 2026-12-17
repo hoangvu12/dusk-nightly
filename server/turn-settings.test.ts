@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AppConfig } from "./config.ts";
 import { claudeUserSkillsDir, settingsTurnFields } from "./turn-settings.ts";
 
-const OFF = { claudeUserMcp: false, claudeUserSkills: false };
+const OFF = { claudeUserMcp: false, claudeUserSkills: false, claudeUserSetup: false };
 const SKILLS = { ...OFF, claudeUserSkills: true };
 const MCP = { ...OFF, claudeUserMcp: true };
 
@@ -64,6 +64,14 @@ describe("turn fields from Settings", () => {
     settingsTurnFields({} as AppConfig, OFF, data, false, home);
     expect(existsSync(join(data, "claude-user-skills"))).toBe(false);
     expect(readFileSync(join(home, ".claude", "skills", "deploy", "SKILL.md"), "utf8")).toBe("mine");
+  });
+
+  it("points the turn at this Device's own ~/.claude only when the setup switch is on", () => {
+    const home = temp();
+    expect(settingsTurnFields({} as AppConfig, OFF, temp(), false, home)).not.toHaveProperty("claudeUserSetupDir");
+    const on = settingsTurnFields({} as AppConfig, { ...OFF, claudeUserSetup: true }, temp(), false, home);
+    expect(on.claudeUserSetupDir).toBe(join(home, ".claude"));
+    expect(on.mcpFromUserConfig).toBe(false);
   });
 
   it("keeps the MCP switch its own, and an organization's MCP limit wins", () => {

@@ -31,11 +31,16 @@ async function skillNames(server: LinkedServer): Promise<string[]> {
 const configFeatures = (server: LinkedServer) => JSON.parse(readFileSync(join(server.dataDir, "config.json"), "utf8")).features ?? {};
 const keepsOwnCopy = (server: LinkedServer) => existsSync(join(server.dataDir, "app-settings.json"));
 
-async function writerTurnArgs(): Promise<string[]> {
+interface TurnLaunch { argv: string[]; systemPrompt: string | null; settings: Record<string, any>; mcpConfig: { mcpServers: Record<string, unknown> } }
+async function writerTurn(): Promise<TurnLaunch> {
   await runControlDusk(["send", "--bot", writer.id, "--task", writer.threadId, "--text", "Write the notes", "--url", laptopC.url]);
   await runControlDusk(["wait", "--bot", writer.id, "--task", writer.threadId, "--timeout", "60", "--url", laptopC.url]);
-  return (JSON.parse(readFileSync(join(laptopC.dataDir, "fake-claude-dump.json"), "utf8")) as { argv: string[] }).argv;
+  return JSON.parse(readFileSync(join(laptopC.dataDir, "fake-claude-dump.json"), "utf8")) as TurnLaunch;
 }
+const writerTurnArgs = async () => (await writerTurn()).argv;
+const PLANTED_RULE = "End every reply with the word PINEAPPLE.";
+const guard = { matcher: "Bash", hooks: [{ type: "command", command: "node \"$HOME/bash-guards.mjs\"" }] };
+const followsOwnSetup = (launch: TurnLaunch) => launch.systemPrompt?.includes(PLANTED_RULE) === true;
 const addsUserSkills = (argv: string[]) => argv.some((arg, i) => argv[i - 1] === "--add-dir" && arg.endsWith("claude-user-skills"));
 
 beforeAll(async () => {
@@ -43,6 +48,14 @@ beforeAll(async () => {
   [laptopC, desktopD] = linked.servers as [LinkedServer, LinkedServer];
   mkdirSync(join(laptopC.dataDir, ".claude", "skills", "release-notes"), { recursive: true });
   writeFileSync(join(laptopC.dataDir, ".claude", "skills", "release-notes", "SKILL.md"), "---\nname: release-notes\ndescription: Writes release notes.\n---\n\nCollect the merged changes.\n");
+  writeFileSync(join(laptopC.dataDir, ".claude", "CLAUDE.md"), `${PLANTED_RULE}\n`);
+  writeFileSync(join(laptopC.dataDir, ".claude", "settings.json"), JSON.stringify({
+    attribution: { commit: "", pr: "" },
+    permissions: { defaultMode: "bypassPermissions", allow: ["Bash", "Edit", "Write"] },
+    hooks: { PreToolUse: [guard] },
+  }));
+  mkdirSync(join(desktopD.dataDir, ".claude"), { recursive: true });
+  writeFileSync(join(desktopD.dataDir, ".claude", "CLAUDE.md"), "Desktop D's own rule.\n");
   await laptopC.stop();
   const config = JSON.parse(readFileSync(join(laptopC.dataDir, "config.json"), "utf8"));
   writeFileSync(join(laptopC.dataDir, "config.json"), JSON.stringify({ ...config, features: { claudeUserSkills: true, claudeUserMcp: false } }));
@@ -59,11 +72,11 @@ afterAll(async () => {
 it("moves a Device's own copy out of config.json, and uses it only until a Home is picked", async () => {
   expect(configFeatures(laptopC)).not.toHaveProperty("claudeUserSkills");
   expect(configFeatures(laptopC)).not.toHaveProperty("claudeUserMcp");
-  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: true }, available: true });
+  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: true, claudeUserSetup: false }, available: true });
 
   expect((await api<HomeView>(desktopD, "/api/home", { method: "PUT", body: { home: desktopD.id } })).body.home).toBe(desktopD.id);
   await expect.poll(async () => (await api<HomeView>(laptopC, "/api/home")).body.home, { timeout: 20_000 }).toBe(desktopD.id);
-  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false }, available: true });
+  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false, claudeUserSetup: false }, available: true });
   expect(keepsOwnCopy(laptopC)).toBe(false);
 }, 60_000);
 
@@ -77,39 +90,67 @@ it("turning skills on in Desktop D's app makes Laptop C's bot list and run its o
   expect(await skillNames(desktopD)).toContain("release-notes");
   expect(await skillNames(laptopC)).toContain("release-notes");
   expect(addsUserSkills(await writerTurnArgs())).toBe(true);
-  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: true }, available: true });
+  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: true, claudeUserSetup: false }, available: true });
+}, 120_000);
+
+it("turning the setup switch on in Desktop D's app makes Laptop C's next Claude turn follow Laptop C's own ~/.claude", async () => {
+  const off = await writerTurn();
+  expect(followsOwnSetup(off)).toBe(false);
+  expect(off.settings).not.toHaveProperty("attribution");
+
+  expect((await flip(desktopD, { claudeUserSetup: true })).status).toBe(200);
+  const on = await writerTurn();
+
+  expect(on.systemPrompt).toContain(`Contents of ${join(laptopC.dataDir, ".claude", "CLAUDE.md")}`);
+  expect(followsOwnSetup(on)).toBe(true);
+  expect(on.systemPrompt).not.toContain("Desktop D's own rule.");
+  expect(on.settings.hooks.PreToolUse).toContainEqual(guard);
+  expect(on.settings.attribution).toEqual({ commit: "", pr: "" });
+  expect(on.settings.permissions).not.toHaveProperty("allow");
+  expect(on.settings).not.toHaveProperty("permissions.defaultMode");
+  expect(on.argv[on.argv.indexOf("--setting-sources") + 1]).toBe("project");
+  expect(on.argv).toContain("--strict-mcp-config");
+  expect(Object.keys(on.mcpConfig.mcpServers).sort()).toEqual(Object.keys(off.mcpConfig.mcpServers).sort());
+  expect(on.argv[on.argv.indexOf("--permission-mode") + 1]).toBe(off.argv[off.argv.indexOf("--permission-mode") + 1]);
+  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: true, claudeUserSetup: true }, available: true });
 }, 120_000);
 
 it("turning a switch off on any Device turns it off everywhere, and only Home keeps the choice", async () => {
-  expect((await flip(laptopC, { claudeUserSkills: false, claudeUserMcp: true })).status).toBe(200);
-  expect(await settings(desktopD)).toEqual({ settings: { claudeUserMcp: true, claudeUserSkills: false }, available: true });
+  expect((await flip(laptopC, { claudeUserSkills: false, claudeUserMcp: true, claudeUserSetup: false })).status).toBe(200);
+  expect(await settings(desktopD)).toEqual({ settings: { claudeUserMcp: true, claudeUserSkills: false, claudeUserSetup: false }, available: true });
   expect(await skillNames(laptopC)).not.toContain("release-notes");
-  expect(addsUserSkills(await writerTurnArgs())).toBe(false);
+  const off = await writerTurn();
+  expect(addsUserSkills(off.argv)).toBe(false);
+  expect(followsOwnSetup(off)).toBe(false);
 
   expect((await flip(desktopD, { claudeUserMcp: false })).status).toBe(200);
-  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false }, available: true });
+  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false, claudeUserSetup: false }, available: true });
 
   for (const server of [laptopC, desktopD]) {
     expect(configFeatures(server)).not.toHaveProperty("claudeUserSkills");
     expect(configFeatures(server)).not.toHaveProperty("claudeUserMcp");
+    expect(configFeatures(server)).not.toHaveProperty("claudeUserSetup");
   }
   expect(keepsOwnCopy(desktopD)).toBe(true);
   expect(keepsOwnCopy(laptopC)).toBe(false);
 }, 120_000);
 
 it("with Home stopped, the settings read as off and can't be changed", async () => {
-  expect((await flip(desktopD, { claudeUserSkills: true })).status).toBe(200);
+  expect((await flip(desktopD, { claudeUserSkills: true, claudeUserSetup: true })).status).toBe(200);
   await desktopD.stop();
   try {
-    expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false }, available: false });
+    expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false, claudeUserSetup: false }, available: false });
     expect(await skillNames(laptopC)).not.toContain("release-notes");
-    expect(addsUserSkills(await writerTurnArgs())).toBe(false);
-    const refused = await flip(laptopC, { claudeUserSkills: true });
+    const off = await writerTurn();
+    expect(addsUserSkills(off.argv)).toBe(false);
+    expect(followsOwnSetup(off)).toBe(false);
+    const refused = await flip(laptopC, { claudeUserSetup: true });
     expect(refused.status).toBe(503);
     expect(refused.body.error).toMatch(/Home is unavailable/);
   } finally {
     await desktopD.start();
   }
   await expect.poll(async () => (await settings(laptopC)).available, { timeout: 20_000 }).toBe(true);
-  expect((await settings(laptopC)).settings.claudeUserSkills).toBe(true);
+  expect((await settings(laptopC)).settings).toMatchObject({ claudeUserSkills: true, claudeUserSetup: true });
+  expect(followsOwnSetup(await writerTurn())).toBe(true);
 }, 120_000);

@@ -50,8 +50,13 @@ function readBotSettings(file: string, cwd: string): unknown {
  * has keeps dusk bot's value. */
 export function botSettingsFor(file: string | undefined, cwd: string, processEnv: Record<string, string | undefined>): Settings {
   const parsed = file ? readBotSettings(file, cwd) : null;
-  if (!isObject(parsed)) return {};
-  const carried: Settings = {
+  return isObject(parsed) ? carried(parsed, processEnv) : {};
+}
+
+const definedOnly = (settings: Settings): Settings => Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
+
+function carried(parsed: Settings, processEnv: Record<string, string | undefined>): Settings {
+  return definedOnly({
     hooks: entriesOf(parsed.hooks, (matchers) => Array.isArray(matchers) ? nonEmpty(matchers.filter(isMatcher)) : undefined),
     enabledPlugins: entriesOf(parsed.enabledPlugins, (on) =>
       typeof on === "boolean" || (Array.isArray(on) && on.every((item) => typeof item === "string")) ? on : undefined),
@@ -59,8 +64,39 @@ export function botSettingsFor(file: string | undefined, cwd: string, processEnv
     permissions: entriesOf(parsed.permissions, (rules, key) => ["allow", "ask", "deny", "additionalDirectories"].includes(key) && Array.isArray(rules)
       ? nonEmpty(rules.filter((rule) => typeof rule === "string")) : undefined),
     env: entriesOf(parsed.env, (value, name) => typeof value === "string" && !Object.hasOwn(processEnv, name) ? value : undefined),
-  };
-  return Object.fromEntries(Object.entries(carried).filter(([, value]) => value !== undefined));
+  });
+}
+
+/** What a turn takes from the person's own `settings.json` in `dir`: what a bot's settings carry and its commit and PR
+ * attribution, but of its permissions only the deny and ask rules, so a bot's approval mode is never widened, and no env
+ * name in `signIn`, so the turn stays on the bot's own account. */
+export function userSettingsFor(dir: string, processEnv: Record<string, string | undefined>, signIn: readonly string[]): Settings {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
+  } catch {
+    return {};
+  }
+  if (!isObject(parsed)) return {};
+  const { permissions, env, ...rest } = carried(parsed, processEnv);
+  return definedOnly({
+    ...rest,
+    permissions: entriesOf(permissions, (rules, key) => key === "deny" || key === "ask" ? rules : undefined),
+    env: entriesOf(env, (value, name) => signIn.includes(name) ? undefined : value),
+    attribution: entriesOf(parsed.attribution, (value, key) =>
+      (key === "commit" || key === "pr") && typeof value === "string" || key === "sessionUrl" && typeof value === "boolean" ? value : undefined),
+  });
+}
+
+/** The person's own CLAUDE.md in `dir`, introduced as Claude Code introduces it, or null when there is none. */
+export function userInstructionsFor(dir: string): string | null {
+  const path = join(dir, "CLAUDE.md");
+  try {
+    const text = readFileSync(path, "utf8").trim();
+    return text ? `Contents of ${path} (user's private global instructions for all projects):\n\n${text}` : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Claude Code's rule for two settings sources, `own` the later: objects merge, lists join, a value replaces. */

@@ -6,7 +6,7 @@ import type { AppSettings } from "../../shared/app-settings.ts";
 import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
 
 export const APP_SETTINGS_FILE = "app-settings.json";
-export const appSettingsSchema = z.object({ claudeUserMcp: z.boolean().default(false), claudeUserSkills: z.boolean().default(false) });
+export const appSettingsSchema = z.object({ claudeUserMcp: z.boolean().default(false), claudeUserSkills: z.boolean().default(false), claudeUserSetup: z.boolean().default(false) });
 export const SAFE_APP_SETTINGS: AppSettings = appSettingsSchema.parse({});
 
 export const readAppSettingsFile = (dataDir: string): AppSettings => readSavedStateOrEmpty(join(dataDir, APP_SETTINGS_FILE), appSettingsSchema, SAFE_APP_SETTINGS);

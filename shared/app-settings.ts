@@ -4,6 +4,8 @@ export interface AppSettings {
   claudeUserMcp: boolean;
   /** Claude bots also load the skills in this Device's `~/.claude/skills`, in place. */
   claudeUserSkills: boolean;
+  /** Claude bots also follow this Device's `~/.claude/CLAUDE.md` and its settings.json hooks, attribution, deny rules and env. */
+  claudeUserSetup: boolean;
 }
 
 /** `GET` and `PATCH /api/app-settings`. */

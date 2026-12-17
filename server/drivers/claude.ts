@@ -14,7 +14,7 @@ import { cliVersionReader, describeSpawnFailure, execCli, killCliTree, lentBotFo
 import { claudeAuthStatus, type ClaudeAuthStatus } from "./claude-auth-status.ts";
 import { claudeLoginRenewed, claudeRefusalIsSignOut, enterClaudeRenewal, killClaudeTree } from "./claude-stored-login.ts";
 import { projectMcpServers } from "./claude-project-mcp.ts";
-import { botSettingsFor, withBotSettings } from "./claude-bot-settings.ts";
+import { botSettingsFor, userInstructionsFor, userSettingsFor, withBotSettings } from "./claude-bot-settings.ts";
 import { claudeBilling, claudeCallUsage } from "./claude-billing.ts";
 import { claudeAuthFailure, claudeAuthRecovery } from "./claude-auth-recovery.ts";
 import { claudeModelExtras } from "./claude-model-extras.ts";
@@ -1056,7 +1056,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // Approvals and browser credentials expire at the turn boundary; native background workers must not outlive it.
       env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = "1";
       // Never for a guest: --restricted leaves project settings out, and a hook is a command.
-      const botSettings = turn.guestConfined ? {} : botSettingsFor(turn.botSettingsFile, cwd, env);
+      const userSetupDir = isolated && !turn.guestConfined ? turn.claudeUserSetupDir : undefined;
+      const userInstructions = userSetupDir ? userInstructionsFor(userSetupDir) : null;
+      const botSettings = turn.guestConfined ? {} : withBotSettings(userSetupDir ? userSettingsFor(userSetupDir, env, CLAUDE_ACCOUNT_ENV_KEYS) : {}, botSettingsFor(turn.botSettingsFile, cwd, env));
       const settings = withBotSettings(botSettings, own);
       const authSettingsPath = mcpConfigPath && Object.keys(settings).length
         ? join(dirname(mcpConfigPath), "auth-settings.json") : null;
@@ -1067,6 +1069,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const argsKey = JSON.stringify({
         args: keyArgs,
         system: turn.systemStable ?? turn.system ?? null,
+        userInstructions,
         mcpServers, askUser: allowQuestion,
         cwd,
         readOnly: readOnlyBotFolders(cwd),
@@ -1114,7 +1117,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // A new process gets the stable half only; the volatile half rides its first message, so a relaunch reuses the cached prefix.
       const halves = promptHalves(turn);
       const stableSystem = halves.stable ?? turn.system;
-      const launchSystem = stableSystem && mcpServers.agents && toolSearch === "true" ? `${stableSystem}\n\n${AGENTS_DEFERRED_NOTE}` : stableSystem;
+      const launchSystem = [stableSystem && mcpServers.agents && toolSearch === "true" ? `${stableSystem}\n\n${AGENTS_DEFERRED_NOTE}` : stableSystem, userInstructions].filter(Boolean).join("\n\n");
 
       // Until sessions.set() below, this turn owns every launch resource and must release it on failure.
       const cleanupUnownedLaunch = () => {
@@ -1223,7 +1226,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (turn.guestConfined) warmContracts.delete(threadId);
       else {
         warmContracts.set(threadId, {
-          args: [...args], env: { ...env }, cwd, system: launchSystem ?? null,
+          args: [...args], env: { ...env }, cwd, system: launchSystem || null,
           mcpServers: mcpConfigPath ? JSON.parse(JSON.stringify(mcpServers)) : null,
           settings: authSettingsPath ? JSON.parse(JSON.stringify(settings)) : null,
         });

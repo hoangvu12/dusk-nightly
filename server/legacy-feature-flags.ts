@@ -38,7 +38,7 @@ export function moveHomeFeatures(dataDir: string): void {
     const features = jsonObjectSchema.safeParse(disk.data.features);
     if (!features.success || !HOME_FEATURES.some((name) => Object.hasOwn(features.data, name))) return;
     const next: JsonObject = { ...features.data };
-    writeAppSettingsFileUnlessPresent(dataDir, { claudeUserMcp: next.claudeUserMcp === true, claudeUserSkills: next.claudeUserSkills === true });
+    writeAppSettingsFileUnlessPresent(dataDir, { claudeUserMcp: next.claudeUserMcp === true, claudeUserSkills: next.claudeUserSkills === true, claudeUserSetup: false });
     for (const name of HOME_FEATURES) delete next[name];
     writeFileAtomic(p, JSON.stringify({ ...disk.data, features: next }, null, 2), { mode: 0o600 });
   } catch (error) {

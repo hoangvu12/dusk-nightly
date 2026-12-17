@@ -9,7 +9,7 @@ import { appSettingsSchema, forgetAppSettingsFile, readAppSettingsFile, SAFE_APP
 export const APP_SETTINGS_PATH = "/api/app-settings";
 const ASK_MS = 3_000;
 
-const patchSchema = z.object({ claudeUserMcp: z.boolean(), claudeUserSkills: z.boolean() }).partial().strict();
+const patchSchema = z.object({ claudeUserMcp: z.boolean(), claudeUserSkills: z.boolean(), claudeUserSetup: z.boolean() }).partial().strict();
 
 const readOnHome = linkRoute("app-settings-read", z.object({}), appSettingsSchema);
 const writeOnHome = linkRoute("app-settings-write", patchSchema, appSettingsSchema);
@@ -74,7 +74,7 @@ export function startAppSettings(deps: { dataDir: string; link: DeviceLink; home
       if (method === "GET") return json(res, 200, await read());
       if (method !== "PATCH") return json(res, 405, { error: "method not allowed" });
       const patch = patchSchema.safeParse(await readBody(req, 4_096));
-      if (!patch.success) return json(res, 400, { error: "send claudeUserMcp or claudeUserSkills as true or false" });
+      if (!patch.success) return json(res, 400, { error: "send claudeUserMcp, claudeUserSkills or claudeUserSetup as true or false" });
       try {
         return json(res, 200, { settings: await change(patch.data), available: true } satisfies AppSettingsView);
       } catch {

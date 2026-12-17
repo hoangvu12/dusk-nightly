@@ -56,6 +56,7 @@ export function forgetClaudeUserSkillsDir(dataDir: string): void {
 export function settingsTurnFields(cfg: AppConfig, shared: AppSettings, dataDir: string, restrictsMcp: boolean, home = homedir()): {
   mcpFromUserConfig: boolean;
   userSkillsDir?: string;
+  claudeUserSetupDir?: string;
   mcpCallTimeoutMs: number;
   toolErrorCorrectiveRounds?: number;
 } {
@@ -65,6 +66,7 @@ export function settingsTurnFields(cfg: AppConfig, shared: AppSettings, dataDir:
   return {
     mcpFromUserConfig: shared.claudeUserMcp && !restrictsMcp,
     ...(userSkillsDir ? { userSkillsDir } : {}),
+    ...(shared.claudeUserSetup ? { claudeUserSetupDir: join(home, ".claude") } : {}),
     mcpCallTimeoutMs: mcpCallTimeoutMinutes(cfg) * 60_000,
     ...(rounds === undefined ? {} : { toolErrorCorrectiveRounds: rounds }),
   };
