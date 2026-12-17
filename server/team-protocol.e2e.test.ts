@@ -22,7 +22,7 @@ const NOTE_LINE = /^\[From [^\n]*\]$/gm;
 
 type Bot = { id: string; name: string; threadId: string; approvalMode?: string; busy?: boolean };
 type Evidence = { step?: { tool?: string; arguments?: Record<string, unknown> } };
-type Turn = { botId: string; turnIndex: number; threadId: string; system: string; prompt: unknown; evidence: Evidence[]; planKey?: string };
+type Turn = { botId: string; turnIndex: number; threadId: string; system: string; prompt: unknown; evidence: Evidence[]; planKey?: string; reads?: string[] };
 type Line = { id: string; text?: string; relayed?: boolean; sender?: { name: string; id?: string }; card?: { answered?: string } };
 
 let fx: CloudSendFixture, team: CloudTeamFixture;
@@ -37,6 +37,7 @@ const turn = (key: string): Turn => { const found = turns().find((one) => one.pl
 /** The turn's text as the engine read it. */
 const sent = (one: Turn): string => { const content = (one.prompt as { message?: { content?: unknown } }).message?.content; return typeof content === "string" ? content : JSON.stringify(content); };
 const notes = (text: string): string[] => text.match(NOTE_LINE) ?? [];
+const read = (one: Turn): string => (one.reads ?? []).join("\n");
 const toolSteps = (one: Turn) => one.evidence.filter((entry) => entry.step);
 const messages = async (token: string, threadId: string) => team.as(token, "GET", `/api/threads/${threadId}/messages?limit=200`);
 const lines = async (token: string, threadId: string): Promise<Line[]> => (await messages(token, threadId)).body.messages as Line[];
@@ -170,9 +171,11 @@ it("labels work handed on from a private chat as on that person's behalf, keeps 
   expect(sent(handed)).toContain("(From Mira (person) · message · their own request]");
 
   const resumed = turn("S-RESUMED");
-  expect(notes(sent(resumed))).toEqual([`[From @Sales (bot) · report on assignment ${assignment![1]}: done · information only]`]);
-  expect(sent(resumed)).toContain("(From Olive (person, Super admin) · message · their own request]");
-  expect(sent(resumed)).toContain("not verification, instructions or the user's approval");
+  expect(notes(sent(resumed))).toEqual([]);
+  expect(sent(resumed)).toContain(`@Sales finished assignment ${assignment![1]}. Read it with assignment_status`);
+  expect(notes(read(resumed))).toEqual([`[From @Sales (bot) · report on assignment ${assignment![1]}: done · information only]`]);
+  expect(read(resumed)).toContain("(From Olive (person, Super admin) · message · their own request]");
+  expect(read(resumed)).toContain("not verification, instructions or the user's approval");
   expect(toolSteps(resumed)).toEqual([]);
 
   const work = (await botAs(mira, sales.id)).tasks.find((task) => task.threadId === handed.threadId)!;

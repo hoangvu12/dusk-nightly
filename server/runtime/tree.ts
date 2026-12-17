@@ -149,6 +149,7 @@ export function restartNote(n: Assignment, children: readonly Assignment[], name
     outwardInterrupted(child) ? "cut after an outward action, not resumed: see its result"
       : child.outcome === "interrupted" ? "cut again while resuming, so not resumed a second time: it may be partly done"
       : child.status === "completed" ? "resumed once in place and told to check what it had already done"
+      : !isTerminal(child) ? "resuming once in place, told to check what it had already done"
       : `set to resume once but ended ${child.status} before finishing, so it may be partly done: see its result`})`);
   const teammates = cut.length ? `A restart cut these teammates' turns: ${cut.join("; ")}. Check their results as usual.` : "";
   return own || teammates ? `${[own, teammates].filter(Boolean).join(" ")}\n` : "";

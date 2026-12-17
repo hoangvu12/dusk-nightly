@@ -12,7 +12,7 @@ import { hostTimeout } from "./testing/host-timeout.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const SETTLED = "Your downstream room requests have settled.";
+const SETTLED = ". Read it with assignment_status";
 const REPORT_FROM_MIRA = "[From @Mira (bot) · report on assignment";
 const RERUN_NOTE = "dusk bot restarted while your previous turn here was running";
 const TEAMMATES_CUT = "A restart cut these teammates' turns";
@@ -86,6 +86,7 @@ async function scenario(test: (f: any) => Promise<void>) {
     const own = (record: any): string => ownTurnText(record?.prompt);
     const body = (record: any): string => own(record).replace(/^\s*Current time when this message was sent:[^\n]*\n+/, "");
     const told = (record: any): string => `${record?.system ?? ""}\n${JSON.stringify(record?.prompt ?? "")}`;
+    const read = (record: any): string => (record?.reads ?? []).join("\n");
     const messages = async (threadId: string): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages?limit=300`)).body.messages ?? [];
     const chips = async (threadId: string, text: string) => (await messages(threadId)).filter((message) => chipText(message).includes(text));
     const said = async (threadId: string, text: string) => (await messages(threadId))
@@ -112,7 +113,7 @@ async function scenario(test: (f: any) => Promise<void>) {
       }, { timeout: 30_000 }).toBe(true);
     };
     try {
-      await test({ api, clive, mira, dataDir, script, say, db, roots, children, eventsOf, turns, turn, own, body, told, messages, chips, said, final,
+      await test({ api, clive, mira, dataDir, script, say, db, roots, children, eventsOf, turns, turn, own, body, told, read, messages, chips, said, final,
         gate, open, ready, settle, restart });
     } catch (error) {
       // What the fakes were told and what the chats hold, for a failure that only says a poll never matched.
@@ -135,12 +136,12 @@ async function scenario(test: (f: any) => Promise<void>) {
   }
 }
 
-it("S1 assigns a teammate under the envelope and resumes the Chief once with the report", () => scenario(async (f) => {
+it("S1 assigns a teammate under the envelope, wakes the Chief once with a pointer, and the Chief reads the report", () => scenario(async (f) => {
   const request = "S1-JOB: have Mira export the invoices to CSV and own the result.";
   const brief = "S1-BRIEF: export the invoices to CSV and report the row count.";
   f.script(f.clive.id,
     { key: "C0", match: ["S1-JOB"], steps: [{ arguments: { bot_ids: [f.mira.id], message: brief } }], reply: "C0: Mira is on it." },
-    { key: "C1", match: [SETTLED, REPORT_FROM_MIRA], reply: "S1-FINAL: Mira exported the invoices." });
+    { key: "C1", match: [SETTLED], reply: "S1-FINAL: Mira exported the invoices." });
   f.script(f.mira.id, { key: "M1", match: ["S1-BRIEF"], reply: "S1-RESULT: exported 42 rows to invoices.csv." });
   const job = f.clive.activeTaskId;
   await f.say(f.clive.id, job, request);
@@ -155,10 +156,10 @@ it("S1 assigns a teammate under the envelope and resumes the Chief once with the
   await expect.poll(() => f.roots()[0]?.status, { timeout: 15_000 }).toBe("completed");
   expect(f.turns(f.mira.id).map((record: any) => record.planKey)).toEqual(["M1"]);
   expect(f.turns(f.clive.id).map((record: any) => [record.planKey, record.resumed])).toEqual([["C0", false], ["C1", true]]);
-  const resume = f.told(f.turn("C1"));
-  expect(resume).toContain(SETTLED);
-  expect(resume).toContain(REPORT_FROM_MIRA);
-  expect(resume).toContain("S1-RESULT: exported 42 rows");
+  expect(f.told(f.turn("C1"))).toContain(SETTLED);
+  expect(f.told(f.turn("C1"))).not.toContain("S1-RESULT");
+  expect(f.read(f.turn("C1"))).toContain(REPORT_FROM_MIRA);
+  expect(f.read(f.turn("C1"))).toContain("S1-RESULT: exported 42 rows");
   expect((await f.messages(job)).filter((message: any) => message.tool?.name === "Mira replied")).toHaveLength(1);
   expect(existsSync(join(f.dataDir, "runtime.db"))).toBe(true);
   const { assignments } = f.db();
@@ -184,7 +185,7 @@ it("S2 parks a teammate on NEEDS INPUT, passes her question to the Chief once, c
   f.script(f.clive.id,
     { key: "C0", match: ["S2-JOB"], steps: [{ arguments: { bot_ids: [f.mira.id], message: brief } }], reply: "C0: Mira is tagging it." },
     { key: "C-ASKED", match: ["stopped on a question for", "[From @Mira (bot) · question on assignment", "which repository?"], reply: "C-ASKED: Mira needs the repository." },
-    { key: "C1", match: [SETTLED, REPORT_FROM_MIRA], reply: "S2-FINAL: the release is tagged." });
+    { key: "C1", match: [SETTLED], reply: "S2-FINAL: the release is tagged." });
   f.script(f.mira.id,
     { key: "M2", match: ["S2-BRIEF", "The person answered"], reply: "S2-RESULT: tagged v1.2.0 in the main repository." },
     { key: "M1", match: ["S2-BRIEF"], reply: "I can tag it once I know where.\nNEEDS INPUT: which repository?" });
@@ -214,8 +215,8 @@ it("S2 parks a teammate on NEEDS INPUT, passes her question to the Chief once, c
   expect(f.turns(f.mira.id).map((record: any) => record.planKey)).toEqual(["M1", "M2"]);
   expect(chiefTurns()).toEqual([["C0", false], ["C-ASKED", false], ["C1", true]]);
   expect(f.told(f.turn("C1"))).not.toContain("[From @Mira (bot) · question on assignment");
-  expect(f.told(f.turn("C1"))).toContain(REPORT_FROM_MIRA);
-  expect(f.told(f.turn("C1"))).toContain("S2-RESULT: tagged v1.2.0");
+  expect(f.read(f.turn("C1"))).toContain(REPORT_FROM_MIRA);
+  expect(f.read(f.turn("C1"))).toContain("S2-RESULT: tagged v1.2.0");
   expect(f.children()[0]).toMatchObject({ status: "completed", outcome: "done", executions: 2 });
   expect(f.children()[0].answer).toBeUndefined();
   expect(f.children()[0].question).toBeUndefined();
@@ -270,7 +271,7 @@ it("S3 runs a cut teammate turn again once after a restart and resumes the Chief
   const brief = "S3-BRIEF: run the migration and report.";
   f.script(f.clive.id,
     { key: "C0", match: ["S3-JOB"], steps: [{ arguments: { bot_ids: [f.mira.id], message: brief } }], reply: "C0: Mira is migrating." },
-    { key: "C1", match: [SETTLED, REPORT_FROM_MIRA], reply: "S3-FINAL: migrated after the restart." });
+    { key: "C1", match: [SETTLED], reply: "S3-FINAL: migrated after the restart." });
   // The rerun is the more specific entry and sits first, so the cut turn (which may leave no evidence) never swallows it.
   f.script(f.mira.id,
     { key: "M-RERUN", match: ["S3-BRIEF", RERUN_NOTE], reply: "S3-RESULT: migration applied once." },
@@ -300,8 +301,8 @@ it("S3 runs a cut teammate turn again once after a restart and resumes the Chief
   expect(f.turns(f.mira.id).map((record: any) => record.planKey)).toEqual(["M-RERUN"]);
   expect(f.turns(f.clive.id).map((record: any) => [record.planKey, record.resumed])).toEqual([["C0", false], ["C1", true]]);
   const resume = f.told(f.turn("C1"));
-  expect(resume).toContain(REPORT_FROM_MIRA);
-  expect(resume).toContain("S3-RESULT: migration applied once.");
+  expect(f.read(f.turn("C1"))).toContain(REPORT_FROM_MIRA);
+  expect(f.read(f.turn("C1"))).toContain("S3-RESULT: migration applied once.");
   const root = f.roots()[0];
   const rootHeard = resume.includes(TEAMMATES_CUT)
     || f.eventsOf(root.id).some((event: any) => event.kind === "restart_reconciled" && /teammates/.test(event.detail ?? ""));

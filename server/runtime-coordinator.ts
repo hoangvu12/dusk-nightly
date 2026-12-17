@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 import type { BeginTurnRequest, Used, Coordinator, CoordinatorHost, CoordinatorOptions, HandoffOptions, HandoffView, HostTurnResult, LiveHandoffEdge, RoomAddress } from "./coordinator.ts";
 import type { WorkOrigin } from "./peer-provenance.ts";
-import { composeEnvelope, composeQuestion, composeReport, composeResume, composeRootTurn, continuationLine, envelopeNote } from "./runtime/envelope.ts";
+import { composeEnded, composeEnvelope, composeQuestion, composeReport, composeResume, composeRootTurn, continuationLine, envelopeNote } from "./runtime/envelope.ts";
 import { Runtime } from "./runtime/runtime.ts";
 import { importLegacyDelegations, importLegacyHandoffs, type LegacyThreadResolver } from "./runtime/import-legacy.ts";
 import { openRuntimeStore, type RuntimeStore } from "./runtime/store.ts";
@@ -290,6 +290,16 @@ export class RuntimeCoordinator implements Coordinator {
     if (spent.depth + 1 > this.limits.depth) return DEPTH;
     if (spent.requests + adding > this.limits.requests) return BUDGET;
     return undefined;
+  }
+
+  report(id: string): string | undefined {
+    this.ready();
+    const a = this.store.get(id);
+    const parent = a?.parentId ? this.store.get(a.parentId) : undefined;
+    if (!a || !parent || !isTerminal(a)) return undefined;
+    const parentView = this.project(parent);
+    this.runtime.delivered([id]);
+    return composeReport(this.readable(a, parent, parentView), this.host.names(view(a, parent), parentView));
   }
 
   status(id: string): StatusView | undefined {
@@ -615,7 +625,7 @@ export class RuntimeCoordinator implements Coordinator {
     const root = a.parentId === undefined;
     const body = resumed
       ? composeResume(a, this.host.names(node, parent && this.project(parent)),
-        settled.map(child => composeReport(this.readable(child, a, node), this.host.names(view(child, a), node))),
+        settled.map(child => composeEnded(child, this.host.names(view(child, a), node))),
         asked.map(child => composeQuestion(this.readable(child, a, node), this.host.names(view(child, a), node))))
       : root
         ? composeRootTurn(a, { turn: input.turn === "resume" ? "first" : input.turn, restartNote: "", ...(input.answer !== undefined ? { answer: input.answer } : {}),

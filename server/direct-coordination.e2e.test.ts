@@ -18,6 +18,8 @@ const told = (turn: any): string => {
   return `${turn.system}\n${typeof content === "string" ? content : JSON.stringify(content ?? "")}`;
 };
 
+const seen = (turn: any): string => [turn.prompt.message.content, ...(turn.reads ?? [])].join("\n");
+
 /** With DUSK_TEST_DESKTOP_OWNER_TOKEN it runs as the desktop app runs it, every change carrying the app's owner capability. */
 async function fixture(test: (f: any) => Promise<void>, fakeEnv: NodeJS.ProcessEnv = {}) {
   const desktopOwner = fakeEnv.DUSK_TEST_DESKTOP_OWNER_TOKEN;
@@ -749,11 +751,11 @@ it("runs a teammate's hand-off to the Chief in the Chief's one chat, cancelling 
   f.plan[f.chief.id] = { script: [
     { key: "assign", match: ["Please have Engineering build"], steps: assign, reply: "Assigned to Engineering" },
     { key: "note", match: ["Nightly note: confirm the export owner."], reply: "The export owner is Engineering." },
-    { key: "review", match: ["Your downstream room requests have settled."], reply: "The requested CSV export is implemented and verified" },
+    { key: "review", match: [". Read it with assignment_status"], reply: "The requested CSV export is implemented and verified" },
   ] };
   f.plan[ops.id] = { script: [
     { key: "send", match: ["Send the nightly note."], steps: [{ arguments: { bot_ids: [f.chief.id], message: "Nightly note: confirm the export owner." } }], reply: "Delegated the nightly note" },
-    { key: "resume", match: ["Your downstream room requests have settled."], reply: "Recorded the outcome of the nightly note" },
+    { key: "resume", match: [". Read it with assignment_status"], reply: "Recorded the outcome of the nightly note" },
   ] };
   await f.start();
   await expect.poll(() => f.nodes().find((node: any) => node.parentId)?.status, { timeout: 15_000 }).toBe("running");
@@ -835,7 +837,7 @@ it("withholds direct results when the sender's peers list cuts the teammate off 
   expect(JSON.stringify(resumed), told(resumed).slice(-1_500)).not.toContain("PRIVATE_ENGINEERING_RESULT");
   const child = f.nodes().find((node: any) => node.parentId);
   expect(child.status, `${JSON.stringify(child)}\n${told(resumed).slice(-1_500)}`).toBe("failed");
-  expect(resumed.prompt.message.content).toContain("Result withheld");
+  expect(seen(resumed)).toContain("Result withheld");
 }), 45_000);
 
 it("retains returned direct reports for follow-up turns but rechecks reach before replay", () => fixture(async f => {
@@ -872,7 +874,7 @@ it("runs the owed direct follow-up while the same bot works in another thread", 
     { key: "assign", match: ["Assign the check"], steps: [
       { tool: "coordinate_bots", arguments: { bot_ids: [f.specialist.id], message: "Independently verify the CSV export" } },
     ], reply: "Assigned the check" },
-    { key: "resume", match: ["Your downstream room requests have settled."], reply: "The follow-up ran while the hold worked" },
+    { key: "resume", match: [". Read it with assignment_status"], reply: "The follow-up ran while the hold worked" },
   ] };
   f.save();
   const hold = (await f.api(`/api/bots/${f.chief.id}/tasks`, { title: "Independent hold", select: false })).task;
@@ -896,8 +898,8 @@ it("sends each teammate result once in the turn that reviews it", () => fixture(
   f.plan[f.lead.id].resumeReply = "LEAD_RESULT_ONCE implemented and verified";
   await f.start();
   expect((await f.wait()).status).toBe("settled");
-  const text = String(f.evidence().filter((turn: any) => turn.botId === f.chief.id).at(-1).prompt.message.content);
-  expect(text).toContain("Your downstream room requests have settled.");
+  const text = f.evidence().filter((turn: any) => turn.botId === f.chief.id && turn.resumed).map(seen).join("\n");
+  expect(text).toContain(". Read it with assignment_status");
   expect(text.split("LEAD_RESULT_ONCE").length - 1).toBe(1);
 }), 45_000);
 
@@ -951,8 +953,8 @@ it("continues a teammate's step cap in place and stops it once it makes no progr
     expect(f.eventsOf(child.id).filter((kind: string) => kind === "continued")).toHaveLength(1);
     expect(f.eventsOf(child.id)).toContain("stalled");
     const resumed = f.evidence().find((turn: any) => turn.botId === f.chief.id && turn.resumed);
-    expect(resumed.prompt.message.content).toContain("Stopped after 2 continuations without progress");
-    expect(resumed.prompt.message.content).not.toContain("assign what is left");
+    expect(seen(resumed)).toContain("Stopped after 2 continuations without progress");
+    expect(seen(resumed)).not.toContain("assign what is left");
     const chip = (await f.messages(f.chief.activeTaskId)).find((message: any) => message.roomRequest?.phase === "result");
     expect(chip.tool.name).toContain("Engineering lead · failed: I reached the step limit for one reply");
     expect((await f.messages(f.chief.activeTaskId)).filter((message: any) => message.roomRequest?.phase === "result")).toHaveLength(1);
@@ -976,7 +978,7 @@ it("tells the Chief a teammate's provider refused the turn, in the provider's wo
     expect(child.result).toContain("429");
     expect(child.result).toContain("Rate limit reached for loop-model: 30 requests per minute");
     const resumed = f.evidence().find((turn: any) => turn.botId === f.chief.id && turn.resumed);
-    expect(resumed.prompt.message.content).toContain("Rate limit reached for loop-model");
+    expect(seen(resumed)).toContain("Rate limit reached for loop-model");
   } finally { await close(); }
 }, { FAKE_CHAT_RETRY_SCALE: "0.01" }), 45_000);
 
@@ -1011,8 +1013,8 @@ it("tells the Chief a teammate's turn stopped because its engine's settings chan
   expect(child.status).toBe("failed");
   expect(child.result).toMatch(/^Turn interrupted: provider settings changed\.(?: |$)/);
   const resumed = f.evidence().find((turn: any) => turn.botId === f.chief.id && turn.resumed);
-  expect(resumed.prompt.message.content).toContain("Turn interrupted: provider settings changed.");
-  expect(resumed.prompt.message.content).not.toContain("The coordinated turn was interrupted");
+  expect(seen(resumed)).toContain("Turn interrupted: provider settings changed.");
+  expect(seen(resumed)).not.toContain("The coordinated turn was interrupted");
 }), 45_000);
 
 // The small model's word is the fixture's: what matters here is what the runtime does with it.

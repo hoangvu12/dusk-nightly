@@ -16,7 +16,7 @@ const CLEO = { email: "cleo@acme.test", role: "owner" as const };
 const QUESTION = "Should I apply the fix to the pricing page?";
 const CHOICES = ["Yes, only the footer text", "Yes, the welcome text too", "No"];
 const OPEN = "What wording should the new footer text use?";
-const SETTLED = "Your downstream room requests have settled.";
+const SETTLED = ". Read it with assignment_status";
 const ENGINE = `const dir = process.env.FAKE_CLAUDE_FIXTURE_DIR;
 process.env.FAKE_CLAUDE_ROOM_PLAN = dir + "/room-plan.json";`;
 const TOKEN = `ops_fake-team-${randomBytes(8).toString("hex")}`;
@@ -41,11 +41,14 @@ const script = (botId: string, ...entries: unknown[]) => {
   (plan[botId] ??= { script: [] }).script.push(...entries);
   writeFileSync(file("room-plan.json"), JSON.stringify(plan));
 };
-const turns = (botId: string): Array<{ planKey?: string; threadId?: string; prompt: unknown }> => {
+const turns = (botId: string): Array<{ planKey?: string; threadId?: string; prompt: unknown; reads?: string[] }> => {
   const path = file("room-plan.json.evidence.jsonl");
   return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((turn) => turn.botId === botId) : [];
 };
-const told = (botId: string, key: string) => JSON.stringify(turns(botId).find((turn) => turn.planKey === key)?.prompt ?? "");
+const told = (botId: string, key: string) => {
+  const turn = turns(botId).find((candidate) => candidate.planKey === key);
+  return JSON.stringify(turn ? [turn.prompt, ...(turn.reads ?? [])] : "");
+};
 const messages = async (threadId: string) => ((await team.as(cleo, "GET", `/api/threads/${threadId}/messages?limit=200`)).body.messages ?? []) as Row[];
 const bots = async () => (await team.as(cleo, "GET", "/api/bots")).body.bots as Bot[];
 const idle = async () => (await bots()).every((bot) => !bot.busy && bot.activity !== "working");
@@ -133,7 +136,7 @@ afterAll(async () => {
 const brief = (job: string) => `${job}-BRIEF: Apply the fix to the pricing page, on branch fix/pricing-page-footer, with a PR into main.`;
 const handOn = (job: string) => [
   { key: `${job}-L`, match: [`${job}-JOB`], steps: [{ arguments: { bot_ids: [ledger.id], message: brief(job) } }], reply: `${job}-L: Ledger is applying the fix.` },
-  { key: `${job}-L-DONE`, match: [SETTLED, `${job}-JOB`], reply: `${job}-L-DONE: Ledger is done.` },
+  { key: `${job}-L-DONE`, match: [SETTLED, `${job}-B`], reply: `${job}-L-DONE: Ledger is done.` },
 ];
 const askWithCard = (job: string) => ({ key: `${job}-B`, match: [`${job}-BRIEF`], timeoutMs: 120_000,
   steps: [{ server: "dusk", tool: "ask_user", arguments: { question: QUESTION, choices: CHOICES }, capture: { answer: "([\\s\\S]+)" } }],

@@ -2,10 +2,8 @@
 // labelled, whole. A brief over PEER_MESSAGE_MAX is refused, never clipped.
 export const PEER_MESSAGE_MAX = 120_000;
 
-/** What a requester is told once its awaited asks are sent: an engine that keeps talking answers twice, first with a
- * guess (or an invented "they said") and again when the real reply resumes it. */
-export const AWAITED_SENT_NOTE = "Sent. Nothing has come back yet: do not answer the question yourself, guess, or say what they found. " +
-  "Say in one short line who you asked, then end your turn. Their replies resume you automatically; do not poll or wait.";
+export const AWAITED_SENT_NEXT = "Completion wakes this conversation. Do not wait on it or poll it (assignment_status, sleep, watchers). " +
+  "Continue other work, and end your turn when none is left. Until you have read a result with assignment_status, do not answer the question yourself, guess, or say what they found.";
 const EXPECTING_MAX = 300;
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();

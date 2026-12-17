@@ -11,7 +11,7 @@ import { launchVerificationServer, runControlDusk } from "../scripts/control-dus
 import { request } from "../scripts/mcp-server.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 
-const SETTLED = "Your downstream room requests have settled.";
+const SETTLED = ". Read it with assignment_status";
 
 it("refuses a request back to a bot that is waiting on you, and the same hand-off once it has its answer", async () => {
   const session = await launchVerificationServer(process.env, undefined, undefined, undefined, { scripted: true });
@@ -28,7 +28,7 @@ it("refuses a request back to a bot that is waiting on you, and the same hand-of
       [post.id]: { script: [
         { key: "P1", match: ["P1-JOB"], steps: [{ arguments: { bot_ids: [cos.id], message: "P1-ASK: do you still have yesterday's mailbox details?", consult: true } }],
           reply: "P1: asked the chief of staff." },
-        { key: "P1-DONE", match: [SETTLED, "P1-JOB"], reply: "P1-DONE: nothing stored, so I need the mailbox password from you." },
+        { key: "P1-DONE", match: [SETTLED, "no mailbox details are stored here"], reply: "P1-DONE: nothing stored, so I need the mailbox password from you." },
         { key: "C2-WORK", match: ["C2-ASK"], reply: "C2-WORK: the server answers on port 993." },
       ] },
       [cos.id]: { script: [
@@ -36,7 +36,7 @@ it("refuses a request back to a bot that is waiting on you, and the same hand-of
         { key: "C1", match: ["C1-JOB"], steps: [{ arguments: { bot_ids: [post.id], message: "C1-ASK: why can't you fetch mail?" }, expectError: true }],
           reply: "C1: Post is already asking me about this; I'll answer it there." },
         { key: "C2", match: ["C2-JOB"], steps: [{ arguments: { bot_ids: [post.id], message: "C2-ASK: which port does the mail server use?" } }], reply: "C2: asked Post." },
-        { key: "C2-DONE", match: [SETTLED, "C2-JOB"], reply: "C2-DONE: port 993." },
+        { key: "C2-DONE", match: [SETTLED, "the server answers on port 993"], reply: "C2-DONE: port 993." },
       ] },
     }));
     const evidence = (): any[] => existsSync(`${planPath}.evidence.jsonl`)

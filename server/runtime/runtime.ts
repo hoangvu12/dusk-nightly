@@ -42,9 +42,8 @@ const DETAIL_MAX = 400;
 
 const defaultClock: Clock = { now: () => Date.now(), monotonic: () => performance.now() };
 
-/** `interruption`: a resume for a teammate's question while other work is still out; the node's restart note waits for its real resume.
- * `carried`: the settled children whose results the turn's input carried; one that settles later owes the node another resume. */
-interface LiveTurn { controller: AbortController; rootId: string; activeAt: number; interruption: boolean; carried: ReadonlySet<string> }
+/** `interruption`: a resume for a teammate's question while other work is still out; the node's restart note waits for its real resume. */
+interface LiveTurn { controller: AbortController; rootId: string; activeAt: number; interruption: boolean }
 
 type TerminalStatus = "completed" | "failed" | "cancelled";
 
@@ -301,8 +300,10 @@ export class Runtime {
       if (!n || n.status !== "waiting") continue;
       const due = this.resumeReason(n);
       if (!due) continue;
-      if (due === "settled" && !n.parentId && (n.reply === "poll" || this.nothingToAnswer(n))) {
+      if (due === "done") {
         this.settle(n, "completed", "done");
+      } else if (due === "settled" && !n.parentId && this.nothingToAnswer(n)) {
+        if (awaited(this.store.children(n.id)).every(isTerminal)) this.settle(n, "completed", "done");
       } else {
         n.status = "resume";
         this.store.update(n, { kind: "resume_due", at: now, detail: due === "settled" ? "resume" : "resume: a teammate asks" });
@@ -319,7 +320,7 @@ export class Runtime {
       if (snapshot.status !== "queued" && snapshot.status !== "resume") continue;
       const n = this.store.get(snapshot.id);
       if (!n || (n.status !== "queued" && n.status !== "resume")) continue;
-      if (n.status === "resume" && n.restart !== "rerun" && !this.resumeReason(n)) {
+      if (n.status === "resume" && n.restart !== "rerun" && !this.wakes(n)) {
         n.status = "waiting";
         this.store.update(n, { kind: "waiting", at: this.clock.now(), detail: "waiting: nothing left to resume for" });
         this.touch(n);
@@ -358,14 +359,12 @@ export class Runtime {
     let input: RunInput;
     let delivered: string[];
     let carrying: string[];
-    let carried: Set<string>;
     let interruption: boolean;
     try {
       const children = this.store.children(n.id);
-      // Every settled result, not only new ones: the host keeps reports out of the transcript it replays.
-      const settled = awaited(children).filter(isTerminal);
-      const ids = new Set(children.map(c => c.id));
-      const inbox = this.store.inbox({ threadId: n.assignee.destination.threadId }, true).filter(i => ids.has(i.assignmentId));
+      const inbox = this.unread(n, children);
+      const ended = new Set(inbox.filter(i => i.kind !== "needs_input").map(i => i.assignmentId));
+      const settled = awaited(children).filter(c => isTerminal(c) && (ended.has(c.id) || n.restart === "rerun"));
       const fresh = new Set(inbox.filter(i => i.kind === "needs_input").map(i => i.assignmentId));
       const again = new Set(n.restart === "rerun" ? n.carrying : undefined);
       const asked = awaited(children).filter(c => asking(c) && (fresh.has(c.id) || again.has(c.id)));
@@ -386,7 +385,6 @@ export class Runtime {
       };
       delivered = inbox.map(i => i.id);
       carrying = asked.map(c => c.id);
-      carried = new Set(settled.map(c => c.id));
     } catch (error) {
       this.log(`dispatch(${n.id}) could not compose the turn: ${String(error)}`);
       return false;
@@ -410,7 +408,7 @@ export class Runtime {
     this.heldFor.delete(n.id);
     this.touch(n, root);
     const controller = new AbortController();
-    const live: LiveTurn = { controller, rootId: root.id, activeAt: this.clock.monotonic(), interruption, carried };
+    const live: LiveTurn = { controller, rootId: root.id, activeAt: this.clock.monotonic(), interruption };
     this.turns.set(n.id, live);
     this.rootActivity.set(root.id, now);
     let turn: Promise<RunResult>;
@@ -497,10 +495,9 @@ export class Runtime {
     }
     n.result = clip(result.text, RESULT_MAX);
     if (result.kind === "completed" && result.statusOnly) n.statusOnly = true;
-    const kids = awaited(this.store.children(n.id));
-    const unseen = live !== undefined && kids.some(c => isTerminal(c) && !live.carried.has(c.id));
-    const outstanding = unseen || kids.some(c => !isTerminal(c)) || awaited(childrenSince(this.store, n)).length > 0;
-    if (outstanding) {
+    const children = this.store.children(n.id);
+    const unread = new Set(this.unread(n, children).map(i => i.assignmentId));
+    if (awaited(children).some(c => !isTerminal(c) || c.reportedAt === undefined || unread.has(c.id))) {
       n.status = "waiting"; n.lastActivityAt = now;
       if (root) this.renew(root, now);
       this.store.transaction(() => {
@@ -637,6 +634,22 @@ export class Runtime {
     return { items, assignments };
   }
 
+  delivered(ids: readonly string[]): void {
+    const now = this.clock.now();
+    const rows = ids.flatMap(id => {
+      const n = this.store.get(id);
+      const parent = n?.parentId ? this.store.get(n.parentId) : undefined;
+      return n && isTerminal(n) && n.reportedAt !== undefined && n.deliveredAt === undefined && parent?.status === "running" ? [n] : [];
+    });
+    if (!rows.length) return;
+    const items = rows.flatMap(n => this.store.inbox(wakeOwner(n), true).filter(i => i.assignmentId === n.id).map(i => i.id));
+    this.store.transaction(() => {
+      for (const n of rows) { n.deliveredAt = now; this.store.update(n); }
+      this.store.markDelivered(items, now);
+    });
+    this.touch(...rows);
+  }
+
   /** Shutdown began: dispatch nothing more; running turns are left for the
    * next open() to find cut. */
   close(): void {
@@ -733,15 +746,26 @@ export class Runtime {
     return news.length > 0 && news.every(c => c.status === "completed" && c.statusOnly === true);
   }
 
-  private resumeReason(n: Assignment): "settled" | "asked" | undefined {
+  private unread(n: Assignment, children: readonly Assignment[]): InboxItem[] {
+    const ids = new Set(children.map(c => c.id));
+    return this.store.inbox({ threadId: n.assignee.destination.threadId }, true).filter(i => ids.has(i.assignmentId));
+  }
+
+  private resumeReason(n: Assignment): "settled" | "asked" | "done" | undefined {
     const kids = awaited(this.store.children(n.id));
     if (kids.length === 0) return undefined;
-    if (kids.every(c => isTerminal(c) && c.reportedAt !== undefined)) return "settled";
-    if (!n.parentId && n.reply === "poll") return undefined;
+    const allIn = kids.every(c => isTerminal(c) && c.reportedAt !== undefined);
+    if (!n.parentId && n.reply === "poll") return allIn ? "done" : undefined;
+    const items = this.unread(n, kids);
+    if (items.some(i => i.kind !== "needs_input")) return "settled";
+    if (allIn) return "done";
     const parked = new Set(kids.filter(asking).map(c => c.id));
-    if (parked.size === 0) return undefined;
-    const items = this.store.inbox({ threadId: n.assignee.destination.threadId }, true);
     return items.some(i => i.kind === "needs_input" && parked.has(i.assignmentId)) ? "asked" : undefined;
+  }
+
+  private wakes(n: Assignment): boolean {
+    const due = this.resumeReason(n);
+    return due === "settled" || due === "asked";
   }
 
   private inputExpires(n: Assignment): boolean {

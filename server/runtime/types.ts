@@ -119,6 +119,7 @@ export interface Assignment {
   evidence?: TurnEvidence;
   /** The report reached the requester's conversation. */
   reportedAt?: number;
+  deliveredAt?: number;
   /** The same brief to the same assignee under one parent is one request;
    * a repeat lands on it unless rework is set. */
   rework: boolean;

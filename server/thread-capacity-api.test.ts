@@ -506,13 +506,11 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
       return { workThread: result.body.receipts[0].threadId as string, requestId: result.body.receipts[0].requestId as string };
     };
     // Read it from the conversation, not the run record: a run keeps only the first 2,000 characters of its output.
-    const expectWokenByCompletion = async (turn: { runId: string; threadId: string }) => {
+    const expectWokenByCompletion = async (turn: { runId: string; threadId: string }, requestId: string) => {
       const replies = (await messages(turn.threadId)).filter((message) => message.role === "bot" && message.kind === "text");
       const reply = String(replies.at(-1)?.text ?? "");
       expect(reply.startsWith((await runState(turn.runId)).output)).toBe(true);
-      expect(reply).toContain("Your downstream room requests have settled.");
-      expect(reply).toContain("[From @Capacity fixture (bot) · report on assignment");
-      expect(reply).toContain("What @Capacity fixture said:");
+      expect(reply).toContain(`@Capacity fixture finished assignment ${requestId}. Read it with assignment_status "${requestId}".`);
       expect((await messages(turn.threadId)).some((message) => message.tool?.name === "Capacity fixture replied")).toBe(true);
     };
     try {
@@ -549,9 +547,9 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
       finish(queued.workThread);
       finish(first.threadId);
       await expect.poll(async () => (await runState(first.runId))?.status, { timeout: 20_000 }).toBe("completed");
-      await expectWokenByCompletion(first);
+      await expectWokenByCompletion(first, queued.requestId);
       await expect.poll(async () => (await runState(second.runId))?.status, { timeout: 20_000 }).toBe("completed");
-      await expectWokenByCompletion(second);
+      await expectWokenByCompletion(second, held.requestId);
       await expect.poll(() => busyThreads(target.botId), { timeout: 15_000 }).toEqual([target.threads[1]]);
     } finally {
       for (const bot of [target, source]) {

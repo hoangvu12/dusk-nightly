@@ -25,7 +25,7 @@ const STEP_CAP_CONTINUES = "stopped at the step limit";
 const SEAT_FREE = "the computer this conversation waited for is free again";
 const SIGNED_IN = "dusk bot sign-in update: the person finished signing in to";
 const INTERRUPTED_OUTWARD = "Interrupted by a dusk bot restart after it already";
-const SETTLED = "Your downstream room requests have settled.";
+const SETTLED = ". Read it with assignment_status";
 const REPORT_FROM_MIRA = "[From @Mira (bot) · report on assignment";
 
 const jsonl = (path: string): any[] => existsSync(path)
@@ -73,12 +73,12 @@ async function loopbackModel() {
     const lastUserAt = sent.messages.map((message) => message.role).lastIndexOf("user");
     const request = { lastUser: lastUserAt < 0 ? "" : text(sent.messages[lastUserAt]!), toolsSinceUser: sent.messages.slice(lastUserAt + 1).filter((message) => message.role === "tool").length, tools: sent.tools?.length ?? 0 };
     requests.push(request);
-    const tool = sent.tools?.find((candidate) => candidate.function.name.endsWith("list_bots"))?.function.name ?? "missing_tool";
+    const tool = sent.tools?.find((candidate) => candidate.function.name.endsWith("find_tool"))?.function.name ?? "missing_tool";
     const frame = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
     const reply = (out: ServerResponse, given: ModelAnswer) => {
       out.writeHead(200, { "content-type": "text/event-stream" });
       out.end("say" in given ? frame({ content: given.say }, "stop") + "data: [DONE]\n\n"
-        : frame({ tool_calls: [{ index: 0, id: `call_${++callSerial}`, type: "function", function: { name: tool, arguments: JSON.stringify({ round: callSerial }) } }] }, "tool_calls") + "data: [DONE]\n\n");
+        : frame({ tool_calls: [{ index: 0, id: `call_${++callSerial}`, type: "function", function: { name: tool, arguments: JSON.stringify({ query: `list bots, round ${callSerial}` }) } }] }, "tool_calls") + "data: [DONE]\n\n");
     };
     reply(res, answer(request));
   });
@@ -662,7 +662,7 @@ it("T10 parks a teammate's turn on its credential card, tells the Chief at once,
   f.script(f.clive.id,
     { key: "C0", match: ["T10-JOB"], steps: [{ arguments: { bot_ids: [mira.id], message: brief } }], reply: "C0: Mira is on it." },
     { key: "C-WAITS", match: ["[From @Mira (bot) · note on assignment", "T10-JOB"], reply: "C-WAITS: Mira waits on the key; nothing else is open." },
-    { key: "C1", match: [SETTLED, REPORT_FROM_MIRA, "T10-RESULT"], reply: "T10-FINAL: the export model is set up." });
+    { key: "C1", match: [SETTLED], reply: "T10-FINAL: the export model is set up." });
   f.script(mira.id,
     { key: "M2", match: ["T10-BRIEF", SECRET_PROVIDED], reply: "T10-RESULT: the key is in and the export runs." },
     { key: "M1", match: ["T10-BRIEF"], steps: [{ tool: "request_credential", arguments: { credential_id: "xaiApiKey", reason: "T10 export model" } }], reply: "M1: I asked for the key." });
@@ -693,6 +693,8 @@ it("T10 parks a teammate's turn on its credential card, tells the Chief at once,
   expect(f.eventsOf(child.id)).toEqual(expect.arrayContaining(["parked", "answered", "started", "settled"]));
   expect(f.turns(mira.id).map((record: any) => record.planKey)).toEqual(["M1", "M2"]);
   expect(f.own(f.turn("M2"))).toContain(SECRET_PROVIDED);
+  expect(f.turn("C1").reads.join("\n")).toContain(REPORT_FROM_MIRA);
+  expect(f.turn("C1").reads.join("\n")).toContain("T10-RESULT");
   expect(f.roots()[0]).toMatchObject({ status: "completed", executions: 3 });
   expect((await f.messages(work)).find((message: any) => message.id === card.id).secret).toMatchObject({ provided: true, resumed: true });
   expect(await f.chips(job, "needs your input")).toHaveLength(1);

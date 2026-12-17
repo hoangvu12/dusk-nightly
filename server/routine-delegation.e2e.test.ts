@@ -6,7 +6,7 @@ import { launchVerificationServer, runControlDusk, type VerificationServer } fro
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { agentsEnv } from "./testing/mounted-mcp.ts";
 
-const SETTLED = "Your downstream room requests have settled.";
+const SETTLED = ". Read it with assignment_status";
 const REPORT_FROM_PEER = "[From @Routine peer (bot) · report on assignment";
 
 describe("routine delegation through the isolated harness", () => {
@@ -66,7 +66,8 @@ describe("routine delegation through the isolated harness", () => {
     const result = await api("POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "Produce the fixture report." }, await token(threadId));
     expect(result.receipts).toHaveLength(1);
     expect(result.receipts[0]).toMatchObject({ botId: peer.id, outcome: "queued", requestId: expect.any(String) });
-    expect(result.message).toMatch(/end your turn/i);
+    expect(result.message).toBe("Sent.");
+    expect(result.next).toContain("Completion wakes this conversation.");
     return result;
   };
   /** The isolated fake runs every bot: one slot per bot makes "busy" mean busy. */
@@ -127,8 +128,7 @@ describe("routine delegation through the isolated harness", () => {
     expect(transcript.some((message) => message.tool?.name === "Routine peer replied" && message.from?.botId === peer.id)).toBe(true);
     expect(transcript.some((message) => message.tool?.name?.startsWith("Resumed with Routine peer results"))).toBe(true);
     const finished = await runState(run.id);
-    expect(finished.output).toContain(SETTLED);
-    expect(finished.output).toContain(REPORT_FROM_PEER);
+    expect(finished.output).toContain(`assignment ${work.id}${SETTLED}`);
     expect((await dump(run.threadId)).systemPrompt).toContain("Execute this routine now. These instructions already run on a schedule");
     expect(peerWork(run.threadId)).toMatchObject({ status: "completed" });
     expect(rows().find((node) => node.id === work.parentId)?.status).toBe("completed");

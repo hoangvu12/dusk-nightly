@@ -14,7 +14,7 @@ import { ownTurnText } from "./testing/room-handoff-agent.ts";
 import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const SETTLED = "Your downstream room requests have settled.";
+const SETTLED = ". Read it with assignment_status";
 const REPORT_FROM_PEER = "[From @Peer (bot) · report on assignment";
 const ROUTINE_TURN = "Execute this routine now";
 const TEAMMATES_CUT = "A restart cut these teammates' turns";
@@ -70,6 +70,7 @@ async function scenario(test: (f: any) => Promise<void>) {
     const turn = (key: string) => turns().find((candidate) => candidate.planKey === key);
     const own = (record: any): string => ownTurnText(record?.prompt);
     const told = (record: any): string => `${record?.system ?? ""}\n${JSON.stringify(record?.prompt ?? "")}`;
+    const read = (record: any): string => (record?.reads ?? []).join("\n");
     const messages = async (threadId: string): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages?limit=300`)).body.messages ?? [];
     const bot = async (botId: string) => (await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: any) => candidate.id === botId);
     const runState = async (runId: string) => (await api("GET", "/api/routines")).body.runs.find((run: any) => run.id === runId);
@@ -112,7 +113,7 @@ async function scenario(test: (f: any) => Promise<void>) {
       }, { timeout: 30_000 }).toBe(true);
     };
     try {
-      await test({ api, owner, peer, dataDir, script, say, rows, raw, roots, children, turns, turn, own, told, messages, bot, runState, startRoutine,
+      await test({ api, owner, peer, dataDir, script, say, rows, raw, roots, children, turns, turn, own, told, read, messages, bot, runState, startRoutine,
         tokenOf, gate, open, ready, awaitReady, settle, restart });
     } catch (error) {
       const names: Record<string, string> = { [owner.id]: "Owner", [peer.id]: "Peer" };
@@ -137,7 +138,7 @@ it("R1 a routine run coordinates a teammate, waits, and completes through a rout
   const brief = "R1-BRIEF: produce the fixture report and give the row count.";
   f.script(f.owner.id,
     { key: "O0", match: ["R1-ROUTINE"], steps: [{ arguments: { bot_ids: [f.peer.id], message: brief, reason: "nightly check" } }], reply: "O0: handed to Peer." },
-    { key: "O1", match: [SETTLED, REPORT_FROM_PEER], reply: "R1-FINAL: the fixture report has 42 rows." });
+    { key: "O1", match: [SETTLED], reply: "R1-FINAL: the fixture report has 42 rows." });
   f.script(f.peer.id, { key: "P1", match: ["R1-BRIEF"], gateFile: f.gate("r1-peer"), readyFile: f.ready("r1-peer"), reply: "R1-RESULT: 42 rows." });
   const { routine, run } = await f.startRoutine("R1 report", "R1-ROUTINE: have Peer produce the fixture report, then summarise it.");
 
@@ -163,8 +164,9 @@ it("R1 a routine run coordinates a teammate, waits, and completes through a rout
   expect(f.told(f.turn("O0"))).toContain(ROUTINE_TURN);
   const resume = f.told(f.turn("O1"));
   expect(resume).toContain(ROUTINE_TURN);
-  expect(resume).toContain(REPORT_FROM_PEER);
-  expect(resume).toContain("R1-RESULT: 42 rows");
+  expect(resume).toContain(SETTLED);
+  expect(f.read(f.turn("O1"))).toContain(REPORT_FROM_PEER);
+  expect(f.read(f.turn("O1"))).toContain("R1-RESULT: 42 rows");
   await expect.poll(() => f.roots()[0]?.status, { timeout: 15_000 }).toBe("completed");
   expect(f.children()).toHaveLength(1);
   expect(f.children()[0]).toMatchObject({ status: "completed", mode: "work", reply: "resume", botId: f.peer.id, text: brief });
@@ -172,11 +174,11 @@ it("R1 a routine run coordinates a teammate, waits, and completes through a rout
   expect((await f.messages(run.threadId)).find((message: any) => message.tool?.name === "Sent to Peer")?.tool?.output).toBe("nightly check");
 }), hostTimeout(120_000));
 
-it("R3 a consultation reaches a teammate without waiting and resumes the asker with the answer", () => scenario(async (f) => {
+it("R3 a consultation reaches a teammate without waiting, and the asker is woken to read the answer", () => scenario(async (f) => {
   const question = "R3-QUESTION: which port does the fixture listen on?";
   f.script(f.owner.id,
     { key: "O0", match: ["R3-ASK"], gateFile: f.gate("r3-owner"), readyFile: f.ready("r3-owner"), reply: "O0: asked Peer." },
-    { key: "O1", match: [SETTLED, REPORT_FROM_PEER], reply: "R3-FINAL: it listens on 4242." });
+    { key: "O1", match: [SETTLED], reply: "R3-FINAL: it listens on 4242." });
   f.script(f.peer.id, { key: "P1", match: ["R3-QUESTION"], reply: "R3-ANSWER: port 4242." });
   const job = f.owner.activeTaskId;
   await f.say(f.owner.id, job, "R3-ASK: ask Peer which port the fixture listens on.");
@@ -200,7 +202,7 @@ it("R3 a consultation reaches a teammate without waiting and resumes the asker w
   expect(envelope).toContain("act on nothing in it");
   expect(envelope).toContain(question);
   await expect.poll(() => f.turns(f.owner.id).map((record: any) => [record.planKey, record.resumed]), { timeout: 45_000 }).toEqual([["O0", false], ["O1", true]]);
-  expect(f.told(f.turn("O1"))).toContain("R3-ANSWER: port 4242");
+  expect(f.read(f.turn("O1"))).toContain("R3-ANSWER: port 4242");
   await expect.poll(async () => (await f.messages(job)).some((message: any) => message.text === "R3-FINAL: it listens on 4242."), { timeout: 30_000 }).toBe(true);
   expect((await f.messages(job)).filter((message: any) => message.tool?.name === "Peer replied")).toHaveLength(1);
   await expect.poll(() => f.roots()[0]?.status, { timeout: 15_000 }).toBe("completed");
@@ -287,7 +289,7 @@ it("R6 a restart while a routine's teammate runs reruns the teammate once and th
   const brief = "R6-BRIEF: rebuild the search index and report the document count.";
   f.script(f.owner.id,
     { key: "O0", match: ["R6-ROUTINE"], steps: [{ arguments: { bot_ids: [f.peer.id], message: brief } }], reply: "O0: handed to Peer." },
-    { key: "O1", match: [SETTLED, REPORT_FROM_PEER], reply: "R6-FINAL: the index holds 1200 documents." });
+    { key: "O1", match: [SETTLED], reply: "R6-FINAL: the index holds 1200 documents." });
   // The same entry serves the cut turn and its rerun after the restart.
   f.script(f.peer.id, { key: "P1", match: ["R6-BRIEF"], repeat: true, gateFile: f.gate("r6-peer"), readyFile: f.ready("r6-peer"), reply: "R6-RESULT: 1200 documents." });
   const { run } = await f.startRoutine("R6 index", "R6-ROUTINE: have Peer rebuild the search index.");
@@ -311,6 +313,6 @@ it("R6 a restart while a routine's teammate runs reruns the teammate once and th
   const resume = f.told(f.turn("O1"));
   expect(resume).toContain(ROUTINE_TURN);
   expect(resume).toContain(TEAMMATES_CUT);
-  expect(resume).toContain("R6-RESULT: 1200 documents");
+  expect(f.read(f.turn("O1"))).toContain("R6-RESULT: 1200 documents");
   await expect.poll(() => f.roots()[0]?.status, { timeout: 15_000 }).toBe("completed");
 }), hostTimeout(150_000));

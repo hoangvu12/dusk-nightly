@@ -15,7 +15,7 @@ import { removeTempDir } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const MARCO = { email: "marco@acme.test", role: "owner" as const };
-const SETTLED = "Your downstream room requests have settled.";
+const SETTLED = ". Read it with assignment_status";
 const ENGINE = `const dir = process.env.FAKE_CLAUDE_FIXTURE_DIR;
 process.env.FAKE_CLAUDE_ROOM_PLAN = dir + "/room-plan.json";`;
 const TOKEN = `ops_fake-team-${randomBytes(8).toString("hex")}`;
@@ -40,12 +40,15 @@ const script = (botId: string, ...entries: unknown[]) => {
   (plan[botId] ??= { script: [] }).script.push(...entries);
   writeFileSync(file("room-plan.json"), JSON.stringify(plan));
 };
-const turns = (botId: string): Array<{ planKey?: string; prompt: unknown }> => {
+const turns = (botId: string): Array<{ planKey?: string; prompt: unknown; reads?: string[] }> => {
   const path = file("room-plan.json.evidence.jsonl");
   return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((turn) => turn.botId === botId) : [];
 };
 const keys = (botId: string, job: string) => turns(botId).map((turn) => turn.planKey).filter((key) => key?.startsWith(job));
-const told = (botId: string, key: string) => JSON.stringify(turns(botId).find((turn) => turn.planKey === key)?.prompt ?? "");
+const told = (botId: string, key: string) => {
+  const turn = turns(botId).find((candidate) => candidate.planKey === key);
+  return JSON.stringify(turn ? [turn.prompt, ...(turn.reads ?? [])] : "");
+};
 const messages = async (threadId: string) => ((await team.as(marco, "GET", `/api/threads/${threadId}/messages?limit=200`)).body.messages ?? []) as Row[];
 const bots = async () => (await team.as(marco, "GET", "/api/bots")).body.bots as Bot[];
 const idle = async () => (await bots()).every((bot) => !bot.busy && bot.activity !== "working");
@@ -68,7 +71,7 @@ async function say(bot: Bot, threadId: string, text: string) {
   return sent.body as { message?: Row };
 }
 const handOn = (job: string, to: Bot, brief: string) => ({ key: `${job}-L`, match: [`${job}-JOB`], steps: [{ arguments: { bot_ids: [to.id], message: brief } }], reply: `${job}-L: weitergegeben.` });
-const done = (job: string) => ({ key: `${job}-L-DONE`, match: [SETTLED, `${job}-JOB`], reply: `${job}-L-DONE: fertig.` });
+const done = (job: string) => ({ key: `${job}-L-DONE`, match: [SETTLED, `${job}-B2`], reply: `${job}-L-DONE: fertig.` });
 
 beforeAll(async () => {
   browserTools = mkdtempSync(join(tmpdir(), "dusk-question-routing-"));
@@ -157,6 +160,7 @@ describe("Just do it: nothing a bot can settle reaches the person", () => {
         { arguments: { bot_ids: [dachs.id], message: "JD3-BRIEF-B: Lade die Notion-Seite herunter." } },
         { arguments: { bot_ids: [otter.id], message: "JD3-BRIEF-O: Fasse die Notizen zusammen." } }], reply: "JD3-L: verteilt." },
       { key: "JD3-L-MID", match: ["[From @Dachs (bot) · note on assignment", "JD3-JOB"], reply: "JD3-L-MID: Otter ist fertig; Dachs wartet auf deine Notion-Anmeldung." },
+      { key: "JD3-L-O", match: [SETTLED, "JD3-O:"], reply: "JD3-L-O: Otter ist fertig." },
       done("JD3"));
     script(dachs.id,
       { key: "JD3-B2", match: ["JD3-BRIEF-B", "instead of pressing Done"], reply: "JD3-B2: Seite geladen." },
@@ -167,7 +171,7 @@ describe("Just do it: nothing a bot can settle reaches the person", () => {
     await say(fuchs, inbox, "JD3-JOB: Lass Dachs die Notion-Seite laden und Otter die Notizen zusammenfassen.");
     await until(() => keys(fuchs.id, "JD3").includes("JD3-L-MID"), 90_000);
 
-    expect(told(fuchs.id, "JD3-L-MID"), "Fuchs carries on with Otter's result while the sign-in waits").toContain("JD3-O: Zusammenfassung fertig.");
+    expect(told(fuchs.id, "JD3-L-O") + told(fuchs.id, "JD3-L-MID"), "Fuchs reads Otter's result while the sign-in waits").toContain("JD3-O: Zusammenfassung fertig.");
     expect(told(fuchs.id, "JD3-L-MID")).toContain("can do that and it is already in front of them: do not ask them again.");
     const work = (await workThread())!;
     const signIns = (await messages(work)).filter((line) => line.kind === "signin");

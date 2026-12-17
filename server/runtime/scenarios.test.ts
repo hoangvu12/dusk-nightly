@@ -271,8 +271,7 @@ describe("§2 lifecycle", () => {
     const rootRuns = w.runner.runs(root.id);
     expect(rootRuns).toHaveLength(2);
     expect(rootRuns[0].input!.settled?.map((a) => a.id)).toEqual([firstRow.id]);
-    // A resume returns every settled result, so the first round's result comes back again.
-    expect(rootRuns[1].input!.settled?.map((a) => a.id)).toEqual([firstRow.id, second.id]);
+    expect(rootRuns[1].input!.settled?.map((a) => a.id)).toEqual([second.id]);
     expect(get(w, root.id).status).toBe("completed");
     expect(w.store.all()).toHaveLength(3);
     invariants(w);
@@ -626,9 +625,8 @@ describe("§6 budgets and clocks", () => {
     await drain(w);
 
     expect(get(w, renewed.id).status).toBe("completed");
-    const rootRuns = w.runner.runs(root.id);
-    expect(rootRuns).toHaveLength(1);
-    expect(rootRuns[0].input!.settled?.map((a) => a.id).sort()).toEqual([...children.map((c) => c.id), renewed.id].sort());
+    const pointed = w.runner.runs(root.id).flatMap((r) => r.input!.settled?.map((a) => a.id) ?? []);
+    expect(pointed.sort()).toEqual([...children.map((c) => c.id), renewed.id].sort());
     expect(w.store.inbox(chiefOwner, true)).toHaveLength(0);
     expect(w.store.inbox(chiefOwner, false)).toHaveLength(25);
     expect(get(w, root.id).status).toBe("completed");
@@ -786,9 +784,7 @@ describe("§6 budgets and clocks", () => {
     expect(w.runner.reports(b.id)).toHaveLength(1);
     expect(w.runner.running.size).toBe(0);
 
-    const rootRuns = w.runner.runs(root.id);
-    expect(rootRuns).toHaveLength(1);
-    expect(rootRuns[0].input!.settled?.map((x) => x.id).sort()).toEqual([a.id, b.id].sort());
+    expect(w.runner.runs(root.id).map((r) => r.input!.settled?.map((x) => x.id))).toEqual([[a.id], [b.id]]);
     expect(get(w, root.id).status).toBe("completed");
     invariants(w);
   });
@@ -1326,7 +1322,7 @@ describe("§5/§2 ported from the delegation ledger", () => {
     invariants(w);
   });
 
-  it("S29 two hand-offs addressed to one thread run one after the other, and the requester resumes once with both", async () => {
+  it("S29 two hand-offs addressed to one thread run one after the other, and each one's end wakes the requester", async () => {
     const w = world();
     const root = beginChief(w);
     const devThread: Assignee = { botId: "dev", destination: { kind: "work_thread", threadId: "work-dev-shared" } };
@@ -1351,9 +1347,7 @@ describe("§5/§2 ported from the delegation ledger", () => {
     expect(get(w, first.id)).toMatchObject({ status: "completed", result: "first done" });
     expect(get(w, second.id)).toMatchObject({ status: "completed", result: "second done" });
     expect(w.runner.runs(second.id)).toHaveLength(1);
-    const rootRuns = w.runner.runs(root.id);
-    expect(rootRuns).toHaveLength(1);
-    expect(rootRuns[0].input!.settled?.map((a) => a.id).sort()).toEqual([first.id, second.id].sort());
+    expect(w.runner.runs(root.id).map((r) => r.input!.settled?.map((a) => a.id))).toEqual([[first.id], [second.id]]);
     expect(get(w, root.id).status).toBe("completed");
     invariants(w);
   });

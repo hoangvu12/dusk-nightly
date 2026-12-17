@@ -156,7 +156,7 @@ describe.each([
     const eli = await h.bot(`Ori ${role}`);
     h.script(mira.id,
       { key: "W1", match: ["W1-GO"], steps: [{ arguments: { bot_ids: [eli.id], message: "W1-BRIEF: pick the page." } }], reply: "W1: handed on" },
-      { key: "W1-DONE", match: ["Your downstream room requests have settled.", "W1-GO"], reply: "W1-DONE" });
+      { key: "W1-DONE", match: [". Read it with assignment_status", "W1-GO"], reply: "W1-DONE" });
     h.script(eli.id, { key: "W1-E", match: ["W1-BRIEF"], timeoutMs: 120_000, steps: [{ server: "dusk", tool: "ask_user", arguments: { question: "Which page for Mira?", choices: ["Home", "Pricing"] }, capture: { answer: "([\\s\\S]+)" } }], reply: "W1-E: {{answer}}" });
     await h.say(mira.id, mira.threadId, "W1-GO");
     await until(async () => (await h.listed()).some((row) => row.from.name === eli.name && row.kind === "ask"), "the handed-on question in the inbox");

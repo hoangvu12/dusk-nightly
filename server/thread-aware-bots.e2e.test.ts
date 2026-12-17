@@ -430,8 +430,8 @@ describe("coordinate_bots on a teammate", () => {
         const state = await botState(pm.id);
         return state?.busy === false && state.waitingForTeammates !== true;
       }, { timeout: 15_000 }).toBe(true);
-      // The review turn quotes the requests, gate markers included, so the engine files its prompt under the first request's gate.
-      expect(promptsOf(gate(1)).at(-1)?.message.content).toContain("Your downstream room requests have settled");
+      const woke = promptsOf(pm.threadId).map((prompt) => String(prompt.message.content)).join("\n");
+      for (const node of opened) expect(woke).toContain(`assignment ${node.id}. Read it with assignment_status`);
       expect(stream.frames.filter((frame) => frame.kind === "notify" && frame.notification?.botId === qa.id)).toEqual([]);
       expect((await botState(qa.id)).tasks.filter((task: any) => task.unread)).toEqual([]);
       expect((await botState(qa.id)).threadId).toBe(qa.threadId);

@@ -176,6 +176,8 @@ export interface Coordinator {
   used(id: string, carried?: Used): Used | undefined;
   carriedRefusal(id: string, carried: Used, adding: number): string | undefined;
   status(id: string): StatusView | undefined;
+  /** The ended assignment's report for its requester; reading it during the requester's turn marks it delivered, so no wake is sent for it. */
+  report(id: string): string | undefined;
   /** Every assignment this conversation was given that was open at `since` or began after, with all handed out under it; rows oldest first. */
   job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] };
   /** Undelivered inbox items for a polling requester, marked delivered. */

@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { request } from "../scripts/mcp-server.ts";
 
-const SETTLED = "Your downstream room requests have settled.";
+const SETTLED = ". Read it with assignment_status";
 
 it("makes no chat for a routine, a wait, a webhook or a teammate's work", async () => {
   const session = await launchVerificationServer(process.env, undefined, undefined, undefined, { scripted: true });
@@ -21,7 +21,7 @@ it("makes no chat for a routine, a wait, a webhook or a teammate's work", async 
     writeFileSync(planPath, JSON.stringify({
       [asker.id]: { script: [
         { key: "HAND", match: ["HAND-JOB"], steps: [{ tool: "coordinate_bots", arguments: { bot_ids: [books.id], message: "HAND-ASK: count the ledgers", thread: "new" } }], reply: "HAND: asked Books." },
-        { key: "HAND-DONE", match: [SETTLED, "HAND-JOB"], reply: "HAND-DONE: Books counted 3 ledgers." },
+        { key: "HAND-DONE", match: [SETTLED, "HAND-ASK: 3 ledgers"], reply: "HAND-DONE: Books counted 3 ledgers." },
         { key: "WAIT", match: ["WAIT-JOB"], steps: [{ tool: "wait_until", arguments: { label: "the build", kind: "file_exists", path: waitFile, follow_up: "WAIT-FOLLOW: say the build is done" } }], reply: "WAIT: I'll come back when the build is done." },
         { key: "WAIT-FOLLOW", match: ["WAIT-FOLLOW"], reply: "WAIT-FOLLOW: the build is done." },
       ] },

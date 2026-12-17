@@ -625,6 +625,12 @@ function failRpc(msg: { method: string; id: unknown }): boolean {
   return true;
 }
 
+async function readAssignments(entry: McpEntry, ids: readonly string[]): Promise<string> {
+  const seen: string[] = [];
+  const last = await driveMcp(entry, ids.map((id, i) => ({ name: "assignment_status", args: (prev: string) => { if (i > 0) seen.push(prev); return { id }; } })));
+  return [...seen, last].join("\n");
+}
+
 function driveMcp(entry: McpEntry, calls: Array<{ name: string | (() => string); args: (prev: string) => object }>, strict = false): Promise<string> {
   return new Promise((resolve, reject) => {
     const env = { ...process.env };
@@ -1248,49 +1254,55 @@ function handle(msg: any) {
       // the teammates' work list quotes what the person said to other bots; their test keywords are not this turn's
       const promptText = String(msg.params?.prompt?.[0]?.text ?? "").replace(/^- [^\n]* · they said: [^\n]*$/gm, "");
       // A hand-off result wake is synthesized: the mode's usual flow would loop on an unprompted turn.
-      const runtimeReport = /\[From @[^\]\n·]* \(bot\) · report on assignment [^\]\n·]*?: ([a-z_]+)/.exec(promptText);
+      const pointers = [...promptText.matchAll(/ (finished|failed|stopped) assignment ([\w-]+)\. Read it with assignment_status/g)];
       const wokeFromDelegation = promptText.includes("[A delegated task just completed]")
         || promptText.includes("[A delegated task failed]")
-        || runtimeReport !== null;
+        || pointers.length > 0;
       if (wokeFromDelegation) {
         fakeLog("branch: wokeFromDelegation");
-        const failed = promptText.includes("[A delegated task failed]")
-          || (runtimeReport !== null && runtimeReport[1] !== "done" && runtimeReport[1] !== "completed");
-        const sawResult = promptText.includes("replied to the delegated task") || /\nWhat @\S+ said: "/.test(promptText);
-        const redelegateFile = process.env.FAKE_ACP_REDELEGATE_FILE;
-        if (mode === "delegate-peer" && agentsMcp && sawResult && redelegateFile && !existsSync(redelegateFile)) {
-          writeFileSync(redelegateFile, "1");
-          void driveMcp(agentsMcp, [
-            { name: "list_bots", args: () => ({}) },
-            handoffCall("second delegated task"),
-          ])
-            .then((reply) => {
-              out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: `delegated again: ${reply}` } } } });
-              complete();
-            })
-            .catch((e) => {
-              out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: `delegate error: ${(e as Error).message}` } } } });
-              complete();
-            });
-          return;
-        }
-        out({
-          jsonrpc: "2.0",
-          method: "session/update",
-          params: {
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              content: {
-                text: failed
-                  ? "woke after delegation failure: will tell the user"
-                  : sawResult
-                    ? "woke after delegation: saw the result"
-                    : "woke after delegation: no result",
+        const respond = (reports: string) => {
+          const outcome = /report on assignment [^\]\n·]*?: ([a-z_]+)/.exec(reports)?.[1];
+          const failed = promptText.includes("[A delegated task failed]")
+            || pointers.some((m) => m[1] !== "finished")
+            || (outcome !== undefined && outcome !== "done" && outcome !== "completed");
+          const sawResult = promptText.includes("replied to the delegated task") || /\nWhat @\S+ said: "/.test(reports);
+          const redelegateFile = process.env.FAKE_ACP_REDELEGATE_FILE;
+          if (mode === "delegate-peer" && agentsMcp && sawResult && redelegateFile && !existsSync(redelegateFile)) {
+            writeFileSync(redelegateFile, "1");
+            void driveMcp(agentsMcp, [
+              { name: "list_bots", args: () => ({}) },
+              handoffCall("second delegated task"),
+            ])
+              .then((reply) => {
+                out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: `delegated again: ${reply}` } } } });
+                complete();
+              })
+              .catch((e) => {
+                out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: `delegate error: ${(e as Error).message}` } } } });
+                complete();
+              });
+            return;
+          }
+          out({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: {
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: {
+                  text: failed
+                    ? "woke after delegation failure: will tell the user"
+                    : sawResult
+                      ? "woke after delegation: saw the result"
+                      : "woke after delegation: no result",
+                },
               },
             },
-          },
-        });
-        complete();
+          });
+          complete();
+        };
+        if (pointers.length && agentsMcp) void readAssignments(agentsMcp, pointers.map((m) => m[2]!)).then(respond, () => respond(""));
+        else respond("");
         return;
       }
       if (mode === "chief-delegate" && agentsMcp && promptText.includes("CHECK_STATUS")) {

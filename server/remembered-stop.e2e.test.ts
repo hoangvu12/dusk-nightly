@@ -8,7 +8,7 @@ import { launchVerificationServer, runControlDusk } from "../scripts/control-dus
 import { request } from "../scripts/mcp-server.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 
-const SETTLED = "Your downstream room requests have settled.";
+const SETTLED = ". Read it with assignment_status";
 
 it("keeps a teammate the person stopped from getting the same request back, until the person asks again", async () => {
   const session = await launchVerificationServer(process.env, undefined, undefined, undefined, { scripted: true });
@@ -24,9 +24,9 @@ it("keeps a teammate the person stopped from getting the same request back, unti
     writeFileSync(planPath, JSON.stringify({
       [post.id]: { script: [
         { key: "R1", match: ["R1-JOB"], steps: [{ arguments: { bot_ids: [research.id], message: "R1-ASK: look up the mail host" } }], reply: "R1: asked Research." },
-        { key: "R1-BACK", match: [SETTLED, "R1-JOB"], steps: [again(true)], reply: "R1-BACK: Research was stopped; say if you want it looked up." },
+        { key: "R1-BACK", match: [SETTLED, "stopped assignment"], steps: [again(true)], reply: "R1-BACK: Research was stopped; say if you want it looked up." },
         { key: "R2", match: ["R1-JOB"], steps: [again(false)], reply: "R2: asked Research again." },
-        { key: "R2-DONE", match: [SETTLED, "R1-JOB"], reply: "R2-DONE: the host is imap.example.test." },
+        { key: "R2-DONE", match: [SETTLED, "R2-WORK"], reply: "R2-DONE: the host is imap.example.test." },
       ] },
       [research.id]: { script: [
         { key: "R1-ASK", match: ["R1-ASK"], readyFile: started, delayMs: 8_000, reply: "R1-ASK late: imap.example.test" },

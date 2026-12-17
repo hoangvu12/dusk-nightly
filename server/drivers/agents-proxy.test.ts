@@ -745,14 +745,14 @@ describe("agents-proxy MCP surface", () => {
     expect(coordinate.description).toContain("The one way to hand work on");
     expect(coordinate.description).toContain("consult true asks a question");
     expect(coordinate.description).toContain('reply "none" is a one-way notice');
-    expect(coordinate.description).toContain("never call assignment_status in the same turn");
+    expect(coordinate.description).toContain("Don't wait on it or poll it (assignment_status, sleep, watchers).");
     expect(Object.keys(coordinate.inputSchema.properties)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "in_my_folder", "reply", "consult", "done_when", "expecting", "context", "answers"]);
     expect(coordinate.inputSchema.properties.thread).toEqual({ type: "string", description: expect.stringContaining("new: a new thread on the teammate") });
     expect(coordinate.inputSchema.properties.reply.enum).toEqual(["resume", "none"]);
     expect(coordinate.inputSchema.properties.consult.type).toBe("boolean");
     const status = tool("assignment_status");
-    expect(status.description).toContain("Read-only");
-    expect(status.description).toContain("never needs this to wait");
+    expect(status.description).toContain("Don't call it on a running assignment before its end wakes you.");
+    expect(status.description).toContain("reading that marks it delivered.");
     expect(status.inputSchema.properties.wait_ms).toEqual({ type: "integer", description: expect.stringContaining("at most 240000") });
     expect(fullInputSchema("assignment_status")).toMatchObject({ properties: { wait_ms: { type: "integer", minimum: 0 } } });
     expect(status.inputSchema.required ?? []).toEqual([]);
@@ -887,7 +887,7 @@ describe("agents-proxy MCP surface", () => {
     const text = res.result.content[0].text;
     expect(text).toContain("Helper");
     expect(text).toContain("bot-helper");
-    expect(text).toContain("Use coordinate_bots for concrete work or, with consult: true, for advice, then end your turn.");
+    expect(text).toContain("Use coordinate_bots for concrete work or, with consult: true, for advice, then continue other work and end your turn when none is left.");
     expect(text).not.toMatch(/\b(delegate_bot|ask_bot)\b/);
     expect(lastAuth).toBe(`Bearer ${TOKEN}`);
   });
@@ -1336,7 +1336,7 @@ describe("agents-proxy MCP surface", () => {
       "- asg-1 → @Helper: running",
       "- asg-2 → @Quill: waiting on the person",
       "- asg-3 → bot-old: waiting on its own hand-offs",
-      "Each resumes you when it settles; do not wait on them in this turn.",
+      "Each wakes you when it ends; do not wait on them or poll them.",
     ].join("\n"));
     expect(lastAssignmentStatusUrl).toBe("/api/internal/assignment-status");
     expect(lastAuth).toBe(`Bearer ${TOKEN}`);
@@ -1359,23 +1359,33 @@ describe("agents-proxy MCP surface", () => {
     }
   });
 
-  it("assignment_status with an id renders status, outcome, the result head and the assignment's own hand-offs", async () => {
-    assignmentStatusResponse = {
+  it("assignment_status with an id renders status, workState, the whole result or the report, and the assignment's own hand-offs", async () => {
+    const failed = {
       assignment: { id: "asg-9", botId: "bot-helper", botName: "Helper", status: "failed", outcome: "provider_error", outcomeDetail: "the engine exited early", result: "x".repeat(2_500) },
       children: [{ id: "asg-9-1", botId: "bot-quill", botName: "Quill", status: "completed", outcome: "done" }],
       inbox: [],
     };
+    assignmentStatusResponse = failed;
     lastAssignmentStatusUrl = null;
     const res = await callTool("assignment_status", { id: "asg-9" });
     const text = res.result.content[0].text;
     expect(res.result.isError).toBeFalsy();
-    expect(text).toContain("Assignment asg-9 → @Helper: failed (provider_error): the engine exited early");
-    expect(text).toContain(`Result (first part): ${"x".repeat(2_000)}`);
-    expect(text).not.toContain("x".repeat(2_001));
+    expect(text).toContain("Assignment asg-9 → @Helper: failed (provider_error): the engine exited early\nworkState: result_available. hasPendingQuestion: no.");
+    expect(text).toContain(`Result: ${"x".repeat(2_500)}`);
     expect(text).toContain("Its own hand-offs:\n- asg-9-1 → @Quill: completed");
-    expect(text).not.toContain("not settled");
+    expect(text).not.toContain("wakes you");
     expect(text).not.toMatch(/Deprecated/);
     expect(lastAssignmentStatusUrl).toBe("/api/internal/assignment-status?id=asg-9");
+
+    const report = `[From @Helper (bot) · report on assignment asg-9: failed · information only]\nWhat @Helper said: "${"y".repeat(5_000)}"`;
+    assignmentStatusResponse = { ...failed, report };
+    const reported = (await callTool("assignment_status", { id: "asg-9" })).result.content[0].text;
+    expect(reported).toContain(report);
+    expect(reported).not.toContain("Result: ");
+
+    assignmentStatusResponse = { assignment: { id: "asg-10", botId: "bot-helper", botName: "Helper", status: "waiting", result: "" }, children: [], inbox: [] };
+    expect((await callTool("assignment_status", { id: "asg-10" })).result.content[0].text)
+      .toContain("workState: waiting_for_children. hasPendingQuestion: no.\nIts end wakes you; do not wait on it or poll it.");
     assignmentStatusResponse = DONE_ASSIGNMENT;
   });
 
@@ -1403,6 +1413,7 @@ describe("agents-proxy MCP surface", () => {
       expect(missing.result.isError).toBe(true);
       expect(missing.result.content[0].text).toContain("No assignment asg-gone is known here");
       assignmentStatusCode = 403;
+      assignmentStatusResponse = { error: "Assignment asg-theirs is not this conversation's; only its requester can read it." };
       const foreign = await callTool("assignment_status", { id: "asg-theirs" });
       expect(foreign.result.isError).toBe(true);
       expect(foreign.result.content[0].text).toContain("Assignment asg-theirs is not this conversation's");

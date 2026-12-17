@@ -21,7 +21,6 @@ const RERUN_CHIP = "Resuming after a restart";
 const SECRET_PROVIDED = "dusk bot credential update: the user securely provided";
 const SEAT_FREE = "the computer this conversation waited for is free again";
 const INTERRUPTED_OUTWARD = "Interrupted by a dusk bot restart after it already";
-const SETTLED = "Your downstream room requests have settled.";
 const GOAL_RUN_ENDED = "The goal run this step belonged to ended with the restart.";
 const INTERRUPTED_LINE = "turn interrupted: dusk bot restarted";
 
@@ -192,7 +191,7 @@ it("R2 a member's coordinate_bots reuses its turn's root, and a Chief's Full rea
   const room = await f.room("Engineering", [f.clive.id, mira.id], { kind: "member", botId: f.clive.id });
   f.script(f.clive.id,
     { key: "C0", match: ["R2-JOB"], steps: [{ arguments: { bot_ids: [mira.id], message: "R2-BRIEF: check the export numbers." } }], reply: "R2-SENT: Mira is on it." },
-    { key: "C1", match: [SETTLED, "R2-RESULT"], reply: "R2-FINAL: confirmed, 42." });
+    { key: "C1", match: ["A room request you sent ended.", "R2-RESULT"], reply: "R2-FINAL: confirmed, 42." });
   f.script(mira.id, { key: "M0", match: ["R2-BRIEF"], reply: "R2-RESULT: the numbers add up." });
   await f.post(room, "R2-JOB: have Mira check the export numbers and confirm.");
   await f.final(room.threadId, "R2-FINAL", 45_000);

@@ -15,8 +15,7 @@ import { launchVerificationServer, runControlDusk } from "../scripts/control-dus
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
 
-const SETTLED = "Your downstream room requests have settled.";
-const REPORT_FROM_MIRA = "[From @Mira (bot) · report on assignment";
+const SETTLED = ". Read it with assignment_status";
 const QUESTION_FROM_MIRA = "[From @Mira (bot) · question on assignment";
 
 type Row = Record<string, any>;
@@ -70,6 +69,9 @@ async function scenario(test: (f: any) => Promise<void>) {
     const keys = (botId: string) => turns(botId).map((turn) => turn.planKey);
     const turn = (key: string) => jsonl(`${planPath}.evidence.jsonl`).find((candidate) => candidate.planKey === key);
     const told = (key: string): string => { const record = turn(key); return `${record?.system ?? ""}\n${ownTurnText(record?.prompt)}`; };
+    const read = (key: string): string => (turn(key)?.reads ?? []).join("\n");
+    const reads = (botId: string): string => turns(botId).flatMap((record) => record.reads ?? []).join("\n");
+    const allDone = () => roots().length > 0 && roots().every((row) => row.status === "completed");
     /** All a turn was given, its launch instructions and notes included. */
     const given = (key: string): string => { const record = turn(key); return `${record?.system ?? ""}\n${JSON.stringify(record?.prompt ?? "")}`; };
     /** What each coordinate_bots step of a turn got back: its receipts, or a refusal's words. */
@@ -83,7 +85,7 @@ async function scenario(test: (f: any) => Promise<void>) {
     const open = (name: string) => writeFileSync(gate(name), "open");
     const ready = (name: string) => join(dataDir, `${name}.ready`);
     try {
-      await test({ api, clive, mira, job: clive.activeTaskId as string, script, askMeFirst, say, roots, children, turns, keys, turn, told, given, replies,
+      await test({ api, clive, mira, job: clive.activeTaskId as string, script, askMeFirst, say, roots, children, turns, keys, turn, told, read, reads, allDone, given, replies,
         messages, said, tasks, gate, open, ready });
     } catch (error) {
       const names: Record<string, string> = { [clive.id]: "Clive", [mira.id]: "Mira" };
@@ -107,7 +109,7 @@ it("Q1 takes Clive's later reply to Mira's thread as the answer to the question 
     { key: "C0", match: ["Q1-JOB"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "Q1-BRIEF: tag the release and report the tag." } }], reply: "C0: Mira is tagging it." },
     { key: "C-ASKED", match: [QUESTION_FROM_MIRA, "which repository?"], reply: "C-ASKED: Mira asks which repository; I asked you." },
     { key: "C-REPLY", match: ["Q1-SAG"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "the main one" } }], reply: "C-REPLY: passed on." },
-    { key: "C1", match: [SETTLED, REPORT_FROM_MIRA], reply: "Q1-FINAL: the release is tagged." });
+    { key: "C1", match: [SETTLED], reply: "Q1-FINAL: the release is tagged." });
   f.script(f.mira.id,
     { key: "M2", match: ["Q1-BRIEF", "@Clive answered"], reply: "Q1-RESULT: tagged v1.2.0 in the main repository." },
     { key: "M1", match: ["Q1-BRIEF"], reply: "I can tag it once I know where.\nNEEDS INPUT: which repository?" });
@@ -138,7 +140,7 @@ it("Q2 takes Clive's reply to Mira's thread as the answer to the card her ask to
   f.script(f.clive.id,
     { key: "C0", match: ["Q2-JOB"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "Q2-BRIEF: apply the fix to the pricing page." } }], reply: "C0: Mira is on it." },
     { key: "C-REPLY", match: ["Q2-SAG"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "Only the footer text" } }], reply: "C-REPLY: passed on." },
-    { key: "C1", match: [SETTLED, REPORT_FROM_MIRA], reply: "Q2-FINAL: the fix is in." });
+    { key: "C1", match: [SETTLED], reply: "Q2-FINAL: the fix is in." });
   f.script(f.mira.id, { key: "M1", match: ["Q2-BRIEF"], timeoutMs: 90_000,
     steps: [{ server: "dusk", tool: "ask_user", arguments: { question, choices: ["Only the footer text", "The footer and the welcome text"] }, capture: { answer: "([\\s\\S]+)" } }],
     reply: "Q2-RESULT: done with {{answer}}" });
@@ -165,7 +167,7 @@ it("F1 hands Clive's correction to the turn Mira is running for him, and her one
   f.script(f.clive.id,
     { key: "C0", match: ["F1-JOB"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "F1-BRIEF: export the invoices to CSV." } }], reply: "C0: Mira is exporting." },
     { key: "C-MORE", match: ["F1-MORE"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "F1-ADD: also include the tax column." } }], reply: "C-MORE: told Mira." },
-    { key: "C1", match: [SETTLED, REPORT_FROM_MIRA], reply: "F1-FINAL: exported with the tax column." });
+    { key: "C1", match: [SETTLED], reply: "F1-FINAL: exported with the tax column." });
   f.script(f.mira.id, { key: "M1", match: ["F1-BRIEF"], readyFile: f.ready("mira"), gateFile: f.gate("mira"), echoSteered: true, reply: "F1-RESULT: exported 42 rows." });
   try {
     await f.say(f.clive.id, f.job, "F1-JOB: have Mira export the invoices.");
@@ -184,7 +186,7 @@ it("F1 hands Clive's correction to the turn Mira is running for him, and her one
     await expect.poll(async () => await f.said(f.job, "F1-FINAL"), { timeout: 30_000 }).toBe(1);
     expect(f.keys(f.mira.id)).toEqual(["M1"]);
     expect(f.children()[0]).toMatchObject({ status: "completed", executions: 1, result: expect.stringContaining("F1-ADD: also include the tax column.") });
-    expect(f.told("C1")).toContain("F1-ADD");
+    expect(f.read("C1")).toContain("F1-ADD");
   } finally {
     f.open("mira");
   }
@@ -195,12 +197,14 @@ it("F2 keeps Clive's two briefs and his follow-up in Mira's one chat, opens no t
     { key: "C0", match: ["F2-JOB"], steps: [
       { arguments: { bot_ids: [f.mira.id], message: "F2-A-BRIEF: draft report A.", thread: "new", title: "Report A" } },
       { arguments: { bot_ids: [f.mira.id], message: "F2-B-BRIEF: draft report B.", thread: "new", title: "Report B" } }], reply: "C0: two reports under way." },
-    { key: "C1", match: [SETTLED, "F2-JOB"], reply: "F2-DRAFTS: both reports are drafted." });
+    { key: "C1", match: [SETTLED], repeat: true, reply: "F2-DRAFTS: a report is drafted." });
   f.script(f.mira.id,
     { key: "MA", match: ["F2-A-BRIEF"], reply: "F2-A-RESULT: report A drafted." },
     { key: "MB", match: ["F2-B-BRIEF"], reply: "F2-B-RESULT: report B drafted." });
   await f.say(f.clive.id, f.job, "F2-JOB: have Mira draft reports A and B.");
-  await expect.poll(async () => await f.said(f.job, "F2-DRAFTS"), { timeout: 30_000 }).toBe(1);
+  await expect.poll(() => f.allDone() && f.children().every((row: any) => row.status === "completed"), { timeout: 30_000 }).toBe(true);
+  expect(f.reads(f.clive.id)).toContain("F2-A-RESULT: report A drafted.");
+  expect(f.reads(f.clive.id)).toContain("F2-B-RESULT: report B drafted.");
   // one chat per bot: "thread: new" with a title still lands in Mira's own chat
   const threadA = f.mira.activeTaskId as string;
   expect((await f.tasks(f.mira.id)).map((task: any) => task.title)).not.toContain("Report A");
@@ -208,7 +212,7 @@ it("F2 keeps Clive's two briefs and his follow-up in Mira's one chat, opens no t
 
   f.script(f.clive.id,
     { key: "C-MORE", match: ["F2-MORE"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "F2-A-MORE: add a chart to report A.", thread: threadA } }], reply: "C-MORE: sent." },
-    { key: "C2", match: [SETTLED, "F2-MORE"], reply: "F2-FINAL: report A has its chart." });
+    { key: "C2", match: [SETTLED], reply: "F2-FINAL: report A has its chart." });
   f.script(f.mira.id, { key: "MA2", match: ["F2-A-MORE"], reply: "F2-A-MORE-RESULT: chart added to report A." });
   await f.say(f.clive.id, f.job, "F2-MORE: have Mira add a chart to report A.");
   await expect.poll(async () => await f.said(f.job, "F2-FINAL"), { timeout: 30_000 }).toBe(1);
@@ -216,7 +220,7 @@ it("F2 keeps Clive's two briefs and his follow-up in Mira's one chat, opens no t
   expect((await f.tasks(f.mira.id)).length, "no thread was opened for it").toBe(before);
   const [sent] = f.replies("C-MORE");
   expect(sent.receipts).toEqual([expect.objectContaining({ outcome: "queued", threadId: threadA })]);
-  expect(f.told("C2")).toContain("F2-A-MORE-RESULT: chart added to report A.");
+  expect(f.read("C2")).toContain("F2-A-MORE-RESULT: chart added to report A.");
 }), hostTimeout(90_000));
 
 it("F4 keeps a second assignment Clive hands Mira in the same turn its own job, though the first is already running", () => scenario(async (f) => {
@@ -224,7 +228,7 @@ it("F4 keeps a second assignment Clive hands Mira in the same turn its own job, 
     { key: "C0", match: ["F4-JOB"], steps: [
       { arguments: { bot_ids: [f.mira.id], message: "F4-A-BRIEF: export the invoices." } },
       { delayMs: 2_000, arguments: { bot_ids: [f.mira.id], message: "F4-B-BRIEF: export the receipts." } }], reply: "C0: two exports under way." },
-    { key: "C1", match: [SETTLED, "F4-JOB"], reply: "F4-FINAL: both are exported." });
+    { key: "C1", match: [SETTLED], repeat: true, reply: "F4-WOKE: an export is in." });
   f.script(f.mira.id,
     { key: "MA", match: ["F4-A-BRIEF"], readyFile: f.ready("mira"), gateFile: f.gate("mira"), reply: "F4-A-RESULT: invoices exported." },
     { key: "MB", match: ["F4-B-BRIEF"], reply: "F4-B-RESULT: receipts exported." });
@@ -235,8 +239,10 @@ it("F4 keeps a second assignment Clive hands Mira in the same turn its own job, 
     expect(f.replies("C0").map((sent: any) => sent.receipts[0].outcome)).toEqual(["queued", "queued"]);
     expect(f.children().map((row: any) => [row.brief, row.status])).toEqual([["F4-A-BRIEF: export the invoices.", "running"], ["F4-B-BRIEF: export the receipts.", "queued"]]);
     f.open("mira");
-    await expect.poll(async () => await f.said(f.job, "F4-FINAL"), { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => f.allDone() && f.children().every((row: any) => row.status === "completed"), { timeout: 30_000 }).toBe(true);
     expect(f.keys(f.mira.id)).toEqual(["MA", "MB"]);
+    expect(f.reads(f.clive.id)).toContain("F4-A-RESULT: invoices exported.");
+    expect(f.reads(f.clive.id)).toContain("F4-B-RESULT: receipts exported.");
   } finally {
     f.open("mira");
   }

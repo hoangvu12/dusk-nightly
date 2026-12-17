@@ -32,6 +32,23 @@ export function ownTurnText(prompt: unknown): string {
     .replace(/Recalled for this message[\s\S]*?\[end of recalled passages[^\]]*\]/g, "");
 }
 
+async function readPointed(integration: AgentsIntegration, text: string): Promise<string[]> {
+  const ids = [...text.matchAll(/ assignment ([\w-]+)\. Read it with assignment_status/g)].map((match) => match[1]!);
+  if (!ids.length) return [];
+  const mcp = connectMcp(integration);
+  try {
+    await mcp.request("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "room-fixture", version: "1" } });
+    const reads: string[] = [];
+    for (const id of ids) {
+      const reply = await mcp.request("tools/call", { name: "assignment_status", arguments: { id } }) as any;
+      reads.push((reply.result?.content ?? []).map((part: any) => part?.text ?? "").join("\n"));
+    }
+    return reads;
+  } finally {
+    await mcp.close();
+  }
+}
+
 /** `{{name}}` in a step's string arguments, and in a scripted entry's reply, becomes what an earlier step's `capture` found. */
 function withCaptured(value: unknown, captured: Record<string, string>): unknown {
   if (typeof value === "string") return value.replace(/\{\{(\w+)\}\}/g, (whole, name: string) => captured[name] ?? whole);
@@ -103,7 +120,7 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
   const system = launchNote.note && typeof launchSystem === "string" ? `${launchSystem}\n\n${launchNote.note}` : launchSystem;
   // Claude snapshots the launch-time system prompt; later instructions arrive in the user message.
   const turnContext = `${system}\n${JSON.stringify(prompt)}`;
-  const resumed = turnContext.includes("Your downstream room requests have settled.");
+  const resumed = turnContext.includes(". Read it with assignment_status") || turnContext.includes("A room request you sent ended.");
   // `byPrompt` [{ promptIncludes, plan }] picks a plan by what the turn was sent; first match wins.
   const botPlan = JSON.parse(readFileSync(planPath, "utf8"))[botId] ?? {};
   const basePlan = (botPlan.byPrompt as Array<{ promptIncludes: string; plan: any }> | undefined)
@@ -112,12 +129,13 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
   const turnIndex = previous.filter(p => p.botId === botId).length;
   // `script`: an unscripted turn fails loudly, and one-shot entries win over `repeat` ones.
   const script = botPlan.script as ScriptEntry[] | undefined;
-  const own = script ? ownTurnText(prompt) : "";
+  const reads = await readPointed(integration, ownTurnText(prompt));
+  const own = script ? [ownTurnText(prompt), ...reads].join("\n") : "";
   const used = new Set(previous.filter(p => p.botId === botId && p.planKey).map(p => p.planKey as string));
   const matches = (entry: ScriptEntry) => entry.match.every(text => own.includes(text));
   const entry = script && (script.find(e => !e.repeat && !used.has(e.key) && matches(e)) ?? script.find(e => e.repeat && matches(e)));
   if (script && !entry) {
-    appendFileSync(`${planPath}.evidence.jsonl`, JSON.stringify({ botId, turnIndex, threadId: agent.DUSK_THREAD_ID, unplanned: true, resumed, system, prompt }) + "\n");
+    appendFileSync(`${planPath}.evidence.jsonl`, JSON.stringify({ botId, turnIndex, threadId: agent.DUSK_THREAD_ID, unplanned: true, resumed, system, prompt, reads }) + "\n");
     throw new Error(`Unplanned fixture turn for ${botId}: ${own.slice(0, 300)}`);
   }
   const plan: any = entry ?? (basePlan.turns ? basePlan.turns[turnIndex] : basePlan);
@@ -234,6 +252,6 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
       permissionMode: argv.includes("--permission-mode") ? arg("--permission-mode") : undefined,
       restricted: argv.includes("--restricted"), permissionPromptTool: argv.includes("--permission-prompt-tool"),
       snapshotMode: argv.includes("--system-prompt-snapshot") ? arg("--system-prompt-snapshot") : undefined,
-      resumed, system, prompt, evidence, ...(entry ? { planKey: entry.key } : {}), ...(approval ? { approval } : {}), ...(screen ? { screen } : {}), ...launch?.evidence }) + "\n");
+      resumed, system, prompt, evidence, reads, ...(entry ? { planKey: entry.key } : {}), ...(approval ? { approval } : {}), ...(screen ? { screen } : {}), ...launch?.evidence }) + "\n");
   }
 }

@@ -91,12 +91,11 @@ const STATUS_WORDS: Record<string, string> = {
   running: "running",
   needs_input: "waiting on the person",
   waiting: "waiting on its own hand-offs",
-  resume: "wrapping up (its hand-offs settled)",
+  resume: "wrapping up (a hand-off of its own ended)",
   completed: "completed",
   failed: "failed",
   cancelled: "cancelled",
 };
-const RESULT_HEAD = 2_000;
 
 function assignmentLine(a: Json): string {
   const id = typeof a.id === "string" && a.id ? a.id : "?";
@@ -109,20 +108,28 @@ function assignmentLine(a: Json): string {
   return `${id} → ${who}: ${STATUS_WORDS[status] ?? status}${outcome}${detail}`;
 }
 
+function workState(status: unknown): string {
+  if (status === "completed" || status === "failed" || status === "cancelled" || status === "done") return "result_available";
+  return status === "waiting" || status === "resume" ? "waiting_for_children" : "working";
+}
+
 function renderAssignmentStatus(r: Json, id: string): string {
   const raw = jsonRecord(r.assignment) ? r.assignment : r;
   const a: Json = { id, ...raw, botName: raw.botName ?? r.toBotName };
-  const lines = [`Assignment ${assignmentLine(a)}`];
+  const state = workState(a.status);
+  const pending = a.status === "needs_input";
+  const lines = [`Assignment ${assignmentLine(a)}`, `workState: ${state}. hasPendingQuestion: ${pending ? "yes" : "no"}.`];
   const question = typeof a.question === "string" ? a.question.trim() : "";
-  if (question && (a.status === "needs_input" || a.outcome === "needs_input")) {
+  if (question && (pending || a.outcome === "needs_input")) {
     lines.push(`It is parked on a question for the person: ${JSON.stringify(question)}. Nothing moves until the person answers it in that thread; tell them and do not keep checking.`);
   }
+  const report = typeof r.report === "string" ? r.report.trim() : "";
   const result = typeof a.result === "string" ? a.result.trim() : "";
-  if (result) lines.push(`Result${result.length > RESULT_HEAD ? " (first part)" : ""}: ${result.slice(0, RESULT_HEAD)}`);
+  if (report) lines.push(report);
+  else if (result) lines.push(`Result: ${result}`);
   const children = Array.isArray(r.children) ? r.children.filter(jsonRecord) : [];
   if (children.length) lines.push("Its own hand-offs:", ...children.map((child) => `- ${assignmentLine(child)}`));
-  const settled = a.status === "completed" || a.status === "failed" || a.status === "cancelled" || a.status === "done";
-  if (!settled) lines.push("It is not settled. Its result resumes you on its own; do not wait on it in this turn.");
+  if (state !== "result_available") lines.push("Its end wakes you; do not wait on it or poll it.");
   return lines.join("\n");
 }
 
@@ -306,7 +313,6 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const { ok, status, body: r } = await apiResponse(`/api/internal/assignment-status${query.size ? `?${query.toString()}` : ""}`);
     if (!ok) {
       const why = status === 404 ? `No assignment ${id || "(none given)"} is known here: check the id against your coordinate_bots receipt or list_threads.`
-        : status === 403 ? `Assignment ${id} is not this conversation's; only its requester can read it.`
         : String(r.error ?? `HTTP ${status}`);
       return { text: why, isError: true };
     }
@@ -314,7 +320,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const outstanding = Array.isArray(r.outstanding) ? r.outstanding.filter(jsonRecord) : [];
     if (!outstanding.length) return { text: "Nothing outstanding: no assignment of this conversation is still open." };
     return {
-      text: `Outstanding assignments of this conversation (${outstanding.length}):\n${outstanding.map((a) => `- ${assignmentLine(a)}`).join("\n")}\nEach resumes you when it settles; do not wait on them in this turn.`,
+      text: `Outstanding assignments of this conversation (${outstanding.length}):\n${outstanding.map((a) => `- ${assignmentLine(a)}`).join("\n")}\nEach wakes you when it ends; do not wait on them or poll them.`,
     };
   }
   if (name === "list_bots") {
@@ -330,7 +336,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       return `- ${b.name}${role}${about} [id: ${b.id}${b.model ? `, model: ${b.model}` : ""}${r.device ? `, on ${b.device ?? r.device}` : ""}${b.chiefOfStaff === true ? ", Chief of Staff" : ""}${b.runsCommands === false ? ", cannot run code or commands (no computer)" : ""}${state ? `, ${state}` : ""}]`;
     });
     return {
-      text: `Bots you can reach (you can contact any of them):\n${lines.join("\n")}\n\nUse coordinate_bots for concrete work or, with consult: true, for advice, then end your turn. Busy teammates queue and results resume you automatically.`,
+      text: `Bots you can reach (you can contact any of them):\n${lines.join("\n")}\n\nUse coordinate_bots for concrete work or, with consult: true, for advice, then continue other work and end your turn when none is left. Busy teammates queue, and each one's end wakes you.`,
     };
   }
   if (name === "list_rooms") {

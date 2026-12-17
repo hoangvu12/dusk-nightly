@@ -4,7 +4,6 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { request } from "../scripts/mcp-server.ts";
 
-const SETTLED = "Your downstream room requests have settled.";
 
 it("opens threads from a hand-off and from a thread it opened, and refuses the fourth level below the room", async () => {
   const session = await launchVerificationServer(process.env, undefined, undefined, undefined, { scripted: true });
@@ -20,7 +19,7 @@ it("opens threads from a hand-off and from a thread it opened, and refuses the f
     writeFileSync(planPath, JSON.stringify({
       [asker.id]: { script: [
         { key: "J1", match: ["J1-JOB"], steps: [{ arguments: { bot_ids: [books.id], message: "J1-ASK: check each ledger, one thread per ledger" } }], reply: "J1: asked Books." },
-        { key: "J1-DONE", match: [SETTLED, "J1-JOB"], reply: "J1-DONE: Books checked the ledgers." },
+        { key: "J1-DONE", match: ["A room request you sent ended.", "J1-ASK: opened"], reply: "J1-DONE: Books checked the ledgers." },
       ] },
       [books.id]: { script: [
         { key: "J1-ASK", match: ["J1-ASK"], steps: [open("Ledger 1", "J1-SELF: check ledger 1")], reply: "J1-ASK: opened a thread for ledger 1." },
