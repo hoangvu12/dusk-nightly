@@ -462,7 +462,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     if (!path.startsWith("/api/") || !ownerOrAdmin(auth)) return PASS;
     if (!req.headers[THREAD_ROUTED_HEADER] && (await routeByThread(ctx)) !== PASS) return;
     if (req.headers[OWN_ONLY_HEADER]) return PASS;
-    const stored = /^\/api\/attachments\/([\w-]+\.\w+)$/.exec(path)?.[1];
+    const stored = /^\/api\/attachments\/([\w.-]+)$/.exec(path)?.[1];
     if (stored && (method === "GET" || method === "HEAD") && !existsSync(join(ATTACHMENTS_DIR, stored))) return fromHolder(stored, ctx);
     const uploading = method === "POST" && (path === "/api/attachments" || path === "/api/files");
     const uploadFor = uploading || (method === "DELETE" && stored) ? ctx.url.searchParams.get(UPLOAD_THREAD_PARAM) : null;
