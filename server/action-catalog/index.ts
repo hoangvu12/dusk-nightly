@@ -112,6 +112,8 @@ export const NOT_ACTIONS: readonly ({ route: string; reason: string } | { prefix
   { route: "/api/threads/[\\w-]+/messages/[\\w-]+/app", reason: "an MCP App's frame inside the chat" },
   { prefix: "/api/bots/([\\w-]+)/apps/", reason: "an MCP App's frame inside the chat" },
   { prefix: "/api/bots/[\\w-]+/apps/", reason: "an MCP App's frame inside the chat" },
+  { route: "/api/bots/([\\w-]+)/ui-input", reason: "the person's own typing on a UI card, saved as they type" },
+  { route: "/api/bots/[\\w-]+/ui-input", reason: "the person's own typing on a UI card, saved as they type" },
   { route: "/api/bots/([\\w-]+)/intro", reason: "posted by the app after a bot is made" },
   { route: "/api/bots/([\\w-]+)/import-note", reason: "posted by the app after an import" },
   { route: "/api/bots/[\\w-]+/import-note", reason: "posted by the app after an import" },
