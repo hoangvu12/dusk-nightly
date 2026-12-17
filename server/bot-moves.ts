@@ -67,17 +67,18 @@ export function createBotMoves(deps: BotMovesDeps) {
       if (held && held.team.id !== team.id) return { refused: botMoveRefusal(bot)! };
       if (!held && deps.busy(botId)) return { busy: bot.name };
       const off = held?.held ?? [];
-      const next: Held = { team, state: "moving", at: held?.at ?? now(), held: off };
-      deps.store.patchBot(botId, { movedTo: next });
+      let movedTo: Held = { team, state: "moving", at: held?.at ?? now(), held: off };
+      deps.store.patchBot(botId, { movedTo });
       for (const automation of automations(botId)) {
         if (!automation.on) continue;
         // Kept before it is switched off, so a stop half-way still switches it back on.
         if (!off.includes(automation.key)) off.push(automation.key);
-        deps.store.patchBot(botId, { movedTo: { ...next, held: [...off] } });
+        movedTo = { ...movedTo, held: [...off] };
+        deps.store.patchBot(botId, { movedTo });
         await switchTo(automation.key, false);
       }
       cancelWaits(botId);
-      return { movedTo: deps.store.bot(botId)?.movedTo! };
+      return { movedTo };
     },
     /** The move stopped before the bot arrived: it is here again as it was, its automations back on. */
     async release(botId: string): Promise<{ released: true } | { refused: string }> {
@@ -94,12 +95,12 @@ export function createBotMoves(deps: BotMovesDeps) {
       const bot = deps.store.bot(botId);
       const held = bot?.movedTo;
       if (!bot || !held || held.team.id !== team.id) return { refused: "This bot is not moving to that team." };
-      if (held.state !== "moved") {
-        deps.routines()?.removeForBot(botId);
-        cancelWaits(botId);
-        deps.store.patchBot(botId, { movedTo: { ...held, state: "moved", at: now() }, hidden: true });
-      }
-      return { movedTo: deps.store.bot(botId)?.movedTo! };
+      if (held.state === "moved") return { movedTo: held };
+      deps.routines()?.removeForBot(botId);
+      cancelWaits(botId);
+      const movedTo: Held = { ...held, state: "moved", at: now() };
+      deps.store.patchBot(botId, { movedTo, hidden: true });
+      return { movedTo };
     },
   };
 }
