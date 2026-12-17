@@ -68,22 +68,22 @@ function SkillRows({ bot }: { bot: Bot }) {
                       </span>
                     )}
                     {skill.origin !== "native" && (
-                      <>
-                        <RowIconButton
-                          reveal
-                          icon="trash"
-                          data-modal-action={`remove-skill:${skill.name}`}
-                          label={t("botPanel.skills.remove", { name: skill.name })}
-                          disabled={busy}
-                          onClick={() => void remove(skill)}
-                        />
-                        <Toggle
-                          checked={skill.enabled}
-                          disabled={busy}
-                          aria-label={t("botPanel.ui.botSettingsSimpleSkillToggle", { name: skill.name })}
-                          onClick={() => void skills.toggle(skill)}
-                        />
-                      </>
+                      <RowIconButton
+                        reveal
+                        icon="trash"
+                        data-modal-action={`remove-skill:${skill.name}`}
+                        label={t("botPanel.skills.remove", { name: skill.name })}
+                        disabled={busy}
+                        onClick={() => void remove(skill)}
+                      />
+                    )}
+                    {!skill.engineWide && (
+                      <Toggle
+                        checked={skill.enabled}
+                        disabled={busy}
+                        aria-label={t("botPanel.ui.botSettingsSimpleSkillToggle", { name: skill.name })}
+                        onClick={() => void skills.toggle(skill)}
+                      />
                     )}
                   </div>
                 ))}

@@ -23,9 +23,8 @@ export interface ManagedSkill {
   enabled: boolean;
   source: string;
   warnings: string[];
-  /** "imported": one copy brought in from this computer for every bot, switched per bot and never removed from one.
-   * "native": loaded by the bot's engine from a skills folder of its own; changed only there. */
   origin?: "private" | "library" | "imported" | "native";
+  engineWide?: true;
   /** Switched off for going unused; switching it on brings it back. */
   archived?: boolean;
 }
@@ -125,14 +124,6 @@ export function useManagedSkills(bot: Bot) {
     setWorking(skill.name);
     setError("");
     try {
-      if (skill.origin === "library" && skill.enabled) {
-        await api(`/api/skills-library/${encodeURIComponent(skill.name)}`, {
-          method: "PATCH",
-          body: JSON.stringify({ enabled: !skill.enabled }),
-        });
-        await refresh();
-        return;
-      }
       if (!skill.enabled) {
         // Security: a disabled import has not necessarily been reviewed; its integrity-checked bytes need one explicit
         // review before they reach the prompt.
@@ -159,10 +150,10 @@ export function useManagedSkills(bot: Bot) {
     setWorking(skill.name);
     setError("");
     try {
-      await api(skill.origin === "library" ? `/api/skills-library/${encodeURIComponent(skill.name)}` : `/api/bots/${bot.id}/skills/${encodeURIComponent(skill.name)}`, {
-        method: "PATCH",
-        body: JSON.stringify({ enabled: true }),
-      });
+      if (skill.origin === "library") {
+        await api(`/api/skills-library/${encodeURIComponent(skill.name)}`, { method: "PATCH", body: JSON.stringify({ enabled: true }) });
+      }
+      await api(`/api/bots/${bot.id}/skills/${encodeURIComponent(skill.name)}`, { method: "PATCH", body: JSON.stringify({ enabled: true }) });
       setReviewing(null);
       await refresh();
     } catch (cause) {
@@ -586,10 +577,10 @@ export function SkillsSection({ bot }: { bot: Bot }) {
                     )}
                     <div className="mt-0.5 line-clamp-2 text-[12px] text-ink-secondary">{skill.description}</div>
                     <div className="mt-0.5 text-[11px] text-ink-secondary">
-                      {skill.archived ? t("skills.archived.hint") : t("skills.used.hint")}
+                      {skill.engineWide ? t("skills.origin.nativeHint") : skill.archived ? t("skills.archived.hint") : t("skills.used.hint")}
                     </div>
                   </button>
-                  {skill.origin !== "native" && (
+                  {!skill.engineWide && (
                     <Switch
                       checked={skill.enabled}
                       aria-label={`${skill.enabled ? "Disable" : "Enable"} ${skill.name}`}

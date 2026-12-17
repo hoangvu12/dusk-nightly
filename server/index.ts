@@ -9528,7 +9528,7 @@ async function beginTurn(
         ...settingsTurnFields(cfg, shared, DATA_DIR, managedPolicy.restrictsMcp()),
         cwd,
         ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
-        botSettingsFile: botSettingsFile(bot), chatBackups: (why) => chatBackups(quotaSwitchEnabled() ? limitTakeover.backups(bot.id, { instanceId, model }, why === "limit" ? "engine" : "provider", approvalModeFor(liveBot ?? bot), threadId) : startupBackups(ownBackups(), cfg.automaticRecovery), (id) => registry.get(id), engineName, instanceId, policyModelRefusal),
+        botSettingsFile: botSettingsFile(bot), nativeSkillsOff: skillsHost.nativeSkillsOff(bot, threadId, instance), chatBackups: (why) => chatBackups(quotaSwitchEnabled() ? limitTakeover.backups(bot.id, { instanceId, model }, why === "limit" ? "engine" : "provider", approvalModeFor(liveBot ?? bot), threadId) : startupBackups(ownBackups(), cfg.automaticRecovery), (id) => registry.get(id), engineName, instanceId, policyModelRefusal),
       }, route.quickModel ? { model, own: bot.modelSelection, onFallback: () => store.patchMessage(threadId, userMessage.id, { quickModel: undefined }) } : undefined)), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
         await (runningTurnEngines.get(threadId) ?? instance).adapter.interruptTurn(threadId).catch(() => {});
       });
@@ -11474,7 +11474,7 @@ async function runClaimedGroupMemberTurn(
         integrations,
         ...(integrations.browser && browserIsThePlace(roomPlan) ? { preloadBrowserTools: true } : {}),
         ...settingsTurnFields(cfg, shared, DATA_DIR, managedPolicy.restrictsMcp()),
-        botSettingsFile: botSettingsFile(readyBot),
+        botSettingsFile: botSettingsFile(readyBot), nativeSkillsOff: skillsHost.nativeSkillsOff(readyBot, threadId, instance),
         ...(instance.instanceId === readyBot.modelSelection.instanceId
           ? memberTurnSelection(readyBot.modelSelection)
           : { model: instance.models.default }),
@@ -13368,7 +13368,7 @@ ROUTES.push(createBotLifecycleRoutes({
   store, routines: () => routines, interruptAllDirectThreads, cancelDirectTurnDispatch, revokeInternalCapabilitiesForThread,
   activeGroupTurnForBot, cancelGroupTurnOperations, runningTurnInstance, closeOpenApprovals, deleteBotWithLifecycle,
 }));
-ROUTES.push(createBotSkillsRoutes({ store, cfg, listBotSkills, readBotSkillFile, stagedSkillListing, readAppSettings: () => homeSettings.read() }));
+ROUTES.push(createBotSkillsRoutes({ store, cfg, listBotSkills, readBotSkillFile, setBotSkillEnabled: skillsHost.setBotSkillEnabled, stagedSkillListing, readAppSettings: () => homeSettings.read() }));
 ROUTES.push(createEmailRoutes({ service: emailService }), slackHost.routes, messengerHost.routes);
 ROUTES.push(phones.routes);
 ROUTES.push(createSkillShareRoutes({ enabled: () => skillsHost.mode() !== "off", botExists: (id) => Boolean(store.bot(id)),
@@ -13650,7 +13650,7 @@ const duskActions = createDuskActions({ refusal: ownerControl, workspaceMoving: 
     if (kind === "device") return deviceLink.devices().find((device) => device.id === id)?.name;
     return registry.get(id)?.displayName;
   },
-  decided: ({ asked, ...row }) => appendDecision(DATA_DIR, { ...row, decision: asked === "allow" ? "user-approved" : "auto-approved", source: asked === "allow" ? "user" : asked === "allowed-by-full-access" ? "full-access" : "level" }) }); const botSkillManage = createBotSkillManage({ bots: () => store.bots, ownerControl });
+  decided: ({ asked, ...row }) => appendDecision(DATA_DIR, { ...row, decision: asked === "allow" ? "user-approved" : "auto-approved", source: asked === "allow" ? "user" : asked === "allowed-by-full-access" ? "full-access" : "level" }) }); const botSkillManage = createBotSkillManage({ bots: () => store.bots, ownerControl, skills: (bot) => listBotSkills(bot), switchSkill: skillsHost.setBotSkillEnabled });
 // after the save's own reload of cfg, which the same tick finishes
 onConfigSaved(() => { setImmediate(() => settingsSync.touch()); });
 onAccountChoice(() => settingsSync.touch());

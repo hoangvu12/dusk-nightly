@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { BOT_SKILLS_PATH } from "../drivers/agents-skill-tools.ts";
 import type { RosterMember } from "../peer-roster.ts";
 import { PASS } from "../routes/table.ts";
-import { installSkill, listSkills } from "../skills.ts";
+import { installSkill, listSkills, setSkillEnabled } from "../skills.ts";
 import { createBotSkillManage, skillTarget } from "./bot-skill-manage.ts";
 import { CONTROL_REFUSALS, ownerControlRefusal, type ControlTurn } from "./owner-control.ts";
 
@@ -21,7 +21,10 @@ const OWNER_TURN: ControlTurn = {
 };
 
 function call(sender: RosterMember, bots: RosterMember[], body: unknown, turn: ControlTurn = OWNER_TURN) {
-  const manage = createBotSkillManage({ bots: () => bots, ownerControl: (_bot, _thread, writesInstructions) => ownerControlRefusal({ ...turn, writesInstructions: Boolean(writesInstructions) }) });
+  const manage = createBotSkillManage({
+    bots: () => bots, ownerControl: (_bot, _thread, writesInstructions) => ownerControlRefusal({ ...turn, writesInstructions: Boolean(writesInstructions) }),
+    skills: (bot) => listSkills(bot.id), switchSkill: (bot, name, enabled) => setSkillEnabled(bot.id, name, enabled),
+  });
   let answer: { status: number; body: Record<string, unknown> } | null = null;
   const json = ((_res: ServerResponse, status: number, payload: unknown) => {
     answer = { status, body: payload as Record<string, unknown> };
@@ -115,7 +118,7 @@ describe("manage_bot_skills: the internal route", () => {
   });
 
   it("passes other paths through untouched", async () => {
-    const manage = createBotSkillManage<RosterMember>({ bots: () => [], ownerControl: () => null });
+    const manage = createBotSkillManage<RosterMember>({ bots: () => [], ownerControl: () => null, skills: () => [], switchSkill: () => ({ error: "unused" }) });
     const result = await manage.internal({ method: "POST", path: "/api/internal/other", res: {} as ServerResponse, json: (() => {}) as never, botId: "x", threadId: "t", readBody: async () => ({}) });
     expect(result).toBe(PASS);
   });

@@ -114,12 +114,15 @@ export function nativeSkills(
   });
 }
 
-/** Bot Settings → Skills and the `/` menu: always on, and changed only where it lives. */
-export function nativeSkillListing(skill: NativeSkill): SkillListing & { origin: "native" } {
+/** One bot's switch for a skill its engine loads by itself, or "engine-wide" when the engine cannot leave it out for one bot. */
+export type NativeSwitch = "on" | "off" | "engine-wide";
+
+export function nativeSkillListing(skill: NativeSkill, state: NativeSwitch): SkillListing & { origin: "native"; engineWide?: true } {
   return {
     name: skill.name,
     description: skill.description,
-    enabled: true,
+    enabled: state !== "off",
+    ...(state === "engine-wide" ? { engineWide: true as const } : {}),
     editable: false,
     source: skill.source,
     sha256: skill.sha256,

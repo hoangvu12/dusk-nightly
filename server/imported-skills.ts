@@ -17,13 +17,13 @@ import { z } from "zod";
 import { isSkillName } from "../shared/skill-md.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
+import { readSkillChoices, writeSkillChoices, type SkillChoices } from "./skill-choices.ts";
 import { directoryEntryState, entryExistsWithoutFollowing } from "./skill-storage.ts";
 import { INDEX_MAX_BYTES, INDEX_MAX_SKILLS, type SkillListing } from "./skills.ts";
 
 export const IMPORTED_SKILLS_DIR = join(DATA_DIR, "imported-skills");
 /** Beside each bot's own skill state, outside every folder a bot works in. */
 const INDEX_PATH = join(DATA_DIR, "skill-state", "imported-skills.json");
-const choicesPath = (botId: string) => join(DATA_DIR, "skill-state", botId, "imported-skills.json");
 
 const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/);
 const entrySchema = z.object({
@@ -43,9 +43,6 @@ const entrySchema = z.object({
 });
 export type ImportedSkillEntry = z.infer<typeof entrySchema>;
 const indexSchema = z.record(z.string(), entrySchema);
-/** `on` holds the files a person read before switching a flagged skill on, so a copy brought in again is off again. */
-const choicesSchema = z.object({ off: z.array(z.string()), on: z.record(z.string(), sha256Hex).default({}) });
-type Choices = z.infer<typeof choicesSchema>;
 
 /** Every imported skill by name; empty when there are none or the index cannot be trusted. */
 export function readImportedSkills(): Record<string, ImportedSkillEntry> {
@@ -61,14 +58,6 @@ export function readImportedSkills(): Record<string, ImportedSkillEntry> {
 function writeIndex(index: Record<string, ImportedSkillEntry>): void {
   mkdirSync(dirname(INDEX_PATH), { recursive: true, mode: 0o700 });
   writeFileAtomic(INDEX_PATH, `${JSON.stringify(index, null, 2)}\n`, { mode: 0o600 });
-}
-
-function readChoices(botId: string): Choices {
-  try {
-    const parsed = choicesSchema.safeParse(JSON.parse(readFileSync(choicesPath(botId), "utf8")));
-    if (parsed.success) return parsed.data;
-  } catch {}
-  return { off: [], on: {} };
 }
 
 export function readFileNoFollow(path: string): Buffer | null {
@@ -269,7 +258,7 @@ export interface ImportedSkillView {
   file: string;
 }
 
-function enabledFor(name: string, entry: ImportedSkillEntry, choices: Choices): boolean {
+function enabledFor(name: string, entry: ImportedSkillEntry, choices: SkillChoices): boolean {
   if (choices.off.includes(name)) return false;
   return entry.warnings.length === 0 || choices.on[name] === entry.filesSha256;
 }
@@ -291,7 +280,7 @@ export function importedSkillsFor(botId: string, shadowed: ReadonlySet<string>, 
   const index = readImportedSkills();
   const names = Object.keys(index).filter((name) => !shadowed.has(name)).sort();
   if (!names.length) return [];
-  const choices = readChoices(botId);
+  const choices = readSkillChoices(botId);
   return names.flatMap((name) => {
     const entry = index[name]!;
     if (!enabledFor(name, entry, choices) || loadedInPlace(entry, native) || !importedSkillIntact(name, entry)) return [];
@@ -305,7 +294,7 @@ export const IMPORTED_CHANGED_WARNING = "its files changed after it was brought 
 /** Bot Settings → Skills: every imported skill not shadowed by one of the bot's own, with its switch for this bot. */
 export function importedSkillListings(botId: string, shadowed: ReadonlySet<string>): Array<SkillListing & { origin: "imported" }> {
   const index = readImportedSkills();
-  const choices = readChoices(botId);
+  const choices = readSkillChoices(botId);
   return Object.keys(index).filter((name) => !shadowed.has(name)).sort().map((name) => {
     const entry = index[name]!;
     const intact = importedSkillIntact(name, entry);
@@ -341,14 +330,13 @@ export function setImportedSkillEnabled(botId: string, name: string, enabled: bo
   const entry = readImportedSkills()[name];
   if (!entry) return { error: `no skill named "${name}" was brought in from this computer` };
   if (enabled && !importedSkillIntact(name, entry)) return { error: `"${name}" ${IMPORTED_CHANGED_WARNING}` };
-  const choices = readChoices(botId);
+  const choices = readSkillChoices(botId);
   const off = choices.off.filter((other) => other !== name);
   const { [name]: _read, ...on } = choices.on;
-  const next: Choices = enabled
+  const next: SkillChoices = enabled
     ? { off, on: entry.warnings.length ? { ...on, [name]: entry.filesSha256 } : on }
     : { off: [...off, name].sort(), on };
-  mkdirSync(dirname(choicesPath(botId)), { recursive: true, mode: 0o700 });
-  writeFileAtomic(choicesPath(botId), `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  writeSkillChoices(botId, next);
   return importedSkillListings(botId, new Set()).find((skill) => skill.name === name)!;
 }
 

@@ -4,7 +4,7 @@ import type { SkillsLibrarySkillWire } from "../../shared/wire.ts";
 import type { AppConfig } from "../config.ts";
 import { readImportedSkills, setImportedSkillEnabled } from "../imported-skills.ts";
 import { botSkillTemplateSchema } from "../new-bot-defaults.ts";
-import { skillCurator } from "../skill-curator.ts";
+import { skillsOffFor } from "../skill-choices.ts";
 import { fetchSkillFromSource } from "../skill-fetch.ts";
 import { installLibrarySkill, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillEveryBot, setLibrarySkillReviewState, skillsLibraryEnabled } from "../skill-library.ts";
 import {
@@ -18,6 +18,7 @@ export interface BotSkillsRouteDeps {
   store: Store;
   cfg: AppConfig;
   listBotSkills(bot: BotRecord, threadId?: string): SkillListing[];
+  setBotSkillEnabled(bot: BotRecord, name: string, enabled: boolean): SkillListing | { error: string };
   readBotSkillFile(bot: BotRecord, name: string): string | null;
   stagedSkillListing(staged: StagedSkillWrite): Omit<StagedSkillWrite, "files" | "baseSha256" | "baseAppliedStageId">;
   readAppSettings(): Promise<unknown>;
@@ -103,15 +104,9 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       const parsed = z.object({ enabled: z.boolean() }).safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "enabled must be true or false" });
       const bot = store.bot(m[1]);
-      // A skill from this computer that none of the bot's own or library skills shadows: this bot's switch for it.
-      if (bot && listBotSkills(bot).some((skill) => skill.name === m![2] && (skill as { origin?: string }).origin === "imported")) {
-        const result = setImportedSkillEnabled(bot.id, m[2]!, parsed.data.enabled);
-        if ("error" in result) return json(res, 409, { error: result.error });
-        return json(res, 200, { skill: result });
-      }
-      const result = setSkillEnabled(m[1]!, m[2]!, parsed.data.enabled);
-      if ("error" in result) return json(res, 404, { error: result.error });
-      if (parsed.data.enabled) skillCurator.restore(m[1]!, m[2]!);
+      if (!bot) return json(res, 404, { error: "no such bot" });
+      const result = deps.setBotSkillEnabled(bot, m[2]!, parsed.data.enabled);
+      if ("error" in result) return json(res, 409, { error: result.error });
       return json(res, 200, { skill: result });
     }
     if (m && method === "DELETE") {
@@ -138,7 +133,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
           ...(listing.compatibility ? { compatibility: listing.compatibility } : {}),
           warnings: listing.warnings,
           assignedBots: store.bots
-            .filter((bot) => index[listing.name]?.everyBot === true || bot.assignedSkills?.includes(listing.name))
+            .filter((bot) => (index[listing.name]?.everyBot === true || bot.assignedSkills?.includes(listing.name)) && !skillsOffFor(bot.id).has(listing.name))
             .map((bot) => ({ id: bot.id, name: bot.name })),
         }))
         .sort((a, b) => a.name.localeCompare(b.name));

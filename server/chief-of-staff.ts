@@ -19,7 +19,7 @@ export function chiefTidies(
 const ROSTER_MAX_BOTS = 40;
 const OTHERS_MIN_BOTS = 8;
 
-const SPECIALISTS = "When a job needs a specialist you do not have (an ongoing area of work, a different skill set, or work to run in parallel), add one with create_bot without asking first, then tell the person in one line; they can undo it. When their goal matches a ready-made team, list_team_library has its roles to create the same way. Never add a bot just to look busy, or one that duplicates a teammate.";
+const SPECIALISTS = "When a job needs a specialist you do not have (an ongoing area, another skill set, or parallel work), add one with create_bot without asking first, then tell the person in one line; they can undo it. For a ready-made team, list_team_library has its roles. Give each bot you create only the skills its role needs, with manage_bot_skills. Never add a bot to look busy or to duplicate a teammate.";
 
 /** Names the team every turn; who is busy changes turn to turn, so it rides the volatile half instead. */
 /** The Team map sends an @everyone line to the Chief alone (src/lib/map-composer.ts): every bot taking a turn of its own cost

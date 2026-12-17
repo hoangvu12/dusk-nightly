@@ -34,9 +34,16 @@ const bodySchema = z.discriminatedUnion("action", [
   z.object({ action: z.enum(["enable", "disable"]), forBotId: z.string().min(1).max(200).optional(), name: z.string().min(1).max(64) }).strict(),
 ]);
 
-const line = (skill: SkillListing) => `${skill.name} (${skill.enabled ? "on" : "off"}): ${skill.description}`;
+type ListedSkill = SkillListing & { origin?: string };
 
-export function createBotSkillManage<T extends RosterMember>(deps: { bots(): readonly T[]; ownerControl(botId: string, threadId: string, writesInstructions?: boolean): string | null }) {
+const line = (skill: ListedSkill, own: boolean) => `${skill.name} (${skill.enabled ? "on" : "off"}${own ? "" : `, ${skill.origin ?? "library"}`}): ${skill.description}`;
+
+export function createBotSkillManage<T extends RosterMember>(deps: {
+  bots(): readonly T[];
+  ownerControl(botId: string, threadId: string, writesInstructions?: boolean): string | null;
+  skills(bot: T): ListedSkill[];
+  switchSkill(bot: T, name: string, enabled: boolean): SkillListing | { error: string };
+}) {
   return {
     async internal(ctx: {
       method: string; path: string; res: ServerResponse; json: typeof sendJson; botId: string; threadId: string; readBody: () => Promise<unknown>;
@@ -55,14 +62,17 @@ export function createBotSkillManage<T extends RosterMember>(deps: { bots(): rea
       const body = parsed.data;
 
       if (body.action === "list") {
-        const skills = listSkills(target.id);
-        return ctx.json(ctx.res, 200, { text: skills.length ? `${target.name}'s skills:\n${skills.map(line).join("\n")}` : `${target.name} has no skills of its own yet.` });
+        const skills = deps.skills(target);
+        const own = new Set(listSkills(target.id).map((skill) => skill.name));
+        return ctx.json(ctx.res, 200, { text: skills.length ? `${target.name}'s skills:\n${skills.map((skill) => line(skill, own.has(skill.name))).join("\n")}` : `${target.name} has no skills yet.` });
       }
       if (body.action !== "install") {
-        if (!listSkills(target.id).some((skill) => skill.name === body.name)) return ctx.json(ctx.res, 404, { error: `${target.name} has no skill named "${body.name}". List them first.` });
-        const result = setSkillEnabled(target.id, body.name, body.action === "enable");
+        const listed = deps.skills(target).find((skill) => skill.name === body.name);
+        if (body.action === "enable" && listed?.origin === "imported" && !listed.enabled && listed.warnings.length) {
+          return ctx.json(ctx.res, 409, { error: `${body.name} was flagged when it was brought in (${listed.warnings.join("; ")}). The person can read it and switch it on in ${target.name}'s Skills settings. Tell them.` });
+        }
+        const result = deps.switchSkill(target, body.name, body.action === "enable");
         if ("error" in result) return ctx.json(ctx.res, 409, { error: result.error });
-        if (body.action === "enable") skillCurator.restore(target.id, body.name);
         return ctx.json(ctx.res, 200, { text: `${body.name} is now ${result.enabled ? "on" : "off"} for ${target.name}. Tell the person in one line.` });
       }
 

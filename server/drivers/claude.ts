@@ -1048,6 +1048,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // Project-only settings still find the personal memory via ancestors when the bot lives under HOME.
       if (isolated) own.claudeMdExcludes = [join(homedir(), ".claude", "CLAUDE.md")];
       if (hooks) own.hooks = claudeHookSettings(HOOK_HELPER_PATH);
+      if (turn.nativeSkillsOff?.length) own.skillOverrides = Object.fromEntries(turn.nativeSkillsOff.map((name) => [name, "off"]));
       if (turn.guestConfined) own.permissions = GUEST_CLAUDE_PERMISSIONS;
       else {
         const scope = engineReadScope({ dataDir: DATA_DIR, home: homedir(), cwd, botId, threadId, boxed: botBox.enabled(), extraReadable: [...readOnlyBotFolders(cwd), ...lentBotFolders(cwd)] });
@@ -1083,6 +1084,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         secretRun: Boolean(secretRun),
         toolSearch,
         botSettings: createHash("sha256").update(JSON.stringify(botSettings)).digest("hex"),
+        nativeSkillsOff: turn.nativeSkillsOff ?? [],
         // Rotating an account's key/helper must not reuse the old process.
         auth: createHash("sha256").update(JSON.stringify({
           apiKeyHelper: apiKeyHelper ?? null,

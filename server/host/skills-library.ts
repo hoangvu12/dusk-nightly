@@ -8,7 +8,7 @@ import { DATA_DIR, type AppConfig } from "../config.ts";
 import { appendDecision } from "../decision-log.ts";
 import { UNDO_STALE, type DirectApply } from "../direct-apply.ts";
 import {
-  importedSkillListings, importedSkillsFor, importedSkillsPrompt, nativeSkillFolders, readImportedSkillFile, readImportedSkills,
+  importedSkillListings, importedSkillsFor, importedSkillsPrompt, nativeSkillFolders, readImportedSkillFile, readImportedSkills, setImportedSkillEnabled,
   type ImportedSkillView, type SkillTurnEngine,
 } from "../imported-skills.ts";
 import { nativeSkillListing, nativeSkills, readNativeSkillFile } from "../native-skills.ts";
@@ -25,7 +25,9 @@ import {
   updateSharedLearnedSkill,
   type ShareBot,
 } from "../skill-share.ts";
-import { enabledSkillFiles, listSkills, readSkillFile, readSkillReferences, resolveBotSkills, skillsSystemPrompt, type SkillListing } from "../skills.ts";
+import { setSkillOff, skillsOffFor } from "../skill-choices.ts";
+import { skillCurator } from "../skill-curator.ts";
+import { enabledSkillFiles, listSkills, readSkillFile, readSkillReferences, resolveBotSkills, setSkillEnabled, skillsSystemPrompt, type SkillListing } from "../skills.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import { typedWords } from "../typed-sends.ts";
 import { supportsWorkspaceFiles, TASK_WORKSPACES_DIR } from "../workspace.ts";
@@ -85,7 +87,10 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     const own = ownSkills(bot);
     const listed = [...own, ...importedSkillListings(bot.id, new Set(own.map((skill) => skill.name)))];
     const names = new Set(listed.map((skill) => skill.name));
-    return [...listed, ...nativesFor(bot, threadId).filter((skill) => !names.has(skill.name)).map(nativeSkillListing)];
+    const off = skillsOffFor(bot.id);
+    const perBot = deps.instanceOf?.(bot.modelSelection.instanceId)?.driverKind === "claudeAgent";
+    return [...listed, ...nativesFor(bot, threadId).filter((skill) => !names.has(skill.name))
+      .map((skill) => nativeSkillListing(skill, !perBot ? "engine-wide" : off.has(skill.name) ? "off" : "on"))];
   };
   const readBotSkillFile = (bot: BotRecord, name: string): string | null => {
     const own = readSkillFile(bot.id, name);
@@ -118,6 +123,35 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   // The bot record predates awaited setup work; an assignment PUT in that window must still reach this prompt.
   // An empty list, not undefined, while the library is on: every-bot skills still reach a bot with no assignments.
   const liveAssigned = (bot: BotRecord) => store.bot(bot.id)?.assignedSkills ?? bot.assignedSkills ?? [];
+  type Switched = SkillListing | { error: string };
+  type ListedSkill = SkillListing & { origin?: string; engineWide?: true };
+  const relisted = (bot: BotRecord, name: string): Switched =>
+    listBotSkills(store.bot(bot.id) ?? bot).find((skill) => skill.name === name) ?? { error: `${bot.name} has no skill named "${name}"` };
+  const setOwnSkillEnabled = (bot: BotRecord, name: string, enabled: boolean): Switched => {
+    const own = setSkillEnabled(bot.id, name, enabled);
+    if (enabled && !("error" in own)) skillCurator.restore(bot.id, name);
+    return own;
+  };
+  const setNativeSkillEnabled = (bot: BotRecord, skill: ListedSkill, enabled: boolean): Switched => {
+    if (skill.engineWide) return { error: `${bot.name}'s AI loads "${skill.name}" by itself from ${skill.source}, so it stays on for every bot that AI runs; remove it there` };
+    setSkillOff(bot.id, skill.name, !enabled);
+    return relisted(bot, skill.name);
+  };
+  const setLibrarySkillEnabled = (bot: BotRecord, name: string, enabled: boolean, given: boolean): Switched => {
+    const library = skillsLibraryEnabled(cfg) ? listLibrarySkills().find((skill) => skill.name === name) : undefined;
+    if (!given && !(enabled && library)) return { error: `${bot.name} has no skill named "${name}": list its skills first` };
+    if (enabled && library && !library.enabled) return { error: `"${name}" is switched off in the Skills library; a person switches it on there after reading it` };
+    if (!given) store.patchBot(bot.id, { assignedSkills: [...liveAssigned(bot), name] });
+    setSkillOff(bot.id, name, !enabled);
+    return relisted(bot, name);
+  };
+  const setBotSkillEnabled = (bot: BotRecord, name: string, enabled: boolean): Switched => {
+    if (listSkills(bot.id).some((skill) => skill.name === name)) return setOwnSkillEnabled(bot, name, enabled);
+    const listed: ListedSkill | undefined = listBotSkills(bot).find((skill) => skill.name === name);
+    if (listed?.origin === "imported") return setImportedSkillEnabled(bot.id, name, enabled);
+    if (listed?.origin === "native") return setNativeSkillEnabled(bot, listed, enabled);
+    return setLibrarySkillEnabled(bot, name, enabled, Boolean(listed));
+  };
   const conversationSkills = (bot: BotRecord, threadId: string): string[] | undefined =>
     skillsLibraryEnabled(cfg) ? conversationAssignedSkills(bot.id, liveAssigned(bot), conversationStartedAt(threadId)) : undefined;
 
@@ -243,6 +277,14 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     },
     listBotSkills,
     readBotSkillFile,
+    setBotSkillEnabled,
+
+    nativeSkillsOff(bot: BotRecord, threadId: string, instance?: TurnInstance): string[] {
+      const off = skillsOffFor(bot.id);
+      if (!off.size) return [];
+      const own = new Set(listSkills(bot.id).map((skill) => skill.name));
+      return nativesFor(bot, threadId, instance).map((skill) => skill.name).filter((name) => off.has(name) && !own.has(name));
+    },
 
     mode,
 
@@ -295,8 +337,8 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       if (files.size < mentioned.length) add(importsFor(bot, assigned, instance));
       if (files.size < mentioned.length) {
         // A skill switched off on the Skills page stays off, even when the engine holds one of the same name.
-        const switched = new Set([...resolveBotSkills(bot.id, assigned), ...importedSkillListings(bot.id, new Set())]
-          .filter((skill) => !skill.enabled).map((skill) => skill.name));
+        const switched = new Set([...[...resolveBotSkills(bot.id, assigned), ...importedSkillListings(bot.id, new Set())]
+          .filter((skill) => !skill.enabled).map((skill) => skill.name), ...skillsOffFor(bot.id)]);
         add(nativesFor(bot, threadId, instance).filter((skill) => !switched.has(skill.name)));
       }
       return skillCommandTurnText(text, files, typed, ownStart, readingFor(instance) === "tool");

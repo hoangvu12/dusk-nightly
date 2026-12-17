@@ -26,6 +26,7 @@ import { DATA_DIR } from "./config.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { skillCurator, withUsage, type ListedUsage } from "./skill-curator.ts"; import { skillReadingHow, type SkillReading } from "../shared/skill-command.ts";
 import { LEARN_SOURCE_PREFIX } from "./skill-learn.ts";
+import { skillsOffFor } from "./skill-choices.ts";
 import { libraryDescriptionsAt, librarySkillFilePath, listLibrarySkills, type LibrarySkillListing } from "./skill-library.ts";
 import { readManagedLinks, writeManagedLinks } from "./skill-link-registry.ts";
 import { FOLDER_SKILL_SOURCE, folderSkills } from "./skill-folder.ts";
@@ -1314,7 +1315,9 @@ export function resolveBotSkills(botId: string, assignedLibrary: readonly string
   if (assignedLibrary === undefined) return own; // the library is off: no every-bot skills either
   const ownNames = new Set(own.map((skill) => skill.name));
   const assigned = new Set(assignedLibrary);
-  return [...own, ...listLibrarySkills().filter((skill) => (skill.everyBot || assigned.has(skill.name)) && !ownNames.has(skill.name))];
+  const off = skillsOffFor(botId);
+  return [...own, ...listLibrarySkills().filter((skill) => (skill.everyBot || assigned.has(skill.name)) && !ownNames.has(skill.name))
+    .map((skill) => (off.has(skill.name) ? { ...skill, enabled: false } : skill))];
 }
 
 export interface BotSkillWithOrigin extends SkillListing {
