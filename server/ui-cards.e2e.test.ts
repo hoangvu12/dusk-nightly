@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { agentsEnv } from "./testing/mounted-mcp.ts";
 
 const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 
@@ -83,7 +84,7 @@ it("shows a UI card in a bot's own conversation, refuses it in a room, and a tap
     let token = "";
     await expect.poll(() => {
       try {
-        const env = dump().mcpConfig.mcpServers.agents.env;
+        const env = agentsEnv(dump().mcpConfig.mcpServers.agents);
         token = env.DUSK_THREAD_ID === threadId ? env.DUSK_COMMS_TOKEN : "";
       } catch { return false; }
       return Boolean(token);
@@ -266,7 +267,7 @@ it("updates a UI card in place with a higher version, refuses a tap on an older 
     let token = "";
     await expect.poll(() => {
       try {
-        const env = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.agents.env;
+        const env = agentsEnv(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.agents);
         token = env.DUSK_THREAD_ID === bot.threadId ? env.DUSK_COMMS_TOKEN : "";
       } catch { return false; }
       return Boolean(token);
