@@ -1,3 +1,4 @@
+import { KeyRound } from "../icons";
 import { MentionText } from "./MentionText";
 import type { MentionPeer } from "@/lib/mentions";
 import { createContext, useContext, useMemo, useRef, type ReactNode } from "react";
@@ -5,6 +6,7 @@ import { botOpensTo, openBot, openThread, useStore, type Action, type AppState, 
 import { useStoreRef } from "@/state/store-ref";
 import { t } from "@/lib/i18n";
 import { parseBotRefUrl, parseThreadRefUrl, resolveThreadRefAddress, splitThreadRefsForDisplay, type ThreadRefCandidate } from "@/lib/thread-refs";
+import { splitVaultRefs } from "../../shared/vault-ref";
 
 export interface ThreadRefsValue {
   threads: ThreadRefCandidate[];
@@ -123,9 +125,26 @@ export function threadLinkFromProps(props: Record<string, unknown>): { target: T
   };
 }
 
+function VaultRefChip({ name }: { name: string }) {
+  return (
+    <span data-vault-ref={name} title={t("composer.vault.chip", { name })}
+      className="ui-chip max-w-full border border-transparent bg-panel align-middle text-ink-secondary">
+      <KeyRound size={12} aria-hidden="true" />
+      <span className="truncate">{name}</span>
+    </span>
+  );
+}
+
 export function ThreadRefText({ text, peers, everyone = false }: {
   text: string; peers?: readonly MentionPeer[]; everyone?: boolean;
 }) {
+  const spans = useMemo(() => splitVaultRefs(text), [text]);
+  return <>{spans.map((span, index) => span.name
+    ? <VaultRefChip key={index} name={span.name} />
+    : <ThreadRefRuns key={index} text={span.text} peers={peers} everyone={everyone} />)}</>;
+}
+
+function ThreadRefRuns({ text, peers, everyone }: { text: string; peers?: readonly MentionPeer[]; everyone: boolean }) {
   const { threads, currentBotId } = useThreadRefs();
   const spans = useMemo(() => splitThreadRefsForDisplay(text, threads, currentBotId), [text, threads, currentBotId]);
   const plain = (run: string, key: number) =>

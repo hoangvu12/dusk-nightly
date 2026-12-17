@@ -690,8 +690,10 @@ export const Composer = memo(function Composer({
     const next = editFailedComposerSend(draftId, failed); restoreMentionPicks(draftId, failed.mentions); restoreRefPicks(draftId, failed.refs); setCaret(next.length);
     requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.setSelectionRange(next.length, next.length); });
   };
-  const keyGate = useKeyGate({ text, reset: `${threadId}\n${effectiveText}`, messages: group ? undefined : bot?.messages, botName: bot?.name ?? group?.name ?? "",
-    keep: (rest) => { editText(rest); setCaret(rest.length); }, focus: () => requestAnimationFrame(() => inputRef.current?.focus()) }); const clearField = () => { editText(""); setCaret(0); };
+  const keyGate = useKeyGate({ text, clearOnChange: `${threadId}\n${effectiveText}`, messages: group ? undefined : bot?.messages, botName: bot?.name ?? group?.name ?? "", bots: group ? group.memberIds : bot ? [bot.id] : [],
+    keep: (rest) => { editText(rest); setCaret(rest.length); }, landPaste: (pasted, start, end) => landPaste(pasted, start, end, true),
+    replaceInDraft: (key, ref) => { editText(text.replace(key, ref)); editAttachments((prev) => prev.map((one) => one.kind === "paste" && one.text.includes(key) ? { ...pasteAttachment(one.text.replace(key, ref)), id: one.id } : one)); },
+    focus: () => requestAnimationFrame(() => inputRef.current?.focus()) }); const clearField = () => { editText(""); setCaret(0); };
   const send = (followUp: FollowUp | undefined = followUpFor(false)) => {
     if (locked || attachmentPending || unsentUpload) return;
     const chatTarget = group ? (group.dm ? null : { groupId: group.id }) : bot ? { botId: bot.id } : null;
@@ -855,32 +857,27 @@ export const Composer = memo(function Composer({
       return;
     }
     const pasted = e.clipboardData.getData("text/plain");
+    const start = e.currentTarget.selectionStart ?? text.length, end = e.currentTarget.selectionEnd ?? start;
+    if (keyGate.holdsPaste(pasted, start, end) || landPaste(pasted, start, end, false)) e.preventDefault();
+  };
+  const landPaste = (pasted: string, start: number, end: number, typeIn: boolean): boolean => {
     // notes another AI wrote for dusk bot come in, wherever they are pasted, instead of being sent
     if (looksLikeNotes(pasted)) {
-      e.preventDefault();
       takeNotes(pasted, undefined, "paste", group ? null : bot?.id);
-      return;
+      return true;
     }
-    const reference = threadTokenFromPaste(pasted, threads, currentBotId);
-    if (reference) {
-      e.preventDefault();
-      const start = e.currentTarget.selectionStart ?? text.length;
-      const end = e.currentTarget.selectionEnd ?? start;
-      const { lead, trail } = threadTokenSpacing(text, start, end);
-      const token = lead + reference.token + trail;
-      editText(text.slice(0, start) + token + text.slice(end));
-      const at = start + token.length;
+    const reference = threadTokenFromPaste(pasted, threads, currentBotId), spacing = threadTokenSpacing(text, start, end);
+    const typed = reference ? spacing.lead + reference.token + spacing.trail : typeIn && !isLongPaste(pasted) ? pasted : null;
+    if (typed !== null) {
+      editText(text.slice(0, start) + typed + text.slice(end));
+      const at = start + typed.length;
       setCaret(at);
-      requestAnimationFrame(() => {
-        inputRef.current?.focus();
-        inputRef.current?.setSelectionRange(at, at);
-      });
-      return;
+      requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.setSelectionRange(at, at); });
+      return true;
     }
-    if (!isLongPaste(pasted)) return;
-    e.preventDefault(); const same = attachedPaste(attachments, pasted); if (same) return setAttachmentFlash({ id: same.id, at: Date.now() });
-    const start = e.currentTarget.selectionStart;
-    const end = e.currentTarget.selectionEnd;
+    if (!isLongPaste(pasted)) return false;
+    const same = attachedPaste(attachments, pasted);
+    if (same) { setAttachmentFlash({ id: same.id, at: Date.now() }); return true; }
     if (start !== end) {
       editText(`${text.slice(0, start)}${text.slice(end)}`);
       setCaret(start);
@@ -888,12 +885,13 @@ export const Composer = memo(function Composer({
     const file = pastedTextFile(pasted);
     if (!file) {
       editAttachments((prev) => [...prev, pasteAttachment(pasted)]);
-      return;
+      return true;
     }
     changeDraftAttachmentPending(draftId, true);
     void uploadFile(file)
       .catch((error: unknown) => setAttachmentNotice(attachNotice([uploadFailure(t("composer.pastedText"), error)])))
       .finally(() => changeDraftAttachmentPending(draftId, false));
+    return true;
   };
 
   const toggleGoal = () => {

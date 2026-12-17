@@ -34,6 +34,7 @@ describe("a secret the person pasted in their own message", () => {
     expect(valueUnderName("OLD_XACTIONS_TOKEN=abc123", "XACTIONS_TOKEN")).toBeNull();
     expect(valueUnderName("I need the xactions token", "xactions token")).toBeNull();
     expect(valueUnderName("NITTER_URL=https://nitter.example.test", "Nitter access key")).toBeNull();
+    expect(pastedSecret([said("user", "Openrouter key: [OPENROUTER_API_KEY](duskbot://vault/OPENROUTER_API_KEY)")], ["OPENROUTER_API_KEY"])).toBeNull();
     expect(sameSecretName("GOOGLE_CLIENT_SECRET", "Google client ID")).toBe(false);
     expect(sameSecretName("STRIPE_SECRET_KEY", "Stripe publishable key")).toBe(false);
     expect(sameSecretName("API_KEY", "API key")).toBe(true);

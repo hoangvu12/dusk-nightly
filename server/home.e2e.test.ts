@@ -112,8 +112,8 @@ describe("Home and shared settings", () => {
 
   it("reads a shared setting changed on one Device back on another", async () => {
     expect((await addLogin(desktopD, "owner", PASSWORD)).status).toBe(201);
-    const [bot] = (await api<{ bots: Array<{ id: string }> }>(desktopD, "/api/bots")).body.bots;
-    expect((await api(desktopD, "/api/saved-secrets", { method: "POST", body: { label: "Shop API key", bots: [bot!.id], value: SECRET } })).status).toBe(200);
+    const { bot } = (await api<{ bot: { id: string } }>(desktopD, "/api/bots", { method: "POST", body: { name: "Shopper" } })).body;
+    expect((await api(desktopD, "/api/saved-secrets", { method: "POST", body: { label: "Shop API key", bots: [bot.id], value: SECRET } })).status).toBe(200);
     expect((await api(desktopD, "/api/sidebar-sections", { method: "POST", body: { name: "Research" } })).status).toBeLessThan(300);
     expect((await api(desktopD, "/api/mcp/servers", { method: "POST", body: { name: "notes", type: "http", url: "https://notes.example.invalid/mcp", enabled: false } })).status).toBeLessThan(300);
     const order = JSON.stringify(["section:Research", "builtin:bots"]);

@@ -1,9 +1,10 @@
 import { credentialResumeOutcome } from "../../shared/credential-request";
-import { firstCredential } from "../../shared/redact";
+import { credentialName, firstCredential } from "../../shared/redact";
+import { VAULT_SECRET_TARGET } from "../../shared/saved-secrets";
+import { VAULT_REF_ADDRESS, vaultRef } from "../../shared/vault-ref";
+import { sendSealed } from "@/lib/sealed-send";
+import { api } from "@/state/api";
 import type { Message } from "@/state/store";
-
-// Security: a key typed into the composer would be kept in the chat and handed to the engine as written. Sending one
-// takes the person's choice; the safe one moves it into an open Secrets card or out of the words.
 
 export type KeyInSend = { key: string; cardId: string | null };
 
@@ -18,24 +19,44 @@ export function openSecretCard(messages: readonly Message[] | undefined): Messag
   return null;
 }
 
+export function keyIn(text: string, sendsAsIs: ReadonlySet<string> = new Set()): string | null {
+  let rest = text;
+  for (let key = firstCredential(rest); key; key = firstCredential(rest)) {
+    if (!sendsAsIs.has(key)) return key;
+    rest = rest.replace(key, "");
+  }
+  return null;
+}
+
 /** The credential in words about to be sent, with the open Secrets card it belongs in; null when there is none. */
-export function keyInSend(text: string, messages: readonly Message[] | undefined): KeyInSend | null {
-  const key = firstCredential(text);
+export function keyInSend(text: string, messages: readonly Message[] | undefined, sendsAsIs?: ReadonlySet<string>): KeyInSend | null {
+  const key = keyIn(text, sendsAsIs);
   return key ? { key, cardId: openSecretCard(messages)?.id ?? null } : null;
 }
 
-const tidy = (text: string) => text.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+$/gm, "").trim();
-
 /** The words with one credential taken out; any other stays, to be caught by the next send. */
 export function withoutKey(text: string, key: string): string {
-  return tidy(text.replace(key, ""));
+  return text.replace(key, "").replace(/[ \t]{2,}/g, " ").replace(/[ \t]+$/gm, "").trim();
 }
 
-/** The words with every credential taken out. */
-export function withoutKeys(text: string): string {
-  let out = text;
-  for (let key = firstCredential(out); key; key = firstCredential(out)) out = out.replace(key, "");
-  return tidy(out);
+export function maskKey(key: string): string {
+  if (key.startsWith("-----BEGIN")) return `${key.split("\n", 1)[0]} ••••`;
+  return `${key.slice(0, Math.min(8, Math.floor(key.length / 4)))}••••${key.slice(-4)}`;
+}
+
+export function suggestedName(key: string, text: string): string {
+  const base = credentialName(key);
+  const taken = (name: string) => text.includes(`${VAULT_REF_ADDRESS}${encodeURIComponent(name)})`);
+  let name = base;
+  for (let n = 2; taken(name); n++) name = `${base}_${n}`;
+  return name;
+}
+
+export const withVaultRef = (text: string, key: string, name: string): string => text.replace(key, vaultRef(name));
+
+export function storeInVault(name: string, value: string, bots: readonly string[]): Promise<unknown> {
+  return sendSealed("vault.secret", VAULT_SECRET_TARGET(name), { value }, (sealed) =>
+    api("/api/saved-secrets", { method: "POST", body: JSON.stringify({ label: name, bots, sealed }) }));
 }
 
 const offered = new Map<string, string>();

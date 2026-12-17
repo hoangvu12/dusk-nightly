@@ -13,34 +13,36 @@ export const mask = (value: string) => (REDACTION_MARKER.test(value) ? value : `
 // rewrite real code in the transcript, so only shapes that are unmistakably
 // credentials match.
 
-const KEY_PREFIXES: RegExp[] = [
-  /\bom[dg]_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, // desktop device and model-only credentials
-  /\bsk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}/g, // anthropic / openai
-  /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/g, // stripe secret and restricted keys
-  /\bxai-[A-Za-z0-9_-]{20,}/g, // xai (grok)
-  /\bgsk_[A-Za-z0-9]{40,}/g, // groq
-  /\bcsk-[A-Za-z0-9]{32,}/g, // cerebras
-  /\bLLM\|\d{6,}\|[A-Za-z0-9_-]{16,}/g, // meta model api
-  /\bhf_[A-Za-z0-9]{30,}/g, // hugging face
-  /\bpypi-AgE[A-Za-z0-9_-]{82,}/g, // pypi and testpypi api tokens (macaroons)
-  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, // github classic
-  /\bgithub_pat_[A-Za-z0-9_]{20,}/g, // github fine-grained
-  /\bgl(?:pat|dt|rtr?)-[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]+)*/g, // gitlab personal, deploy and runner tokens (routable ones carry .-parts)
-  /\bxox[abposr]-[A-Za-z0-9-]{20,}/g, // slack
-  /\bxapp-\d-[A-Za-z0-9-]{20,}/g, // slack app-level (socket mode) tokens
-  /\bxoxe-\d-[A-Za-z0-9-]{20,}/g, // slack configuration refresh tokens
-  /\bAKIA[0-9A-Z]{16}\b/g, // aws access key id
-  /\bAIza[0-9A-Za-z_-]{30,}/g, // google api key
-  /\bnpm_[A-Za-z0-9]{20,}/g, // npm
-  /\bwhsec_[A-Za-z0-9_-]{20,}/g, // webhook secrets, alone or in an automation's address
-  /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, // sendgrid api keys
-  /\bbak_[A-Za-z0-9_-]{20,}/g, // Bot API keys
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, // jwt
-  /\bdusk_sess_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, // this app's workspace session (server/sessions.ts)
-  /\bdusk_tick_[A-Za-z0-9_-]{32}(?![A-Za-z0-9_-])/g, // a single-use stream ticket
-  /\bomb_pair_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, // a pairing credential (apps/companion devices)
+const KEY_SHAPES: Array<[RegExp, string]> = [
+  [/\bom[dg]_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, "DUSK_DEVICE_KEY"],
+  [/\bsk-ant-[A-Za-z0-9_-]{12,}/g, "ANTHROPIC_API_KEY"],
+  [/\bsk-or-[A-Za-z0-9_-]{13,}/g, "OPENROUTER_API_KEY"],
+  [/\bsk-(?!ant-|or-)(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}/g, "OPENAI_API_KEY"],
+  [/\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/g, "STRIPE_SECRET_KEY"],
+  [/\bxai-[A-Za-z0-9_-]{20,}/g, "XAI_API_KEY"],
+  [/\bgsk_[A-Za-z0-9]{40,}/g, "GROQ_API_KEY"],
+  [/\bcsk-[A-Za-z0-9]{32,}/g, "CEREBRAS_API_KEY"],
+  [/\bLLM\|\d{6,}\|[A-Za-z0-9_-]{16,}/g, "LLAMA_API_KEY"],
+  [/\bhf_[A-Za-z0-9]{30,}/g, "HF_TOKEN"],
+  [/\bpypi-AgE[A-Za-z0-9_-]{82,}/g, "PYPI_TOKEN"],
+  [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, "GITHUB_TOKEN"],
+  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, "GITHUB_TOKEN"],
+  [/\bgl(?:pat|dt|rtr?)-[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]+)*/g, "GITLAB_TOKEN"], // gitlab personal, deploy and runner tokens (routable ones carry .-parts)
+  [/\bxox[abposr]-[A-Za-z0-9-]{20,}/g, "SLACK_TOKEN"],
+  [/\bxapp-\d-[A-Za-z0-9-]{20,}/g, "SLACK_APP_TOKEN"],
+  [/\bxoxe-\d-[A-Za-z0-9-]{20,}/g, "SLACK_TOKEN"],
+  [/\bAKIA[0-9A-Z]{16}\b/g, "AWS_ACCESS_KEY_ID"],
+  [/\bAIza[0-9A-Za-z_-]{30,}/g, "GOOGLE_API_KEY"],
+  [/\bnpm_[A-Za-z0-9]{20,}/g, "NPM_TOKEN"],
+  [/\bwhsec_[A-Za-z0-9_-]{20,}/g, "WEBHOOK_SECRET"],
+  [/\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, "SENDGRID_API_KEY"],
+  [/\bbak_[A-Za-z0-9_-]{20,}/g, "DUSK_BOT_API_KEY"],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "ACCESS_TOKEN"],
+  [/\bdusk_sess_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, "DUSK_SESSION"],
+  [/\bdusk_tick_[A-Za-z0-9_-]{32}(?![A-Za-z0-9_-])/g, "DUSK_TICKET"],
+  [/\bomb_pair_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, "DUSK_PAIRING_KEY"],
 ];
-const KEY_PREFIX_TESTS = KEY_PREFIXES.map((re) => new RegExp(re.source));
+const KEY_PREFIX_TESTS = KEY_SHAPES.map(([re]) => new RegExp(re.source));
 const PRIVATE_KEY_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 
 /** Only shapes that are unmistakably a credential (a provider's key prefix, a private key block), never a name or a
@@ -58,6 +60,11 @@ export function firstCredential(text: string): string | null {
     if (found && (!first || found.index < first.index)) first = found;
   }
   return first?.[0] ?? null;
+}
+/** The name a credential `firstCredential` found usually goes by: OPENROUTER_API_KEY for sk-or-…, GITHUB_TOKEN for ghp_…. */
+export function credentialName(credential: string): string {
+  if (PRIVATE_KEY_BLOCK.test(credential)) return "PRIVATE_KEY";
+  return KEY_SHAPES.find(([re]) => new RegExp(re.source).exec(credential)?.index === 0)![1];
 }
 const BEARER = /(\bBearer\s+)([A-Za-z0-9._~+/=-]{12,})/g;
 /** `Authorization: Basic dXNlcjpwYXNz`: the base64 is `user:password` in the clear. Only after an
@@ -112,7 +119,7 @@ export function redactSecretsInText(text: string): string {
   let out = held;
   out = out.replace(PEM_BLOCK, (_m, open: string, body: string, close: string) => `${open}\n${mask(body.trim())}\n${close}`);
   out = out.replace(PAIR_LINK, (link) => link.replace(PAIR_LINK_VALUE, (_m, lead: string, value: string) => `${lead}${mask(value)}`));
-  for (const re of KEY_PREFIXES) out = out.replace(re, (m) => mask(m));
+  for (const [re] of KEY_SHAPES) out = out.replace(re, (m) => mask(m));
   out = out.replace(BEARER, (_m, lead: string, tok: string) => `${lead}${mask(tok)}`);
   out = out.replace(BASIC_AUTH, (_m, lead: string, creds: string) => `${lead}${mask(creds)}`);
   out = out.replace(KEY_VALUE, (_m, key: string, sep: string, quote: string, value: string) => `${key}${sep}${quote}${mask(value)}${quote}`);

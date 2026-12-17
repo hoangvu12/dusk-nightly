@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
+import { VAULT_SECRET_TARGET } from "../shared/saved-secrets.ts";
 import { fingerprint } from "./cloud-send-verify.ts";
 import type { CardSealer } from "./card-seal.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -28,7 +29,6 @@ export interface VaultSources {
 }
 
 const ID = /^[\w-]{1,128}$/u;
-export const VAULT_SECRET_TARGET = (label: string): string[] => [label.trim().toLowerCase()];
 export const CARD_FILE_TARGET = (file: { bot: string; thread: string; card: string }): string[] => [file.bot, file.thread, file.card];
 
 /** A saved secret's check key: its label, which a Vault holds once whatever its case, hashed so no label shows. */

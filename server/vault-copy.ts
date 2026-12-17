@@ -4,13 +4,15 @@
 import { z } from "zod";
 
 import type { LoginBots } from "../shared/logins.ts";
+import { VAULT_SECRET_TARGET, type SavedSecretSummary } from "../shared/saved-secrets.ts";
 import type { CardSealer } from "./card-seal.ts";
+import { HomeOffline } from "./home/vault.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { totpAddress, type HandedLogin } from "./login-handoff.ts";
 import type { LoginStore } from "./login-store.ts";
 import { unsealFields } from "./sealed-fields.ts";
 import { SavedSecretsUnavailable, type SavedSecretStore } from "./saved-secrets.ts";
-import { VAULT_SECRET_TARGET, type HandedVaultSecret } from "./vault-move.ts";
+import type { HandedVaultSecret } from "./vault-move.ts";
 import { PASS, type RouteHandler } from "./routes/table.ts";
 
 const ID = /^[\w-]{1,128}$/u;
@@ -72,12 +74,14 @@ export function exportVaultCopy(deps: {
 
 /**
  *   POST /api/vault-copy/export  { logins?, secrets?, onePassword? }  the chosen items with their values
- *   POST /api/saved-secrets      { label, bots, sealed }              keep one copied secret
+ *   POST /api/saved-secrets      { label, bots, sealed }              keep one copied or pasted secret, in Home's Vault
  * A Team Cloud has neither.
  */
 export function createVaultCopyRoutes(deps: {
   logins: Pick<LoginStore, "get" | "onePasswordToken" | "onePasswordGrants">;
-  secrets: Pick<SavedSecretStore, "list" | "movable" | "adopt">;
+  secrets: Pick<SavedSecretStore, "list" | "movable">;
+  /** Keeps a secret in the Vault on Home; HomeOffline while Home can't be reached. */
+  keep(secret: { label: string; bots: string[]; value: string }): Promise<SavedSecretSummary>;
   sealer: CardSealer;
   botExists(id: string): boolean;
   /** The person's own place, answering the person: a Cloud home, or a server of one person's own from their session. */
@@ -110,8 +114,9 @@ export function createVaultCopyRoutes(deps: {
       const value = typeof opened.body.value === "string" ? opened.body.value : "";
       if (!value || Buffer.byteLength(value) > 4_096) return json(res, 400, { error: "The sealed value is not valid." });
       try {
-        return json(res, 200, { secret: deps.secrets.adopt({ label, bots, value }) });
+        return json(res, 200, { secret: await deps.keep({ label, bots, value }) });
       } catch (error) {
+        if (error instanceof HomeOffline) return json(res, 503, { error: error.message, code: "home_offline" });
         if (error instanceof SavedSecretsUnavailable) return json(res, 503, { error: error.message });
         console.warn(`vault copy: a secret could not be kept: ${error instanceof Error ? error.name : "error"}`);
         return json(res, 500, { error: "This place could not keep that secret safely." });

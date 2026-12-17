@@ -90,6 +90,13 @@ describe("ThreadRefText", () => {
     expect(inProvider(createElement(ThreadRefText, { text: "see [Gone](duskbot://thread/dead?bot=scout)" })))
       .toBe("see [Gone](duskbot://thread/dead?bot=scout)");
   });
+
+  it("shows a key stored in the Vault as a chip with its name, threads beside it still linked", () => {
+    const markup = inProvider(createElement(ThreadRefText, { text: "use [OPENROUTER_API_KEY](duskbot://vault/OPENROUTER_API_KEY) for #QA PR 245" }));
+    expect(markup).toMatch(/^use <span data-vault-ref="OPENROUTER_API_KEY" title="Stored in the vault as OPENROUTER_API_KEY"[^>]*>.*OPENROUTER_API_KEY<\/span><\/span> for /u);
+    expect(markup).not.toContain("duskbot://vault");
+    expect(markup).toContain('data-thread-link="qa-245"');
+  });
 });
 
 describe("ThreadLink", () => {

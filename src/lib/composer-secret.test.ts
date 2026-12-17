@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { Message } from "@/state/store";
-import { keyInSend, offerToSecretCard, openSecretCard, takeOfferedSecret, watchOfferedSecrets, withoutKeys } from "./composer-secret";
+import { keyInSend, maskKey, offerToSecretCard, openSecretCard, suggestedName, takeOfferedSecret, watchOfferedSecrets } from "./composer-secret";
 
 const KEY = "sk-ant-ZZtestFAKE0123456789";
 const card = (id: string, secret: Partial<NonNullable<Message["secret"]>> = {}): Message =>
@@ -26,10 +26,25 @@ describe("openSecretCard", () => {
   });
 });
 
-describe("withoutKeys", () => {
-  it("takes every key out and keeps the rest of the words", () => {
-    expect(withoutKeys(`here is the key ${KEY} and ${KEY} again`)).toBe("here is the key and again");
-    expect(withoutKeys(KEY)).toBe("");
+describe("keyInSend past keys the person chose to send as they are", () => {
+  it("finds the next key, and none once each is chosen", () => {
+    const other = "ghp_FAKEFAKEFAKEFAKEFAKE0123";
+    expect(keyInSend(`${KEY} ${other}`, [], new Set([KEY]))?.key).toBe(other);
+    expect(keyInSend(`${KEY} ${other}`, [], new Set([KEY, other]))).toBeNull();
+  });
+});
+
+describe("the Vault dialog's key and name", () => {
+  it("shows a key's first few and last four characters, and a private key only by its header", () => {
+    expect(maskKey("ghp_FAKEFAKEFAKEFAKEFAKEFAKEFAKE1234abcd")).toBe("ghp_FAKE••••abcd");
+    expect(maskKey("AKIAFAKEFAKEFAKE1234")).toBe("AKIAF••••1234");
+    expect(maskKey("-----BEGIN OPENSSH PRIVATE KEY-----\nFAKE\n-----END OPENSSH PRIVATE KEY-----")).toBe("-----BEGIN OPENSSH PRIVATE KEY----- ••••");
+  });
+
+  it("suggests the name a key goes by, numbered when the message already names one stored under it", () => {
+    expect(suggestedName("ghp_FAKEFAKEFAKEFAKEFAKE0123", "")).toBe("GITHUB_TOKEN");
+    expect(suggestedName("sk-or-v1-FAKEFAKEFAKEFAKE0123", "a [OPENROUTER_API_KEY](duskbot://vault/OPENROUTER_API_KEY) and")).toBe("OPENROUTER_API_KEY_2");
+    expect(suggestedName(KEY, "")).toBe("ANTHROPIC_API_KEY");
   });
 });
 
