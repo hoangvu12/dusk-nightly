@@ -7,9 +7,8 @@ type BackgroundFlag = "--tools" | "--no-session-persistence" | "--strict-mcp-con
 
 export const BACKGROUND_CALL_TIMEOUT_MS = 60_000;
 
-/** None of the person's hooks, and no extended thinking on Haiku. Claude CLI 2.1.303: only alwaysThinkingEnabled keeps
- * Haiku 5.5 from thinking; MAX_THINKING_TOKENS=0 still left it thinking on about half the calls, and any --effort turns
- * thinking back on. */
+/** Claude CLI 2.1.303: only alwaysThinkingEnabled keeps Haiku 5.5 from thinking; MAX_THINKING_TOKENS=0 still left it
+ * thinking on about half the calls, and any --effort turns thinking back on. */
 function backgroundSettings(model: string): string {
   return JSON.stringify(/haiku/i.test(model) ? { alwaysThinkingEnabled: false, disableAllHooks: true } : { disableAllHooks: true });
 }

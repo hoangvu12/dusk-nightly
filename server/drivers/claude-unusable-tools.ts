@@ -3,11 +3,18 @@
 // ScheduleWakeup paces a /loop, where a bot has wait_until; ReportFindings draws in a host UI there is none of; ListAgents
 // lists this machine's other Claude sessions. An engine or a guest turn that lists its own tools has left them out already,
 // and a bot that inherits this machine's setup keeps them.
-// Claude Code 2.1.351 also lists tools that shadow a bot's own: AskUserQuestion (4,639 chars) beside dusk's ask_user,
-// CronCreate/CronDelete/CronList beside trigger, SendMessage beside send_message, PushNotification beside message_person.
-// Monitor watches background tasks a turn turns off, and plan mode and worktrees are coding-session steps.
-export const BUILT_INS_NO_BOT_CAN_USE = ["Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents",
-  "AskUserQuestion", "CronCreate", "CronDelete", "CronList", "SendMessage", "PushNotification", "Monitor", "EnterPlanMode", "ExitPlanMode", "EnterWorktree"] as const;
+const TERMINAL_ONLY = ["Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents"];
+const CODING_SESSION_ONLY = ["Monitor", "EnterPlanMode", "ExitPlanMode", "EnterWorktree"];
+const SHADOWED_BY_BOT_TOOL: Record<string, string> = {
+  AskUserQuestion: "ask_user",
+  CronCreate: "trigger",
+  CronDelete: "delete_trigger",
+  CronList: "trigger_info",
+  SendMessage: "send_message",
+  PushNotification: "message_person",
+};
+
+export const BUILT_INS_NO_BOT_CAN_USE: readonly string[] = [...TERMINAL_ONLY, ...Object.keys(SHADOWED_BY_BOT_TOOL), ...CODING_SESSION_ONLY];
 
 export function unusableBuiltIns(turn: { isolated: boolean; listsTools: boolean; guest: boolean }): readonly string[] {
   return turn.isolated && !turn.listsTools && !turn.guest ? BUILT_INS_NO_BOT_CAN_USE : [];
