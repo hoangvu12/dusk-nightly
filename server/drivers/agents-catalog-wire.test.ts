@@ -80,25 +80,25 @@ const FULL = "skills+voice+x+team";
 
 /** Bytes when the budget was last set; a profile may move at most 2% either way (lower it to lock in a win). */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 83764,
-  "voice": 84542,
-  "skills": 87000,
-  "skills+voice": 87778,
-  "non-chief": 75483,
-  "voice+non-chief": 76261,
-  "skills+non-chief": 78719,
-  "skills+voice+non-chief": 79497,
-  "skills+voice+cloud-home": 86670,
-  "skills+voice+non-chief+cloud-home": 78389,
-  "skills+voice+x": 98413,
-  "skills+voice+x+team": 98829,
-  "skills+skill-reader": 87416,
-  "default+legacy-switches": 83764,
-  "default+dusk": 84415,
-  "skills+voice+dusk": 88429,
-  "default+no-computer-pick": 82323,
-  "default+room": 69100,
-  "non-chief+room": 60819,
+  "default": 85843,
+  "voice": 86621,
+  "skills": 89079,
+  "skills+voice": 89857,
+  "non-chief": 77562,
+  "voice+non-chief": 78340,
+  "skills+non-chief": 80798,
+  "skills+voice+non-chief": 81576,
+  "skills+voice+cloud-home": 88749,
+  "skills+voice+non-chief+cloud-home": 80468,
+  "skills+voice+x": 100492,
+  "skills+voice+x+team": 100908,
+  "skills+skill-reader": 89495,
+  "default+legacy-switches": 85843,
+  "default+dusk": 86494,
+  "skills+voice+dusk": 90508,
+  "default+no-computer-pick": 84402,
+  "default+room": 69389,
+  "non-chief+room": 61108,
 };
 
 const RPC_PREFIX = '{"jsonrpc":"2.0","id":1,"result":';
@@ -210,12 +210,11 @@ describe("agents proxy tools/list golden", () => {
     }
   });
 
-  it("gives every turn the one teamwork surface, with start_thread on the bot itself and only in a room", () => {
+  it("gives every turn the one teamwork surface, with start_thread on the bot itself", () => {
     type SchemaTool = Tool & { description: string; inputSchema: { properties: Record<string, { enum?: string[]; description?: string }> } };
     for (const [name, wire] of Object.entries(wires)) {
       const tools = new Map((toolsOf(wire) as SchemaTool[]).map((tool) => [tool.name, tool]));
-      const inRoom = PROFILES[name]!.env.DUSK_ROOM === "1";
-      for (const tool of TEAMWORK_TOOLS) expect(tools.has(tool), `${name}: ${tool}`).toBe(tool !== "start_thread" || inRoom);
+      for (const tool of TEAMWORK_TOOLS) expect(tools.has(tool), `${name}: ${tool}`).toBe(true);
       for (const alias of ["delegate_bot", "ask_bot", "send_to_bot", "check_delegation", "wait_delegation"]) expect(tools.has(alias), `${name}: ${alias}`).toBe(false);
       expect(JSON.stringify([...tools.values()])).not.toMatch(/Deprecated alias|works for this release/);
       const coordinate = tools.get("coordinate_bots")!.inputSchema.properties;
@@ -224,7 +223,7 @@ describe("agents proxy tools/list golden", () => {
       expect(coordinate.thread!.enum).toBeUndefined();
       expect(coordinate.reply!.enum).toEqual(["resume", "none"]);
       expect(Object.keys(tools.get("assignment_status")!.inputSchema.properties)).toEqual(["id", "wait_ms"]);
-      if (inRoom) expect(tools.get("start_thread")!.inputSchema.properties.bot_id).toBeUndefined();
+      expect(tools.get("start_thread")!.inputSchema.properties.bot_id).toBeUndefined();
       expect(wire).not.toMatch(/Brief synchronous consultation|DEFAULT FOR ASSIGNING WORK|BLOCKING status tool/);
     }
   });
@@ -311,7 +310,7 @@ describe("agents proxy tools/list golden", () => {
     const names = (name: string) => toolsOf(wires[name]!).map((tool) => tool.name);
     expect(names("default+no-computer-pick")).toEqual(names("default").filter((tool) => tool !== "select_computer"));
     for (const name of ["default", "non-chief"]) {
-      expect(names(`${name}+room`).filter((tool) => tool !== "start_thread"), name).toEqual(names(name).filter((tool) => !["select_computer", "connect_ai_key", "manage_dusk", "dusk_action", "manage_bot_skills", "show_widget", "show_html", "show_products", "show_ui", "react", "wait_until", "list_waits", "cancel_wait", "background_job"].includes(tool)));
+      expect(names(`${name}+room`), name).toEqual(names(name).filter((tool) => !["select_computer", "connect_ai_key", "manage_dusk", "dusk_action", "manage_bot_skills", "show_widget", "show_html", "show_products", "show_ui", "react", "wait_until", "list_waits", "cancel_wait", "background_job"].includes(tool)));
       expect(names(`${name}+room`), name).toContain("start_thread");
     }
     for (const [name, profile] of Object.entries(PROFILES)) {

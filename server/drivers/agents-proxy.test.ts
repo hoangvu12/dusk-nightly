@@ -685,6 +685,7 @@ describe("agents-proxy MCP surface", () => {
       "select_computer",
       "list_threads",
       "close_thread",
+      "start_thread",
       "vm_exec",
       "attach_file",
       "show_widget",
@@ -1028,14 +1029,15 @@ describe("agents-proxy MCP surface", () => {
     expect(postCalls).toBe(before + 4);
   });
 
-  it("start_thread: a job on yourself, naming no bot, and the teammate case pointed at coordinate_bots", async () => {
-    expect((await rpc("tools/list")).result.tools.map((tool: { name: string }) => tool.name)).not.toContain("start_thread");
-    const list = await roomRpc("tools/list");
-    const start = list.result.tools.find((tool: { name: string }) => tool.name === "start_thread");
-    expect(start.inputSchema.required).toEqual(["title", "message"]);
-    expect(Object.keys(start.inputSchema.properties)).toEqual(["title", "message", "folder", "model_selection"]);
-    expect(start.description).toContain("Open a separate job on yourself");
-    expect(start.description).toContain('use coordinate_bots for teammates (thread "new" opens a fresh thread on them)');
+  it("start_thread: a thread on yourself from any conversation, naming no bot, and the teammate case pointed at coordinate_bots", async () => {
+    for (const list of [await rpc("tools/list"), await roomRpc("tools/list")]) {
+      const start = list.result.tools.find((tool: { name: string }) => tool.name === "start_thread");
+      expect(start.inputSchema.required).toEqual(["title", "message"]);
+      expect(Object.keys(start.inputSchema.properties)).toEqual(["title", "message", "folder", "model_selection"]);
+    }
+    const start = (await roomRpc("tools/list")).result.tools.find((tool: { name: string }) => tool.name === "start_thread");
+    expect(start.description).toContain("Open a thread of your own under this conversation");
+    expect(start.description).toContain("For a teammate, use coordinate_bots instead.");
     expect(start.description).toContain("do not retry it");
     expect(start.description).not.toMatch(/\b(delegate_bot|ask_bot)\b/);
   });
@@ -1065,7 +1067,7 @@ describe("agents-proxy MCP surface", () => {
     const running = await roomCall("start_thread", { title: "QA: PR #1", message: "Review the login fix." });
     expect(running.result.isError).toBeFalsy();
     expect(running.result.content[0].text).toContain("Opened thread #QA: PR #1 on yourself [thread id: thread-new]");
-    expect(running.result.content[0].text).toContain("running now, apart from this room, and its result posts here in the room");
+    expect(running.result.content[0].text).toContain("It is running now. Its result comes back here and resumes you");
     expect(lastThreadBody).toEqual({
       fromBotId: "bot-asker",
       fromThreadId: "thread-asker-routine",
@@ -1076,7 +1078,7 @@ describe("agents-proxy MCP surface", () => {
     threadResponse = { threadId: "thread-two", title: "QA: PR #2", botId: "bot-asker", botName: "Asker", self: true, state: "queued", position: 2, limit: 3 };
     const queued = await roomCall("start_thread", { title: "QA: PR #2", message: "Review the signup fix.", folder: "QA" });
     expect(queued.result.content[0].text).toContain("2nd in line");
-    expect(queued.result.content[0].text).toContain("Its result posts here in the room");
+    expect(queued.result.content[0].text).toContain("Its result comes back here and resumes you");
     expect(lastThreadBody.folder).toBe("QA");
     expect(lastThreadBody.toBotId).toBeUndefined();
     threadResponse = { threadId: "thread-three", title: "QA: PR #3", botId: "bot-asker", botName: "Asker", self: true, state: "failed", error: "provider unavailable" };

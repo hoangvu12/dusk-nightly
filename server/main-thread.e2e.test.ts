@@ -48,9 +48,12 @@ it("stamps askedAt where a person writes, never for a routine, a webhook, start_
     const { bot: teammate } = await cli("new-bot", "--name", "Teammate");
     writeFileSync(join(dataDir, "room-plan.json"), JSON.stringify({
       [bot.id]: { turns: [
-        { steps: [{ tool: "start_thread", arguments: { title: "Own chat job", message: "Check it apart." }, expectError: true }], reply: "Did it here instead." },
+        { steps: [{ tool: "start_thread", arguments: { title: "Own chat job", message: "Check it apart." } }], reply: "Opened a job." },
+        { reply: "Own chat job checked." },
+        { reply: "Read the job's result." },
         { steps: [{ tool: "start_thread", arguments: { title: "Side job", message: "Check the side job." } }], reply: "Opened a side job." },
         { reply: "Side job checked." },
+        { reply: "Read the side job's result." },
         { reply: "Relayed line handled." },
         { reply: "Routine report." },
         { reply: "Webhook handled." },
@@ -62,14 +65,15 @@ it("stamps askedAt where a person writes, never for a routine, a webhook, start_
     }));
     const first = bot.activeTaskId as string;
     await cli("send", "--bot", bot.id, "--task", first, "--text", "Open a side job.");
-    await replied(bot.id, first, "Did it here instead.");
+    await replied(bot.id, first, "Read the job's result.");
     const asked = stamps(bot.id);
     expect(asked).toEqual({ [first]: expect.any(Number) });
-    // only a room's thread opens a job on the bot
+    expect(await thread(bot.id, "Own chat job")).toMatchObject({ background: true, openedBy: { botId: bot.id, threadId: first } });
     const { channel: room } = await cli("new-channel", "--name", "Desk", "--members", bot.id);
     await cli("send-channel", "--channel", room.id, "--text", "Open a side job.");
     const side = await thread(bot.id, "Side job");
     await replied(bot.id, side.threadId, "Side job checked.");
+    await replied(bot.id, room.activeTaskId, "Read the side job's result.");
     expect(stamps(bot.id)).toEqual(asked);
     expect(side).toMatchObject({ background: true, openedBy: { botId: bot.id, threadId: room.activeTaskId } });
 
@@ -126,6 +130,7 @@ it("moves no main thread for a teammate's work or results; results are news wher
           steps: [{ tool: "start_thread", arguments: { title: "Side job", message: "Ask Teammate to check the books." } }], reply: "Opened a side job." },
         { key: "ask", match: ["Ask Teammate to check the books."], steps: [{ arguments: { bot_ids: [teammate.id], message: "BOOKS: check the books." } }], reply: "Asked Teammate." },
         { key: "review", match: ["Your downstream room requests have settled."], reply: "Side job done: the books balance." },
+        { key: "back", match: ["#Side job finished"], reply: "Read the side job's result." },
       ] },
       [teammate.id]: { script: [
         { key: "books", match: ["BOOKS: check the books."], reply: "The books balance." },
@@ -149,10 +154,9 @@ it("moves no main thread for a teammate's work or results; results are news wher
     expect((await wire(asker.id)).mainThreadId).toBe(asker.activeTaskId);
     expect((await wire(teammate.id)).mainThreadId).toBe(teammate.activeTaskId);
     expect((await wire(chief.id)).mainThreadId).toBe(chief.activeTaskId);
-    // the job works apart, never unread itself: its result is news in the room that opened it
     expect((await tasks(asker.id)).find((task) => task.threadId === side.threadId)).toMatchObject({ background: true, unread: false });
-    await expect.poll(async () => ((await api("GET", `/api/threads/${room.activeTaskId}/messages?limit=50`)).messages as any[])
-      .some((line) => line.automation?.trigger === "thread" && line.automation.executionThreadId === side.threadId && line.text === "Side job done: the books balance."), { timeout: 20_000 }).toBe(true);
+    await expect.poll(async () => said(room.activeTaskId), { timeout: 20_000 })
+      .toEqual(expect.arrayContaining([expect.stringMatching(new RegExp(`^relayed: #Side job finished \\[thread id: ${side.threadId}\\]:\\n\\n[\\s\\S]*Side job done: the books balance\\.$`)), "Read the side job's result."]));
   } finally {
     await fixture.close();
   }
@@ -202,7 +206,9 @@ it("keeps the person's own chat main after they open and write in a thread the b
       [bot.id]: { turns: [
         { steps: [{ tool: "start_thread", arguments: { title: "Fix the login bug", message: "Fix the login bug." } }], reply: "Opened a new session for it." },
         { reply: "Looking into the login bug." },
+        { reply: "Read the thread's result." },
         { reply: "Done with the login bug." },
+        { reply: "Read the thread's new result." },
         { reply: "Back in the main chat." },
       ] },
     }));
@@ -211,10 +217,14 @@ it("keeps the person's own chat main after they open and write in a thread the b
     await cli("send-channel", "--channel", room.id, "--text", "Open a new local session for the login bug.");
     const side = await thread(bot.id, "Fix the login bug");
     await replied(bot.id, side.threadId, "Looking into the login bug.");
+    await replied(bot.id, room.activeTaskId, "Read the thread's result.");
+    await cli("wait", "--channel", room.id, "--timeout", "30");
     // the person opens the new session and writes in it
     await api("POST", `/api/bots/${bot.id}/tasks/${side.threadId}?messages=50`, {});
     await cli("send", "--bot", bot.id, "--task", side.threadId, "--text", "Also check the logout button.");
     await replied(bot.id, side.threadId, "Done with the login bug.");
+    await replied(bot.id, room.activeTaskId, "Read the thread's new result.");
+    await cli("wait", "--channel", room.id, "--timeout", "30");
     const after = await wire(bot.id);
     expect(after.threadId).toBe(side.threadId);
     // the bot's row still leads back to the chat the person started in

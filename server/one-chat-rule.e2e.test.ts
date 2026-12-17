@@ -1,6 +1,3 @@
-// Only the person makes chats, end to end on the scripted engine: a routine, a wait's follow-up, a webhook's run, a
-// webhook's post, a teammate's hand-off and a bot asked to start a new thread all leave each bot's conversation list with
-// only the chat it started with, and what they end with shows in the bot's starred chat.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -9,7 +6,7 @@ import { request } from "../scripts/mcp-server.ts";
 
 const SETTLED = "Your downstream room requests have settled.";
 
-it("makes no chat for a routine, a wait, a webhook, a teammate's work or a bot asked to start a new thread", async () => {
+it("makes no chat for a routine, a wait, a webhook or a teammate's work", async () => {
   const session = await launchVerificationServer(process.env, undefined, undefined, undefined, { scripted: true });
   const { url, dataDir } = session.info;
   const cli = (...args: string[]) => runControlDusk(args, { env: { DUSK_URL: url } }) as Promise<any>;
@@ -23,7 +20,6 @@ it("makes no chat for a routine, a wait, a webhook, a teammate's work or a bot a
     const waitFile = join(dataDir, "build-done");
     writeFileSync(planPath, JSON.stringify({
       [asker.id]: { script: [
-        { key: "NEW-THREAD", match: ["NEW-THREAD-JOB"], steps: [{ tool: "start_thread", arguments: { title: "Ledger 1", message: "check ledger 1" }, expectError: true }], reply: "NEW-THREAD: did it here instead." },
         { key: "HAND", match: ["HAND-JOB"], steps: [{ tool: "coordinate_bots", arguments: { bot_ids: [books.id], message: "HAND-ASK: count the ledgers", thread: "new" } }], reply: "HAND: asked Books." },
         { key: "HAND-DONE", match: [SETTLED, "HAND-JOB"], reply: "HAND-DONE: Books counted 3 ledgers." },
         { key: "WAIT", match: ["WAIT-JOB"], steps: [{ tool: "wait_until", arguments: { label: "the build", kind: "file_exists", path: waitFile, follow_up: "WAIT-FOLLOW: say the build is done" } }], reply: "WAIT: I'll come back when the build is done." },
@@ -45,11 +41,6 @@ it("makes no chat for a routine, a wait, a webhook, a teammate's work or a bot a
       .filter((line) => line.role === "bot" && line.kind === "text").map((line) => line.text as string);
     const askerChat = asker.activeTaskId as string, booksChat = books.activeTaskId as string;
     expect([await starred(asker.id), await starred(books.id)]).toEqual([askerChat, booksChat]);
-
-    // asked to start a new thread: the tool is not there in a one-on-one chat, and nothing opens
-    await cli("send", "--bot", asker.id, "--task", askerChat, "--text", "NEW-THREAD-JOB: start a new thread for ledger 1");
-    await expect.poll(() => ran("NEW-THREAD"), { timeout: 20_000 }).toBe(true);
-    await cli("wait", "--bot", asker.id, "--task", askerChat, "--timeout", "20");
 
     // a teammate's hand-off in a fresh thread
     await cli("send", "--bot", asker.id, "--task", askerChat, "--text", "HAND-JOB: have Books count the ledgers");
@@ -85,7 +76,6 @@ it("makes no chat for a routine, a wait, a webhook, a teammate's work or a bot a
     expect(await listed(asker.id)).toEqual([askerChat]);
     expect(await listed(books.id)).toEqual([booksChat]);
     expect(after.find((bot) => bot.id === books.id).tasks.length, "the work apart happened in hidden threads").toBeGreaterThan(1);
-    expect(after.flatMap((bot) => bot.tasks).map((task: any) => task.title)).not.toContain("Ledger 1");
   } finally {
     writeFileSync(`${session.info.logPath}.one-chat.json`, JSON.stringify(evidence, null, 2));
     await session.close();

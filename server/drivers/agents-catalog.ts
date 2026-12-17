@@ -324,7 +324,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "start_thread",
     description:
-      "Open a separate job on yourself: one conversation with its own history and its own run, working apart from this room; its result posts back here. Use it only when the user requests independent jobs (for example one review per pull request, \"review each pull request\", one thread per pull request) instead of doing them inside this conversation. The title names the thread, so make it short and specific, and write it as #Title when you mention it to the person; give complete instructions, since the run will not see this conversation. You can open at most five per turn; a self-opened job cannot open more jobs. This is not a teammate handoff: use coordinate_bots for teammates (thread \"new\" opens a fresh thread on them) and their automatic replies. If a call is refused, do not retry it: say what you still wanted opened.",
+      "Open a thread of your own under this conversation and hand it work: one conversation with its own history and its own run, working apart from this one, on this conversation's engine or another one (model_selection). Use it when separate or parallel work helps: one thread per independent job (one review per pull request), or another engine for part of the work. Its result comes back into this conversation and resumes you, so after starting threads end your turn instead of waiting. The title names the thread, so make it short and specific, and write it as #Title when you mention it to the person; give complete instructions, since the thread will not see this conversation. A thread can open threads of its own, down to 3 levels below a top-level conversation. For a teammate, use coordinate_bots instead. If a call is refused, do not retry it: say what you still wanted started.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -983,7 +983,7 @@ function catalogTools(profile: CatalogProfile) {
     (profile.computerSelection === true || tool.name !== "select_computer") &&
     (profile.screenAccess === true || tool.name !== "request_screen_access") &&
     (profile.slack === true || !SLACK_TOOL_NAMES.has(tool.name)) &&
-    (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.room !== true || !BOT_SETUP_TOOL_NAMES.has(tool.name)) && (profile.room === true || profile.devices === true || tool.name !== "start_thread") &&
+    (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.room !== true || !BOT_SETUP_TOOL_NAMES.has(tool.name)) &&
     (profile.pageReader === true || tool.name !== READ_PAGES_TOOL) &&
     (profile.skillReader === true || tool.name !== "read_skill") && (profile.artifacts === true || !ARTIFACT_TOOL_NAMES.has(tool.name)) &&
     (profile.nativeWeb !== true || tool.name !== "web_search_many"));

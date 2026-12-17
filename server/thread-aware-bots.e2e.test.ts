@@ -278,19 +278,18 @@ describe("start_thread on yourself", () => {
       expect((await botState(pm.id)).tasks.find((task: any) => task.title === "User follow-up")).toMatchObject({ background: true });
       release(room.threadId);
 
-      // the bot's own chat and a thread it opened are one-on-one: neither opens a thread
       for (const threadId of [pm.threadId, first.body.threadId]) {
-        const refused = await api("POST", "/api/internal/threads", { title: "Outside a room", message: "go" }, await mintedToken(pm.id, threadId));
-        expect(refused.status).toBe(403);
-        expect(refused.body.error).toContain("A bot doesn't open new chats");
+        const opened = await api("POST", "/api/internal/threads", { title: `Under ${threadId}`, message: "go" }, await mintedToken(pm.id, threadId));
+        expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+        release(opened.body.threadId);
+        expect(await taskOf(pm.id, opened.body.threadId)).toMatchObject({ openedBy: { botId: pm.id, threadId } });
       }
-      expect((await botState(pm.id)).tasks.some((task: any) => task.title === "Outside a room")).toBe(false);
     } finally {
       await cleanup([pm.id]);
     }
   }, 60_000);
 
-  it("refuses a title that would not fit a row, a folder the bot does not have, and a sixth thread", async () => {
+  it("refuses a title that would not fit a row and a folder the bot does not have", async () => {
     const bot = await createBot("Quin", "gated");
     try {
       const { room, token } = await heldRoomTurn(bot, "Open separate checks.");
@@ -305,16 +304,6 @@ describe("start_thread on yourself", () => {
       expect(noFolder.status).toBe(400);
       expect(noFolder.body.error).toContain("no folder named \"Nowhere\"");
       expect((await botState(bot.id)).tasks).toHaveLength(1);
-      for (let index = 0; index < 5; index++) {
-        release(`unused-${index}`);
-        const opened = await api("POST", "/api/internal/threads", { title: `Job ${index}`, message: "go" }, token);
-        expect(opened.status).toBe(201);
-      }
-      const sixth = await api("POST", "/api/internal/threads", { title: "Job 5", message: "go" }, token);
-      expect(sixth.status).toBe(429);
-      expect(sixth.body.error).toContain("already opened 5 threads this turn");
-      expect((await botState(bot.id)).tasks).toHaveLength(6);
-      for (const task of (await botState(bot.id)).tasks) release(task.threadId);
       release(room.threadId);
       await expect.poll(async () => (await botState(bot.id))?.busy, { timeout: 15_000 }).toBe(false);
     } finally {
@@ -356,7 +345,7 @@ describe("start_thread on yourself", () => {
     }
   }, 60_000);
 
-  it("starts on the model the bot works on in the room it was opened from, never on its own chat's or a teammate's", async () => {
+  it("starts on the model the bot works on in the conversation it was opened from, never on its own chat's or a teammate's", async () => {
     const pm = await createBot("Pam", "gated");
     const qa = await createBot("Quinn", "gated");
     const sonnet = { instanceId: "gated", model: "claude-sonnet-5" };
@@ -383,9 +372,9 @@ describe("start_thread on yourself", () => {
         { modelSelection: retired, resetApprovalToAsk: true })).status).toBe(200);
       const elsewhere = await api("POST", "/api/internal/threads", { title: "Retired engine", message: "go" },
         await mintedToken(pm.id, fresh.body.task.threadId));
-      expect(elsewhere.status).toBe(403);
-      expect(elsewhere.body.error).toContain("A bot doesn't open new chats");
-      expect((await botState(pm.id)).tasks.some((task: any) => task.title === "Retired engine")).toBe(false);
+      expect(elsewhere.status, JSON.stringify(elsewhere.body)).toBe(201);
+      release(elsewhere.body.threadId);
+      await expect.poll(async () => (await taskOf(pm.id, elsewhere.body.threadId))?.modelSelection, { timeout: 15_000 }).toEqual(sonnet);
       expect(await botState(pm.id)).toMatchObject({ modelSelection: sonnet, approvalMode: "edits" });
     } finally {
       await cleanup([pm.id, qa.id]);

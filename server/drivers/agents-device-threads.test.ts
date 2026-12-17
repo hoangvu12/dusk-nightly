@@ -8,19 +8,22 @@ function startThread(env: Record<string, string>) {
   return tool && { description: tool.description, schema: tool.inputSchema as Schema };
 }
 
-describe("start_thread with other devices", () => {
-  it("is a group chat's tool, with an optional device", () => {
-    const room = startThread({ DUSK_ROOM: "1", DUSK_DEVICES: "1" })!;
-    expect(room.schema.properties).toHaveProperty("device");
-    expect(room.schema.required).not.toContain("device");
-    expect(startThread({ DUSK_ROOM: "1" })!.schema.properties).not.toHaveProperty("device");
+describe("start_thread", () => {
+  it("is every conversation's tool, a direct chat's as much as a room's", () => {
+    for (const env of [{}, { DUSK_ROOM: "1" }] as Array<Record<string, string>>) {
+      const tool = startThread(env)!;
+      expect(tool.description).toMatch(/^Open a thread of your own under this conversation/);
+      expect(tool.schema.required).toEqual(["title", "message"]);
+      expect(tool.schema.properties).not.toHaveProperty("device");
+    }
   });
 
-  it("is offered in a direct chat only to start a thread on another device", () => {
-    expect(startThread({})).toBeUndefined();
-    const direct = startThread({ DUSK_DEVICES: "1" })!;
-    expect(direct.schema.required).toContain("device");
-    expect(direct.description).toMatch(/^Start a thread on another of your devices/);
-    expect(direct.description).not.toMatch(/separate job on yourself/);
+  it("takes an optional device when other devices are known", () => {
+    for (const env of [{ DUSK_DEVICES: "1" }, { DUSK_ROOM: "1", DUSK_DEVICES: "1" }] as Array<Record<string, string>>) {
+      const tool = startThread(env)!;
+      expect(tool.schema.properties).toHaveProperty("device");
+      expect(tool.schema.required).not.toContain("device");
+      expect(tool.description).toContain("With device, the thread runs on another of your devices instead");
+    }
   });
 });

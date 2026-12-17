@@ -1,15 +1,16 @@
-// Who may open a job on itself with start_thread: work a person, or their routine, asked for in this conversation. A
-// teammate's hand-off, or a job the bot opened on itself, finishes its own work: a new thread is a new request, outside
-// the depth, budget and stop of the one it would serve, so a chain could grow there without end. This was the rule until
-// every hand-off moved onto the runtime (Oct 12), and the tool's description still says it.
+export const MAX_THREAD_DEPTH = 3;
 
-/** Only the person makes a chat: outside a room every job runs in this conversation. */
-export const ONE_CHAT_REFUSAL = "A bot doesn't open new chats: do this work here, in this conversation, and end with the result. Do not retry.";
+export const THREAD_DEPTH_REFUSAL = `This thread is ${MAX_THREAD_DEPTH} levels below a top-level conversation, as deep as threads go: it can't open threads of its own. Do the work here, and end with the result for the conversation that started you.`;
 
-export const SELF_THREAD_REFUSAL = "Only a person's own request can open separate threads on yourself, and this turn works on a teammate's hand-off or on a thread you opened yourself. Do the work here, and end with what is still left, so whoever asked can decide. Do not retry.";
-
-/** `handoff`: this turn runs a teammate's hand-off. `requestLine`: the latest line from the user role in this conversation,
- * which a bot's own opening or a teammate's ask marks with `peerAsk`; a person's or a routine's line has none. */
-export function selfThreadRefusal(input: { handoff: boolean; requestLine: { peerAsk?: unknown } | undefined }): string | undefined {
-  return input.handoff || input.requestLine?.peerAsk ? SELF_THREAD_REFUSAL : undefined;
+export function threadDepth(threadId: string, parentOf: (threadId: string) => string | undefined, depthOnAnotherDevice: (threadId: string) => number | undefined): number {
+  const seen = new Set<string>();
+  let depth = 0;
+  for (let at: string | undefined = threadId; at; at = parentOf(at)) {
+    const counted = depthOnAnotherDevice(at);
+    if (counted !== undefined) return depth + counted;
+    if (seen.has(at)) return MAX_THREAD_DEPTH;
+    seen.add(at);
+    depth += 1;
+  }
+  return depth - 1;
 }

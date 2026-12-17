@@ -1,14 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { SELF_THREAD_REFUSAL, selfThreadRefusal } from "./self-threads.ts";
+import { threadDepth } from "./self-threads.ts";
 
-describe("selfThreadRefusal", () => {
-  it("lets a person's own request, or a routine's, open threads on the bot", () => {
-    expect(selfThreadRefusal({ handoff: false, requestLine: {} })).toBeUndefined();
-    expect(selfThreadRefusal({ handoff: false, requestLine: undefined })).toBeUndefined();
+const parents: Record<string, string> = { child: "main", grandchild: "child", underRemote: "hosted", loopA: "loopB", loopB: "loopA" };
+const depth = (threadId: string) => threadDepth(threadId, (id) => parents[id], (id) => (id === "hosted" ? 2 : undefined));
+
+describe("threadDepth", () => {
+  it("counts the parents a thread hangs under", () => {
+    expect([depth("main"), depth("child"), depth("grandchild")]).toEqual([0, 1, 2]);
   });
 
-  it("refuses a teammate's hand-off, and a thread the bot opened on itself", () => {
-    expect(selfThreadRefusal({ handoff: true, requestLine: {} })).toBe(SELF_THREAD_REFUSAL);
-    expect(selfThreadRefusal({ handoff: false, requestLine: { peerAsk: { botId: "post" } } })).toBe(SELF_THREAD_REFUSAL);
+  it("adds the depth a thread from another Device came with", () => {
+    expect([depth("hosted"), depth("underRemote")]).toEqual([2, 3]);
+  });
+
+  it("counts a loop of parents as deep as threads go", () => {
+    expect(depth("loopA")).toBe(3);
   });
 });

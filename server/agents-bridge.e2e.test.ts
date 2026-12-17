@@ -190,7 +190,7 @@ it("keeps a turn on the whole catalog until the switch is on, then mounts the br
   });
 }, hostTimeout(90_000));
 
-it("leaves every gate and limit where it was: a tool selection, a Chief-only tool and the per-turn thread limit hold for a bridged call as for a direct one", async () => {
+it("leaves every gate and limit where it was: a tool selection and a Chief-only tool hold for a bridged call as for a direct one, and start_thread opens a thread either way", async () => {
   await withFixture(async ({ api, control, launched }) => {
     expect((await api("PATCH", "/api/config", { features: { agentsToolBridge: true } })).status).toBe(200);
 
@@ -235,11 +235,9 @@ it("leaves every gate and limit where it was: a tool selection, a Chief-only too
       expect(throughBridge.result).toEqual(direct.result);
     });
 
-    // A one-on-one chat opens no thread, bridged or direct; the per-turn limit is held in a room (thread-aware-bots.e2e).
     await withServer(bridged, async (ask) => {
-      const job = { title: "Bridge job", message: "Do the job." };
-      expect(refusalOf(await use(ask, "start_thread", job))).toBe("Unknown tool: start_thread");
-      expect((await call(ask, "start_thread", job)).error).toEqual({ code: -32602, message: "Unknown tool: start_thread" });
+      expect(textOf(await use(ask, "start_thread", { title: "Bridged job", message: "Do the job." }))).toMatch(/^Opened thread #Bridged job on yourself /);
+      expect(textOf(await call(ask, "start_thread", { title: "Direct job", message: "Do the job." }))).toMatch(/^Opened thread #Direct job on yourself /);
     });
     await control(["interrupt", "--bot", bot.id]);
   });

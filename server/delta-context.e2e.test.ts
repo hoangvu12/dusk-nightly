@@ -379,15 +379,13 @@ it("keeps the person's request on work a one-way notice's recipient hands on", (
   expect(handedOn).toContain(personLineage(request));
 }), hostTimeout(60_000));
 
-// start_thread is a room's only, and a room's line is work nothing traces to the person (room-coordination.e2e.test.ts):
-// the thread it opens hands that framing on, queued behind the room or at its limit, and never upgrades it to theirs.
 it("keeps a room's framing on work a thread the bot opened on itself hands on, queued behind the room or at its limit", () => fixture(async (f) => {
   f.plan[f.lead.id] = { reply: "LEAD_DONE" };
   const room = (await f.cli("new-channel", "--name", "Exports", "--members", f.chief.id)).channel;
   const round = async (ask: string, job: string) => {
     f.plan[f.chief.id] = {
       steps: [{ tool: "start_thread", arguments: { title: job, message: `${job} review the export` } }], reply: "Opened",
-      byPrompt: [{ promptIncludes: `${job} review the export`, plan: f.delegate(job.toLowerCase(), [f.lead], `${job}_BRIEF check the export`) }],
+      byPrompt: [{ promptIncludes: `#${job} finished`, plan: { reply: "Read the result." } }, { promptIncludes: `${job} review the export`, plan: f.delegate(job.toLowerCase(), [f.lead], `${job}_BRIEF check the export`) }],
     };
     f.save();
     await f.cli("send-channel", "--channel", room.id, "--text", ask);

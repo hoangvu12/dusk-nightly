@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { botMadeChat, createBackgroundReports, hideBotMadeChats, type BackgroundReportDeps } from "./background-threads.ts";
 import type { BotRecord, Message, StoreChange, TaskRecord } from "./store.ts";
 
-function fixture(tasks: Array<Partial<TaskRecord> & { threadId: string }>, options: { busy?: Set<string>; mayReport?: boolean; rooms?: Record<string, string[]> } = {}) {
+function fixture(tasks: Array<Partial<TaskRecord> & { threadId: string }>, options: { busy?: Set<string>; mayReport?: boolean } = {}) {
   const bot = { id: "bot", name: "Pepper", color: "blue", threadId: "main", tasks: tasks.map((task) => ({ title: "t", createdAt: 1, ...task })) } as unknown as BotRecord;
   const lines = new Map<string, Message[]>();
   const listeners: Array<(change: StoreChange) => void> = [];
@@ -13,7 +13,6 @@ function fixture(tasks: Array<Partial<TaskRecord> & { threadId: string }>, optio
     bots: [bot],
     botByThread: (threadId: string) => (bot.tasks!.some((task) => task.threadId === threadId) ? bot : undefined),
     taskByThread: (_botId: string, threadId: string) => bot.tasks!.find((task) => task.threadId === threadId),
-    groupByThread: (threadId: string) => options.rooms?.[threadId] ? { id: "room", dm: false, memberIds: options.rooms[threadId] } : undefined,
     messagesFor: (threadId: string) => lines.get(threadId) ?? [],
     appendMessage: (threadId: string, line: Omit<Message, "id" | "at">) => {
       const message = { ...line, id: `m${++n}`, at: n } as Message;
@@ -96,11 +95,11 @@ describe("a thread a bot works in apart", () => {
     expect(f.lines("main")[0]).toMatchObject({ text: "Deploy finished", automation: { trigger: "post", name: "Updates" } });
   });
 
-  it("reports a job it opened from a room into that room, as its member", () => {
-    const f = fixture([{ threadId: "main" }, { threadId: "job", title: "QA", background: true, openedBy: { botId: "bot", name: "Pepper", threadId: "room-thread", at: 1 } }], { rooms: { "room-thread": ["bot"] } });
+  it("leaves a job the bot opened on itself to report to the conversation that opened it", () => {
+    const f = fixture([{ threadId: "main" }, { threadId: "job", title: "QA", background: true, openedBy: { botId: "bot", name: "Pepper", threadId: "room-thread", at: 1 } }]);
     f.reply("job", "QA passed.");
     expect(f.lines("main")).toEqual([]);
-    expect(f.lines("room-thread")[0]).toMatchObject({ text: "QA passed.", from: { botId: "bot" }, automation: { trigger: "thread" } });
+    expect(f.lines("room-thread")).toEqual([]);
   });
 
   it("keeps its result to itself where it may not report, and never reports a room job's lane or a routine's run", () => {

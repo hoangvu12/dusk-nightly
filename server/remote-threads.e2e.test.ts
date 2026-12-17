@@ -223,6 +223,6 @@ describe("threads on another device", () => {
     await serverA.stop();
     await expect.poll(async () => ((await (await fetch(`${desktopD.url}/api/devices`)).json()) as DevicesView).devices.find((device) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
     const [refused] = await desktopDTurn([startOnServerA("While away")]);
-    expect(refused).toBe("Couldn't start that thread: server-a is offline.");
+    expect(refused).toBe("Couldn't start that thread: server-a is offline. Online now: desktop-d (this device).");
   }, 120_000);
 });

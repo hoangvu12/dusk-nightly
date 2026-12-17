@@ -25,6 +25,7 @@ export const startRemoteThread = linkRoute("remote-thread-start",
     approvalMode: z.enum(APPROVAL_MODES),
     toolScope: remoteScope.optional(),
     computerAllowed: z.boolean(),
+    depth: z.number().int().min(1).default(1),
   }),
   z.object({ threadId: z.string(), botId: z.string(), title: z.string(), state: remoteThreadState, position: z.number().int().optional(), error: z.string().optional() }));
 

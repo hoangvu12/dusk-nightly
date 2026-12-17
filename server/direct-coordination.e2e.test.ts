@@ -200,8 +200,6 @@ it("coordinates a lead and its specialist from ordinary chat, each in its one ch
   expect(tools).toContain("coordinate_bots");
   expect(tools).toContain("assignment_status");
   for (const alias of ["delegate_bot", "ask_bot", "send_to_bot", "check_delegation", "wait_delegation"]) expect(tools).not.toContain(alias);
-  const chiefTools = f.evidence()[0].evidence[0].result.tools;
-  expect(chiefTools.map((tool: any) => tool.name), "a one-on-one chat opens no new chat").not.toContain("start_thread");
   expect(bots.find((bot: any) => bot.id === f.lead.id).tasks).toHaveLength(1);
   expect(bots.find((bot: any) => bot.id === f.specialist.id).tasks).toHaveLength(1);
   expect(turn.system).toContain("Only an actual coordinate_bots result proves a teammate took part");
@@ -372,32 +370,34 @@ it("does not treat self-opened work or an abandoned human branch as new human au
   const room = (await f.cli("new-channel", "--name", "Updates", "--members", f.chief.id, "--section", "Leadership")).channel;
   const desk = (await f.cli("new-channel", "--name", "Desk", "--members", f.chief.id, "--section", "Leadership")).channel;
   const post = (message: string, expectError = false) => ({ tool: "post_to_room", arguments: { group_id: room.id, message }, expectError });
-  f.plan[f.chief.id] = { turns: [
-    { steps: [post("First update"), post("Second update"), { tool: "start_thread", arguments: { title: "Independent job", message: "Continue the separate check." } }], reply: "Opened the independent job" },
-    { steps: [post("A self-opened job is not another human answer", true), { tool: "request_credential", arguments: { credential_id: "ttsKey", reason: "Fixture continuation" } }], reply: "Waiting for the fixture credential decision" },
-    { reply: "This alternative human branch will be abandoned" },
-    { reply: "Continuing only the original self-opened job" },
-    { steps: [post("A real user explicitly asked for this update")], reply: "Posted the requested update" },
+  f.plan[f.chief.id] = { script: [
+    { key: "open", match: ["Post two updates"], steps: [post("First update"), post("Second update"), { tool: "start_thread", arguments: { title: "Independent job", message: "Continue the separate check." } }], reply: "Opened the independent job" },
+    { key: "job", match: ["Continue the separate check."], steps: [post("A self-opened job is not another human answer", true), { tool: "request_credential", arguments: { credential_id: "ttsKey", reason: "Fixture continuation" } }], reply: "Waiting for the fixture credential decision" },
+    { key: "branch", match: ["An alternative human request."], reply: "This alternative human branch will be abandoned" },
+    { key: "declined", match: ["declined to provide"], reply: "Continuing only the original self-opened job" },
+    { key: "asked", match: ["Now I want you to post one new update."], steps: [post("A real user explicitly asked for this update")], reply: "Posted the requested update" },
+    { key: "back", match: ["#Independent job finished"], repeat: true, reply: "Read the independent job's result" },
   ] };
   f.save();
   await f.cli("send-channel", "--channel", desk.id, "--text", "Post two updates and open one independent check.");
-  await expect.poll(() => f.evidence().length, { timeout: 20_000 }).toBe(2);
+  const turnOf = (key: string) => f.evidence().find((turn: any) => turn.planKey === key);
+  await expect.poll(() => turnOf("job"), { timeout: 20_000 }).toBeDefined();
   const roomTools = f.evidence()[0].evidence[0].result.tools;
   const selfThread = roomTools.find((tool: any) => tool.name === "start_thread");
-  expect(selfThread.description).toContain("separate job on yourself");
+  expect(selfThread.description).toContain("Open a thread of your own under this conversation");
   expect(selfThread.inputSchema.properties.bot_id).toBeUndefined();
   const chief = (await f.api("/api/bots")).bots.find((bot: any) => bot.id === f.chief.id);
   const child = chief.tasks.find((task: any) => task.title === "Independent job");
   expect(child).toMatchObject({ background: true, openedBy: { botId: f.chief.id, threadId: desk.activeTaskId } });
   const childWait = () => f.cli("wait", "--bot", f.chief.id, "--task", child.threadId, "--timeout", "20");
-  const providerFinished = async (turns: number) => {
-    await expect.poll(() => f.evidence().length, { timeout: 20_000 }).toBe(turns);
+  const providerFinished = async (key: string) => {
+    await expect.poll(() => turnOf(key), { timeout: 20_000 }).toBeDefined();
     await expect.poll(async () => (await f.api("/api/bots")).bots.find((bot: any) => bot.id === f.chief.id)
       .tasks.find((task: any) => task.threadId === child.threadId).busy).toBe(false);
   };
-  await providerFinished(2);
+  await providerFinished("job");
   expect((await childWait()).status).toBe("needs-user");
-  const attempt = f.evidence()[1].evidence.find((entry: any) => entry.step?.tool === "post_to_room");
+  const attempt = turnOf("job").evidence.find((entry: any) => entry.step?.tool === "post_to_room");
   expect(attempt.response.result.isError).toBe(true);
   expect(attempt.response.result.content[0].text).toContain("nobody has answered");
   expect((await f.messages(room.activeTaskId)).filter((message: any) => message.peerPost)).toHaveLength(2);
@@ -405,16 +405,16 @@ it("does not treat self-opened work or an abandoned human branch as new human au
   expect(secret).toBeDefined();
   const opening = (await f.messages(child.threadId)).find((message: any) => message.peerAsk?.botId === f.chief.id);
   await f.api(`/api/bots/${f.chief.id}/messages/${opening.id}/edit`, { threadId: child.threadId, text: "An alternative human request." });
-  await providerFinished(3);
+  await providerFinished("branch");
   await f.api(`/api/bots/${f.chief.id}/active-branch`, { threadId: child.threadId, messageId: secret.id });
   expect((await f.messages(child.threadId)).some((message: any) => message.text === "An alternative human request.")).toBe(true);
   await f.api(`/api/bots/${f.chief.id}/secret-cards/${secret.id}/dismiss`, { threadId: child.threadId });
-  await providerFinished(4);
+  await providerFinished("declined");
   expect((await childWait()).status).toBe("settled");
-  expect(f.evidence().at(-1).evidence[0].result.tools.map((tool: any) => tool.name), "the job it opened opens no more").not.toContain("start_thread");
+  await expect.poll(async () => (await f.messages(desk.activeTaskId)).some((message: any) => message.text?.startsWith(`#Independent job finished [thread id: ${child.threadId}]:`) && message.text.endsWith("Continuing only the original self-opened job")), { timeout: 20_000 }).toBe(true);
   expect((await f.api("/api/bots")).bots.find((bot: any) => bot.id === f.chief.id).tasks).toHaveLength(2);
   await f.cli("send", "--bot", f.chief.id, "--task", child.threadId, "--text", "Now I want you to post one new update.");
-  await providerFinished(5);
+  await providerFinished("asked");
   expect((await childWait()).status).toBe("settled");
   expect((await f.messages(room.activeTaskId)).filter((message: any) => message.peerPost)).toHaveLength(3);
 }), 45_000);

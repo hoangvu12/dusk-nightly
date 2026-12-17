@@ -48,6 +48,7 @@ const hostedSchema = z.object({
   toolScope: remoteScope.optional(),
   computerAllowed: z.boolean().default(true),
   parent: remoteParent,
+  depth: z.number().int().min(1).default(1),
   startedAt: z.number(),
   reported: z.object({ messageId: z.string(), ok: z.boolean(), result: z.string(), delivered: z.boolean() }).optional(),
   task: taskSchema.optional(),
@@ -82,6 +83,7 @@ export interface RemoteThreadsDeps {
   openThread(botId: string, threadId: string, text: string, origin: WorkOrigin, asker: { botId: string; name: string }): Promise<Opened>;
   sourceApprovalMode(botId: string, threadId: string): z.infer<typeof startRemoteThread.input>["approvalMode"];
   checkModel(raw: unknown): { ok: true; selection: { instanceId: string; model: string } } | { ok: false; error: string };
+  threadDepth(threadId: string): number;
   threadBusy(botId: string, threadId: string): boolean;
   awaitingAnswer(threadId: string): boolean;
   drainQueue(): void;
@@ -90,7 +92,7 @@ export interface RemoteThreadsDeps {
 
 const load = (file: string): Saved => readSavedStateOrEmpty(file, savedSchema, savedSchema.parse({}));
 
-function lastOutcome(path: readonly Message[]): { messageId: string; ok: boolean; result: string } | null {
+export function lastOutcome(path: readonly Message[]): { messageId: string; ok: boolean; result: string } | null {
   const sent = path.findLastIndex((message) => message.role === "user");
   const after = sent < 0 ? [] : path.slice(sent + 1);
   const last = after.at(-1);
@@ -249,7 +251,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     };
     const record: HostedRemoteThread = {
       threadId: task.threadId, bot, botName: input.botName, title: task.title, parentDeviceId: caller.id, ...(input.plain ? { plain: true } : {}), toolScope: input.toolScope,
-      computerAllowed: input.computerAllowed, parent: input.parent, startedAt: createdAt,
+      computerAllowed: input.computerAllowed, parent: input.parent, depth: input.depth, startedAt: createdAt,
     };
     saved.hosted.push(record);
     hosted.set(task.threadId, record);
@@ -307,7 +309,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     if (title.length > 80 || /[\r\n]/.test(title)) return { status: 400, body: { error: "title must be one line of at most 80 characters" } };
     const device = onlineDevice(link, wanted);
     if (device instanceof DeviceLinkError) return { status: device.status, body: { error: device.message } };
-    if (device.self) return { status: 400, body: { error: `${device.name} is this device: leave device out to start a thread here.` } };
+    if (device.self) return { status: 200, body: { here: true, device: device.name } };
     const worker = body.teammate === undefined ? from : store.bots.find((bot) => bot.id === body.teammate && canReach(from, bot));
     if (!worker) return { status: 403, body: { error: "That teammate is not available to you." } };
     const asked = await ask?.({ tool: DEVICE_THREAD_CARD, subject: device.name, change: `${worker === from ? "" : `@${worker.name}: `}#${title}\n\n${message}` });
@@ -319,7 +321,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
       const threadId = worker === from ? fromThreadId : worker.threadId;
       const threadMode = deps.sourceApprovalMode(worker.id, threadId), botMode = approvalModeFor(worker);
       const approvalMode = approvalModeWidens(botMode, threadMode) ? botMode : threadMode;
-      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, computerAllowed: worker.computer !== "off", botId: worker.id, botName: worker.name, plain: body.plain === true, modelSelection: (body.modelSelection as { instanceId: string; model: string } | undefined) ?? { instanceId: worker.modelSelection.instanceId, model: worker.modelSelection.model } });
+      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, computerAllowed: worker.computer !== "off", depth: deps.threadDepth(fromThreadId) + 1, botId: worker.id, botName: worker.name, plain: body.plain === true, modelSelection: (body.modelSelection as { instanceId: string; model: string } | undefined) ?? { instanceId: worker.modelSelection.instanceId, model: worker.modelSelection.model } });
     } catch (error) {
       if (!(error instanceof DeviceLinkError)) throw error;
       const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;
@@ -403,5 +405,6 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
 
   const hosts = (botId: string) => asBots.has(botId);
   const hostedBots = () => [...asBots.values()];
-  return { internalRoutes, personas, routes, slotOwner, toolScope, hostedFor, hosts, hostedBots, keepUnder };
+  const hostedDepth = (threadId: string) => hosted.get(threadId)?.depth;
+  return { internalRoutes, personas, routes, slotOwner, toolScope, hostedFor, hostedDepth, hosts, hostedBots, keepUnder };
 }

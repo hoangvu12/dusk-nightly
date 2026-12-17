@@ -1,13 +1,14 @@
-// A thread a bot works in apart (task.background): work another bot handed it, a Bot API caller's ask, a webhook's post,
-// a job it opened from a room. No list shows it. What each of its turns ends with lands as one line in the bot's starred
-// chat (a job opened from a room: in that room), and a card it waits on is copied there; answering the copy answers it.
+// A thread a bot works in apart (task.background): work another bot handed it, a Bot API caller's ask, a webhook's post.
+// No list shows it. What each of its turns ends with lands as one line in the bot's starred chat, and a card it waits on
+// is copied there; answering the copy answers it.
 // Nothing is written into a chat while a turn runs or settles there: a line waits for the next flush.
 // Security invariant: the line is an automation line, so the chat's session reads it as information only
 // (automationContextText) and nothing counts it as the person's words; it never marks the chat it lands in as outside.
 import type { AutomationLine } from "../shared/routine-run.ts";
+import { openedOnItself } from "./host/thread-results.ts";
 import type { BotRecord, Message, Store, TaskRecord } from "./store.ts";
 
-type BackgroundStore = Pick<Store, "appendMessage" | "bot" | "botByThread" | "groupByThread" | "messagesFor" | "onChange" | "patchMessage" | "patchTask" | "taskByThread">;
+type BackgroundStore = Pick<Store, "appendMessage" | "bot" | "botByThread" | "messagesFor" | "onChange" | "patchMessage" | "patchTask" | "taskByThread">;
 
 export interface BackgroundReportDeps {
   store: BackgroundStore;
@@ -24,7 +25,7 @@ export interface BackgroundReportDeps {
   waitingCardText(message: Message, threadId: string): string | null;
 }
 
-type Target = { bot: BotRecord; threadId: string; room?: true };
+type Target = { bot: BotRecord; threadId: string };
 type Held = { kind: "reply" | "card"; threadId: string; messageId: string };
 
 const said = (message: Message) => message.role === "bot" && message.kind === "text" && Boolean(message.text?.trim() || message.attachments?.length);
@@ -42,15 +43,10 @@ export function createBackgroundReports(deps: BackgroundReportDeps) {
   const apart = (threadId: string): { bot: BotRecord; task: TaskRecord } | null => {
     const bot = store.botByThread(threadId);
     const task = bot && !bot.hidden ? store.taskByThread(bot.id, threadId) : undefined;
-    return bot && task?.background && !task.routineRunId && !task.openedBy?.roomLane && deps.mayReport(threadId) ? { bot, task } : null;
+    return bot && task?.background && !task.routineRunId && !task.openedBy?.roomLane && !openedOnItself(bot, task) && deps.mayReport(threadId) ? { bot, task } : null;
   };
 
   const targetOf = (bot: BotRecord, task: TaskRecord): Target | null => {
-    const opener = task.openedBy;
-    if (opener?.botId === bot.id && opener.threadId) {
-      const room = store.groupByThread(opener.threadId);
-      if (room && !room.dm && room.memberIds.includes(bot.id)) return { bot, threadId: opener.threadId, room: true };
-    }
     const main = deps.mainThread(bot.id);
     const chat = main ? store.taskByThread(bot.id, main) : undefined;
     return chat && !chat.background && !chat.routineRunId && chat.threadId !== task.threadId ? { bot, threadId: chat.threadId } : null;
@@ -72,24 +68,23 @@ export function createBackgroundReports(deps: BackgroundReportDeps) {
     if (!owner || !target || !source) return true;
     if (deps.busy(target.bot.id, target.threadId)) return false;
     if (already(target, line)) return true;
-    const speaker = target.room ? { from: { botId: target.bot.id, name: target.bot.name, color: target.bot.color } } : {};
     if (line.kind === "card") {
       const named = deps.waitingCardText(source, target.threadId);
       if (!named && !source.card) return true;
       const automation = lineOf(owner.bot, owner.task, source, { needsYou: true, copyOf: source.id });
-      store.appendMessage(target.threadId, named ? { role: "bot", kind: "text", text: named, automation, ...speaker } : { role: "bot", kind: "options", card: { ...source.card! }, automation, ...speaker });
+      store.appendMessage(target.threadId, named ? { role: "bot", kind: "text", text: named, automation } : { role: "bot", kind: "options", card: { ...source.card! }, automation });
       if (named) deps.wrote(target.bot, target.threadId);
       store.patchTask(target.bot.id, target.threadId, { unread: true });
       deps.notify("question", target.bot, target.threadId, named ?? source.card!.title);
       return true;
     }
     store.appendMessage(target.threadId, {
-      role: "bot", kind: "text", text: source.text?.trim() ?? "", ...speaker,
+      role: "bot", kind: "text", text: source.text?.trim() ?? "",
       ...(source.attachments?.length ? { attachments: source.attachments } : {}),
       automation: lineOf(owner.bot, owner.task, source),
     });
     deps.wrote(target.bot, target.threadId);
-    if (!target.room) store.patchTask(target.bot.id, target.threadId, { unread: true });
+    store.patchTask(target.bot.id, target.threadId, { unread: true });
     deps.notify("done", target.bot, target.threadId, source.text?.trim() ?? "");
     return true;
   };
@@ -108,7 +103,7 @@ export function createBackgroundReports(deps: BackgroundReportDeps) {
     const option = message.kind === "options" && Boolean(message.card?.requestId);
     if (!option && message.kind !== "signin" && message.kind !== "connector" && message.kind !== "secret") return;
     const target = targetOf(owner.bot, owner.task);
-    if (!target || target.room) return;
+    if (!target) return;
     if (change.type === "message") {
       if (option ? !message.card!.autoApplied : deps.waitingCardText(message, target.threadId)) hold({ kind: "card", threadId, messageId: message.id });
       return;

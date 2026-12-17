@@ -444,21 +444,22 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       }
       body.modelSelection = { instanceId: fields.instanceId.trim(), model: fields.model.trim() };
     }
-    if (typeof args.device === "string" && args.device.trim()) return callRemoteThread({ device: args.device, title, message, plain: args.plain === true, modelSelection: body.modelSelection }, context);
+    const remote = typeof args.device === "string" && args.device.trim()
+      ? await callRemoteThread({ device: args.device, title, message, plain: args.plain === true, modelSelection: body.modelSelection }, context) : null;
+    if (remote && !("here" in remote)) return remote;
     const r = await api("/api/internal/threads", { method: "POST", body: JSON.stringify(body) });
     if (r.error && r.state !== "failed") return { text: `Couldn't open that thread: ${String(r.error)}`, isError: true };
     const receipt = r.self !== true && Array.isArray(r.receipts) && jsonRecord(r.receipts[0]) ? r.receipts[0] : undefined;
     const threadTitle = String(r.title ?? receipt?.title ?? title);
     const threadId = String(r.threadId ?? receipt?.threadId ?? "");
-    const where = r.self === true ? "on yourself" : `on @${String(r.botName ?? receipt?.botName ?? "that bot")}`;
+    const where = r.self === true ? `on yourself${remote ? ` here on ${remote.here}, this device` : ""}` : `on @${String(r.botName ?? receipt?.botName ?? "that bot")}`;
     const opened = `Opened thread #${threadTitle} ${where} [thread id: ${threadId}].`;
     if (r.self === true) {
-      if (r.state === "running") {
-        return { text: `${opened} It is running now, apart from this room, and its result posts here in the room when it ends. Mention it to the person as #${threadTitle}.` };
-      }
+      const back = `Its result comes back here and resumes you: end your turn, and do not wait for it or check on it in this turn. Mention it to the person as #${threadTitle}.`;
+      if (r.state === "running") return { text: `${opened} It is running now. ${back}` };
       if (r.state === "queued") {
         const position = Number(r.position) || 1;
-        return { text: `${opened} It is ${ordinal(position)} in line and starts by itself once this room's turn and any thread ahead of it end: nothing more to do. Its result posts here in the room. Mention it to the person as #${threadTitle}.` };
+        return { text: `${opened} You are running all the threads you may at once, so it is ${ordinal(position)} in line and starts by itself when one ends. ${back}` };
       }
       return { text: `${opened} It could not start: ${String(r.error ?? "unknown reason")}. The thread exists but nothing is running in it; tell the person.`, isError: true };
     }

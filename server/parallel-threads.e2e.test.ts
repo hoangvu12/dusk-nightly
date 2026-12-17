@@ -412,15 +412,9 @@ describe("a Starter Cloud", () => {
     await whenStarted(other!);
   }, 90_000);
 
-  it("opens a job only from a room, where it waits for the room's turn and starts by itself when that ends, never hanging behind it", async () => {
+  it("opens a job from a room, where it waits for the room's turn and starts by itself when that ends, never hanging behind it", async () => {
     await starter();
-    const { botId, threads: [main] } = await botWithThreads(f, CLAUDE, 1);
-    await send(f, botId, main!, "Own chat job");
-    await whenStarted(main!);
-    const refused = await startThread(main!, "Not from a one-on-one chat");
-    expect(refused.status, JSON.stringify(refused.body)).toBe(403);
-    f.finish(main!);
-    await expect.poll(() => busyThreads(f, botId), { timeout: 20_000, interval: 100 }).toEqual([]);
+    const { botId } = await botWithThreads(f, CLAUDE, 1);
     const made = await f.api("POST", "/api/groups", { memberIds: [botId], name: "Ops room" });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     const room = made.body.group as { id: string; threadId: string };
@@ -436,12 +430,9 @@ describe("a Starter Cloud", () => {
     f.finish(botId);
     await whenStarted(opened.body.threadId);
     expect(await busyThreads(f, botId)).toEqual([opened.body.threadId]);
-    // the job it opened is no room, so it opens no more
-    const grandchild = await startThread(opened.body.threadId, "Own grandchild");
-    expect(grandchild.status, JSON.stringify(grandchild.body)).toBe(403);
     f.finish(opened.body.threadId);
     await expect.poll(async () => ((await f.api("GET", `/api/threads/${room.threadId}/messages?limit=30`)).body.messages as any[])
-      .some((line) => line.automation?.trigger === "thread" && line.automation.executionThreadId === opened.body.threadId), { timeout: 20_000, interval: 100 }).toBe(true);
+      .some((line) => line.text?.startsWith(`#Own child finished [thread id: ${opened.body.threadId}]`)), { timeout: 20_000, interval: 100 }).toBe(true);
   }, 90_000);
 
   it("lets a hand-off to a busy bot wait in its one chat and run once the bot's own turn there ends", async () => {

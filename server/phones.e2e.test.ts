@@ -279,7 +279,6 @@ const openThread = (agentsToken: string, fromThreadId: string, message: string) 
 
 it("a webhook's run has no phone and can't open a thread; the owner's turn in a room has the phone and can", async () => {
   await settle();
-  // a bot opens threads on itself only from a room
   const room = await api("POST", "/api/groups", { name: "Planning", memberIds: [chief.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: chief.id } } });
   expect(room.status, JSON.stringify(room.body)).toBe(201);
   const planning = await launched("Plan my afternoon around my calendar.", async () => {
