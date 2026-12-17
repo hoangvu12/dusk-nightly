@@ -1,0 +1,165 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import type { DevicesView } from "../shared/device-link.ts";
+import { runControlDusk } from "../scripts/control-dusk.ts";
+import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { ownTurnText } from "./testing/room-handoff-agent.ts";
+
+const POLL = { timeout: 30_000, interval: 250 };
+const SOUL = "Always sign off as the archivist 5d1e.";
+
+type Turn = { botId: string; threadId: string; planKey?: string; system: string; prompt: unknown; evidence: Array<{ step?: unknown; response?: { result?: { content: Array<{ text: string }>; isError?: boolean } } }> };
+type Bot = { id: string; threadId: string; name: string; deviceOffline?: boolean };
+type Entry = { key: string; match: string[]; repeat?: boolean; steps?: unknown[]; reply?: string };
+
+let linked: LinkedServers;
+let serverA: LinkedServer;
+let serverB: LinkedServer;
+let planner: Bot;
+let narrow: Bot;
+let archivist: Bot;
+let courier: Bot;
+let helper: Bot;
+let scribe: Bot;
+const plans = new Map<LinkedServer, Record<string, { script: Entry[] }>>();
+
+async function api(server: LinkedServer, method: string, path: string, body?: unknown): Promise<any> {
+  const res = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  return { status: res.status, ...(await res.json().catch(() => ({})) as object) };
+}
+const listed = async (server: LinkedServer, id: string): Promise<Bot | undefined> => ((await api(server, "GET", "/api/bots?messages=0")).bots as Bot[]).find((one) => one.id === id);
+async function newBot(server: LinkedServer, name: string): Promise<Bot> {
+  const { id } = (await runControlDusk(["new-bot", "--name", name, "--url", server.url]) as { bot: { id: string } }).bot;
+  return (await listed(server, id))!;
+}
+
+function script(server: LinkedServer, bot: Bot, ...entries: Entry[]): void {
+  const plan = plans.get(server) ?? {};
+  plans.set(server, plan);
+  (plan[bot.id] ??= { script: [{ key: "anything-else", match: [], repeat: true, reply: "Nothing to add." }] }).script.unshift(...entries);
+  writeFileSync(server.planPath, JSON.stringify(plan));
+}
+const turns = (server: LinkedServer): Turn[] => existsSync(`${server.planPath}.evidence.jsonl`)
+  ? readFileSync(`${server.planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Turn) : [];
+const turn = (server: LinkedServer, key: string) => turns(server).find((one) => one.planKey === key);
+const replies = (one: Turn) => one.evidence.flatMap((entry) => entry.step && entry.response?.result ? [{ text: entry.response.result.content.map((part) => part.text).join("\n"), error: entry.response.result.isError === true }] : []);
+
+async function say(server: LinkedServer, bot: Bot, text: string, key: string): Promise<Turn> {
+  expect((await api(server, "POST", `/api/bots/${bot.id}/messages`, { text })).status).toBeLessThan(300);
+  await vi.waitFor(() => { if (!turn(server, key)) throw new Error(`${bot.name} has not taken the ${key} turn`); }, POLL);
+  await runControlDusk(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "60", "--url", server.url]);
+  return turn(server, key)!;
+}
+
+beforeAll(async () => {
+  linked = await launchLinkedServers(["server-a", "server-b"], { scripted: true });
+  [serverA, serverB] = linked.servers as [LinkedServer, LinkedServer];
+  expect((await api(serverA, "PUT", "/api/home", { home: serverA.id })).status).toBe(200);
+  planner = await newBot(serverA, "Planner");
+  narrow = await newBot(serverA, "Narrow");
+  helper = await newBot(serverA, "Helper");
+  scribe = await newBot(serverA, "Scribe");
+  archivist = await newBot(serverB, "Archivist");
+  courier = await newBot(serverB, "Courier");
+  expect((await api(serverB, "PATCH", `/api/bots/${archivist.id}`, { soul: SOUL })).status).toBe(200);
+  expect((await api(serverA, "PATCH", `/api/bots/${narrow.id}`, { peers: [archivist.id] })).status).toBe(200);
+  await vi.waitFor(async () => {
+    for (const id of [archivist.id, courier.id]) if ((await listed(serverA, id))?.deviceOffline !== false) throw new Error("server-a does not list server-b's bots yet");
+  }, POLL);
+}, 180_000);
+
+afterAll(async () => {
+  await linked?.close();
+}, 60_000);
+
+describe("teammates on another Device", () => {
+  it("lists a bot that lives on another Device, named with that Device", async () => {
+    script(serverA, planner, { key: "list", match: ["Check the team 1f3a"], steps: [{ tool: "list_bots", arguments: {} }], reply: "Listed." });
+    const [listedText] = replies(await say(serverA, planner, "Check the team 1f3a", "list")).map((one) => one.text);
+    expect(listedText).toMatch(new RegExp(`- Archivist \\[id: ${archivist.id}[^\\]]*, on server-b[,\\]]`));
+    expect(listedText).toMatch(new RegExp(`- Narrow \\[id: ${narrow.id}[^\\]]*, on server-a[,\\]]`));
+  }, 120_000);
+
+  it("hands work to it, runs it there as that bot, and resumes the asking conversation with its result; a follow-up reaches the same thread", async () => {
+    script(serverB, archivist,
+      { key: "count", match: ["Count the ledger lines 4a7c."], reply: "The ledger has 12 lines 9b3f." },
+      { key: "margins", match: ["And the margins 6e2a."], reply: "The margins are wide 1c8d." });
+    script(serverA, planner,
+      { key: "hand", match: ["Hand the ledger over 2b7e"], steps: [{ arguments: { bot_ids: [archivist.id], message: "Count the ledger lines 4a7c.", thread: "new", title: "Ledger count" } }], reply: "Handed over." },
+      { key: "back", match: ["The ledger has 12 lines 9b3f."], reply: "Archivist counted 12 lines." },
+      { key: "follow", match: ["Ask about the margins 8d4c"], steps: [], reply: "Asked." },
+      { key: "back-again", match: ["The margins are wide 1c8d."], reply: "Archivist says the margins are wide." });
+
+    const handed = await say(serverA, planner, "Hand the ledger over 2b7e", "hand");
+    const receipt = JSON.parse(replies(handed)[0]!.text) as { receipts: Array<{ threadId: string; outcome: string; detail: string }> };
+    expect(receipt.receipts[0]).toMatchObject({ outcome: "queued", detail: expect.stringContaining("on server-b") });
+    const threadId = receipt.receipts[0]!.threadId;
+
+    await vi.waitFor(() => { if (!turn(serverB, "count")) throw new Error("the Archivist has not run on server-b"); }, POLL);
+    const ran = turn(serverB, "count")!;
+    expect(ran).toMatchObject({ botId: archivist.id, threadId });
+    expect(ran.system).toContain(SOUL);
+    expect(turns(serverA).some((one) => one.botId === archivist.id)).toBe(false);
+
+    await vi.waitFor(() => { if (!turn(serverA, "back")) throw new Error("the Planner was not resumed with the result"); }, POLL);
+    expect(turn(serverA, "back")!.threadId).toBe(planner.threadId);
+    expect(ownTurnText(turn(serverA, "back")!.prompt)).toContain("The ledger has 12 lines 9b3f.");
+
+    await runControlDusk(["wait", "--bot", planner.id, "--task", planner.threadId, "--timeout", "60", "--url", serverA.url]);
+    plans.get(serverA)![planner.id]!.script.find((entry) => entry.key === "follow")!.steps = [{ arguments: { bot_ids: [archivist.id], message: "And the margins 6e2a.", thread: threadId } }];
+    writeFileSync(serverA.planPath, JSON.stringify(plans.get(serverA)));
+    await say(serverA, planner, "Ask about the margins 8d4c", "follow");
+    await vi.waitFor(() => { if (!turn(serverB, "margins")) throw new Error("the follow-up did not reach the Archivist"); }, POLL);
+    expect(turn(serverB, "margins")).toMatchObject({ botId: archivist.id, threadId });
+    await vi.waitFor(() => { if (!turn(serverA, "back-again")) throw new Error("the Planner was not resumed with the follow-up's result"); }, POLL);
+    expect(ownTurnText(turn(serverA, "back-again")!.prompt)).toContain("The margins are wide 1c8d.");
+  }, 240_000);
+
+  it("keeps a bot set to talk only to certain bots to those, on any Device", async () => {
+    script(serverA, narrow,
+      { key: "narrow-list", match: ["Check the team 7c1b"], steps: [{ tool: "list_bots", arguments: {} }], reply: "Listed." },
+      { key: "narrow-send", match: ["Send it to the courier 3e9f"], steps: [{ arguments: { bot_ids: [courier.id], message: "Carry the parcel 5a2d." }, expectError: true }], reply: "Refused." });
+    const [listedText] = replies(await say(serverA, narrow, "Check the team 7c1b", "narrow-list")).map((one) => one.text);
+    expect(listedText).toContain(`Archivist [id: ${archivist.id}`);
+    expect(listedText).not.toContain("Courier");
+    expect(listedText).not.toContain("Planner");
+
+    const [refused] = replies(await say(serverA, narrow, "Send it to the courier 3e9f", "narrow-send"));
+    expect(refused).toMatchObject({ error: true, text: expect.stringContaining("Courier is not one of the bots Narrow is set to talk to") });
+    expect(turns(serverB).some((one) => one.botId === courier.id)).toBe(false);
+  }, 120_000);
+
+  it("counts the hand-off depth limit across Devices", async () => {
+    const hop = (key: string, match: string, to: Bot, message: string, more: Record<string, unknown> = {}): Entry =>
+      ({ key, match: [match], steps: [{ arguments: { bot_ids: [to.id], message, thread: "new" }, ...more }], reply: `${key} handed on.` });
+    script(serverA, planner, hop("hop0", "Start the chain 6b1d", archivist, "Chain hop one 1a1a."), { key: "chain-back", match: ["@Archivist (bot) · report on assignment"], reply: "The chain is done." });
+    script(serverB, archivist, hop("hop1", "Chain hop one 1a1a.", helper, "Chain hop two 2b2b."));
+    script(serverA, helper, hop("hop2", "Chain hop two 2b2b.", courier, "Chain hop three 3c3c."));
+    script(serverB, courier, hop("hop3", "Chain hop three 3c3c.", scribe, "Chain hop four 4d4d."));
+    script(serverA, scribe, hop("hop4", "Chain hop four 4d4d.", archivist, "Chain hop five 5e5e.", { expectError: true }));
+
+    await say(serverA, planner, "Start the chain 6b1d", "hop0");
+    await vi.waitFor(() => { if (!turn(serverA, "hop4")) throw new Error("the chain has not reached its fourth hop"); }, POLL);
+    expect(replies(turn(serverA, "hop4")!)[0]).toMatchObject({ error: true, text: expect.stringContaining("Room handoff depth limit reached") });
+    for (const key of ["hop1", "hop2", "hop3"]) expect(replies(turn(key === "hop2" ? serverA : serverB, key)!)[0]!.error, key).toBe(false);
+    await vi.waitFor(() => { if (!turn(serverA, "chain-back")) throw new Error("the chain's results have not come back to the Planner"); }, { ...POLL, timeout: 60_000 });
+    expect(turns(serverB).some((one) => ownTurnText(one.prompt).includes("Chain hop five 5e5e."))).toBe(false);
+  }, 180_000);
+
+  it("with that Device stopped, lists its bots as offline and refuses work for them, naming the Device", async () => {
+    await serverB.stop();
+    await vi.waitFor(async () => {
+      const view = (await (await fetch(`${serverA.url}/api/devices`)).json()) as DevicesView;
+      if (view.devices.find((device) => device.id === serverB.id)?.online !== false) throw new Error("server-a still lists server-b online");
+    }, { timeout: 60_000, interval: 500 });
+    script(serverA, planner,
+      { key: "list-offline", match: ["Check the team 9a6e"], steps: [{ tool: "list_bots", arguments: {} }], reply: "Listed." },
+      { key: "send-offline", match: ["Hand the index over 4f8b"], steps: [{ arguments: { bot_ids: [archivist.id], message: "Rebuild the index 0c5e." }, expectError: true }], reply: "Refused." });
+    const [listedText] = replies(await say(serverA, planner, "Check the team 9a6e", "list-offline")).map((one) => one.text);
+    expect(listedText).toMatch(new RegExp(`- Archivist \\[id: ${archivist.id}[^\\]]*, on server-b, offline: server-b is not reachable now\\]`));
+
+    const [refused] = replies(await say(serverA, planner, "Hand the index over 4f8b", "send-offline"));
+    expect(refused).toMatchObject({ error: true, text: expect.stringContaining("Archivist lives on server-b, which is offline, so nothing was sent.") });
+  }, 180_000);
+});

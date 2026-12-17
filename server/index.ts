@@ -140,7 +140,7 @@ import { createSideJobs, helperSelection } from "./side-jobs.ts";
 import type { CaptureTurn, RoomLine } from "./memory-capture.ts";
 import { createAboutMe } from "./about-me.ts"; import { createPersonPreference } from "./host/person-preference.ts";
 import { botMemoryUpdate, ownersOwnAsk, type WriteTrust } from "./memory-forget.ts";
-import { canManage, canReach, hasTeamAuthority, peerAllowed, livePeerRoster, livePeerRosterBlock, peerName, peerRosterSystemPrompt, peerStatus, peerStatusWords, reachablePeers, resolveTeammate, roomPeerRosterSystemPrompt, roomRosterLine } from "./peer-roster.ts"; import { roomPostRefusal, sharedNamesNote, unreachedMentionLines } from "./same-name-mentions.ts";
+import { canManage, canReach, hasTeamAuthority, peerAllowed, reachRefusal, type RosterMember, livePeerRoster, livePeerRosterBlock, peerName, peerRosterSystemPrompt, peerStatus, peerStatusWords, reachablePeers, resolveTeammate, roomPeerRosterSystemPrompt, roomRosterLine } from "./peer-roster.ts"; import { roomPostRefusal, sharedNamesNote, unreachedMentionLines } from "./same-name-mentions.ts";
 import {
   containerComputerAction,
   containerComputerFrame,
@@ -675,7 +675,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
 import { createWebhookRoutes } from "./routes/webhooks.ts";
 import { withBrowserFallback, withScopeHint } from "./connector-scope-hint.ts";
 import { connectorRequestItems } from "./connector-request-items.ts";
-import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { savedHome, startHome } from "./home/home.ts"; import { homeElsewhere, retireDuskBotOffHome } from "./one-dusk-bot.ts"; import { serveIndexOnHome } from "./home-index/on-home.ts"; import { indexHome } from "./home-index/device.ts"; import { startAppSettings } from "./home/app-settings.ts"; import { startSidebarOnHome } from "./home/sidebar-on-home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { homeVault } from "./home/vault.ts"; import { vaultOps } from "./vault-ops.ts"; import { receiveLoginHandoff } from "./login-handoff.ts"; import { sshForConnection } from "./vps-ssh.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads, type RemoteThreadsDeps } from "./remote-threads/remote-threads.ts"; import { winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts";
+import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { savedHome, startHome } from "./home/home.ts"; import { homeElsewhere, retireDuskBotOffHome } from "./one-dusk-bot.ts"; import { serveIndexOnHome } from "./home-index/on-home.ts"; import { indexHome } from "./home-index/device.ts"; import { startAppSettings } from "./home/app-settings.ts"; import { startSidebarOnHome } from "./home/sidebar-on-home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { homeVault } from "./home/vault.ts"; import { vaultOps } from "./vault-ops.ts"; import { receiveLoginHandoff } from "./login-handoff.ts"; import { sshForConnection } from "./vps-ssh.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads, type RemoteThreadsDeps } from "./remote-threads/remote-threads.ts"; import { winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts"; import { createTeammates, type Teammate } from "./teammates/teammates.ts";
 import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
 
 let recheckRemoteViewers = () => {};
@@ -4168,6 +4168,16 @@ const questionRouting = createQuestionRouting({ store, active: () => coordinator
   answerLive: async (threadId, requestId, text) => await answerRequest(threadId, botForThread(store.botByThread(threadId)?.id ?? "", threadId)?.modelSelection.instanceId ?? "", requestId, "answer", text) === "answered", settleSignIns: (node) => signInSettle.answeredElsewhere(node),
   keptPrivate: (node, requester) => keptPrivate({ child: teamHost.privateTo(node.threadId), parent: teamHost.privateTo(requester.threadId) }),
   steer: async (threadId, text) => canSteerThread(threadId) && (await steerThread(threadId, text)) !== "refused", mayReach: outsideLineage.mayReach });
+const teammateAway = (botId: string): Teammate | undefined => (store.ownBot(botId) ? undefined : teammates.row(botId));
+const teammateWho = (botId: string) => store.bot(botId) ?? teammateAway(botId);
+function teammateAwayProblem(away: Teammate, node: HandoffView, parent?: HandoffView): string | undefined {
+  if (away.hidden) return "The addressed agent no longer exists";
+  if (node.groupId) return `${away.name} lives on ${away.device}, so it is not in a room here`;
+  if (!parent) return undefined;
+  const from = store.bot(parent.botId);
+  if (!from || from.hidden || (parent.groupId ? !store.groupTaskByThread(parent.groupId, parent.threadId) : !store.taskByThread(from.id, parent.threadId))) return "Source membership or task was removed";
+  return peerAllowed(from, away) ? undefined : reachRefusal(from, away)!;
+}
 const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoordinator({
   dataDir: DATA_DIR,
   now: Date.now, wrote: handoffTicks.kick,
@@ -4178,10 +4188,12 @@ const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoor
   },
   host: { holdReason: (node) => queuedStatus(node), statusReply: (requester, prompt, signal) => sideJobs.text("status-reply", requester)?.generateText(prompt, { signal, timeoutMs: STATUS_REPLY_TIMEOUT_MS }) ?? Promise.resolve(undefined),
     validate: (node, parent) => node.mode === "notify" && node.status !== "queued" ? undefined
+      : teammateAway(node.botId) ? teammateAwayProblem(teammateAway(node.botId)!, node, parent)
       : !node.parentId && node.groupId ? roomRootProblem(node)
       : roomHandoffProblem(node, parent) ??
       (parent && peerReviewNeeded(store.bot(parent.botId) ?? {}) && !node.approvalGranted ? "Sender now requires peer approval; submit a new approved request" : undefined),
     busy: n => {
+      if (teammateAway(n.botId)) return coordinator.active().some((other) => other.id !== n.id && other.threadId === n.threadId && other.status === "running");
       const seat = parkedSeats.get(n.id);
       if (seat && !turnResources.free(seat)) return true;
       if (n.groupId) return Boolean(store.bot(n.botId)?.busy || groupThreadIsWorking(n.groupId, n.threadId));
@@ -4232,7 +4244,7 @@ const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoor
       if (child.kind === "assignment" && child.status === "completed") return;
       const group = parent.groupId ? store.group(parent.groupId) : undefined;
       if (parent.groupId ? !group || !store.groupTaskByThread(group.id, parent.threadId) : !store.taskByThread(parent.botId, parent.threadId)) return;
-      const bot = store.bot(child.botId);
+      const bot = teammateWho(child.botId), away = teammateAway(child.botId);
       if (store.messagesFor(parent.threadId).some(m => m.roomRequest?.id === child.id && m.roomRequest.phase === "result")) return;
       const problem = roomHandoffProblem(child, parent);
       store.appendMessage(parent.threadId, {
@@ -4252,7 +4264,7 @@ const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoor
         },
         ...(child.groupId ? { comm: { groupId: child.groupId, threadId: child.threadId, withBotId: child.botId,
           withName: bot?.name ?? "Teammate", withColor: bot?.color ?? "blue" } }
-          : { threadRef: { botId: child.botId, threadId: child.threadId, title: store.taskByThread(child.botId, child.threadId)?.title ?? "Teammate work" } }),
+          : { threadRef: { botId: child.botId, threadId: child.threadId, title: store.taskByThread(child.botId, child.threadId)?.title ?? deviceBots.index.lastRead()?.threads.find((row) => row.id === child.threadId)?.title ?? "Teammate work", ...(away ? { device: away.device } : {}) } }),
       });
       if (group) store.patchGroup(group.id, { unread: true });
       else {
@@ -4268,6 +4280,12 @@ const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoor
       }
     },
     run: async (node, resumed, signal, composed: ComposedTurn) => {
+      const away = teammateAway(node.botId);
+      if (away) {
+        const parent = coordinator.node(node.parentId ?? "")!, root = coordinator.node(node.rootId)!;
+        const spent = coordinator.spent(node.id, teammates.carriedInto(root.threadId))!;
+        return teammates.run(away, node, store.bot(parent.botId)!, parent.threadId, composed.text, actingPeople.handedOrigin(root.origin ?? OUTSIDE, node.id), spent, signal);
+      }
       const group = node.groupId ? store.group(node.groupId) : undefined;
       const bot = store.bot(node.botId)!; if (node.answeredBy) askCards.decided(node, (node.answeredBy.kind === "bot" ? store.bot(node.answeredBy.botId)?.name : undefined) ?? bot.name);
       if (!node.parentId && !group && !resumed) return runRootTurn(node, bot, signal, composed);
@@ -4350,14 +4368,14 @@ const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoor
         : store.taskByThread(scope.botId, scope.threadId)?.title;
       return {
         requester: parent ? store.bot(parent.botId)?.name ?? "Teammate" : person ?? "the user",
-        assignee: store.bot(node.botId)?.name ?? "Teammate",
+        assignee: teammateWho(node.botId)?.name ?? "Teammate",
         person,
         ...(thread !== undefined ? { thread } : {}), askTool: askToolName(botForThread(node.botId, node.threadId), (id) => registry.get(id)?.adapter.capabilities.askTool),
         ...(node.answeredBy?.kind === "bot" ? { answerer: store.bot(node.answeredBy.botId)?.name ?? "Teammate" } : {}),
       };
     },
     park: (node, question, restored) => askCards.park(node, question, restored),
-    levelOf: (target, source) => delegatedLevel.levelOf(target, source),
+    levelOf: (target, source) => teammateAway(target.botId) ? { level: teammates.level(target.threadId) ?? "ask" } : delegatedLevel.levelOf(target, source),
     chiefOf: address => chiefLevel(store.bot(address.botId)),
     // A person's cut root never reruns after a follow-up in its thread: that would hand the person's words to a model again, or redo an older request.
     outward: node => {
@@ -9401,8 +9419,8 @@ async function beginTurn(
         : [];
       const coordinationPrompt = chiefLevel(bot)
         ? chiefOfStaffSystemPrompt(bot.id, store.bots, Boolean(integrations.agents))
-        : integrations.agents && sectionPeers.length > 0
-          ? peerRosterSystemPrompt(sectionPeers, bot)
+        : integrations.agents && sectionPeers.length + reachablePeers(teammates.elsewhere(), bot).length > 0
+          ? peerRosterSystemPrompt([...sectionPeers, ...reachablePeers(teammates.elsewhere(), bot)], bot)
           : "";
       const credentialPrompt = integrations.agents ? oneToOneCredentialPrompt({ team: Boolean(CLOUD_TEAM), guest: guestConfined, chatApp: Boolean(messengerHost.platformOf(threadId)), member: Boolean(userMessage.sender?.member), personAsked: requestOrigin.kind === "user" }) + widgetPrompt(artifactsAvailable(CLOUD_HOME)) : "";
       const routinePrompt = integrations.agents ? TRIGGER_PROMPT : "";
@@ -13374,6 +13392,9 @@ const workerBatches = createWorkerBatches({ startQueuedTurns: drainQueuedSends, 
   const state = workerThreadHost.state(owner.id, threadId);
   return state === "running" || state === "queued";
 } });
+const teammates = createTeammates({ dataDir: DATA_DIR, link: deviceLink, rows: deviceBots.botsElsewhere, store, progress: (threadId) => coordinator.progress(threadId),
+  start: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, false, origin, () => {}, asker), stop: (botId, threadId) => stopThreadForPerson(botId, threadId),
+  live: (botId, threadId) => threadBusy(botId, threadId) || queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId) || coordinator.awaitingAnswer(threadId) || coordinator.awaitingTeammateThreads().has(threadId) || coordinator.outstandingFor(threadId).length > 0 });
 setInterval(() => retireDuskBotOffHome({ store, self: deviceLink.id, chosenHome: () => home?.home() ?? null, index: deviceBots.index, keepUnder: remoteThreads.keepUnder, moveTo: deviceMoves.moveDuskTo }), 2_000).unref();
 // `routines` is assigned at boot, so it is read per request.
 serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
@@ -14604,7 +14625,11 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
               description: b.description || undefined, runsCommands: runsCommands(b, registry.get(b.modelSelection.instanceId)?.driverKind),
             };
           });
-        return json(res, 200, { bots });
+        const away = reachablePeers(teammates.elsewhere(), sender).map((b) => {
+          const status = b.online ? peerStatus(b.activity, b.busy) : "unavailable";
+          return { id: b.id, name: b.name, model: b.model, busy: !!b.busy, status, statusText: b.online ? peerStatusWords(status) : `offline: ${b.device} is not reachable now`, title: b.title || undefined, device: b.device, online: b.online };
+        });
+        return json(res, 200, { bots: [...bots, ...away], device: deviceLink.name });
       }
       if (await dispatchRoutes([createInternalThreadRoutes({
         store, coordinator, from: internalSender, fromThreadId: internalCapability.threadId,
@@ -15087,14 +15112,14 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         if (destination && destination.id !== source?.id && !outsideLineage.mayReach(address.threadId, destination.threadId)) return refuse(403, OUTSIDE_STAYS_HERE);
         const botIds: string[] = [];
         for (const raw of call.botIds) {
-          const resolved = resolveTeammate(store.bots, internalSender, raw, placesElsewhere.explain, (bot) => (CLOUD_TEAM ? lookedAfterBy(bot, teamHost.personName) : null));
+          const resolved = resolveTeammate<RosterMember>([...store.bots, ...teammates.elsewhere()], internalSender, raw, placesElsewhere.explain, (bot) => (CLOUD_TEAM ? lookedAfterBy(bot, teamHost.personName) : null));
           if ("error" in resolved) return refuse(403, resolved.error);
           botIds.push(resolved.id);
         }
         if (new Set(botIds).size !== botIds.length) return refuse(400, "bot_ids name the same teammate twice: send each teammate once");
         const addressedRoom = destination && { id: destination.id, name: destination.name, here: destination.id === source?.id };
         const roomThreadId = destination && (addressedRoom?.here ? address.threadId : destination.threadId);
-        const targets = botIds.map(botId => roomHandoffTarget({ groupId: destination?.id, threadId: roomThreadId ?? store.bot(botId)?.threadId ?? "", botId }, address));
+        const targets = botIds.map(botId => teammateAway(botId) ? { botId, threadId: "" } : roomHandoffTarget({ groupId: destination?.id, threadId: roomThreadId ?? store.bot(botId)?.threadId ?? "", botId }, address));
         const direct = targets.some(target => !target.groupId), fresh = direct && call.thread === "new";
         const folder = inMyFolderCwd(call.inMyFolder, direct, store.taskByThread(internalSender.id, address.threadId)?.cwd, DATA_DIR);
         if (folder.error) return refuse(400, folder.error);
@@ -15103,9 +15128,10 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         }
         for (const target of targets) {
             // Echo only the id the caller sent, never a bot's name.
-          const addressed = store.bot(target.botId);
+          const addressed = store.bot(target.botId), away = teammateAway(target.botId);
           const eligibility =
             target.botId === internalSender.id ? "Choose a teammate, not yourself"
+            : away ? (away.online ? undefined : teammates.offline(away))
             : !addressed ? `No bot with id "${target.botId}": call list_bots and copy the exact id from the result`
             : addressed.hidden ? `The bot with id "${target.botId}" is no longer available: call list_bots for the ones you can reach`
             : roomHandoffProblem(target, address);
@@ -15119,10 +15145,13 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
             if (capped) return refuse(429, capped);
           }
         }
+        const carriedIn = teammates.carriedInto(address.threadId);
+        const overCarried = carriedIn && coordinator.carriedRefusal(internalCapability.roomHandoffId ?? internalCapability.generation, carriedIn, targets.length);
+        if (overCarried) return refuse(429, overCarried);
         let approvalGranted = false;
         if (peerReviewRequired(internalSender, address.threadId)) {
           const verdicts = await Promise.all(targets.map(target =>
-            requestPeerApproval(approvalBus, internalSender, store.bot(target.botId)!, call.message, call.consult ? "ask_bot" : "delegate_bot", address.threadId)));
+            requestPeerApproval(approvalBus, internalSender, teammateWho(target.botId)!, call.message, call.consult ? "ask_bot" : "delegate_bot", address.threadId)));
           requireActiveInternalCapability();
           const blocked = verdicts.flatMap((verdict, index) => verdict === "allow" ? []
             : [{ botId: targets[index]!.botId, ...peerApprovalFailure(verdict) }]);
@@ -15152,6 +15181,25 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
           const room = target.groupId ? destination : undefined;
           try {
             requireActiveInternalCapability();
+            const away = teammateAway(target.botId);
+            if (away) {
+              const opened = await teammates.open(away, internalSender, address.threadId, call.thread, call.title, mode === "notify");
+              requireActiveInternalCapability();
+              const { node, duplicate } = coordinator.enqueue(address, generation, internalCapability.roomHandoffId, { botId: away.id, threadId: opened.threadId }, call.message, {
+                mode, reply, thread: fresh ? "new" : "standing", approvalGranted, rework: call.rework, ...(call.doneWhen ? { doneWhen: call.doneWhen } : {}),
+              });
+              const notSent = duplicate && node.status === "completed" ? "not sent again: it already finished and its result stands; send it with rework=true to run it again" : undefined;
+              if (notSent) refused.push(notSent);
+              receipts.push(peerDeliveryReceipt({ botId: away.id, botName: away.name, outcome: notSent ? "failed" : duplicate ? "injected" : "queued", requestId: node.id, threadId: node.threadId,
+                detail: notSent ?? `sent to "${opened.title}" on ${away.device}; it runs there as ${away.name}, after anything still running in that thread, and ${returns}` }));
+              if (!duplicate) {
+                if (!EXTERNAL) delegatedThisTurn(node.id);
+                if (fresh && !EXTERNAL) internalCapability.openedThreads += 1;
+                store.appendMessage(address.threadId, sentRow({ sender: internalSender, recipient: away, threadId: node.threadId, via: "direct", language: threadLanguage(address.threadId),
+                  reason: call.reason, doneWhen: call.doneWhen ? redactSecretsInText(call.doneWhen) : undefined, title: opened.title, brief: redactSecretsInText(call.message) }));
+              }
+              continue;
+            }
             const recipient = store.bot(target.botId);
             if (!recipient) throw new Error("The recipient no longer exists");
             // Work a person's request hands on opens in the receiving bot's chat with them when it may use their own apps.
@@ -15225,7 +15273,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
             const said = error instanceof Error ? error.message : String(error);
             refused.push(said);
               // A bot hidden since the call was admitted is not the sender's to see: keep the id, no current name.
-            const current = store.bot(target.botId);
+            const current = teammateWho(target.botId);
             receipts.push(peerDeliveryReceipt({ botId: target.botId, ...(current && !current.hidden ? { botName: current.name } : {}), outcome: "failed", detail: said }));
           }
         }

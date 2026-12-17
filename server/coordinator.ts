@@ -25,6 +25,8 @@ export type CoordinateBotsCall = {
 
 export type { LegacyThreadResolver };
 
+export type Carried = { depth: number; requests: number };
+
 export type HandoffStatus = "source" | "queued" | "running" | "waiting" | "resume" | "completed" | "failed" | "cancelled";
 
 export interface HandoffView {
@@ -171,6 +173,11 @@ export interface Coordinator {
   /** A generation with no root is refused; throws an Error whose message is the typed refusal shown to the model. */
   enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
     options?: HandoffOptions): { node: HandoffView; duplicate: boolean };
+  /** How deep `id` sits and how many requests its root made since its last progress, on top of what work handed here from
+   * another Device had already used there. */
+  spent(id: string, carried?: Carried): Carried | undefined;
+  /** Why `id`, running work handed here from another Device that had already used `carried`, may not hand on `adding` more. */
+  carriedRefusal(id: string, carried: Carried, adding: number): string | undefined;
   status(id: string): StatusView | undefined;
   /** Every assignment this conversation was given that was open at `since` or began after, with all handed out under it; rows oldest first. */
   job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] };

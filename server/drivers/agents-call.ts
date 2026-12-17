@@ -344,7 +344,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       const state = typeof b.statusText === "string"
         ? (b.status === "available" ? "" : b.statusText)
         : (b.busy ? "busy" : "");
-      return `- ${b.name}${role}${about} [id: ${b.id}, model: ${b.model}${b.chiefOfStaff === true ? ", Chief of Staff" : ""}${b.runsCommands === false ? ", cannot run code or commands (no computer)" : ""}${state ? `, ${state}` : ""}]`;
+      return `- ${b.name}${role}${about} [id: ${b.id}${b.model ? `, model: ${b.model}` : ""}${r.device ? `, on ${b.device ?? r.device}` : ""}${b.chiefOfStaff === true ? ", Chief of Staff" : ""}${b.runsCommands === false ? ", cannot run code or commands (no computer)" : ""}${state ? `, ${state}` : ""}]`;
     });
     return {
       text: `Bots you can reach (you can contact any of them):\n${lines.join("\n")}\n\nUse coordinate_bots for concrete work or, with consult: true, for advice, then end your turn. Busy teammates queue and results resume you automatically.`,
