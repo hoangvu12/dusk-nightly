@@ -413,6 +413,8 @@ it("does not treat self-opened work or an abandoned human branch as new human au
   expect((await childWait()).status).toBe("settled");
   await expect.poll(async () => (await f.messages(desk.activeTaskId)).some((message: any) => message.text?.startsWith(`#Independent job finished [thread id: ${child.threadId}]:`) && message.text.endsWith("Continuing only the original self-opened job")), { timeout: 20_000 }).toBe(true);
   expect((await f.api("/api/bots")).bots.find((bot: any) => bot.id === f.chief.id).tasks).toHaveLength(2);
+  await expect.poll(() => f.evidence().some((turn: any) => turn.planKey === "back" && JSON.stringify(turn.prompt).includes("Continuing only the original self-opened job")), { timeout: 20_000 }).toBe(true);
+  expect((await f.cli("wait", "--channel", desk.id, "--timeout", "20")).status).toBe("settled");
   await f.cli("send", "--bot", f.chief.id, "--task", child.threadId, "--text", "Now I want you to post one new update.");
   await providerFinished("asked");
   expect((await childWait()).status).toBe("settled");
