@@ -1,9 +1,10 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
 
 import { parseJson, type JsonValue } from "./schema.ts";
 import type { WebhookManager } from "./webhooks.ts";
 import { IDLE_HTTP_SERVER } from "./due-timer.ts";
+import { tailnetListener, type TailnetListener } from "./device-link/tailnet-listener.ts";
 
 export const MAX_WEBHOOK_BODY_BYTES = 256 * 1024;
 const statusErrorSchema = z.object({ status: z.number().int().optional() });
@@ -13,7 +14,8 @@ export interface WebhookIngress {
   server: Server;
   host: string;
   port: number;
-  baseUrl: string;
+  readonly baseUrl: string;
+  tailnet: TailnetListener;
 }
 
 export function json(res: ServerResponse, status: number, body: JsonValue): void {
@@ -194,18 +196,19 @@ export function advertisedWebhookBase(raw: string): string {
 
 export async function listenWebhookIngress(
   manager: WebhookManager,
-  options: { host?: string; port: number; publicBaseUrl?: string; claimRequest?: () => () => void; door?: IngressDoor },
+  options: { port: number; publicBaseUrl?: string; claimRequest?: () => () => void; door?: IngressDoor },
 ): Promise<WebhookIngress> {
-  const host = options.host ?? "127.0.0.1";
+  const host = "127.0.0.1";
   const advertised = options.publicBaseUrl === undefined ? undefined : advertisedWebhookBase(options.publicBaseUrl);
   const handle = createWebhookIngressHandler(manager, options.claimRequest, options.door);
-  const server = createServer(IDLE_HTTP_SERVER, (req, res) => {
+  const serve: RequestListener = (req, res) => {
     handle(req, res).catch((error: unknown) => {
       console.error("webhooks: receiver failed", error);
       if (res.headersSent) res.destroy();
       else json(res, 500, { error: "Webhook receiver failed" });
     });
-  });
+  };
+  const server = createServer(IDLE_HTTP_SERVER, serve);
   await new Promise<void>((resolve, reject) => {
     const onError = (error: Error) => reject(error);
     server.once("error", onError);
@@ -219,11 +222,14 @@ export async function listenWebhookIngress(
     server.close();
     throw new Error("Webhook receiver did not get a TCP address");
   }
+  const { port } = address.data;
+  const tailnet = tailnetListener("duskbot webhook receiver", port, serve, IDLE_HTTP_SERVER);
   return {
     server,
     host,
-    port: address.data.port,
-    baseUrl: advertised ?? `http://${host}:${address.data.port}`,
+    port,
+    get baseUrl() { return advertised ?? tailnet.url() ?? `http://${host}:${port}`; },
+    tailnet,
   };
 }
 

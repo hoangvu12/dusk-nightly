@@ -1,4 +1,4 @@
-import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders, type Server, type ServerResponse } from "node:http";
+import { request, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
 import { pipeline, type Readable } from "node:stream";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import { json, readBody } from "../harness/http.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import { DeviceLinkError, deviceIdentity, deviceSettings, linkRoute, type LinkCaller, type LinkRoute } from "./route.ts";
 import { readTailnet, tailnetUserOf, tailscaleCli, type Tailnet, type TailnetNode } from "./tailnet.ts";
+import { tailnetListener } from "./tailnet-listener.ts";
 
 const DEFAULT_LINK_PORT = 8797;
 const REFRESH_MS = 3_000;
@@ -71,7 +72,7 @@ function errorText(body: unknown): string | null {
   return typeof error === "string" ? error : null;
 }
 
-export function startDeviceLink(deps: { dataDir: string; id: string; headless: boolean }): DeviceLink {
+export function startDeviceLink(deps: { dataDir: string; id: string; headless: boolean; onTailnetAddress: (address: string) => void }): DeviceLink {
   const { id } = deps;
   const cli = tailscaleCli(deps.dataDir);
   const port = linkPort();
@@ -83,10 +84,8 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
   let tailnet: Tailnet | null = null;
   let online = new Set<string>();
   let unreachable = new Set<string>();
-  let listener: Server | null = null;
-  let boundAddress: string | null = null;
-  let lastBindError = "";
 
+  const listener = tailnetListener("device link", port, (req, res) => void serve(req, res));
   const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);
   const selfIdentity = () => ({ id, name: saved.self.name ?? tailnet?.self.hostName ?? hostname(), alwaysOn: saved.self.alwaysOn ?? deps.headless, platform: process.platform });
   const applySelf = (change: DeviceSettings) => {
@@ -130,25 +129,6 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
       const status = error instanceof DeviceLinkError ? error.status : Number(Reflect.get(Object(error), "status")) || 500;
       json(res, status, { error: error instanceof Error ? error.message : String(error) });
     }
-  }
-
-  function bind(address: string): void {
-    if (boundAddress === address) return;
-    listener?.close();
-    boundAddress = address;
-    const next = createServer((req, res) => void serve(req, res));
-    listener = next;
-    next.on("error", (error) => {
-      if (listener !== next) return;
-      listener = null;
-      boundAddress = null;
-      if (error.message !== lastBindError) console.warn(`device link: cannot listen on ${address}:${port}: ${error.message}`);
-      lastBindError = error.message;
-    });
-    next.listen(port, address, () => {
-      lastBindError = "";
-      console.log(`device link on http://${address}:${port}`);
-    });
   }
 
   function send(address: string, name: string, input: unknown, timeoutMs: number): Promise<{ status: number; body: unknown }> {
@@ -227,7 +207,8 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
       unreachable = new Set();
       return;
     }
-    bind(next.self.address);
+    listener.follow(next.self.address);
+    deps.onTailnetAddress(next.self.address);
     const mine = next.peers.filter((peer) => peer.userId === next.self.userId && peer.online);
     const probed = await Promise.all(mine.map(probe));
     online = new Set(probed.flatMap((one) => (one && "answered" in one ? [one.answered] : [])));

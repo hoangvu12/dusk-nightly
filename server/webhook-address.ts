@@ -17,6 +17,7 @@ export interface AddressAsk {
 export type WebhookAddress = { url: string; endpoint: string; bearer: string; note: string } | { unavailable: string };
 
 const LOOPBACK = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\//u;
+const TAILNET = /^http:\/\/100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}(?::\d+)?\//u;
 
 export function addressRefusal(ask: AddressAsk): string | null {
   if (ask.guestDriven) return "Only the Cloud's owner gets an automation's address. Tell the person to ask from their own conversation.";
@@ -33,8 +34,10 @@ export function webhookAddress(webhooks: Pick<WebhookManager, "currentSecret">, 
     return { unavailable: "This automation's address was made before dusk bot kept addresses, and an app already sends to it, so it can't be shown again. Ask the person to use Copy address on the automation's card, or Replace address there for a new one." };
   }
   const credential = webhookCredential(baseUrl, current.webhook.endpointId, current.secret);
-  const local = LOOPBACK.test(credential.endpointUrl)
-    ? " This address is on this computer, so an app on the internet (a form, a store) can't reach it yet. In the desktop app, turning on Settings > Remote access gives it an internet address: ask for the address again after. Until then, still test the steps with trigger run_now and a sample payload, and tell the person this one step plainly."
+  const reach = LOOPBACK.test(credential.endpointUrl) ? "is on this computer"
+    : TAILNET.test(credential.endpointUrl) ? "works from this computer and the person's other Devices on their tailnet only" : null;
+  const local = reach
+    ? ` This address ${reach}, so an app on the internet (a form, a store) can't reach it yet. In the desktop app, turning on Settings > Remote access gives it an internet address: ask for the address again after. Until then, still test the steps with trigger run_now and a sample payload, and tell the person this one step plainly.`
     : "";
   return {
     url: credential.url,

@@ -77,6 +77,19 @@ describe("device link", () => {
     expect((await patch(desktopD, desktopDId, { name: "  " })).status).toBe(400);
   });
 
+  it("gives wake links on the tailnet address, which take hooks there and on loopback but serve no app API", async () => {
+    const hooksPort = new URL(serverA.hooksUrl).port, tailnetHooks = `http://${serverA.address}:${hooksPort}`;
+    const post = async (path: string, body: unknown) => (await fetch(`${serverA.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json() as Promise<any>;
+    const bot = (await post("/api/bots", { name: "Hook probe" })).bot;
+    const created = await post("/api/webhooks", { name: "From another Device", prompt: "Note the event", botId: bot.id });
+    expect(created.credential.url).toMatch(new RegExp(`^${tailnetHooks.replaceAll(".", "\\.")}/hooks/wh_`));
+    const deliver = (url: string, key: string) => fetch(url, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": key }, body: "{}" });
+    expect((await deliver(created.credential.url, "over-tailnet")).status).toBe(202);
+    expect((await deliver(created.credential.url.replace(tailnetHooks, serverA.hooksUrl), "over-loopback")).status).toBe(202);
+    expect((await fetch(`${tailnetHooks}/api/bots`)).status).toBe(404);
+    expect((await fetch(`${tailnetHooks}/api/health`)).status).toBe(404);
+  });
+
   it(`shows a stopped Device offline within ${OFFLINE_WITHIN_MS / 1000} s, keeping its name, and online again when it returns`, async () => {
     await serverA.stop();
     const gone = await within(OFFLINE_WITHIN_MS, () => other(desktopD), (device) => device?.online === false);
