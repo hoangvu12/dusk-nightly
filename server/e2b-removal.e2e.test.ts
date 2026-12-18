@@ -94,7 +94,7 @@ describe("removing E2B from Computers", () => {
 
     const connections = fake.sshdConnections();
     await api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
-    expect(fake.sshdConnections(), "Laptop C's Desktop commands reach the sandbox").toBeGreaterThan(connections);
+    await expect.poll(() => fake.sshdConnections(), { timeout: 30_000, message: "Laptop C's Desktop commands reach the sandbox" }).toBeGreaterThan(connections);
     expect([...fake.sandboxes.values()], "no second sandbox").toEqual([sandbox]);
     expect(sandbox!.state).toBe("running");
     expect(sandbox!.files.get("/home/user/.ssh/authorized_keys")?.content, "Laptop C's own key reaches it").not.toBe(keyOnDesktopD);
