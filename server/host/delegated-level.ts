@@ -92,14 +92,17 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
   function ridingLevel(bot: BotRecord, threadId: string, generation: string | undefined, own: ApprovalMode): ApprovalMode {
     const ride = riding.get(threadId);
     if (!ride || ride.generation !== generation || deps.guestDriven(threadId)) return own;
-    return askerCap(handedDown(ride.from, bot, own)?.level ?? own, ride.from.level, deps.driverKind(bot));
+    return carried(ride.from, bot, own);
+  }
+
+  function carried(from: Hop | undefined, bot: BotRecord, own: ApprovalMode): ApprovalMode {
+    return askerCap(handedDown(from, bot, own)?.level ?? own, from?.level, deps.driverKind(bot));
   }
 
   /** A room thread is shared, so a Chief's level rides the hand-off (`source`, the requester's node) and never lands on it. */
   function roomTurn(bot: BotRecord, threadId: string, source: Hop | undefined): ApprovalMode {
     if (deps.guestDriven(threadId)) return "ask";
-    const own = deps.turnLevel(bot, source !== undefined, threadId);
-    return askerCap(handedDown(source, bot, own)?.level ?? own, source?.level, deps.driverKind(bot));
+    return carried(source, bot, deps.turnLevel(bot, source !== undefined, threadId));
   }
 
   /** For the hand-off's record: the level its target really runs at and, when that is the level its chain brought down, the
@@ -108,7 +111,7 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
     const bot = store.bot(target.botId);
     if (!bot) return { level: "ask" };
     const running = store.projectBotForTask(bot.id, target.threadId) ?? bot;
-    const level = target.groupId ? roomTurn(bot, target.threadId, source) : deps.turnLevel(running, true, target.threadId);
+    const level = target.groupId ? roomTurn(bot, target.threadId, source) : carried(source, running, deps.turnLevel(running, true, target.threadId));
     const passed = handedDown(source, bot, "ask");
     return { level, ...(passed?.level === level ? { chief: passed.chiefMode } : {}), driverKind: deps.driverKind(running) };
   }

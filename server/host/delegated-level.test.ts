@@ -78,6 +78,14 @@ describe("a Chief's level, every hop down", () => {
       .toEqual({ level: "ask", driverKind: "claudeAgent" });
   });
 
+  it("records a thread hand-off at the level its turn rides, so the next hop down is not capped below the Chief's", () => {
+    const w = world({ "clive:clive-chat": "auto" }, chain);
+    const ada = w.levelOf({ botId: "ada", threadId: "ada-work" }, chain.root);
+    expect(ada).toEqual({ level: "auto", chief: "auto", driverKind: "claudeAgent" });
+    expect(w.levelOf({ botId: "bea", threadId: "bea-work" }, { ...chain["to-ada"]!, level: ada.level })).toEqual({ level: "auto", chief: "auto", driverKind: "claudeAgent" });
+    expect(w.levelOf({ botId: "bea", threadId: "bea-work" }, { botId: "ola", threadId: "ola-chat", level: "full" })).toEqual({ level: "ask", driverKind: "claudeAgent" });
+  });
+
   it("never runs a hand-off above the level of the turn that asked for it, a Chief's raise included", () => {
     const asked: Record<string, Hop> = { ...chain, "to-ada": { ...chain["to-ada"]!, level: "edits" }, "room-ada": { ...chain["room-ada"]!, level: "edits" } };
     const w = world({ "clive:clive-chat": "full", "clive:room": "full", bea: "full" }, asked);
