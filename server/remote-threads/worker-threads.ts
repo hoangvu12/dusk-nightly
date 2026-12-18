@@ -44,7 +44,6 @@ export interface WorkerThreadsDeps {
   steer(threadId: string, prompt: string): Promise<boolean>;
   queue(botId: string, threadId: string, text: string, options: { peerAsk: { botId: string; name: string }; origin?: WorkOrigin; prompt: string }): void;
   stop(botId: string, threadId: string): Promise<void>;
-  workerStopped(threadId: string): void;
   openedOn(botId: string, threadId: string): string | undefined;
 }
 
@@ -216,9 +215,7 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
       from: { botId: from.id, name: from.name, threadId: fromThreadId, label, device: link.name },
     };
     try {
-      const done = await route(input, { botId: from.id });
-      if (action === "stop") deps.workerStopped(threadId);
-      return { status: 200, body: done };
+      return { status: 200, body: await route(input, { botId: from.id }) };
     } catch (error) {
       if (!(error instanceof DeviceLinkError)) throw error;
       return { status: error.status === 403 || error.status === 404 ? 403 : error.status === 400 ? 400 : 502, body: { error: error.message } };
@@ -239,7 +236,6 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
     await Promise.all(threads.map(async ({ threadId, title }) => {
       try {
         const done = await route({ botId: from.id, threadId, action: "stop", from: { botId: from.id, name: from.name, threadId: fromThreadId, label: "", device: link.name } }, { botId: from.id });
-        deps.workerStopped(threadId);
         if (done.stopped === undefined) told.push(done.text);
         else (done.stopped ? stopped : finished).push(`${done.label} on ${done.device}`);
       } catch (error) {

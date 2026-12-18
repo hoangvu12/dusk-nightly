@@ -20,14 +20,14 @@ import { canReach } from "../peer-roster.ts";
 import { workOrigin, workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
-import { hasQueuedSteeredMessages, queuedThreadPosition, queueSteeredMessage } from "../steer-queue.ts";
+import { hasQueuedSteeredMessages, queuedThreadPosition } from "../steer-queue.ts";
 import { savedTask, threadTitleFrom, type BotRecord, type Message, type Store, type TaskRecord } from "../store.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import { remoteParent, remoteScope, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
 import { createPersonas, hostedBot, type HostedBot, type PersonasDeps } from "./persona.ts";
 import { createThreadMessages } from "./thread-messages.ts";
 import { createWorkerThreads, notYoursToMessage, type WorkerThreadsDeps } from "./worker-threads.ts";
-import type { WorkerBatches } from "../host/worker-batches.ts";
+import type { ResultWakes } from "../host/result-wakes.ts";
 
 const REDELIVER_MS = 10_000;
 const STATES_TIMEOUT_MS = 3_000;
@@ -97,22 +97,30 @@ export interface RemoteThreadsDeps {
   engines(): Promise<DeviceEngine[]>;
   engineContext: DefaultSelectionContext;
   threadBusy(botId: string, threadId: string): boolean;
+  workUnder(botId: string, threadId: string): boolean;
   awaitingAnswer(threadId: string): boolean;
   drainQueue(): void;
   roomReply(groupId: string, threadId: string, botId: string, text: string): boolean;
-  workers: Pick<WorkerThreadsDeps, "state" | "answerableQuestion" | "answer" | "steer" | "queue" | "stop" | "workerStopped" | "openedOn">;
-  results: Pick<WorkerBatches, "deliver">;
+  workers: Pick<WorkerThreadsDeps, "state" | "answerableQuestion" | "answer" | "steer" | "queue" | "stop" | "openedOn">;
+  results: Pick<ResultWakes, "deliver">;
 }
 
 const load = (file: string): Saved => readSavedStateOrEmpty(file, savedSchema, savedSchema.parse({}));
 
-export function lastOutcome(path: readonly Message[]): { messageId: string; ok: boolean; result: string } | null {
+const REPORT_CAP = 16_000;
+
+export const clippedReport = (result: string) => result.length <= REPORT_CAP ? result
+  : `${result.slice(0, REPORT_CAP)}\n\n[Cut at ${REPORT_CAP.toLocaleString("en")} characters: read the whole report with read_thread.]`;
+
+export function lastOutcome(path: readonly Message[], deliveredThrough?: string): { messageId: string; ok: boolean; result: string } | null {
   const sent = path.findLastIndex((message) => message.role === "user");
-  const after = sent < 0 ? [] : path.slice(sent + 1);
+  const delivered = deliveredThrough === undefined ? -1 : path.findIndex((message) => message.id === deliveredThrough);
+  const after = sent < 0 ? [] : path.slice(Math.max(sent, delivered) + 1);
   const last = after.at(-1);
   if (!last || after.some((message) => message.kind === "activity" && message.tool?.name === PERSON_STOPPED_TURN_NAME)) return null;
-  const replies = after.filter((message) => message.role === "bot" && message.kind === "text" && message.text?.trim()).map((message) => message.text!.trim());
-  if (replies.length) return { messageId: last.id, ok: true, result: replies.join("\n\n") };
+  const report = after.findLast((message) => message.role === "bot" && message.kind === "text" && !message.sideReply && !message.autoSummary && message.text?.trim());
+  if (report) return { messageId: last.id, ok: true, result: report.text!.trim() };
+  if (delivered > sent) return null;
   const failure = after.findLast((message) => message.kind === "activity" && message.tool?.ok === false)?.tool?.name;
   return { messageId: last.id, ok: false, result: failure ?? "The thread ended without a reply." };
 }
@@ -232,11 +240,10 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     let changed = false;
     for (const record of saved.hosted) {
       if (liveState(record)) unsettled.add(record.threadId);
-      if (!unsettled.has(record.threadId) || liveState(record)) continue;
-      const outcome = store.taskByThread(record.bot.botId, record.threadId) ? lastOutcome(store.activePath(record.threadId)) : { messageId: "deleted", ok: false, result: "The thread was deleted." };
-      if (!outcome) continue;
+      if (!unsettled.has(record.threadId) || liveState(record) || deps.workUnder(record.bot.botId, record.threadId)) continue;
       unsettled.delete(record.threadId);
-      if (outcome.messageId === record.reported?.messageId) continue;
+      const outcome = store.taskByThread(record.bot.botId, record.threadId) ? lastOutcome(store.activePath(record.threadId), record.reported?.messageId) : { messageId: "deleted", ok: false, result: "The thread was deleted." };
+      if (!outcome || outcome.messageId === record.reported?.messageId) continue;
       record.reported = { ...outcome, delivered: false };
       changed = true;
       void deliver(record);
@@ -305,16 +312,15 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     const room = store.groupByThread(record.parent.threadId);
     if (!parent || (!room?.memberIds.includes(parent.id) && !store.taskByThread(parent.id, record.parent.threadId) && parent.threadId !== record.parent.threadId)) return { delivered: true };
     const where = `#${record.title} on ${deviceName(record.deviceId)}`;
-    const text = `${input.ok ? `${where} finished` : `${where} failed`} [thread id: ${record.threadId}]:\n\n${input.result}`;
+    const text = `${input.ok ? `${where} finished` : `${where} failed`} [thread id: ${record.threadId}]:\n\n${clippedReport(input.result)}`;
     if (room) {
       deps.roomReply(room.id, record.parent.threadId, parent.id, text);
       return { delivered: true };
     }
-    deps.results.deliver(record.threadId, input.ok, () => queueSteeredMessage(parent.id, record.parent.threadId, text, {
-      peerAsk: { botId: parent.id, name: parent.name },
-      origin: record.origin,
+    deps.results.deliver(parent.id, record.parent.threadId, {
+      text, peerAsk: { botId: parent.id, name: parent.name }, origin: record.origin,
       prompt: `${text}\n\n(This is the reply of the thread you started on another device, not the person's words.)`,
-    }));
+    });
     return { delivered: true };
   });
 
@@ -401,7 +407,6 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     from: BotRecord; fromThreadId: string; origin: () => WorkOrigin;
     ownsThread: (botId: string, threadId: string) => boolean; startRefusal: () => string | null;
     ask: (request: AskFirstRequest) => Promise<AskFirstOutcome>;
-    workerStarted: (threadId: string) => void;
     stopHandOffs: () => string[];
   }): RouteHandler =>
     async ({ req, res, path, method, json, readBody }) => {
@@ -431,7 +436,6 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
       const refused = scope.startRefusal();
       if (refused) return json(res, 403, { error: refused });
       const started = await start(scope.from, scope.fromThreadId, scope.origin(), await readBody(req, 200_000), scope.ask);
-      if (started.status === 201 && started.body.state !== "failed") scope.workerStarted(String(started.body.threadId));
       return json(res, started.status, started.body);
     };
 
@@ -462,6 +466,5 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
   const hosts = (botId: string) => asBots.has(botId);
   const hostedBots = () => [...asBots.values()];
   const hostedDepth = (threadId: string) => saved.hosted.find((record) => record.threadId === threadId)?.depth;
-  const workerLive = (threadId: string) => saved.started.some((record) => record.threadId === threadId && (record.state === "running" || record.state === "queued"));
-  return { workerLive, internalRoutes, personas, routes, slotOwner, toolScope, hostedFor, hostedDepth, hosts, hostedBots, keepUnder };
+  return { internalRoutes, personas, routes, slotOwner, toolScope, hostedFor, hostedDepth, hosts, hostedBots, keepUnder };
 }

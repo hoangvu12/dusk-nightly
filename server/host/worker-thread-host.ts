@@ -4,7 +4,7 @@ import type { Store } from "../store.ts";
 import { answerableInWords } from "./ask-cards.ts";
 
 export interface WorkerThreadHostDeps {
-  store: Pick<Store, "botByThread" | "taskByThread" | "messagesFor" | "patchMessage">;
+  store: Pick<Store, "taskByThread" | "messagesFor" | "patchMessage">;
   awaitingAnswer(threadId: string): boolean;
   busy(botId: string, threadId: string): boolean;
   openAsk(threadId: string, requestId: string): boolean;
@@ -13,8 +13,6 @@ export interface WorkerThreadHostDeps {
   steer(threadId: string, prompt: string): Promise<string>;
   startQueuedTurns(): void;
   stop(botId: string, threadId: string): Promise<void>;
-  workerStopped(threadId: string): void;
-  remoteWorkerLive(threadId: string): boolean;
 }
 
 export function createWorkerThreadHost(deps: WorkerThreadHostDeps) {
@@ -24,7 +22,7 @@ export function createWorkerThreadHost(deps: WorkerThreadHostDeps) {
     if (deps.busy(botId, threadId)) return "running";
     return queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId) ? "queued" : "idle";
   };
-  const workers: Pick<WorkerThreadsDeps, "state" | "answerableQuestion" | "answer" | "steer" | "queue" | "stop" | "workerStopped"> = {
+  const workers: Pick<WorkerThreadsDeps, "state" | "answerableQuestion" | "answer" | "steer" | "queue" | "stop"> = {
     state,
     answerableQuestion: (threadId) => {
       const card = store.messagesFor(threadId).findLast((row) => !row.inbox && answerableInWords(row.card) && deps.openAsk(threadId, row.card!.requestId))?.card;
@@ -39,13 +37,6 @@ export function createWorkerThreadHost(deps: WorkerThreadHostDeps) {
     steer: async (threadId, prompt) => deps.canSteer(threadId) && (await deps.steer(threadId, prompt)) !== "refused",
     queue: (botId, threadId, text, options) => { queueSteeredMessage(botId, threadId, text, options); deps.startQueuedTurns(); },
     stop: deps.stop,
-    workerStopped: deps.workerStopped,
   };
-  const runningOrQueued = (threadId: string) => {
-    const owner = store.botByThread(threadId);
-    if (!owner || !store.taskByThread(owner.id, threadId)) return deps.remoteWorkerLive(threadId);
-    const now = state(owner.id, threadId);
-    return now === "running" || now === "queued";
-  };
-  return { workers, runningOrQueued };
+  return { workers };
 }

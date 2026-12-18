@@ -97,7 +97,8 @@ it("names each change a tool confirmed in the result, and none it did not", () =
 
 it("hands threads the work worth handing off and keeps a first ask going when a second one arrives", () => {
   for (const habits of both) {
-    expect(habits).toContain("Brief the whole task: threads never see this chat. Start all, carry on, end your turn; results wake you, don't wait or poll.");
+    expect(habits).toContain("Use few: a correction or more on a job goes to its thread (message_thread), not a new one.");
+    expect(habits).toContain("Start all, carry on, end your turn; each result wakes you, so never wait or poll. A result you already have or no longer need: send nothing.");
     expect(habits).toContain("a new ask joins your list beside the first");
   }
 });

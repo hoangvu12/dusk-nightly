@@ -80,7 +80,7 @@ export function buildSystemPrompt(
   soul: string,
   parts: PromptPart[],
   agents?: { env?: Record<string, string | undefined> },
-  opts?: { replyStyle?: ReplyStyle; talkingStyle?: TalkingStyle; quickUpdates?: boolean },
+  opts?: { opened?: boolean; replyStyle?: ReplyStyle; talkingStyle?: TalkingStyle; quickUpdates?: boolean },
 ): { text: string; sections: PromptSection[]; stable: string; volatile: string } {
   const ordered: PromptPart[] = [
     { id: "persona", label: "Identity", text: persona },
@@ -89,7 +89,7 @@ export function buildSystemPrompt(
     // ahead of every section that names a tool
     { id: "tool-map", label: "Where facts come from", text: agents ? agentsToolMap(agents.env) : "" },
     { id: "tool-bridge", label: "Tool search", text: agentsToolBridged(agents) ? AGENTS_TOOL_BRIDGE_PROMPT : agents ? AGENTS_TOOL_SEARCH_PROMPT : "" },
-    { id: "send-rules", label: "How replies reach them", text: agents ? SEND_RULES_PROMPT : "" },
+    { id: "send-rules", label: "How replies reach them", text: agents && !opts?.opened ? SEND_RULES_PROMPT : "" },
     { id: "talking-style", label: "Talking style", text: talkingStylePrompt(opts?.talkingStyle) },
     { id: "reply-style", label: "Reply style", text: replyStylePrompt(opts?.replyStyle) },
     { id: "talk-habits", label: "How to text", text: TALK_HABITS_PROMPT },
@@ -351,7 +351,7 @@ export const PROFILE_PROMPT =
   "\n\nChanging dusk: change yourself with propose_profile and your engine with propose_model; anything else in the app goes through the tool made for it, and dusk_action when no other tool does it. Never click through the app. Asked how, give the steps read_skill dusk-app or a dusk_action search shows without running it (else say you can't confirm where it is), then offer to do it if a tool can. Name a place in the app only as a tool gave it. A result that waits for their OK isn't done: say it waits for them and end the turn. Delete only what they asked to, plus the automation tidying above." + MESSENGER_PROMPT;
 
 export const OPENED_THREAD_PROMPT =
-  "\nYour final reply goes back to the bot that opened this thread as your result, by itself, so make it complete, and don't message it to report. Ask a question only if you can't go on.";
+  "\nYour last reply here is your result: it goes back to the bot that opened this thread by itself, so make it complete, and don't message that bot to report. Do the work yourself; start threads or subagents only when the work needs them. Ask a question only if you can't go on.";
 
 export function workspacePrompt(chief: boolean): string {
   return chief ? " As a Chief you also make bots (create_bot, from a ready-made template in list_team_library or written fresh) and delete them (propose_bot_deletion)." : "";

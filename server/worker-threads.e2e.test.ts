@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { runControlDusk } from "../scripts/control-dusk.ts";
+import { SEND_ONLY_LINE } from "./send-rules.ts";
 import { OPENED_THREAD_PROMPT } from "./system-prompt.ts";
 import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 
@@ -17,6 +18,7 @@ let desktopD: LinkedServer;
 let serverA: LinkedServer;
 let scratch: string;
 let bot: { id: string; threadId: string };
+const PLAIN = "Plain report: 4 files.";
 const scripts = new Map<LinkedServer, Record<string, Entry[]>>();
 
 const gate = (name: string) => join(scratch, name);
@@ -62,7 +64,7 @@ const why = (id: string) => `Thread ${id} is not one of yours: message_thread, r
 
 beforeAll(async () => {
   scratch = mkdtempSync(join(tmpdir(), "dusk-worker-threads-"));
-  linked = await launchLinkedServers(["desktop-d", "server-a"], { scripted: true, env: { ...process.env, DUSK_TURN_STALL_MS: "60000" } });
+  linked = await launchLinkedServers(["desktop-d", "server-a"], { scripted: true, env: { ...process.env, FAKE_CLAUDE_PLAIN_TEXT: PLAIN } });
   [desktopD, serverA] = linked.servers as [LinkedServer, LinkedServer];
   const first = ((await (await fetch(`${desktopD.url}/api/bots?messages=0`)).json()) as { bots: Array<{ id: string; threadId: string }> }).bots[0]!;
   bot = { id: first.id, threadId: first.threadId };
@@ -75,60 +77,82 @@ afterAll(async () => {
 }, 60_000);
 
 describe("a bot orchestrates its workers", () => {
-  it("starts three workers in one turn, ends it, and replies once when all three results are in", async () => {
-    const parts = ["A", "B", "C"];
-    script(desktopD, bot.id, parts.map((part) => ({ key: `part-${part}`, match: [`Count folder ${part}.`], gateFile: gate(`part-${part}`), reply: `Folder ${part} has ${part.charCodeAt(0) - 64} files.` })));
-    script(desktopD, bot.id, [{ key: "all-in", match: ["#Part A finished", "#Part B finished", "#Part C finished"], reply: "A has 1, B has 2 and C has 3 files." }]);
-    const before = (await replies(desktopD, bot.id, bot.threadId)).length;
-    const started = await say("BIG JOB", parts.map((part) => start(`Part ${part}`, `Count folder ${part}.`)));
-    expect(started.map((one) => one.error)).toEqual([false, false, false]);
+  it("hands each worker's result back as it finishes, and two that finish together wake the bot once", async () => {
+    script(desktopD, bot.id, [
+      { key: "solo-a", match: ["Solo part A."], gateFile: gate("solo-a"), reply: "Solo A is done." },
+      { key: "pair-b", match: ["Pair part B."], gateFile: gate("pair"), reply: "Pair B is done." },
+      { key: "pair-c", match: ["Pair part C."], gateFile: gate("pair"), delayMs: 600, reply: "Pair C is done." },
+      { key: "solo-in", match: ["#Solo A finished"], reply: "A is in." },
+      { key: "pair-in", match: ["#Pair B finished", "#Pair C finished"], reply: "B and C are in." },
+    ]);
+    await say("SPREAD JOB", [start("Solo A", "Solo part A."), start("Pair B", "Pair part B."), start("Pair C", "Pair part C.")]);
 
-    for (const part of parts) {
-      open(`part-${part}`);
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
-    }
-    await expect.poll(() => turnsOf(desktopD, "all-in").length, { timeout: 60_000 }).toBe(1);
+    open("solo-a");
+    await expect.poll(() => turnsOf(desktopD, "solo-in").length, { timeout: 20_000 }).toBe(1);
     await settle(desktopD, bot.id, bot.threadId);
-    const said = (await replies(desktopD, bot.id, bot.threadId)).slice(before);
-    expect(said).toEqual(["Done BIG JOB.", "A has 1, B has 2 and C has 3 files."]);
-    expect(turnsOf(desktopD, "back").filter((turn) => turn.threadId === bot.threadId)).toHaveLength(0);
+
+    open("pair");
+    await expect.poll(() => turnsOf(desktopD, "pair-in").length, { timeout: 60_000 }).toBe(1);
+    await settle(desktopD, bot.id, bot.threadId);
+    expect(resumes("#Pair B finished")).toEqual(turnsOf(desktopD, "pair-in"));
+    expect(resumes("#Pair C finished")).toEqual(turnsOf(desktopD, "pair-in"));
     expect(turns(desktopD).some((turn) => turn.unplanned)).toBe(false);
   }, 240_000);
 
-  it("lets the held results go as soon as a worker fails, and the last one comes on its own", async () => {
+  it("hands a worker's result back once, and a later turn of it only with what that turn added", async () => {
+    const carryOn = "you ended by naming a next step";
     script(desktopD, bot.id, [
-      { key: "fail-A", match: ["Fail part A."], reply: "A is fine." },
-      { key: "fail-B", match: ["Fail part B."], delayMs: 1_000, failWith: "Scripted worker failure" },
-      { key: "fail-C", match: ["Fail part C."], gateFile: gate("fail-C"), reply: "C is fine." },
-      { key: "fail-mixed", match: ["#Fail A finished", "#Fail B failed"], reply: "A is in and B failed; C still runs." },
-      { key: "fail-last", match: ["#Fail C finished"], reply: "C is in too." },
+      { key: "report", match: ["Write the report."], streamTools: true, steps: [{ tool: "list_threads", arguments: {} }], reply: "Report: 3 files. Shall I continue?" },
+      { key: "report-more", match: [carryOn], streamTools: true, steps: [{ tool: "list_threads", arguments: {} }], reply: "Also found 2 more. Shall I continue?" },
+      { key: "report-nothing", match: [carryOn], streamTools: true, steps: [{ tool: "list_threads", arguments: {} }], reply: "" },
     ]);
-    await say("FAILING JOB", ["A", "B", "C"].map((part) => start(`Fail ${part}`, `Fail part ${part}.`)));
-    await expect.poll(() => turnsOf(desktopD, "fail-mixed").length, { timeout: 60_000 }).toBe(1);
-    expect(turnsOf(desktopD, "fail-last")).toHaveLength(0);
-    expect(resumes("#Fail A finished")).toHaveLength(1);
-    open("fail-C");
-    await expect.poll(() => turnsOf(desktopD, "fail-last").length, { timeout: 60_000 }).toBe(1);
+    const [opened] = await say("REPORT JOB", [start("Report job", "Write the report.")]);
+    const worker = idOf(opened!.text);
+    await expect.poll(() => turnsOf(desktopD, "report-nothing").length, { timeout: 60_000 }).toBe(1);
+    await settle(desktopD, bot.id, worker);
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
     await settle(desktopD, bot.id, bot.threadId);
-    expect(resumes("#Fail C finished")).toEqual(turnsOf(desktopD, "fail-last"));
+
+    const handed = (await lines(desktopD, bot.id, bot.threadId)).filter((line) => line.role === "user" && line.text?.startsWith("#Report job ")).map((line) => line.text);
+    expect(handed).toEqual([
+      `#Report job finished [thread id: ${worker}]:\n\nReport: 3 files. Shall I continue?`,
+      `#Report job finished [thread id: ${worker}]:\n\nAlso found 2 more. Shall I continue?`,
+    ]);
     expect(turns(desktopD).some((turn) => turn.unplanned)).toBe(false);
   }, 240_000);
 
-  it("holds no result past the stall limit for a worker that is stuck", async () => {
+  it("holds a worker's result while a thread it started still runs, and hands back only its final reply", async () => {
     script(desktopD, bot.id, [
-      { key: "stuck-quick", match: ["Quick part."], reply: "Quick is done." },
-      { key: "stuck-slow", match: ["Slow part."], gateFile: gate("stuck-slow"), reply: "Slow is done." },
-      { key: "stuck-quick-in", match: ["#Quick finished"], reply: "Quick is in." },
-      { key: "stuck-slow-in", match: ["#Slow "], repeat: true, reply: "Slow is in." },
+      { key: "nest-top", match: ["Run the nested job."], steps: [start("Nested part", "Do the nested part.")], reply: "Started the nested part." },
+      { key: "nest-part", match: ["Do the nested part."], gateFile: gate("nest"), reply: "Nested part done." },
+      { key: "nest-back", match: ["#Nested part finished"], reply: "Nested job done: the part is in." },
     ]);
-    const [, slow] = await say("STUCK JOB", [start("Quick", "Quick part."), start("Slow", "Slow part.")]);
-    const at = Date.now();
-    await expect.poll(() => turnsOf(desktopD, "stuck-quick-in").length, { timeout: 120_000, interval: 1_000 }).toBe(1);
-    const waited = Date.now() - at;
-    expect(waited).toBeGreaterThan(45_000);
-    open("stuck-slow");
-    await expect.poll(() => busy(desktopD, idOf(slow!.text)), { timeout: 60_000 }).toBe(false);
+    const [opened] = await say("NEST JOB", [start("Nested job", "Run the nested job.")]);
+    const worker = idOf(opened!.text);
+    await expect.poll(() => turnsOf(desktopD, "nest-top").length, { timeout: 60_000 }).toBe(1);
+    await expect.poll(() => busy(desktopD, worker), { timeout: 30_000 }).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    const nested = async () => (await lines(desktopD, bot.id, bot.threadId)).filter((line) => line.role === "user" && line.text?.startsWith("#Nested job ")).map((line) => line.text);
+    expect(await nested()).toEqual([]);
+
+    open("nest");
+    await expect.poll(nested, { timeout: 60_000 }).toEqual([`#Nested job finished [thread id: ${worker}]:\n\nNested job done: the part is in.`]);
+    await settle(desktopD, bot.id, worker);
     await settle(desktopD, bot.id, bot.threadId);
+    expect(await nested()).toHaveLength(1);
+    expect(turns(desktopD).some((turn) => turn.unplanned)).toBe(false);
+  }, 240_000);
+
+  it("hands back a worker's plain final reply, with no send-only rule there and no resume after it", async () => {
+    script(desktopD, bot.id, [{ key: "plain", match: ["Report in plain words."], reply: PLAIN }]);
+    const [opened] = await say("PLAIN JOB", [start("Plain job", "Report in plain words.")]);
+    const worker = idOf(opened!.text);
+    await expect.poll(async () => (await lines(desktopD, bot.id, bot.threadId)).some((line) => line.role === "user" && line.text === `#Plain job finished [thread id: ${worker}]:\n\n${PLAIN}`), { timeout: 60_000 }).toBe(true);
+    await settle(desktopD, bot.id, worker);
+    await settle(desktopD, bot.id, bot.threadId);
+    expect(turnsOf(desktopD, "plain").at(-1)?.system).not.toContain(SEND_ONLY_LINE);
+    expect(turnsOf(desktopD, "PLAIN JOB").at(-1)?.system).toContain(SEND_ONLY_LINE);
+    expect(turns(desktopD).filter((turn) => turn.threadId === worker).map((turn) => turn.planKey)).toEqual(["plain"]);
     expect(turns(desktopD).some((turn) => turn.unplanned)).toBe(false);
   }, 240_000);
 
