@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { writeFileAtomic } from "./atomic.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
@@ -28,16 +28,9 @@ const api = async (method: string, path: string, body?: unknown) => {
   expect(response.ok, `${method} ${path}: ${JSON.stringify(result)}`).toBe(true);
   return result;
 };
-async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolean): Promise<T> {
-  const end = Date.now() + 30_000;
-  for (;;) {
-    const value = await read();
-    if (accept(value)) return value;
-    if (Date.now() >= end) throw new Error(`Fixture wait expired: ${JSON.stringify(value)}\n${stderr}`);
-    await new Promise((resolve) => setTimeout(resolve, 40));
-  }
-}
-const idle = (botId: string) => until(() => api("GET", "/api/bots?messages=0"), (state) => !state.bots.find((bot: any) => bot.id === botId)?.busy);
+const WAIT = { timeout: 30_000 };
+const idle = (botId: string) => expect.poll(async () => (await api("GET", "/api/bots?messages=0")).bots.find((bot: any) => bot.id === botId)?.busy, WAIT).toBeFalsy();
+const sentTurn = () => { try { return JSON.parse(readFileSync(dumpFile, "utf8")); } catch { return null; } };
 const driverCalls = () => existsSync(driverLog) ? readFileSync(driverLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 const toolResults = () => existsSync(resultsFile) ? readFileSync(resultsFile, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 const messages = async (threadId: string): Promise<Array<{ role: string; kind: string; text?: string; tool?: { name: string; ok?: boolean } }>> =>
@@ -48,10 +41,8 @@ async function turn(bot: { id: string; threadId: string }, text: string, calls: 
   rmSync(dumpFile, { force: true });
   rmSync(resultsFile, { force: true });
   await api("POST", `/api/bots/${bot.id}/messages`, { text });
-  const sent = await until(() => {
-    if (!existsSync(dumpFile)) return null;
-    try { return JSON.parse(readFileSync(dumpFile, "utf8")); } catch { return null; }
-  }, Boolean);
+  await expect.poll(sentTurn, WAIT).toBeTruthy();
+  const sent = sentTurn();
   await idle(bot.id);
   return sent;
 }
@@ -95,10 +86,10 @@ beforeAll(async () => {
   });
   child.stdout!.on("data", () => {});
   child.stderr!.on("data", (chunk) => { stderr += chunk; });
-  await until(async () => {
+  await vi.waitFor(async () => {
     if (child.exitCode !== null) throw new Error(stderr);
-    try { return (await fetch(base + "/api/health")).ok; } catch { return false; }
-  }, Boolean);
+    expect((await fetch(base + "/api/health")).ok).toBe(true);
+  }, WAIT);
   const seeded = (await api("GET", "/api/bots?messages=0")).bots.find((bot: any) => bot.chiefOfStaff);
   if (seeded) await api("PATCH", `/api/bots/${seeded.id}`, { chiefOfStaff: false });
 }, 60_000);
