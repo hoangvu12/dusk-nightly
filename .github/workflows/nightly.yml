@@ -101,18 +101,14 @@ jobs:
           pnpm --filter @duskbot/mobile typecheck
           pnpm mobile:build
 
-  # Upstream's Linux lane (scripts/ci-scope.mjs), every file 4 at a time, in
-  # 16 shards instead of 8: with the 5 other jobs that is one over the free
-  # plan's 20 concurrent jobs (the last to start waits about 2 minutes for
-  # linux-server's runner), and a shard takes about 5 minutes instead of 10.
   vitest:
     needs: assemble
     if: needs.assemble.outputs.build == 'true'
-    name: vitest (shard ${{ matrix.shard }}/16)
+    name: vitest (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -131,7 +127,7 @@ jobs:
           DUSK_VITEST_RETRY_LOG: ${{ runner.temp }}/vitest-retries.jsonl
           DUSK_VITEST_E2E: all
           DUSK_VITEST_WORKERS: "4"
-        run: pnpm exec vitest run --shard=${{ matrix.shard }}/16 --reporter=default --reporter=github-actions
+        run: pnpm exec vitest run --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=default --reporter=github-actions
       - if: ${{ !cancelled() }}
         working-directory: src
         env:
