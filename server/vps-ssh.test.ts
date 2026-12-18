@@ -53,7 +53,7 @@ describe.skipIf(process.platform === "win32")("VPS SSH connection sharing on POS
   it("writes a config that includes the person's own file first and fills in sharing and timeouts", () => {
     const home = scratch();
     const userConfig = join(home, "config"); writeFileSync(userConfig, "Host my-vps\n  ControlMaster no\n");
-    const text = vpsSshConfigText("/data/ssh", userConfig, join(home, "missing-system-config"));
+    const text = vpsSshConfigText({ controlDir: "/data/ssh", userConfig, systemConfig: join(home, "missing-system-config") });
     const lines = text.split("\n");
     expect(lines.findIndex((line) => line === `Include ${JSON.stringify(userConfig)}`)).toBeLessThan(lines.indexOf("Host *"));
     expect(text).toContain("  ControlMaster auto");
@@ -62,7 +62,7 @@ describe.skipIf(process.platform === "win32")("VPS SSH connection sharing on POS
     expect(text).toContain("  ServerAliveInterval 15");
     expect(text).toContain("  ConnectTimeout 10");
     expect(text).not.toContain("missing-system-config");
-    expect(vpsSshConfigText("/data/ssh", join(home, "absent"), join(home, "absent2"))).not.toContain("Include");
+    expect(vpsSshConfigText({ controlDir: "/data/ssh", userConfig: join(home, "absent"), systemConfig: join(home, "absent2") })).not.toContain("Include");
   });
 
   it("writes that config with private modes and returns its path", () => {
@@ -78,7 +78,7 @@ describe.skipIf(process.platform === "win32")("VPS SSH connection sharing on POS
     const home = scratch();
     const userConfig = join(home, "my config");
     writeFileSync(userConfig, "Host fixture-vps\n  HostName 192.0.2.1\n");
-    const config = vpsSshConfigText("/isolated/space path/100%", userConfig, join(home, "absent"));
+    const config = vpsSshConfigText({ controlDir: "/isolated/space path/100%", userConfig, systemConfig: join(home, "absent") });
     // A real file, not /dev/stdin: spawnSync feeds stdin through a socketpair, which Linux refuses to reopen (ENXIO).
     const generatedConfig = join(home, "generated config");
     writeFileSync(generatedConfig, config);

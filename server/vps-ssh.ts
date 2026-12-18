@@ -38,7 +38,9 @@ function writeIfChanged(path: string, content: string, mode: number): void {
 
 /** ssh keeps the first value it sees, so the computers added in Settings go first, then the person's file; -F skips the
  * system file, so it goes last. Windows OpenSSH has no ControlMaster, so there `controlDir` is null. */
-export function vpsSshConfigText(controlDir: string | null, userConfig = join(homedir(), ".ssh", "config"), systemConfig = "/etc/ssh/ssh_config", computers = ""): string {
+export function vpsSshConfigText({ controlDir, computers = "", userConfig = join(homedir(), ".ssh", "config"), systemConfig = "/etc/ssh/ssh_config" }: {
+  controlDir: string | null; computers?: string; userConfig?: string; systemConfig?: string;
+}): string {
   return [
     "# Written by dusk bot for its VPS computer connections. Do not edit;",
     "# it is regenerated. Your own ~/.ssh/config is included after the computers added in Settings.",
@@ -60,8 +62,8 @@ export function vpsSshConfigText(controlDir: string | null, userConfig = join(ho
 
 function configText(sshDir: string, computers: string, platform: NodeJS.Platform): string {
   return platform === "win32"
-    ? vpsSshConfigText(null, undefined, join(process.env.PROGRAMDATA ?? "C:\\ProgramData", "ssh", "ssh_config"), computers)
-    : vpsSshConfigText(controlDirectory(sshDir), undefined, undefined, computers);
+    ? vpsSshConfigText({ controlDir: null, computers, systemConfig: join(process.env.PROGRAMDATA ?? "C:\\ProgramData", "ssh", "ssh_config") })
+    : vpsSshConfigText({ controlDir: controlDirectory(sshDir), computers });
 }
 
 function privateSshDir(dataDir: string, platform: NodeJS.Platform): string {
