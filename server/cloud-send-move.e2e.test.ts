@@ -13,7 +13,7 @@ import { itemKey } from "../electron/cloud-send-parts.mjs";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
-import { agentsEnv } from "./testing/mounted-mcp.ts";
+import { agentsEnv, connectMcp, type McpConnection } from "./testing/mounted-mcp.ts";
 
 // Obvious fakes only.
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
@@ -262,20 +262,22 @@ it("a move run again changes nothing on My Cloud, and its check still finds ever
   expect(everythingArrived(await fx.check())).toBe(true);
 }, hostTimeout(300_000));
 
-it("a moved conversation feeds its bot's memory on My Cloud", async () => {
-  // Pip's conversation came with the move: its owner goes on there, and once the turn ends it feeds the bot's memory there,
-  // as only the owner's own conversations do.
+it("a moved conversation is its owner's on My Cloud, so its bot saves to memory there", async () => {
   rmSync(release, { force: true });
+  const line = `Trip plan saved from the moved chat ${hex(4)}.`;
+  let agents: McpConnection | undefined;
   try {
     const seen = new Set(readdirSync(join(scratch, "turns")));
     expect((await fx.onCloud("POST", `/api/bots/${pip.id}/messages`, { text: "Note what we planned.", threadId: pip.threadId })).status).toBe(202);
-    await turnDump(pip.id, pip.threadId, seen);
-    writeFileSync(release, "");
-    const logs = async () => ((await fx.onCloud("GET", `/api/bots/${pip.id}/memory`)).body?.logs ?? []) as Array<{ path: string }>;
-    await expect.poll(async () => (await logs()).length, { timeout: 30_000, interval: 250 }).toBeGreaterThan(0);
-    const today = (await fx.onCloud("GET", `/api/bots/${pip.id}/memory/file?path=${encodeURIComponent((await logs())[0]!.path)}`)).body.text as string;
-    expect(today.trim().length).toBeGreaterThan(0);
+    agents = connectMcp((await turnDump(pip.id, pip.threadId, seen)).mcpConfig!.mcpServers!.agents!, { PATH: process.env.PATH, HOME: scratch });
+    await agents.request("initialize", { protocolVersion: "2024-11-05" });
+    const logged = await agents.request("tools/call", { name: "memory_log", arguments: { text: line } });
+    expect(logged.result?.isError, JSON.stringify(logged)).not.toBe(true);
+    const logs = ((await fx.onCloud("GET", `/api/bots/${pip.id}/memory`)).body?.logs ?? []) as Array<{ path: string }>;
+    const texts = await Promise.all(logs.map(async (log) => (await fx.onCloud("GET", `/api/bots/${pip.id}/memory/file?path=${encodeURIComponent(log.path)}`)).body.text as string));
+    expect(texts.join("\n")).toContain(line);
   } finally {
+    await agents?.close();
     writeFileSync(release, "");
   }
 }, hostTimeout(180_000));
