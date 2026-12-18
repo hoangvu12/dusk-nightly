@@ -1497,8 +1497,8 @@ describe("agents-proxy MCP surface", () => {
   it("memory_log appends to today's log through the harness and says so, never loading it anywhere", async () => {
     const tools = await rpc("tools/list");
     const tool = tools.result.tools.find((t: { name: string }) => t.name === "memory_log");
-    expect(tool.description).toContain("what happened, not what is true");
-    expect(tool.description).toContain("Logs are never loaded into your prompt");
+    expect(tool.description).toContain("never status");
+    expect(tool.description).toContain("Logs never load into your prompt");
     expect(tool.inputSchema.required).toEqual(["text"]);
     expect(tool.inputSchema.properties.text).not.toHaveProperty("pattern");
     const logged = await callTool("memory_log", { text: "shipped 0.1.70", fromBotId: "spoofed" });
