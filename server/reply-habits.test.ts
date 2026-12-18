@@ -18,7 +18,7 @@ it("paces a turn in separate messages and leaves the steps to the status line", 
   expect(REPLY_HABITS_PROMPT).toContain("gets the answer at once, in one message, with no ack first");
   expect(REPLY_HABITS_PROMPT).toContain("Promise a check only when a tool you have will do it");
   expect(REPLY_HABITS_PROMPT).toContain("at most one a minute");
-  expect(REPLY_HABITS_PROMPT).toContain("put a line holding only --- between them");
+  expect(REPLY_HABITS_PROMPT).toContain("Each of these is its own message: the ack, the second message");
   expect(REPLY_HABITS_PROMPT).toContain("add a message starting \"Sources:\"");
   expect(TOOL_HABITS_PROMPT).toContain("Do not narrate steps; the status line shows what you are doing. Keep it current with set_status");
   expect(REPLY_HABITS_PROMPT).not.toContain("your tool calls show in the chat on their own");
@@ -76,7 +76,8 @@ it("acts instead of ending on a plan, sends the ack with the first step, and sto
     expect(habits).toContain("a reply that only says what you will do next ends your turn with nothing done");
     expect(habits).toContain("When they say stop, cancel or enough, stop at once: no more tool calls");
   }
-  expect(replyHabitsPrompt(false)).toContain("Send it in the same step as your first tool call, never as a reply on its own");
+  expect(replyHabitsPrompt(false)).toContain("sent in the same step as your first tool call");
+  expect(replyHabitsPrompt(true)).not.toContain("starts with a short ack");
 });
 
 it("drafts, says it is not sent and how to connect, when asked to send or post through an app that is not connected", () => {
@@ -167,7 +168,7 @@ it("turns a longer answer into a point, then short lines in plain words, whichev
 describe("acks and greetings", () => {
   it("asks for varied acks and a specific line for bigger work; a mid-chat time-of-day greeting is removed in code, not asked for in the prompt", () => {
     expect(REPLY_HABITS_PROMPT).toContain("never \"On it\"");
-    expect(REPLY_HABITS_PROMPT).toContain("for a bigger job one line on what you will do");
+    expect(REPLY_HABITS_PROMPT).toContain("one line on what you will do for a bigger job");
     expect(REPLY_HABITS_PROMPT).not.toContain("Good morning");
   });
 });

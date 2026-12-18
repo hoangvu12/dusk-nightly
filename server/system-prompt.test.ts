@@ -495,7 +495,7 @@ describe("how every bot replies", () => {
   it("asks for an ack before work, the plan once it runs, the verdict first, one question at most, plain words and money facts first", () => {
     for (const habit of [
       "A question you can answer without tools gets the answer at once, in one message, with no ack first.",
-      "starts with a short ack, sent within seconds and before the work",
+      "starts with a short ack, sent in the same step as your first tool call",
       "what they will get and its shape",
       "the verdict, the number or \"X is ready\" in the first sentence",
       "where the facts came from and how fresh they are",
