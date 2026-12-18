@@ -51,7 +51,7 @@ import { STATUS_TOOL } from "../../shared/turn-progress.ts";
 import { callStatusTool } from "./agents-status-tool.ts";
 import { callSendMessageTool, SEND_MESSAGE_TOOL } from "./agents-send-message-tool.ts";
 import { recallLink } from "./recall-link.ts"; import { callEngineList } from "./agents-thread-tools.ts";
-import { callRemoteThread, coordinateRemoteBots, remoteThreadLines } from "./agents-remote-threads.ts"; import { callMessageThread, callWorkerThread, MESSAGE_THREAD_TOOL, READ_THREAD_TOOL, STOP_THREAD_TOOL } from "./agents-thread-messages.ts";
+import { awayThreadLines, callRemoteThread, coordinateRemoteBots, remoteThreadLines, threadState } from "./agents-remote-threads.ts"; import { callMessageThread, callWorkerThread, MESSAGE_THREAD_TOOL, READ_THREAD_TOOL, STOP_THREAD_TOOL } from "./agents-thread-messages.ts";
 
 /** What a turn with no computer still does: most "use your computer" asks are reads a page fetch answers. */
 export const NO_COMPUTER_NOTE = "\nNo computer is available here, but reading pages and searching the web need none: do every part of the task you can with those and your other tools, and say in one line only what setup would let you do the rest.";
@@ -124,7 +124,8 @@ function assignmentLine(a: Json): string {
   const outcome = typeof a.outcome === "string" && a.outcome && a.outcome !== "done" && a.outcome !== status ? ` (${a.outcome})` : "";
   const detail = typeof a.outcomeDetail === "string" && a.outcomeDetail.trim() ? `: ${a.outcomeDetail.trim()}`
     : typeof a.waiting === "string" && a.waiting ? `: ${a.waiting}` : "";
-  const words = status === "needs_input" && a.asksYou === true ? "waiting on your answer to its question" : STATUS_WORDS[status] ?? status;
+  const words = typeof a.unreachable === "string" ? `unreachable: ${a.unreachable}`
+    : status === "needs_input" && a.asksYou === true ? "waiting on your answer to its question" : STATUS_WORDS[status] ?? status;
   return `${id} → ${who}: ${words}${outcome}${detail}${timing(a)}`;
 }
 
@@ -154,7 +155,7 @@ function renderAssignmentStatus(r: Json, id: string): string {
   if (Object.hasOwn(a, "output")) lines.push(`Output: ${JSON.stringify(a.output)}`);
   const children = Array.isArray(r.children) ? r.children.filter(jsonRecord) : [];
   if (children.length) lines.push("Its own hand-offs:", ...children.map((child) => `- ${assignmentLine(child)}`));
-  if (state !== "result_available") lines.push("Its end wakes you; do not wait on it or poll it.");
+  if (state !== "result_available") lines.push(a.reply === "poll" ? "Read it again with wait_ms to wait for its end." : "Its end wakes you; do not wait on it or poll it.");
   return lines.join("\n");
 }
 
@@ -349,7 +350,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const outstanding = Array.isArray(r.outstanding) ? r.outstanding.filter(jsonRecord) : [];
     if (!outstanding.length) return { text: "Nothing outstanding: no assignment of this conversation is still open." };
     return {
-      text: `Outstanding assignments of this conversation (${outstanding.length}):\n${outstanding.map((a) => `- ${assignmentLine(a)}`).join("\n")}\nEach wakes you when it ends; do not wait on them or poll them.`,
+      text: `Outstanding assignments of this conversation (${outstanding.length}):\n${outstanding.map((a) => `- ${assignmentLine(a)}`).join("\n")}\n${outstanding.some((a) => a.reply === "poll") ? "Read one with its id and wait_ms to wait for its end." : "Each wakes you when it ends; do not wait on them or poll them."}`,
     };
   }
   if (name === "list_bots") {
@@ -426,13 +427,12 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const r = await api(`/api/internal/threads?${query.toString()}`);
     if (r.error) return { text: `Couldn't list threads: ${String(r.error)}`, isError: true };
     const threads = Array.isArray(r.threads) ? r.threads.filter(jsonRecord) : [];
-    const remote = await remoteThreadLines(context);
-    const elsewhere = remote.length ? `\n\nThreads you started on other devices, newest first:\n${remote.join("\n")}` : "";
+    const remote = await remoteThreadLines(context), away = awayThreadLines(Array.isArray(r.away) ? r.away.filter(jsonRecord) : []);
+    const elsewhere = `${remote.length ? `\n\nThreads you started on other devices, newest first:\n${remote.join("\n")}` : ""}${away.length ? `\n\nThreads you opened on teammates on other devices:\n${away.join("\n")}` : ""}${typeof r.incomplete === "string" ? `\nincomplete: ${r.incomplete}` : ""}`;
     if (!threads.length) return { text: elsewhere.trim() || "No threads yet: you have none of your own beyond this one, and you have not opened any on a teammate." };
-    const stateWord: Record<string, string> = { running: "running", "waiting-on-you": "waiting on the person", queued: "queued", idle: "idle" };
     const lines = threads.map((thread) => {
       const where = thread.own === true ? "yours" : `on @${String(thread.botName)}${typeof thread.openedBy === "string" && thread.openedBy ? `, opened by @${thread.openedBy}` : ""}`;
-      const state = stateWord[String(thread.state)] ?? String(thread.state);
+      const state = threadState(thread);
       const unread = thread.unread === true ? ", unread for the person" : "";
       const handoff = typeof thread.delegationId === "string" && thread.delegationId ? ` [delegation id: ${thread.delegationId}]` : "";
       const waiting = typeof thread.waiting === "string" && thread.waiting ? `: ${thread.waiting}` : "";

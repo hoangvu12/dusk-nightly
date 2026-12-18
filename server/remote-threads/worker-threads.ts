@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { isoSecond } from "../../shared/device-link.ts";
 import type { DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
 import { workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
@@ -44,6 +45,7 @@ export interface WorkerThreadsDeps {
   queue(botId: string, threadId: string, text: string, options: { peerAsk: { botId: string; name: string }; origin?: WorkOrigin; prompt: string }): void;
   stop(botId: string, threadId: string): Promise<void>;
   workerStopped(threadId: string): void;
+  openedOn(botId: string, threadId: string): string | undefined;
 }
 
 const notYours = (threadId: string) =>
@@ -57,17 +59,17 @@ const STATE_WORDS = { running: "running", queued: "queued", "waiting-on-you": "w
 const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
 function rowLine(row: Message): string | null {
-  const said = row.text?.trim() ?? "";
-  if (row.kind === "text" && row.role === "user") return `[${row.id}] ${row.peerAsk ? `@${row.peerAsk.name}` : "person"}: ${said}`;
-  if (row.kind === "text") return `[${row.id}] reply: ${said}`;
+  const said = row.text?.trim() ?? "", tag = `[${row.id} · ${isoSecond(row.at)}]`;
+  if (row.kind === "text" && row.role === "user") return `${tag} ${row.peerAsk ? `@${row.peerAsk.name}` : "person"}: ${said}`;
+  if (row.kind === "text") return `${tag} reply: ${said}`;
   if (row.kind === "activity" && row.tool) {
     const output = row.tool.output?.trim();
-    return `[${row.id}] step: ${row.tool.name}${row.tool.ok === false ? " (failed)" : ""}${output ? `\n${output}` : ""}`;
+    return `${tag} step: ${row.tool.name}${row.tool.ok === false ? " (failed)" : ""}${output ? `\n${output}` : ""}`;
   }
   if (row.card) {
     const asked = [row.card.title, row.card.subtitle].filter(Boolean).join(": ");
     const outcome = row.card.answeredText !== undefined ? `answered: ${row.card.answeredText}` : row.card.answered ? String(row.card.answered) : "waiting";
-    return `[${row.id}] card: ${asked} (${outcome})`;
+    return `${tag} card: ${asked} (${outcome})`;
   }
   return null;
 }
@@ -119,6 +121,8 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
     const under = startedUnder(asker);
     const exact = under.find((record) => record.threadId === input.threadId);
     if (exact) return onDevice(exact.deviceId, { ...input, botId: exact.parent.botId });
+    const opened = !asker.deviceId && input.action === "read" ? deps.openedOn(asker.botId, input.threadId) : undefined;
+    if (opened) return onDevice(opened, input);
     const online = new Set(link.devices().filter((device) => device.online && !device.self).map((device) => device.id));
     for (const record of under) {
       if (!online.has(record.deviceId)) continue;
@@ -184,8 +188,10 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
   }
 
   async function route(input: Request, asker: Asker): Promise<Done> {
-    if (owned(input.threadId)) {
-      if (!inTree(input.threadId, asker)) throw new DeviceLinkError(403, notYours(input.threadId));
+    const local = owned(input.threadId);
+    if (local) {
+      const openedByAsker = input.action === "read" && asker.deviceId !== undefined && local.task.openedBy?.botId === asker.botId;
+      if (!openedByAsker && !inTree(input.threadId, asker)) throw new DeviceLinkError(403, notYours(input.threadId));
       return here(input);
     }
     const found = await elsewhere(input, asker);

@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-import type { DeviceSettings, DevicesView, WireDevice } from "../../shared/device-link.ts";
+import { isoSecond, lastSeen, type DeviceSettings, type DevicesView, type WireDevice } from "../../shared/device-link.ts";
 import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
 import { json, readBody } from "../harness/http.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
@@ -56,17 +56,6 @@ export function onlineDevice(link: Pick<DeviceLink, "devices">, wanted: string) 
   return device;
 }
 
-function ago(seconds: number): string {
-  if (seconds < 60) return "just now";
-  if (seconds < 3_600) return `${Math.floor(seconds / 60)} min ago`;
-  if (seconds < 86_400) return `${Math.floor(seconds / 3_600)} h ago`;
-  return seconds < 172_800 ? "1 day ago" : `${Math.floor(seconds / 86_400)} days ago`;
-}
-
-export function lastSeen(lastSeenAt: string, now = Date.now()): string {
-  return `last seen ${lastSeenAt}, ${ago(Math.max(0, Math.floor((now - Date.parse(lastSeenAt)) / 1_000)))}`;
-}
-
 export function whyNotOnline(device: Pick<WireDevice, "name" | "unreachablePort" | "lastSeenAt">): string {
   return device.unreachablePort === undefined ? `${device.name} is offline${device.lastSeenAt ? ` (${lastSeen(device.lastSeenAt)})` : ""}.`
     : `${device.name} is on, but dusk there can't be reached on port ${device.unreachablePort}; its firewall may be blocking it.`;
@@ -97,7 +86,7 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
   let online = new Set<string>();
   let unreachable = new Set<string>();
   const seenAt = new Map<string, string>();
-  const seenNow = (peerId: string) => seenAt.set(peerId, new Date().toISOString().replace(/\.\d+Z$/, "Z"));
+  const seenNow = (peerId: string) => seenAt.set(peerId, isoSecond(Date.now()));
 
   const listener = tailnetListener("device link", port, (req, res) => void serve(req, res));
   const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);

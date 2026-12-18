@@ -34,3 +34,17 @@ export interface DeviceSettings {
 
 export const ON_DEVICE_PARAM = "onDevice";
 export const UPLOAD_THREAD_PARAM = "threadId";
+
+export const isoSecond = (at: number) => new Date(at).toISOString().replace(/\.\d+Z$/, "Z");
+
+export function ago(at: number, now = Date.now()): string {
+  const seconds = Math.max(0, Math.floor((now - at) / 1_000));
+  if (seconds < 60) return "just now";
+  if (seconds < 3_600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 86_400) return `${Math.floor(seconds / 3_600)} h ago`;
+  return seconds < 172_800 ? "1 day ago" : `${Math.floor(seconds / 86_400)} days ago`;
+}
+
+export function lastSeen(lastSeenAt: string, now = Date.now(), what = "last seen"): string {
+  return `${what} ${lastSeenAt}, ${ago(Date.parse(lastSeenAt), now)}`;
+}

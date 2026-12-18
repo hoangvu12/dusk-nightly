@@ -10,7 +10,7 @@ import { soulHash } from "../bot-folder.ts";
 import { rotationColor } from "../bot-look.ts";
 import { botMoveRefusal } from "../bot-moves.ts";
 import { newId } from "../contracts.ts";
-import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
+import { onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
 import type { DefaultSelectionContext } from "../default-model-selection.ts";
 import { signInWarning, threadEngine, type DeviceEngine } from "../device-engines.ts";
@@ -38,6 +38,7 @@ const startedSchema = z.object({
   origin: workOriginSchema,
   startedAt: z.number(),
   state: remoteThreadState,
+  heardAt: z.number().optional(),
 });
 
 const taskSchema = z.custom<TaskRecord>((value) => typeof value === "object" && value !== null && typeof (value as TaskRecord).threadId === "string");
@@ -70,9 +71,11 @@ interface RemoteThreadRow {
   threadId: string;
   title: string;
   device: string;
-  online: boolean;
   state: RemoteThreadState;
   startedAt: number;
+  lastActivityAt?: number;
+  knownAt?: number;
+  offline?: string;
 }
 
 type Opened = { state: "running" } | { state: "queued"; position: number } | { state: "failed"; error: string };
@@ -94,7 +97,7 @@ export interface RemoteThreadsDeps {
   awaitingAnswer(threadId: string): boolean;
   drainQueue(): void;
   roomReply(groupId: string, threadId: string, botId: string, text: string): boolean;
-  workers: Pick<WorkerThreadsDeps, "state" | "answerableQuestion" | "answer" | "steer" | "queue" | "stop" | "workerStopped">;
+  workers: Pick<WorkerThreadsDeps, "state" | "answerableQuestion" | "answer" | "steer" | "queue" | "stop" | "workerStopped" | "openedOn">;
   results: Pick<WorkerBatches, "deliver">;
 }
 
@@ -292,6 +295,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     const parent = store.bot(record.parent.botId);
     const moved = botMoveRefusal(parent);
     record.state = input.ok && !moved ? "done" : "failed";
+    record.heardAt = Date.now();
     save();
     if (moved) throw new DeviceLinkError(409, moved);
     const room = store.groupByThread(record.parent.threadId);
@@ -311,11 +315,14 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
   });
 
   link.handle(remoteThreadStates, async ({ threadIds }, caller) => {
-    const states: Record<string, RemoteThreadState> = {};
+    const states: Record<string, RemoteThreadState> = {}, lastActivityAt: Record<string, number> = {};
     for (const record of saved.hosted) {
-      if (record.parentDeviceId === caller.id && threadIds.includes(record.threadId)) states[record.threadId] = hostedState(record);
+      if (record.parentDeviceId !== caller.id || !threadIds.includes(record.threadId)) continue;
+      states[record.threadId] = hostedState(record);
+      const task = store.taskByThread(record.bot.botId, record.threadId);
+      if (task) lastActivityAt[record.threadId] = task.updatedAt ?? task.createdAt;
     }
-    return { states };
+    return { states, lastActivityAt };
   });
 
   async function start(from: BotRecord, fromThreadId: string, origin: WorkOrigin, body: Record<string, unknown>, ask?: (request: AskFirstRequest) => Promise<AskFirstOutcome>): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -344,7 +351,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
       const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;
       return { status: error.status === 400 || error.status === 409 ? error.status : 502, body: { error: text } };
     }
-    saved.started.push({ threadId: opened.threadId, deviceId: device.id, title: opened.title, parent, origin, startedAt: Date.now(), state: opened.state });
+    saved.started.push({ threadId: opened.threadId, deviceId: device.id, title: opened.title, parent, origin, startedAt: Date.now(), state: opened.state, heardAt: Date.now() });
     save();
     store.appendMessage(fromThreadId, {
       role: "bot", kind: "activity",
@@ -355,22 +362,33 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     return { status: 201, body: { ...opened, device: device.name } };
   }
 
+  const heard = new Map<string, { state: RemoteThreadState; at: number }>();
   async function list(from: BotRecord): Promise<RemoteThreadRow[]> {
     const mine = saved.started.filter((record) => record.parent.botId === from.id);
-    const online = new Set(link.devices().filter((device) => device.online).map((device) => device.id));
-    await Promise.all([...new Set(mine.map((record) => record.deviceId))].filter((id) => online.has(id)).map(async (deviceId) => {
+    const live = new Map<string, { state: RemoteThreadState; lastActivityAt?: number }>(), offline = new Map<string, string>();
+    await Promise.all([...new Set(mine.map((record) => record.deviceId))].map(async (deviceId) => {
+      const device = link.devices().find((one) => one.id === deviceId) ?? { name: deviceId, online: false };
+      if (!device.online) return void offline.set(deviceId, whyNotOnline(device));
       const records = mine.filter((record) => record.deviceId === deviceId);
       try {
-        const { states } = await link.call(deviceId, remoteThreadStates, { threadIds: records.map((record) => record.threadId) }, { timeoutMs: STATES_TIMEOUT_MS });
-        for (const record of records) record.state = states[record.threadId] ?? record.state;
+        const answer = await link.call(deviceId, remoteThreadStates, { threadIds: records.map((record) => record.threadId) }, { timeoutMs: STATES_TIMEOUT_MS });
+        for (const [threadId, state] of Object.entries(answer.states)) {
+          live.set(threadId, { state, lastActivityAt: answer.lastActivityAt?.[threadId] });
+          heard.set(threadId, { state, at: Date.now() });
+        }
       } catch {
-        online.delete(deviceId);
+        offline.set(deviceId, `${device.name} didn't answer in ${STATES_TIMEOUT_MS / 1_000} s.`);
       }
     }));
-    save();
-    return mine.sort((a, b) => b.startedAt - a.startedAt).map((record) => ({
-      threadId: record.threadId, title: deps.indexedTitle(record.threadId) ?? record.title, device: deviceName(record.deviceId), online: online.has(record.deviceId), state: record.state, startedAt: record.startedAt,
-    }));
+    return mine.sort((a, b) => b.startedAt - a.startedAt).map((record) => {
+      const now = live.get(record.threadId), heardHere = heard.get(record.threadId), away = offline.get(record.deviceId);
+      const known = heardHere && heardHere.at > (record.heardAt ?? 0) ? heardHere : { state: record.state, at: record.heardAt ?? record.startedAt };
+      return {
+        threadId: record.threadId, title: deps.indexedTitle(record.threadId) ?? record.title, device: deviceName(record.deviceId), startedAt: record.startedAt,
+        ...(now ? { state: now.state, ...(now.lastActivityAt ? { lastActivityAt: now.lastActivityAt } : {}) }
+          : { state: known.state, knownAt: known.at, ...(away ? { offline: away } : {}) }),
+      };
+    });
   }
 
   const messages = createThreadMessages({ ...deps, families: saved });

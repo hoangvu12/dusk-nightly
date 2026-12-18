@@ -37,4 +37,4 @@ export const reportRemoteThread = linkRoute("remote-thread-report",
 
 export const remoteThreadStates = linkRoute("remote-thread-states",
   z.object({ threadIds: z.array(z.string().min(1)).max(500) }),
-  z.object({ states: z.record(z.string(), remoteThreadState) }));
+  z.object({ states: z.record(z.string(), remoteThreadState), lastActivityAt: z.record(z.string(), z.number()).optional() }));

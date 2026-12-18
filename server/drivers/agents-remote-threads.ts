@@ -1,3 +1,4 @@
+import { ago, isoSecond, lastSeen } from "../../shared/device-link.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { CatalogProfile } from "./agents-catalog-profile.ts";
 
@@ -53,14 +54,23 @@ export async function callRemoteThread(
   return { text: `${opened}${timing} Its result wakes you here when it ends. Do not wait on it or poll it; continue other work, and end your turn when none is left.${warning}` };
 }
 
-const STATE_WORDS: Record<string, string> = { running: "running", queued: "queued", "waiting-on-you": "waiting on the person", done: "done", failed: "failed" };
+const STATE_WORDS: Record<string, string> = { running: "running", queued: "queued", "waiting-on-you": "waiting on the person", done: "done", failed: "failed", idle: "idle", closed: "closed" };
+
+export function threadState(row: Record<string, unknown>): string {
+  const state = STATE_WORDS[String(row.state)] ?? String(row.state);
+  const at = (key: string) => (typeof row[key] === "number" ? row[key] : undefined);
+  const knownAt = at("knownAt"), since = at("since"), last = at("lastActivityAt");
+  if (knownAt !== undefined) return `last known ${state} ${lastSeen(isoSecond(knownAt), Date.now(), "as of")}${typeof row.offline === "string" ? `; ${row.offline}` : ""}`;
+  return `${state}${since !== undefined ? ` since ${ago(since)}` : ""}${last !== undefined ? `, last activity ${ago(last)}` : ""}`;
+}
 
 export async function remoteThreadLines(context: ToolCallContext): Promise<string[]> {
   const { ok, body } = await context.client.apiResponse(PATH);
   if (!ok) return [`(Couldn't read the threads you started on other devices: ${String(body.error ?? "unknown reason")})`];
   if (!Array.isArray(body.threads)) return [];
-  return body.threads.map((row: Record<string, unknown>) => {
-    const offline = row.online === false ? `, last known while ${String(row.device)} is offline` : "";
-    return `- #${String(row.title)} (on device ${String(row.device)}, ${STATE_WORDS[String(row.state)] ?? String(row.state)}${offline}) [thread id: ${String(row.threadId)}]`;
-  });
+  return body.threads.map((row: Record<string, unknown>) => `- #${String(row.title)} (on device ${String(row.device)}, ${threadState(row)}) [thread id: ${String(row.threadId)}]`);
+}
+
+export function awayThreadLines(rows: readonly Record<string, unknown>[]): string[] {
+  return rows.map((row) => `- #${String(row.title)} (on @${String(row.botName)} on ${String(row.device)}, ${threadState(row)}) [thread id: ${String(row.threadId)}]`);
 }

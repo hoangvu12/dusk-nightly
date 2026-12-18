@@ -57,6 +57,14 @@ describe("what a Chief is told about its teammates' questions", () => {
     }
   });
 
+  it("an outstanding hand-off whose Device stopped answering says so, never that the teammate is working on it", () => {
+    const running = { id: "h-1", botId: "mira", threadId: "t-mira", text: "Count the ledger.", status: "running" };
+    const told = createTeammatePrompts({ store: { bots: [teammate], bot: () => teammate }, outstandingDirect: () => [running], openPersonCard: () => undefined,
+      unreachable: () => "last heard 2026-12-18T10:05:00Z, 2 min ago; device-b is offline (last seen 2026-12-18T10:05:00Z, 2 min ago)." } as unknown as TeammatePromptDeps).outstanding("own");
+    expect(told).toContain('"status":"unreachable: last heard 2026-12-18T10:05:00Z, 2 min ago; device-b is offline (last seen 2026-12-18T10:05:00Z, 2 min ago)."');
+    expect(told).not.toContain("working on it now");
+  });
+
   it("a teammate's words stay in the JSON list, never loose in the sentence that tells the Chief what to do", () => {
     const told = questions(true, NOW - 2 * LONG_WAIT_MS);
     expect(told.split("Keep the old page?")).toHaveLength(2);

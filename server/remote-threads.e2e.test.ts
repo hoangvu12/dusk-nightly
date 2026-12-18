@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DevicesView } from "../shared/device-link.ts";
 import { runControlDusk } from "../scripts/control-dusk.ts";
 import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-claude-cli.ts");
 const CHOSEN = { instanceId: "reviewer", model: "claude-opus-5" };
@@ -131,7 +131,7 @@ describe("threads on another device", () => {
     expect(dump.argv[dump.argv.indexOf("--model") + 1]).toBe(CHOSEN.model);
     await expect.poll(async () => (await messages(serverA, desktopDBot, threadId).catch(() => [])).filter((message) => message.role === "user").map((message) => message.text), { timeout: 10_000 }).toEqual(["Do Count files."]);
 
-    expect((await desktopDTurn([{ tool: "list_threads" }]))[0]).toContain(`#Count files (on device server-a, running) [thread id: ${threadId}]`);
+    expect((await desktopDTurn([{ tool: "list_threads" }]))[0]).toMatch(new RegExp(`#Count files \\(on device server-a, running, last activity just now\\) \\[thread id: ${threadId}\\]`));
 
     writeFileSync(files().release, "");
     const main = (await bots(desktopD)).find((bot) => bot.id === desktopDBot)!.threadId;
@@ -139,7 +139,7 @@ describe("threads on another device", () => {
     await expect.poll(() => readdirSync(files().desktopDDumps).map((name) => JSON.stringify((JSON.parse(readFileSync(join(files().desktopDDumps, name), "utf8")) as { prompt: unknown }).prompt))
       .some((prompt) => prompt.includes(`#Count files on server-a finished [thread id: ${threadId}]:\\n\\nreleased`)), { timeout: 30_000 }).toBe(true);
     await runControlDusk(["wait", "--bot", desktopDBot, "--task", main, "--timeout", "60", "--url", desktopD.url]);
-    expect((await desktopDTurn([{ tool: "list_threads" }]))[0]).toContain(`#Count files (on device server-a, done) [thread id: ${threadId}]`);
+    expect((await desktopDTurn([{ tool: "list_threads" }]))[0]).toMatch(new RegExp(`#Count files \\(on device server-a, done, last activity just now\\) \\[thread id: ${threadId}\\]`));
   }, 180_000);
 
   it("runs 16 of 20 threads on one Device at once and queues 4, which start as the others finish", async () => {
@@ -153,9 +153,9 @@ describe("threads on another device", () => {
     const batch = async () => (await serverATasks()).filter((task) => ids.includes(task.threadId));
     await expect.poll(async () => (await batch()).filter((task) => task.busy).length, { timeout: 15_000 }).toBe(16);
     const listed = (await desktopDTurn([{ tool: "list_threads" }]))[0]!;
-    expect(listed.match(/#Batch \d+ \(on device server-a, running\)/g)).toHaveLength(16);
-    expect(listed.match(/#Batch \d+ \(on device server-a, queued\)/g)).toHaveLength(4);
-    const queued = titles.filter((title) => listed.includes(`#${title} (on device server-a, queued)`));
+    expect(listed.match(/#Batch \d+ \(on device server-a, running, last activity just now\)/g)).toHaveLength(16);
+    expect(listed.match(/#Batch \d+ \(on device server-a, queued, last activity just now\)/g)).toHaveLength(4);
+    const queued = titles.filter((title) => listed.includes(`#${title} (on device server-a, queued, last activity just now)`));
 
     writeFileSync(files().release, "");
     for (const title of queued) {
@@ -163,7 +163,7 @@ describe("threads on another device", () => {
       await expect.poll(async () => (await messages(serverA, desktopDBot, task.threadId)).some((message) => message.role === "bot" && message.text === "released"), { timeout: 60_000 }).toBe(true);
     }
     await expect.poll(async () => (await batch()).filter((task) => task.busy).length, { timeout: 60_000 }).toBe(0);
-    await expect.poll(async () => ((await desktopDTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device server-a, done\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
+    await expect.poll(async () => ((await desktopDTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device server-a, done, last activity just now\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
   }, 300_000);
 
   it("gives each of two bots 16 slots on the same device", async () => {
@@ -223,6 +223,6 @@ describe("threads on another device", () => {
     await serverA.stop();
     await expect.poll(async () => ((await (await fetch(`${desktopD.url}/api/devices`)).json()) as DevicesView).devices.find((device) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
     const [refused] = await desktopDTurn([startOnServerA("While away")]);
-    expect(refused).toBe("Couldn't start that thread: server-a is offline. Online now: desktop-d (this device).");
+    expect(refused).toMatch(recentlyOfflineError("server-a", ". Online now: desktop-d (this device)."));
   }, 120_000);
 });

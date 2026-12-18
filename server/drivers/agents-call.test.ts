@@ -473,6 +473,13 @@ describe("assignment_status", () => {
     expect(ended.text.split("\n")[0]).toBe("Assignment as_7f3k → @Scout: failed (sent 3 h ago; started 3 h ago; ended 2 min ago)");
   });
 
+  it("tells a caller that reads results itself to read again, and every other caller that the end wakes it", async () => {
+    const polled = await status({ botName: "Scout", status: "running", result: "", reply: "poll" });
+    expect(polled.text.split("\n").at(-1)).toBe("Read it again with wait_ms to wait for its end.");
+    const resumed = await status({ botName: "Scout", status: "running", result: "", reply: "resume" });
+    expect(resumed.text.split("\n").at(-1)).toBe("Its end wakes you; do not wait on it or poll it.");
+  });
+
   it("shows a question that waits on the person as theirs", async () => {
     const result = await status({ botName: "Scout", status: "needs_input", question: "Which of your accounts?", result: "" });
     expect(result.text).toContain("as_7f3k → @Scout: waiting on the person");

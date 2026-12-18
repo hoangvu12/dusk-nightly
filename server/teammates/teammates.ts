@@ -5,6 +5,8 @@ import { APPROVAL_MODES, approvalModeFor, type ApprovalMode } from "../../shared
 import type { DefaultBotFields } from "../../shared/default-bot.ts";
 import type { BotActivity } from "../../shared/wire.ts";
 import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
+import type { HandoffView } from "../coordinator.ts";
+import { isoSecond, lastSeen } from "../../shared/device-link.ts";
 import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
 import type { BotRow } from "../home-index/rows.ts";
@@ -13,10 +15,13 @@ import { workThreadFor } from "../host/work-thread.ts";
 import { reachRefusal, type RosterMember } from "../peer-roster.ts";
 import { workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
 import { lastOutcome } from "../remote-threads/remote-threads.ts";
-import type { BotRecord, Store } from "../store.ts";
+import { queuedThreadPosition } from "../steer-queue.ts";
+import type { BotRecord, Message, Store } from "../store.ts";
 
 const POLL_MS = 1_000;
 const STATE_TIMEOUT_MS = 5_000;
+const THREADS_TIMEOUT_MS = 3_000;
+const UNREACHABLE_AFTER = 3;
 const KEEP_DONE_MS = 24 * 60 * 60_000;
 
 const asker = z.object({ botId: z.string().min(1), name: z.string(), threadId: z.string().min(1), peers: z.array(z.string()).optional(), visibility: z.unknown().optional() });
@@ -34,9 +39,17 @@ export const teammateOpen = linkRoute("teammate-open",
 export const teammateRun = linkRoute("teammate-run",
   z.object({ nodeId: z.string().min(1), botId: z.string().min(1), threadId: z.string().min(1), from: asker, text: z.string().min(1), answer: z.string().optional(), origin: workOriginSchema, carried: carried.optional() }),
   z.object({}));
+const step = z.object({ step: z.string(), at: z.number() });
 export const teammateState = linkRoute("teammate-state",
   z.object({ nodeId: z.string().min(1) }),
-  z.union([z.object({ state: z.literal("running") }), outcome.extend({ state: z.literal("done") })]));
+  z.union([
+    z.object({ state: z.literal("running"), startedAt: z.number().optional(), lastStep: step.optional() }),
+    z.object({ state: z.literal("queued"), behind: z.string() }),
+    outcome.extend({ state: z.literal("done"), endedAt: z.number().optional() }),
+  ]));
+const THREAD_STATES = ["running", "queued", "waiting-on-you", "idle", "closed"] as const;
+const openedThread = z.object({ threadId: z.string(), botName: z.string(), title: z.string(), state: z.enum(THREAD_STATES), since: z.number().optional(), lastActivityAt: z.number().optional() });
+export const teammateThreads = linkRoute("teammate-threads", z.object({ botId: z.string().min(1) }), z.object({ threads: z.array(openedThread) }));
 export const teammateStop = linkRoute("teammate-stop", z.object({ nodeId: z.string().min(1) }), z.object({}));
 export const teammateAnswered = linkRoute("teammate-answered", z.object({ nodeId: z.string().min(1), answer: z.string() }), z.object({}));
 export const teammateClose = linkRoute("teammate-close", z.object({ nodeId: z.string().min(1), by: z.object({ botId: z.string().min(1), name: z.string() }) }), z.object({}));
@@ -56,14 +69,22 @@ export interface Teammate extends RosterMember {
 }
 
 type Opened = { state: "running" } | { state: "queued"; position: number } | { state: "failed"; error: string };
+type ThreadState = typeof THREAD_STATES[number];
+
+export type AwayThread = z.infer<typeof openedThread> & { device: string; knownAt?: number; offline?: string };
+export type LiveWork = { status?: "queued"; waiting?: string; startedAt?: number; lastStep?: z.infer<typeof step>; unreachable?: string };
+
+const NODE_STATES: Partial<Record<HandoffView["status"], ThreadState>> = { queued: "queued", running: "running", waiting: "running", resume: "running" };
 
 export interface TeammatesDeps {
   dataDir: string;
   link: DeviceLink;
   rows(): BotRow[];
-  store: Pick<Store, "ownBot" | "taskByThread" | "createTask" | "workThread" | "activePath" | "messagesFor" | "patchMessage" | "onChange" | "setTaskClosedBy">;
+  store: Pick<Store, "bots" | "ownBot" | "tasks" | "taskByThread" | "createTask" | "workThread" | "activePath" | "messagesFor" | "patchMessage" | "onChange" | "setTaskClosedBy">;
   start(botId: string, threadId: string, text: string, origin: WorkOrigin, asker: { botId: string; name: string }): Promise<Opened>;
   unsettled(botId: string, threadId: string): boolean;
+  busy(botId: string, threadId: string): boolean;
+  threadState(botId: string, threadId: string): Exclude<ThreadState, "closed">;
   canStart(botId: string, threadId: string): boolean;
   stop(botId: string, threadId: string): Promise<void>;
   answered(nodeId: string, answer: string, deviceId: string): boolean;
@@ -81,6 +102,7 @@ export function createTeammates(deps: TeammatesDeps) {
     writeFileAtomicIfChanged(file, `${JSON.stringify(kept, null, 2)}\n`);
   };
   const levels = new Map<string, ApprovalMode>();
+  const heard = new Map<string, { at?: number; failures: number }>();
 
   const deviceOf = (id: string) => link.devices().find((device) => device.id === id);
 
@@ -112,9 +134,17 @@ export function createTeammates(deps: TeammatesDeps) {
     }
   }
 
+  const answered = (nodeId: string) => heard.set(nodeId, { at: Date.now(), failures: 0 });
+  const unanswered = (to: Teammate, nodeId: string) => {
+    const at = heard.get(nodeId)?.at, device = deviceOf(to.owner);
+    const why = device?.online ? `${to.device} didn't answer in ${STATE_TIMEOUT_MS / 1_000} s.` : whyNotOnline(device ?? { name: to.device });
+    return `${at ? `${lastSeen(isoSecond(at), Date.now(), "last heard")}; ` : ""}${why}`;
+  };
+
   async function run(to: Teammate, node: { id: string; threadId: string; answer?: string }, from: BotRecord, fromThreadId: string, brief: string, origin: WorkOrigin, signal: AbortSignal): Promise<{ ok: boolean; text: string }> {
     try {
       await link.call(to.owner, teammateRun, { nodeId: node.id, botId: to.id, threadId: node.threadId, from: askerOf(from, fromThreadId), text: brief, ...(node.answer !== undefined ? { answer: node.answer } : {}), origin, carried: NOTHING_CARRIED });
+      answered(node.id);
     } catch (error) {
       return { ok: false, text: failure(to, error).message };
     }
@@ -129,11 +159,54 @@ export function createTeammates(deps: TeammatesDeps) {
       }
       try {
         const state = await link.call(to.owner, teammateState, { nodeId: node.id }, { timeoutMs: STATE_TIMEOUT_MS });
+        answered(node.id);
         if (state.state === "done") return { ok: state.ok, text: state.result };
       } catch (error) {
         if (error instanceof DeviceLinkError && error.status === 404) return { ok: false, text: `${to.device} no longer has this work: ${error.message}` };
+        const last = heard.get(node.id);
+        heard.set(node.id, { ...last, failures: (last?.failures ?? 0) + 1 });
       }
     }
+  }
+
+  function unreachable(to: Teammate, nodeId: string): string | undefined {
+    return (heard.get(nodeId)?.failures ?? 0) >= UNREACHABLE_AFTER ? unanswered(to, nodeId) : undefined;
+  }
+
+  async function live(to: Teammate, nodeId: string): Promise<LiveWork> {
+    try {
+      const state = await link.call(to.owner, teammateState, { nodeId }, { timeoutMs: STATE_TIMEOUT_MS });
+      answered(nodeId);
+      if (state.state === "queued") return { status: "queued", waiting: state.behind, startedAt: undefined };
+      return state.state === "running" ? { ...(state.startedAt ? { startedAt: state.startedAt } : {}), ...(state.lastStep ? { lastStep: state.lastStep } : {}) } : {};
+    } catch (error) {
+      return error instanceof DeviceLinkError && error.status < 500 ? {} : { unreachable: unanswered(to, nodeId) };
+    }
+  }
+
+  async function threads(asker: BotRecord, handed: ReadonlyArray<{ node: HandoffView; away: Teammate }>): Promise<{ threads: AwayThread[]; incomplete?: string }> {
+    const owners = new Set([...elsewhere().map((one) => one.owner), ...handed.map(({ away }) => away.owner)]);
+    const missed: string[] = [];
+    const rows = await Promise.all([...owners].map(async (owner): Promise<AwayThread[]> => {
+      const device = deviceOf(owner), name = device?.name ?? owner;
+      let offline = device?.online ? undefined : whyNotOnline(device ?? { name });
+      if (!offline) {
+        try {
+          return (await link.call(owner, teammateThreads, { botId: asker.id }, { timeoutMs: THREADS_TIMEOUT_MS })).threads.map((one) => ({ ...one, device: name }));
+        } catch {
+          offline = `${name} didn't answer in ${THREADS_TIMEOUT_MS / 1_000} s.`;
+        }
+      }
+      missed.push(name);
+      const latest = new Map<string, { node: HandoffView; away: Teammate }>();
+      for (const one of handed) if (one.away.owner === owner && (latest.get(one.node.threadId)?.node.createdAt ?? -1) < one.node.createdAt) latest.set(one.node.threadId, one);
+      return [...latest.values()].map(({ node, away }) => ({
+        threadId: node.threadId, botName: away.name, device: name, offline, state: NODE_STATES[node.status] ?? "idle",
+        title: deps.rows().find((row) => row.id === away.id)?.tasks?.find((task) => task.threadId === node.threadId)?.title ?? "untitled",
+        knownAt: Math.max(heard.get(node.id)?.at ?? 0, node.lastProgressAt ?? node.createdAt),
+      }));
+    }));
+    return { threads: rows.flat(), ...(missed.length ? { incomplete: `${missed.join(", ")} did not answer, so its threads show as last known and any it holds that this device never heard of are missing.` } : {}) };
   }
 
   const ownTarget = (botId: string, from: z.output<typeof asker>) => {
@@ -188,12 +261,25 @@ export function createTeammates(deps: TeammatesDeps) {
     return record;
   };
 
+  const behind = (record: Run) => {
+    if (deps.busy(record.botId, record.threadId)) return "waits for the work still going in its thread there";
+    const position = queuedThreadPosition(record.botId, record.threadId);
+    return position === null ? "about to start there" : `waits for a free thread slot there, number ${position} in line`;
+  };
+  const stepOf = (messages: readonly Message[]) => {
+    const row = messages.findLast((message) => message.kind === "activity" && message.tool);
+    return row ? { lastStep: { step: row.tool!.name, at: row.at } } : {};
+  };
+
   link.handle(teammateState, async ({ nodeId }, caller) => {
     const record = handedBy(nodeId, caller.id);
     if (!record.done) {
-      if (deps.unsettled(record.botId, record.threadId)) return { state: "running" as const };
       const path = store.activePath(record.threadId);
       const after = record.since ? path.slice(path.findIndex((message) => message.id === record.since) + 1) : path;
+      if (deps.unsettled(record.botId, record.threadId)) {
+        const started = after.findIndex((message) => message.role === "user");
+        return started < 0 ? { state: "queued" as const, behind: behind(record) } : { state: "running" as const, startedAt: after[started]!.at, ...stepOf(after.slice(started)) };
+      }
       const asked = openQuestion(after);
       const ended = lastOutcome(after);
       record.asked = asked?.id;
@@ -202,8 +288,16 @@ export function createTeammates(deps: TeammatesDeps) {
       record.at = Date.now();
       save();
     }
-    return { state: "done" as const, ...record.done };
+    return { state: "done" as const, ...record.done, endedAt: record.at };
   });
+
+  link.handle(teammateThreads, async ({ botId }) => ({
+    threads: store.bots.filter((bot) => store.ownBot(bot.id) && !bot.hidden).flatMap((bot) => store.tasks(bot.id).flatMap((task) => {
+      if (task.openedBy?.botId !== botId) return [];
+      const now = deps.threadState(bot.id, task.threadId), state = now === "idle" && task.closedBy ? "closed" as const : now;
+      return [{ threadId: task.threadId, botName: bot.name, title: task.title, state, ...(state === "running" && task.turnStartedAt ? { since: task.turnStartedAt } : {}), lastActivityAt: task.updatedAt ?? task.createdAt }];
+    })).slice(0, 100),
+  }));
 
   link.handle(teammateStop, async ({ nodeId }, caller) => {
     const record = handedBy(nodeId, caller.id);
@@ -240,7 +334,7 @@ export function createTeammates(deps: TeammatesDeps) {
 
   const close = (to: Teammate, nodeId: string, by: BotRecord) => link.call(to.owner, teammateClose, { nodeId, by: { botId: by.id, name: by.name } });
 
-  return { elsewhere, row, offline, open, run, close, level: (threadId: string) => levels.get(threadId) };
+  return { elsewhere, row, offline, open, run, live, unreachable, threads, close, level: (threadId: string) => levels.get(threadId) };
 }
 
 export type Teammates = ReturnType<typeof createTeammates>;

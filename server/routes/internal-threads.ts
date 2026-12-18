@@ -2,6 +2,7 @@ import { chiefTidies } from "../chief-of-staff.ts";
 import type { Coordinator, HandoffView } from "../coordinator.ts";
 import { reachablePeers } from "../peer-roster.ts";
 import type { BotRecord, Store, TaskRecord } from "../store.ts";
+import type { AwayThread } from "../teammates/teammates.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 
@@ -10,7 +11,7 @@ type ThreadState = "running" | "waiting-on-you" | "queued" | "idle" | "closed";
 interface ThreadRow {
   threadId: string; botId: string; botName: string; title: string;
   state: ThreadState;
-  unread: boolean; openedAt: number; delegationId?: string; own: boolean;
+  unread: boolean; openedAt: number; lastActivityAt: number; delegationId?: string; own: boolean;
   /** Why a queued handoff hasn't started (host/queued-reason.ts). */
   waiting?: string;
   openedBy?: string;
@@ -29,6 +30,7 @@ export function createInternalThreadRoutes(deps: {
   queuedThreadPosition(botId: string, threadId: string): number | null;
   /** `showTitle`: the caller is the receiver, so its own busy threads it may see can be named. */
   queuedReason(node: HandoffView, showTitle?: (threadId: string) => boolean): string;
+  away(): Promise<{ threads: AwayThread[]; incomplete?: string }>;
 }): RouteHandler {
   const { store, coordinator, from, fromThreadId } = deps;
   return async ({ res, path, method, json }) => {
@@ -57,7 +59,7 @@ export function createInternalThreadRoutes(deps: {
         const state = stateOf(from, task);
         rows.push({
           threadId: task.threadId, botId: from.id, botName: from.name, title: task.title,
-          state, unread: task.unread === true, openedAt: task.openedBy?.at ?? task.createdAt,
+          state, unread: task.unread === true, openedAt: task.openedBy?.at ?? task.createdAt, lastActivityAt: task.updatedAt ?? task.createdAt,
           delegationId: task.openedBy?.delegationId, own: true, ...queued(from, task, state),
         });
       }
@@ -70,14 +72,15 @@ export function createInternalThreadRoutes(deps: {
           const state = stateOf(peer, task);
           rows.push({
             threadId: task.threadId, botId: peer.id, botName: peer.name, title: task.title,
-            state, unread: task.unread === true, openedAt: opener.at,
+            state, unread: task.unread === true, openedAt: opener.at, lastActivityAt: task.updatedAt ?? opener.at,
             delegationId: opener.delegationId, own: false, ...queued(peer, task, state),
             ...(mine ? {} : { openedBy: opener.name }),
           });
         }
       }
       rows.sort((a, b) => b.openedAt - a.openedAt);
-      return json(res, 200, { threads: rows.slice(0, 100) });
+      const { threads: away, incomplete } = await deps.away();
+      return json(res, 200, { threads: rows.slice(0, 100), away, ...(incomplete ? { incomplete } : {}) });
     }
     // close_thread folds a thread, never deletes it (a person's confirmed action), and never while it runs.
     const closeMatch = method === "POST" ? path.match(/^\/api\/internal\/threads\/([\w-]+)\/close$/) : null;

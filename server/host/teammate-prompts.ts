@@ -15,6 +15,7 @@ export interface TeammatePromptDeps {
   outstandingDirect(threadId: string): readonly HandoffView[];
   openPersonCard(threadId: string): Pick<PersonWait, "kind" | "label"> | undefined;
   queuedStatus(node: HandoffView): string;
+  unreachable(node: HandoffView): string | undefined;
   isUnattended(botId: string, threadId: string): boolean;
   fullAccess(botId: string, threadId: string): boolean;
   /** The work in this thread was started by an outside event. */
@@ -33,9 +34,9 @@ export function createTeammatePrompts(deps: TeammatePromptDeps) {
     const pending = deps.outstandingDirect(threadId);
     if (!pending.length) return "";
     const listed = pending.map((node) => {
-      const card = node.status === "queued" ? undefined : deps.openPersonCard(node.threadId);
+      const card = node.status === "queued" ? undefined : deps.openPersonCard(node.threadId), unreachable = node.status === "queued" ? undefined : deps.unreachable(node);
       return { requestId: node.id, bot: store.bot(node.botId)?.name ?? "Teammate", threadId: node.threadId, assignment: node.text.slice(0, 1_000),
-        status: node.status === "queued" ? deps.queuedStatus(node)
+        status: node.status === "queued" ? deps.queuedStatus(node) : unreachable ? `unreachable: ${unreachable}`
           : card?.kind === "question" ? "stopped on its question in that teammate's thread; once you have the answer, send it there with coordinate_bots, or tell the person to open it"
           : card ? "stopped on a card waiting for the person in that teammate's thread; tell the person to open it" : "working on it now",
         ...(card?.kind === "question" && card.label ? { question: escapeNotes(card.label).slice(0, 400) } : {}) };

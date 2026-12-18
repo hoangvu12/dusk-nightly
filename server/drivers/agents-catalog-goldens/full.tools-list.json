@@ -754,7 +754,7 @@
     },
     {
       "name": "read_thread",
-      "description": "See what a worker thread you started (or one those started) has done so far, on any device: its replies and tool steps, oldest first, at most 16,000 characters a page. Never answer from earlier messages or your prompt.",
+      "description": "Read a thread you started (or one those started), or opened on a teammate on another device: its replies and steps with times, oldest first, 16,000 characters a page. Never answer from earlier messages or your prompt.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
