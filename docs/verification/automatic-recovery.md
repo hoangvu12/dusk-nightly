@@ -71,5 +71,5 @@ person has connected carries the bot on, in the order the server picks
 saved before stays and is used silently; no app screen lists or reorders it.
 
 ```sh
-pnpm exec vitest run server/host/limit-takeover.test.ts server/limit-reset.e2e.test.ts --maxWorkers=2
+pnpm exec vitest run server/host/limit-takeover.test.ts server/limit-reset.e2e.test.ts server/limit-reset-automatic.e2e.test.ts server/limit-reset-wait.e2e.test.ts --maxWorkers=2
 ```

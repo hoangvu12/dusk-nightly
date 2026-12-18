@@ -6,7 +6,7 @@ Run the current VPS and resource-lock checks in disposable homes:
 pnpm exec vitest run server/vps-routing.test.ts -t 'shares one VPS desktop and lock'
 pnpm exec vitest run server/team-computer-vps.test.ts scripts/testing/team-computers-fixture.test.ts
 pnpm exec vitest run server/turn-resources.test.ts
-pnpm exec vitest run server/index.test.ts -t "shares one team computer|queues computer waiters|parks the turn|routes a goal run"
+pnpm exec vitest run server/index.test.ts server/index-isolated.test.ts -t "shares one team computer|queues computer waiters|parks the turn|routes a goal run"
 ```
 
 The real-server VPS case uses fake Docker/SSH and fake ACP engines. It proves:
