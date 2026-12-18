@@ -255,6 +255,16 @@ export const click = async (page: HeadlessPage, expression: string) => {
   if (!(await page.evaluate(`(() => { const el = ${expression}; if (!el) return false; el.click(); return true; })()`))) throw new Error(`nothing to click: ${expression.slice(0, 120)}`);
 };
 
+/** wider than the screen: the page, and any scroller inside it that scrolls sideways */
+export const overflow = `(() => {
+  const wide = [document.documentElement, document.body, ...document.querySelectorAll("*")].filter((el) => {
+    const s = getComputedStyle(el);
+    const scrolls = el === document.documentElement || el === document.body || /auto|scroll/.test(s.overflowX);
+    return scrolls && el.scrollWidth > el.clientWidth + 1 && !el.querySelector(":scope > table") && !el.closest("pre, table, .chat-code-block, [data-carousel-track], [data-reply-table], [data-allow-scroll-x]") && el.clientWidth > 0;
+  });
+  return wide.slice(0, 3).map((el) => el.tagName + "." + String(el.className).slice(0, 60) + " " + el.scrollWidth + ">" + el.clientWidth);
+})()`;
+
 export type Scheme = "light" | "dark";
 export type Stage = Awaited<ReturnType<typeof startStage>>;
 

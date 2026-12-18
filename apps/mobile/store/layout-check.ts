@@ -4,7 +4,7 @@
 //
 //   pnpm test:phone-layout
 import { setTimeout as delay } from "node:timers/promises";
-import { click, js, startStage, type Scheme, type Stage } from "./stage.ts";
+import { click, js, overflow, startStage, type Scheme, type Stage } from "./stage.ts";
 
 const failures: string[] = [];
 function check(where: string, what: string, ok: boolean, seen: unknown) {
@@ -14,16 +14,6 @@ function check(where: string, what: string, ok: boolean, seen: unknown) {
 
 const VISIBLE = `(el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 1 && r.height > 1 && s.visibility !== "hidden" && Number(s.opacity) > 0.05 && !el.closest("[aria-hidden=true], [inert]"); }`;
 const NAME = `(el) => (el.getAttribute("aria-label") || el.textContent || "").trim().toLowerCase()`;
-
-/** wider than the screen: the page, and any scroller inside it that scrolls sideways */
-const overflow = `(() => {
-  const wide = [document.documentElement, document.body, ...document.querySelectorAll("*")].filter((el) => {
-    const s = getComputedStyle(el);
-    const scrolls = el === document.documentElement || el === document.body || /auto|scroll/.test(s.overflowX);
-    return scrolls && el.scrollWidth > el.clientWidth + 1 && !el.closest("pre, table, [data-reply-table], [data-allow-scroll-x]") && el.clientWidth > 0;
-  });
-  return wide.slice(0, 3).map((el) => el.tagName + "." + String(el.className).slice(0, 60) + " " + el.scrollWidth + ">" + el.clientWidth);
-})()`;
 
 /** each message's bubble: whose, how long, its width as a share of the column, and how many lines it wraps to */
 const BUBBLES = `[...document.querySelectorAll("[data-mobile-chat] [data-message-row]")].map((row) => {

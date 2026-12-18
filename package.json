@@ -30,6 +30,7 @@
     "mobile:preview": "node apps/mobile/scripts/phone-preview.mjs",
     "store:shots": "node --experimental-strip-types apps/mobile/store/capture.ts && node --experimental-strip-types apps/mobile/store/compose.ts",
     "test:phone-layout": "node --experimental-strip-types apps/mobile/store/layout-check.ts",
+    "test:phone-cards": "node --experimental-strip-types apps/mobile/store/cards-check.ts",
     "mobile:build": "pnpm --filter @duskbot/mobile build",
     "mobile:gate": "node apps/mobile/scripts/release-gate.mjs",
     "mobile:release": "pnpm --filter @duskbot/mobile build && node apps/mobile/scripts/release-gate.mjs && pnpm --filter @duskbot/mobile exec cap sync",
