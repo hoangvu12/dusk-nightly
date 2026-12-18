@@ -14,6 +14,7 @@ import { UserFace } from "@/components/UserAvatar";
 import { useMobileAccount } from "./account/AccountGate";
 import { botPreview, groupPreview, lastPreviewable, sidebarPreviewMessages } from "@/components/sidebar-preview";
 import { SidebarWorkingWord } from "@/components/SidebarWorkingStep";
+import { OfflineAvatarMark } from "@/components/SidebarRowMarkers";
 import { BOTS_SECTION_ID, partitionSidebarBots, userSectionId, withPrimaryTile } from "@/lib/sidebar-layout";
 import { botRowDropClass, useSidebarBotDrag } from "@/components/SidebarBotDrag";
 import { departmentNames, moveBotsToSection, useMayMoveBots } from "@/components/bot-sections";
@@ -254,6 +255,7 @@ export function HomeScreen({ onOpenChat, onOpenSheet, activeId = null }: { onOpe
           <div ref={listRef} style={{ paddingTop: listTop }} className="pb-[calc(var(--m-safe-bottom)+24px)]">
             {state.hydrated && <ConnectionProblemCard notice={live.notice} place={live.place} trying={live.trying} onRetry={live.retry} />}
             {state.hydrated && <PhoneUpdateLine connection={connection} compat={compat} />}
+            {state.sharedList && <p role="status" data-home-shared-list={state.sharedList} className="px-6 pb-3 pt-1 text-center text-[13px] leading-[18px] text-balance text-ink-secondary">{t(`sidebar.sharedList.${state.sharedList}`)}</p>}
             {reordering && (
               <div data-home-reorder="" className="flex items-center gap-3 px-5 pb-2 pt-1">
                 <p className="min-w-0 flex-1 text-[15px] leading-5 text-ink-secondary">{t("mobile.home.reorderHint")}</p>
@@ -424,8 +426,9 @@ function PinnedTileFace({ bot }: { bot: Bot }) {
   const unread = botShowsUnread(bot);
   return (
     <span className="flex w-[84px] flex-col items-center gap-1.5 py-1">
-      <span className="relative">
+      <span className="relative [--row:var(--color-app)]">
         <BotAvatar bot={bot} size={76} state={bot.busy ? "working" : "idle"} animated={bot.busy} label="" />
+        {bot.deviceOffline && <OfflineAvatarMark />}
         {bot.chiefOfStaff && (
           <span aria-hidden className="absolute -bottom-0.5 -right-0.5 flex size-6 items-center justify-center rounded-full bg-[var(--identity-orange)] text-white ring-[3px] ring-app">
             <Star size={12} fill="currentColor" strokeWidth={0} />
@@ -473,12 +476,13 @@ const HomeRow = memo(function HomeRow({ entry, onOpen, onMenu, native, reorderin
 function RowFace({ entry }: { entry: Entry }) {
   const name = entry.kind === "bot" ? entry.bot.name : entry.group.name;
   const working = entry.kind === "bot" ? Boolean(entry.bot.busy) : Boolean(entry.group.working);
+  const offline = entry.kind === "bot" ? entry.bot.deviceOffline : entry.group.deviceOffline;
   const avatar: ReactNode = entry.kind === "bot"
     ? <BotAvatar bot={entry.bot} size={48} state={working ? "working" : stateForBot(entry.bot) === "failed" ? "failed" : "idle"} animated={working} label="" />
     : <GroupAvatar members={entry.members} size={48} />;
   return (
     <span className="flex min-h-[80px] items-center gap-3.5 px-3 py-3">
-      <span className="shrink-0">{avatar}</span>
+      <span className="relative shrink-0 [--row:var(--color-app)]">{avatar}{offline && <OfflineAvatarMark />}</span>
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2">
           <span className={cn("min-w-0 flex-1 truncate text-[17px] leading-[22px] text-ink", entry.unread ? "font-semibold" : "font-normal")}>{name}</span>
@@ -487,7 +491,7 @@ function RowFace({ entry }: { entry: Entry }) {
         </span>
         <span className="mt-0.5 flex items-center gap-2">
           <span className={cn("min-w-0 flex-1 truncate text-[15px] leading-5", entry.unread ? "text-ink" : "text-ink-secondary")}>
-            {entry.kind === "bot" && working && !entry.bot.waitingForTeammates && entry.bot.activity !== "waiting-on-you"
+            {offline ? t("sidebar.bot.offline") : entry.kind === "bot" && working && !entry.bot.waitingForTeammates && entry.bot.activity !== "waiting-on-you"
               ? <SidebarWorkingWord bot={entry.bot} last={lastPreviewable(sidebarPreviewMessages(entry.bot))} />
               : entry.preview || " "}
           </span>

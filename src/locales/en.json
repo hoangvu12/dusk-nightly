@@ -4457,6 +4457,7 @@
   "botPanel.close": "Close",
   "ownerRecord.reading": "Loading…",
   "ownerRecord.unreachable": "{name} lives on another device that can't be reached right now.",
+  "chat.deviceOffline": "{name} lives on a device that's offline. You can write again once it's back.",
   "botPanel.closePanel": "Close panel",
   "botPanel.backTo": "Back to {place}",
   "botPanel.page.backups": "Backup AIs",
