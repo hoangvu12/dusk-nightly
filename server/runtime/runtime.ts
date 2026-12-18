@@ -525,19 +525,44 @@ export class Runtime {
    * conversation. */
   stopRequester(owner: Owner, reason = "Stopped by user"): void {
     this.withBatch(() => {
-      for (const snapshot of this.store.all({ nonTerminal: true })) {
-        if (!ownsConversation(snapshot, owner)) continue;
-        const n = this.store.get(snapshot.id);
-        if (!n || isTerminal(n)) continue;
-        for (const child of this.store.children(n.id)) {
-          if (isTerminal(child)) continue;
-          const unstarted = child.status === "queued" && (child.executions === 0 || child.restart === "rerun");
-          this.cancelTree(child, !unstarted ? STOPPED_WITH_REQUEST : child.restart === "rerun" ? "Stopped before it resumed" : "Stopped before it started",
-            "cancelled", "stopped");
-        }
+      for (const n of this.requesting(owner)) {
+        this.cancelChildren(n);
         this.settle(n, "cancelled", "stopped", reason);
       }
     });
+  }
+
+  stopFromTurn(owner: Owner, turnId: string, reason: string): string[] {
+    const stopped: string[] = [];
+    this.withBatch(() => {
+      for (const n of this.requesting(owner)) {
+        const ownTurn = n.id === turnId;
+        if (ownTurn) for (const child of this.store.children(n.id)) if (!isTerminal(child)) { child.reply = "none"; this.store.update(child); }
+        stopped.push(...this.cancelChildren(n));
+        if (!ownTurn) this.settle(n, "cancelled", "stopped", reason);
+      }
+    });
+    return stopped;
+  }
+
+  private *requesting(owner: Owner): Generator<Assignment> {
+    for (const snapshot of this.store.all({ nonTerminal: true })) {
+      if (!ownsConversation(snapshot, owner)) continue;
+      const n = this.store.get(snapshot.id);
+      if (n && !isTerminal(n)) yield n;
+    }
+  }
+
+  private cancelChildren(n: Assignment): string[] {
+    const cancelled: string[] = [];
+    for (const child of this.store.children(n.id)) {
+      if (isTerminal(child)) continue;
+      const unstarted = child.status === "queued" && (child.executions === 0 || child.restart === "rerun");
+      this.cancelTree(child, !unstarted ? STOPPED_WITH_REQUEST : child.restart === "rerun" ? "Stopped before it resumed" : "Stopped before it started",
+        "cancelled", "stopped");
+      cancelled.push(child.id);
+    }
+    return cancelled;
   }
 
   status(id: string): StatusView | undefined {

@@ -417,10 +417,22 @@ export class RuntimeCoordinator implements Coordinator {
 
   stopAwaitingDirect(threadId: string, reason = STOPPED_BY_USER): void {
     this.ready();
-    const stopping = reason === STOPPED_BY_USER ? this.live().filter(n => n.assignee.destination.threadId === threadId) : [];
+    if (reason !== STOPPED_BY_USER) return void this.runtime.stopRequester({ threadId }, reason);
+    this.rememberingStop(threadId, () => this.runtime.stopRequester({ threadId }, reason));
+  }
+
+  stopFromTurn(threadId: string, turnId: string): HandoffView[] {
+    this.ready();
+    const stopped = this.rememberingStop(threadId, () => this.runtime.stopFromTurn({ threadId }, turnId, STOPPED_BY_USER));
+    return stopped.flatMap(id => this.store.get(id) ?? []).map(a => this.project(a));
+  }
+
+  private rememberingStop<T>(threadId: string, stop: () => T): T {
+    const stopping = this.live().filter(n => n.assignee.destination.threadId === threadId);
     const trees = stopping.map(n => ({ root: this.store.get(n.rootId), work: this.subtree(n).filter(a => !isTerminal(a)) }));
-    this.runtime.stopRequester({ threadId }, reason);
+    const result = stop();
     for (const { root, work } of trees) if (root) this.rememberStop(root, work);
+    return result;
   }
 
   /** The person's stop, remembered (scoped to that request): the bots whose work on it the stop ended don't take the same

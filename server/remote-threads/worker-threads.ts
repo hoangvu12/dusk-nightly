@@ -14,7 +14,7 @@ type Asker = { botId: string; deviceId?: string };
 type Ancestor = Parent & { deviceId?: string };
 
 export interface WorkerFamilies {
-  started: ReadonlyArray<{ threadId: string; deviceId: string; parent: Parent }>;
+  started: ReadonlyArray<{ threadId: string; deviceId: string; title: string; parent: Parent }>;
   hosted: ReadonlyArray<{ threadId: string; parentDeviceId: string; parent: Parent }>;
 }
 
@@ -29,14 +29,14 @@ export const workerThread = linkRoute("worker-thread",
     offset: z.number().int().min(0).optional(),
     origin: workOriginSchema.optional(),
   }),
-  z.object({ text: z.string(), label: z.string(), device: z.string() }));
+  z.object({ text: z.string(), label: z.string(), device: z.string(), stopped: z.boolean().optional() }));
 
 type Request = z.output<typeof workerThread.input>;
 type Done = z.output<typeof workerThread.output>;
 
 export interface WorkerThreadsDeps {
   link: DeviceLink;
-  store: Pick<Store, "botByThread" | "taskByThread" | "activePath" | "appendMessage">;
+  store: Pick<Store, "botByThread" | "taskByThread" | "activePath" | "appendMessage" | "tasks">;
   families: WorkerFamilies;
   state(botId: string, threadId: string): "running" | "queued" | "waiting-on-you" | "idle";
   answerableQuestion(threadId: string): { requestId: string; question: string } | undefined;
@@ -140,9 +140,9 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
     const done = (text: string): Done => ({ text, label, device: link.name });
     if (input.action === "read") return done(read(bot, input.threadId, where, input.since, input.offset));
     if (input.action === "stop") {
-      if (deps.state(bot.id, input.threadId) === "idle") return done(`${where} is not running: there is nothing to stop.`);
+      if (deps.state(bot.id, input.threadId) === "idle") return { ...done(`${where} is not running: there is nothing to stop.`), stopped: false };
       await deps.stop(bot.id, input.threadId);
-      return done(`Stopped the running turn of ${where}. The thread stays: message_thread starts it again.`);
+      return { ...done(`Stopped the running turn of ${where}. The thread stays: message_thread starts it again.`), stopped: true };
     }
     return done(await message(bot, input, where));
   }
@@ -225,5 +225,36 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
     }
   }
 
-  return { act };
+  async function stopAll(from: BotRecord, fromThreadId: string, stopHandOffs: () => string[]): Promise<string> {
+    const teammates = stopHandOffs().map((name) => `the hand-off to ${name}`);
+    const isChild = (threadId: string) => {
+      const up = parentOf(threadId);
+      return up !== undefined && up.deviceId === undefined && up.botId === from.id && up.threadId === fromThreadId;
+    };
+    const threads = [
+      ...store.tasks(from.id).filter((task) => isChild(task.threadId)),
+      ...families.started.filter((record) => record.parent.botId === from.id && record.parent.threadId === fromThreadId),
+    ];
+    const stopped = [...teammates], finished: string[] = [], failed: string[] = [], told: string[] = [];
+    await Promise.all(threads.map(async ({ threadId, title }) => {
+      try {
+        const done = await route({ botId: from.id, threadId, action: "stop", from: { botId: from.id, name: from.name, threadId: fromThreadId, label: "", device: link.name } }, { botId: from.id });
+        deps.workerStopped(threadId);
+        if (done.stopped === undefined) told.push(done.text);
+        else (done.stopped ? stopped : finished).push(`${done.label} on ${done.device}`);
+      } catch (error) {
+        if (!(error instanceof DeviceLinkError)) throw error;
+        failed.push(`#${title}: ${error.message}`);
+      }
+    }));
+    const lines = [
+      ...(stopped.length ? [`Stopped: ${stopped.join("; ")}.`] : []),
+      ...(finished.length ? [`Already finished: ${finished.join("; ")}.`] : []),
+      ...(failed.length ? [`Couldn't stop: ${failed.join("; ")}`] : []),
+      ...told,
+    ];
+    return lines.length ? lines.join("\n") : "Nothing this chat started was running: no threads or teammate hand-offs.";
+  }
+
+  return { act, stopAll };
 }

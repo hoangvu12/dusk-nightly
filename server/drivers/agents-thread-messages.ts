@@ -35,8 +35,8 @@ const WORKER_THREAD_TOOLS = [
   },
   {
     name: STOP_THREAD_TOOL,
-    description: "Stop the running turn of a thread you started (or one those started), on any device. The thread stays, with its history, and message_thread starts it again.",
-    inputSchema: { type: "object", additionalProperties: false, properties: { thread_id: THREAD_ID }, required: ["thread_id"] },
+    description: "Stop a thread you started, or one those started, on any device; message_thread restarts it. all: true stops every thread and teammate hand-off this chat started, and theirs. When the person asks you to stop, however they say it, call that first.",
+    inputSchema: { type: "object", additionalProperties: false, properties: { thread_id: { type: "string" }, all: { type: "boolean" } } },
   },
 ].map((tool) => {
   const annotations = agentToolAnnotations(tool.name);
@@ -56,7 +56,7 @@ export async function callMessageThread(args: Json, context: ToolCallContext): P
 }
 
 export async function callWorkerThread(action: "read" | "stop", args: Json, context: ToolCallContext): Promise<ToolCallResult> {
-  const { ok, body } = await context.client.apiResponse("/api/internal/worker-threads", { method: "POST", body: JSON.stringify({ action, thread_id: args.thread_id, since: args.since, offset: args.offset }) });
+  const { ok, body } = await context.client.apiResponse("/api/internal/worker-threads", { method: "POST", body: JSON.stringify({ action, thread_id: args.thread_id, all: args.all, since: args.since, offset: args.offset }) });
   if (!ok) return { text: `Couldn't ${action} that thread: ${String(body.error ?? "unknown reason")}`, isError: true };
   return { text: String(body.text) };
 }

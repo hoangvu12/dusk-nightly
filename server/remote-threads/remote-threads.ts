@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { approvalModeFor, approvalModeWidens } from "../../shared/approval-mode.ts";
 import { DEVICE_THREAD_CARD } from "../../shared/ask-first.ts";
+import { PERSON_STOPPED_TURN_NAME } from "../../shared/client-cancel.ts";
 import type { AskFirstOutcome, AskFirstRequest } from "../ask-first.ts";
 import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
 import { soulHash } from "../bot-folder.ts";
@@ -83,7 +84,7 @@ type Opened = { state: "running" } | { state: "queued"; position: number } | { s
 export interface RemoteThreadsDeps {
   dataDir: string;
   link: DeviceLink;
-  store: Pick<Store, "bots" | "bot" | "ownBot" | "createTask" | "hostThreads" | "patchBot" | "deleteBot" | "botByThread" | "groupByThread" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
+  store: Pick<Store, "bots" | "bot" | "ownBot" | "createTask" | "hostThreads" | "patchBot" | "deleteBot" | "botByThread" | "groupByThread" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange" | "tasks">;
   skills: PersonasDeps["skills"];
   mcp: PersonasDeps["mcp"];
   indexedTitle(threadId: string): string | undefined;
@@ -107,7 +108,7 @@ export function lastOutcome(path: readonly Message[]): { messageId: string; ok: 
   const sent = path.findLastIndex((message) => message.role === "user");
   const after = sent < 0 ? [] : path.slice(sent + 1);
   const last = after.at(-1);
-  if (!last) return null;
+  if (!last || after.some((message) => message.kind === "activity" && message.tool?.name === PERSON_STOPPED_TURN_NAME)) return null;
   const replies = after.filter((message) => message.role === "bot" && message.kind === "text" && message.text?.trim()).map((message) => message.text!.trim());
   if (replies.length) return { messageId: last.id, ok: true, result: replies.join("\n\n") };
   const failure = after.findLast((message) => message.kind === "activity" && message.tool?.ok === false)?.tool?.name;
@@ -398,6 +399,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     ownsThread: (botId: string, threadId: string) => boolean; startRefusal: () => string | null;
     ask: (request: AskFirstRequest) => Promise<AskFirstOutcome>;
     workerStarted: (threadId: string) => void;
+    stopHandOffs: () => string[];
   }): RouteHandler =>
     async ({ req, res, path, method, json, readBody }) => {
       const messaging = path === "/api/internal/thread-messages";
@@ -407,6 +409,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
       if (messaging || working) {
         if (method !== "POST") return PASS;
         const body = await readBody(req, 200_000);
+        if (working && body.action === "stop" && body.all === true) return json(res, 200, { text: await workers.stopAll(scope.from, scope.fromThreadId, scope.stopHandOffs) });
         const label = messages.label(scope.from.id, scope.fromThreadId);
         const acted = await workers.act(scope.from, scope.fromThreadId, label, scope.origin(), messaging ? { ...body, action: "message" } : body);
         if (acted.status === 200 && messaging && "label" in acted.body) {

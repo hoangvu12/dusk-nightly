@@ -805,19 +805,18 @@
     },
     {
       "name": "stop_thread",
-      "description": "Stop the running turn of a thread you started (or one those started), on any device. The thread stays, with its history, and message_thread starts it again.",
+      "description": "Stop a thread you started, or one those started, on any device; message_thread restarts it. all: true stops every thread and teammate hand-off this chat started, and theirs. When the person asks you to stop, however they say it, call that first.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "thread_id": {
-            "type": "string",
-            "description": "The thread's id, from start_thread, list_threads or a message it sent you."
+            "type": "string"
+          },
+          "all": {
+            "type": "boolean"
           }
-        },
-        "required": [
-          "thread_id"
-        ]
+        }
       }
     },
     {
