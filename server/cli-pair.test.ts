@@ -85,6 +85,7 @@ afterEach(async () => {
 
 const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([url, init]) => ({ url: String(url).replace(local(), ""), body: JSON.parse(String(init?.body ?? "{}")) }));
 const transcript = () => [...mocks.ui.log.mock.calls, ...vi.mocked(console.log).mock.calls, ...vi.mocked(console.error).mock.calls].map(([line]) => String(line)).join("\n");
+const qrLink = /open this link on the phone: {2}duskbot:\/\/pair\?\S*&c=WXYZ23456789(\s|$)/;
 
 function expectPhonePairing(origin?: string): void {
   expect(posts()).toEqual([{ url: "/api/mobile/pairing", body: expect.objectContaining({ scopes: ["client"], ...(origin ? { origin } : {}) }) }]);
@@ -93,7 +94,7 @@ function expectPhonePairing(origin?: string): void {
   expect(transcript()).toContain(typed);
   expect(transcript()).toMatch(/[▀▄█]/);
   expect(transcript()).toContain("notifications:  iPhone (APNs) through https://link.dusk.bot");
-  expect(transcript()).not.toContain("duskbot://pair?");
+  expect(transcript()).toMatch(qrLink);
   expect(fetchMock.mock.calls.filter(([url]) => String(url).startsWith("https://"))).toHaveLength(0);
 }
 
@@ -162,7 +163,7 @@ describe("duskbot pair --phone", () => {
     expect(transcript()).toContain(typed);
     expect(transcript()).toContain("iPhone (APNs)");
     expect(transcript()).not.toContain("Android (FCM)");
-    expect(transcript()).not.toContain("duskbot://pair?");
+    expect(transcript()).toMatch(qrLink);
   });
 
   it("names the Android app's scanner and FCM for --phone android", async () => {
