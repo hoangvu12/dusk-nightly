@@ -1,4 +1,4 @@
-// When a direct turn's end is news. A turn that hands work to teammates, or that a queued follow-up continues, is not
+// When a direct turn's end is news. A turn that hands work to teammates or its own threads, or that a queued follow-up continues, is not
 // the end of the job: its "done" is held, and the job's real end notifies instead. For a hand-off that is the review
 // answer once the teammates' results are in. A review nobody held a "done" for (an incident review) stays quiet.
 
@@ -10,6 +10,7 @@ export interface DoneNoticeDeps {
   /** The person queued a message that starts as soon as this turn ends; a queued report or teammate's ask does not
    * count, since its turn may be quiet and the person would then hear nothing. */
   queuedFollowUp(botId: string, threadId: string): boolean;
+  ownWorkRunning(botId: string, threadId: string): boolean;
 }
 
 export function createDoneNotice(deps: DoneNoticeDeps) {
@@ -20,13 +21,15 @@ export function createDoneNotice(deps: DoneNoticeDeps) {
       if (turn.review && !owed.has(turn.threadId)) return "quiet";
       if (turn.routine) return "notify";
       // A review that hands work off again (another round) is not the end either: the debt carries to the next review.
-      if (turn.ok && deps.awaitingTeammates(turn.threadId)) {
+      if (turn.ok && (deps.awaitingTeammates(turn.threadId) || deps.ownWorkRunning(turn.botId, turn.threadId))) {
         owed.add(turn.threadId);
         return "hold";
       }
       if (turn.review) return owed.delete(turn.threadId) && turn.ok ? "notify" : "quiet";
       if (!turn.ok) return "quiet";
-      return deps.queuedFollowUp(turn.botId, turn.threadId) ? "hold" : "notify";
+      if (deps.queuedFollowUp(turn.botId, turn.threadId)) return "hold";
+      owed.delete(turn.threadId);
+      return "notify";
     },
     /** A new person turn replaces whatever the last job owed: a hand-off that was stopped never pings later. */
     personTurnStarted(threadId: string): void {

@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { createDoneNotice } from "./done-notice.ts";
 
-const notice = (state: { awaiting?: Set<string>; queued?: Set<string> } = {}) => createDoneNotice({
+const notice = (state: { awaiting?: Set<string>; queued?: Set<string>; working?: Set<string> } = {}) => createDoneNotice({
   awaitingTeammates: (threadId) => state.awaiting?.has(threadId) ?? false,
   queuedFollowUp: (_botId, threadId) => state.queued?.has(threadId) ?? false,
+  ownWorkRunning: (_botId, threadId) => state.working?.has(threadId) ?? false,
 });
 const turn = (patch: Partial<Parameters<ReturnType<typeof notice>["atTurnEnd"]>[0]> = {}) =>
   ({ botId: "pen", threadId: "t", review: false, ok: true, routine: false, ...patch });
@@ -47,6 +48,16 @@ describe("when a turn's end is news", () => {
 
   it("sends no done for a turn that failed after writing some text: its failure is reported on its own", () => {
     expect(notice().atTurnEnd(turn({ ok: false }))).toBe("quiet");
+  });
+
+  it("holds the done while the chat's own threads run, and notifies once at the turn that ends after the last result", () => {
+    const working = new Set(["t"]);
+    const done = notice({ working });
+    expect(done.atTurnEnd(turn())).toBe("hold");
+    expect(done.atTurnEnd(turn())).toBe("hold");
+    working.clear();
+    expect(done.atTurnEnd(turn())).toBe("notify");
+    expect(done.owes("t")).toBe(false);
   });
 
   it("holds the done of a turn the person's queued message continues", () => {

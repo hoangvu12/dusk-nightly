@@ -7,6 +7,7 @@ import { runControlDusk } from "../scripts/control-dusk.ts";
 import { SEND_ONLY_LINE } from "./send-rules.ts";
 import { OPENED_THREAD_PROMPT } from "./system-prompt.ts";
 import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { openSse } from "./testing/sse.ts";
 
 type Entry = { key: string; match: string[]; repeat?: boolean; [field: string]: unknown };
 type Step = { tool?: string; arguments?: Record<string, unknown>; [field: string]: unknown };
@@ -154,6 +155,26 @@ describe("a bot orchestrates its workers", () => {
     expect(turnsOf(desktopD, "PLAIN JOB").at(-1)?.system).toContain(SEND_ONLY_LINE);
     expect(turns(desktopD).filter((turn) => turn.threadId === worker).map((turn) => turn.planKey)).toEqual(["plain"]);
     expect(turns(desktopD).some((turn) => turn.unplanned)).toBe(false);
+  }, 240_000);
+
+  it("sends no done while a thread the chat started runs, and one once its result is in", async () => {
+    script(desktopD, bot.id, [{ key: "held", match: ["Finish the held part."], gateFile: gate("held"), reply: "Held part done." }]);
+    const stream = await openSse(`${desktopD.url}/api/events`);
+    const dones = () => stream.frames.filter((frame) => frame.kind === "notify" && frame.notification?.kind === "done" && frame.notification.threadId === bot.threadId);
+    try {
+      await say("HELD JOB", [start("Held part", "Finish the held part.")]);
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      expect(dones()).toEqual([]);
+
+      open("held");
+      await expect.poll(() => resumes("#Held part finished").length, { timeout: 60_000 }).toBe(1);
+      await settle(desktopD, bot.id, bot.threadId);
+      await expect.poll(() => dones().length, { timeout: 20_000 }).toBe(1);
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      expect(dones()).toHaveLength(1);
+    } finally {
+      stream.close();
+    }
   }, 240_000);
 
   describe.each([
