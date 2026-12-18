@@ -287,7 +287,7 @@ describe("CLI startup lifecycle", () => {
     expect(output).toContain("Scan this in the dusk bot app");
     expect(output).toContain("notifications:  Android (FCM) through https://link.dusk.bot");
     expect(output).toContain("This phone gets chat and approvals, not settings or pairing.");
-    expect(output).not.toContain("duskbot://pair?");
+    expect(output).toContain("open this link on the phone:  duskbot://pair?v=2&p=fixture\n");
     expect(output).not.toMatch(/pairing complete|phone (?:is |successfully )?connected|paired successfully/i);
   });
 });

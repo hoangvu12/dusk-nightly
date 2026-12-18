@@ -11,7 +11,7 @@ import { createServer as createHttpsServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { appLinkFromUniversal, parseMobilePairingLink, type MobileRedeemResponse } from "../shared/mobile-link.ts";
+import { parseMobilePairingLink, type MobileRedeemResponse } from "../shared/mobile-link.ts";
 
 const out = process.argv.includes("--out") ? resolve(process.argv[process.argv.indexOf("--out") + 1]!) : null;
 const here = mkdtempSync(join(tmpdir(), "dusk-push-e2e-"));
@@ -65,12 +65,11 @@ async function main(): Promise<boolean> {
     const paired = await cli("pair", "--label", "iPhone", "--phone", "ios", "--public-url", publicUrl);
     transcript.push(`$ duskbot pair --label iPhone --phone ios --public-url ${publicUrl}`, paired.text);
     check("pair --phone ios --public-url exits 0", paired.code === 0, `exit ${paired.code}`);
-    check("it prints a phone pairing, not a sign-in invite", /dusk\.bot\/m\/pair#/.test(paired.text) && !paired.text.includes("duskbot://pair?"));
+    check("it prints a phone pairing, not a sign-in invite", /duskbot:\/\/pair\?m=/.test(paired.text) && !paired.text.includes("token="));
     check("it says where iPhone notifications go", paired.text.includes(`notifications:  iPhone (APNs) through http://127.0.0.1:${relayPort}`));
 
-    // the phone app: the QR's universal link carries the duskbot://link payload
     const link = /open this link on the phone:\s+(\S+)/.exec(paired.text)?.[1] ?? "";
-    const payload = parseMobilePairingLink(appLinkFromUniversal(link) ?? "");
+    const payload = parseMobilePairingLink(link);
     check("the code carries the --public-url route", payload?.via?.some((route) => route.kind === "https" && route.url === publicUrl) === true, JSON.stringify(payload?.via));
     const redeemed = await fetch(`${publicUrl}/api/mobile/redeem`, {
       method: "POST", headers: { "content-type": "application/json" },
