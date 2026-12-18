@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -13,6 +13,7 @@ async function harness() {
   const directory = mkdtempSync(join(tmpdir(), "dusk-plain-ssh-"));
   const here = join(directory, "here");
   const cooldown = join(directory, "cooldown");
+  const createHold = join(directory, "create.hold");
   const sshLog = join(directory, "ssh.jsonl");
   const toolCalls = join(directory, "tool-calls.json");
   mkdirSync(here);
@@ -25,6 +26,10 @@ fs.appendFileSync(${JSON.stringify(sshLog)}, JSON.stringify(args) + '\\n');
 if (fs.existsSync(${JSON.stringify(cooldown)})) {
   process.stderr.write('ssh: error machine_cooldown: fixture-vps is in a cooldown\\n');
   process.exit(255);
+}
+if (fs.existsSync(${JSON.stringify(createHold)}) && args.at(-1).includes("'info' '--format' '{{.MemTotal}}'")) {
+  fs.writeFileSync(${JSON.stringify(`${createHold}.started`)}, '');
+  while (fs.existsSync(${JSON.stringify(createHold)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
 }
 if (args.includes('-N')) {
   const tunnel = spawn(${JSON.stringify(join(box.localVm.binDir, "ssh"))}, args, { stdio: 'inherit' });
@@ -59,7 +64,7 @@ if (args.includes('-N')) {
   const sshCalls = () => readFileSync(sshLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
   const boxCommands = () => readFileSync(box.calls, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
   const script = (calls: unknown[]) => writeFileSync(toolCalls, JSON.stringify(calls));
-  return { api, bot, row, cooldown, sshCalls, boxCommands, script,
+  return { api, bot, row, cooldown, createHold, sshCalls, boxCommands, script,
     async close() {
       try { await fixture.close(); }
       finally { await box.close(); rmSync(directory, { recursive: true, force: true }); }
@@ -107,3 +112,17 @@ it.skipIf(process.platform === "win32")("names the box when it is in a cooldown"
     expect(h.row()).toBeNull();
   } finally { await h.close(); }
 }, 30_000);
+
+it.skipIf(process.platform === "win32")("finishes a bot's first Desktop when its turn ends while the Desktop is being made", async () => {
+  const h = await harness();
+  try {
+    writeFileSync(h.createHold, "");
+    h.script([{ name: "get_screen_size", server: "computer", input: {} }]);
+    expect((await h.api("POST", `/api/bots/${h.bot.id}/messages`, { text: "How big is your screen?" })).status).toBe(202);
+    await expect.poll(() => existsSync(`${h.createHold}.started`), { timeout: 15_000, interval: 25 }).toBe(true);
+    expect((await h.api("POST", `/api/bots/${h.bot.id}/interrupt`, {})).status).toBe(200);
+    await expect.poll(async () => (await h.api("GET", "/api/bots?messages=0")).body.bots.find((entry: { id: string }) => entry.id === h.bot.id)?.busy, { timeout: 15_000 }).toBe(false);
+    rmSync(h.createHold);
+    await expect.poll(() => h.row()?.State.Running, { timeout: 15_000, interval: 50 }).toBe(true);
+  } finally { await h.close(); }
+}, 60_000);

@@ -6499,7 +6499,7 @@ async function mountBotVps(
   opts: { start: boolean; now: boolean; onClaimed: (capture: () => Promise<{ png: string; format: string }>) => void; onRejected?: (failure: string) => void },
 ) {
   const botVpsConfig = vpsConfigForBot(cfg, bot), alias = vpsSshAlias(botVpsConfig)!, current = () => activeInternalGenerationByThread.get(owner.threadId) === owner.generation, vpsResource = `computer:vps:${vpsSshAliasForBot(cfg, bot)}:${bot.id}`;
-  const provision = () => vps.vpsComputerAction("provision", botVpsConfig, bot.id, undefined, { stillAllowed: current, onStarting: () => computerStateChanged(bot.id, alias, "starting"), onProgress: announceDesktopBuild(owner.threadId) });
+  const provision = () => vps.vpsComputerAction("provision", botVpsConfig, bot.id, undefined, { stillAllowed: botVpsStillWanted(bot), onStarting: () => computerStateChanged(bot.id, alias, "starting"), onProgress: announceDesktopBuild(owner.threadId) });
   let attached: { bridge: RelayBridge; claim: () => Promise<void> } | null = null;
   const attach = async (remote: vps.VpsComputerStatus, sshAlias: string, started: boolean) => {
     const targetCfg = { vps: { sshAlias } }; await rememberVpsReady(bot.id, remote, started); if (!remote.container_id) throw new Error("The VPS computer identity could not be verified");
@@ -6766,10 +6766,11 @@ function wakeChosenVps(bot: BotRecord): void {
   const alias = vpsSshAlias(config);
   if (!alias || remoteComputerLifecycleBusyOwners.has(bot.id) || vps.vpsComputerPreparing(config, bot.id)) return;
   void vps.vpsComputerAction("provision", config, bot.id, undefined, {
-    stillAllowed: () => Boolean(store.bot(bot.id)) && !computerProviderConfigTransitions.has("vps"),
+    stillAllowed: botVpsStillWanted(bot),
     onStarting: () => computerStateChanged(bot.id, alias, "starting", undefined, bot.id),
   }).then((status) => (status.ready ? rememberVpsReady(bot.id, status, true) : undefined)).catch(() => {});
 }
+const botVpsStillWanted = (bot: BotRecord) => () => Boolean(store.bot(bot.id)) && !computerProviderConfigTransitions.has("vps");
 
 const WAKING_JOIN_POLL_MS = 150;
 const WAKING_JOIN_BUDGET_MS = 60_000;
