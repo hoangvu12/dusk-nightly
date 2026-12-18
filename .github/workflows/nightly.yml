@@ -271,7 +271,7 @@ jobs:
       code: ${{ steps.build.outputs.code }}
     env:
       VERSION: ${{ needs.assemble.outputs.version }}
-      RELEASE: ${{ github.ref == 'refs/heads/main' && inputs.publish != false }}
+      RELEASE: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.publish) }}
       APP_ID: bot.dusk.mobile.nightly
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -343,7 +343,7 @@ jobs:
 
   publish:
     needs: [assemble, static, vitest, node-tests, windows, linux-server, android]
-    if: github.ref == 'refs/heads/main' && inputs.publish != false
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.publish)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
