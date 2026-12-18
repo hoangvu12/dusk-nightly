@@ -411,7 +411,7 @@ whose inbox a bot's own asks reach; who may chat with the bot is its sharing's (
 
 **One Chief of Staff per person.** A crowned bot that someone owns is that person's Chief; a team has at most one per
 person (crowning a second hands the role over, and moving a Chief to someone who has one is refused). Its authority is
-exactly the bots that person owns, in every department: they are its team in its roster, and it retries their threads
+exactly the bots that person owns, in every department: they are its team, and it retries their threads
 and changes their setup. The person's private
 chat with it is their inbox (below). A crowned bot nobody owns is the workspace's one Chief, as on any other server.
 The app offers no crown on a team, so this is reached only through the API (`PATCH /api/bots/<id>` with `chiefOfStaff`).
@@ -421,8 +421,8 @@ from reaching a bot everyone sees (`sameAudience`), so today it cannot hand work
 
 **Every bot reaches every bot.** Departments are folders, not walls. Any bot can ask, hand work to or @mention any
 other bot on the team, in any sidebar section, someone's Chief included, with nothing to set up (`canReach` in
-`server/peer-roster.ts`). Each bot's roster lists them all; a Chief's lists its own team
-first and everyone else as reachable. Reaching a bot gives no authority over it: supervision,
+`server/peer-roster.ts`). Each bot's `list_bots` shows them all, read live; a Chief's marks the ones that report to
+someone else. Reaching a bot gives no authority over it: supervision,
 the inbox, setup changes and automations follow ownership and departments as above (`hasAuthority`, `canManage`).
 Only three things narrow reach: a bot's own peers list (a person can open it again in the bot's settings, under
 Permissions), archived bots, and the audience rule below (a bot shared with different people). A turn in someone's
@@ -552,8 +552,7 @@ person's own answer. What only the person can do is asked for exactly, once, whi
 bot's question tool, the bot's own choices as buttons, and anything else as a card with a reply field in place of its
 `NEEDS INPUT:` line (docs/runtime-contract.md). It waits however long they take. Its copy reaches their inbox with the
 same buttons, and the conversation that handed the work on gets no chip about it when that conversation is the inbox
-itself. An ask left for a day is said in words the next time the person talks in their inbox (a line in the bot's reply, no new
-card), and a Chief also says so in its other chats about the questions it may answer. A line the person types while the bot waits on its own question card answers that card, as a tap would, and so
+itself. A Chief sees the questions it may answer, with since when, in `list_threads`. A line the person types while the bot waits on its own question card answers that card, as a tap would, and so
 does a reply to the card or to its copy, an answer their Chief or another bot passes on with `coordinate_bots`
 (`answers`, the question's assignment id), and anything the bot that handed the work on sends to that thread later. A question whose work ended, or that the bot replaced with a newer one, closes,
 and its copy, Needs you and the overview follow; a restart posts nothing again.
@@ -614,8 +613,8 @@ the composer on screen. Each person is tagged by their whole name, and by their 
 it (`shared/person-mention.ts`). A tag a bot shares is the person's: "@Ben" reaches Ben even with a bot called Ben, and
 that bot is not told it was named; only a longer bot name ("@Ben Bot") reaches a bot. A bot made or renamed with a
 person's name says so once in its own chat, and the Chief's `create_bot` result warns (`server/host/bot-name-clash.ts`).
-Deleting a Chief of Staff offers to archive it instead, which keeps its chats. A bot's turn is told the team's people (names and admin roles; not the person it talks
-with), that `message_person` reaches their inbox, and that a tag already did. Needs you lists the inbox's messages the
+Deleting a Chief of Staff offers to archive it instead, which keeps its chats. `message_person` takes a person's name and,
+when nobody has it, lists the team's people. Needs you lists the inbox's messages the
 person has not opened and that still wait (`kind: "message"`); the app opens the inbox on the person's first arrival of
 the day when something waits there. The state is ids, names and short excerpts, in `person-inbox.json`; a member who
 leaves takes their inbox with them.

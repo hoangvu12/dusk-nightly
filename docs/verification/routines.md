@@ -130,7 +130,8 @@ conversation is silently deleted or filed.
 
 An unconfirmed proposal is not an active routine. A run marked **Waiting** is
 not necessarily asking the user for approval: its attention text can explain
-that work it handed to teammates is still outstanding — the job runtime has
+that work it handed to teammates is still open (the bot reads it with
+`assignment_status`, not from its prompt) — the job runtime has
 assignments open for the run's thread (docs/runtime-contract.md §9), and the
 run completes when their results have resumed it as a routine turn. Status,
 result and scheduled/manual trigger must agree with the saved server record.

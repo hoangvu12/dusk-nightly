@@ -199,8 +199,8 @@ keys named until then are settled, in two tiers:
   their folder. A device that only ever wrote a line counts too.
 - **Proven:** only a key with proof it was the owner's: a device of theirs
   still paired at that start, or one that answered a card (on a Cloud home
-  only the owner's devices can). Only proven keys' words reach memory capture,
-  recall and the recent-work brief.
+  only the owner's devices can). Only proven keys' words reach memory capture
+  and recall.
 
 This is honest about what cannot be known. A guest the owner unpaired before
 the upgrade (or whose session expired) cannot be told apart from an owner's

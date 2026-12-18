@@ -27,7 +27,7 @@ prompt or dialog: visibility is access control and the log is a record.
     that becomes visible arrives whole with a transcript page;
   - rooms need every bot visible; teams need a visible bot or room;
   - bots reach teammates only with exactly the same audience
-    (`peerAllowed` in `server/peer-roster.ts`, used by rosters, `list_bots`,
+    (`peerAllowed` in `server/peer-roster.ts`, used by `list_bots`,
     `coordinate_bots` hand-offs, @mentions and the Chief's team);
   - admins, the owner on this machine and a session-less local service see
     everything; members never receive a bot's audience list.
