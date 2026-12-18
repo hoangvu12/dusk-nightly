@@ -50,9 +50,9 @@ it("says in words that a turn nobody stopped was cut off, and retries the room r
         res.end(`data: ${JSON.stringify({ error: { message: CANCELLED } })}\n\n`);
         return;
       }
-      // A harmless read of the harness's own team list: like every agents
-      // tool it asks nothing, and the turn goes on.
-      res.end(frame({ content: PARTIAL, tool_calls: [{ index: 0, id: "look-1", type: "function", function: { name: "agents_list_bots", arguments: "{}" } }] }, "tool_calls") + "data: [DONE]\n\n");
+      // A harmless read of the harness's own team list, reached through tool search as list_bots is not listed up front:
+      // like every agents tool it asks nothing, and the turn goes on.
+      res.end(frame({ content: PARTIAL, tool_calls: [{ index: 0, id: "look-1", type: "function", function: { name: "agents_use_tool", arguments: JSON.stringify({ name: "list_bots" }) } }] }, "tool_calls") + "data: [DONE]\n\n");
       return;
     }
     res.end(frame({ content: "Done." }, "stop") + "data: [DONE]\n\n");
