@@ -1,6 +1,8 @@
 import { parse as parseYaml } from "yaml";
 import { parseTeamBackup, TEAM_BACKUP_CONTENTS } from "../../shared/team-backup";
+import type { GrokReview } from "../../shared/grok-marketplace";
 import { NEWER_PACKAGE_MESSAGE, PACKAGE_VERSION, parsePackageDocument, type PackageDocument } from "../../shared/package-format";
+import type { TemplateOpening } from "@/lib/template-add";
 import { withCurrentFormat } from "../../electron/legacy-names.mjs";
 
 export interface PendingTeamImport {
@@ -27,6 +29,7 @@ export interface PendingTeamImport {
   notes?: number;
   presets?: string[];
   library?: boolean;
+  grok?: GrokReview;
 }
 
 /** Client-side preview only; the server remains the trust boundary. */
@@ -208,4 +211,32 @@ function packagePreview(root: Record<string, unknown>, manifest: unknown): Pendi
       return typeof name === "string" && name.trim() ? [name.trim()] : [];
     }) : [],
   };
+}
+
+export function grokImportPreview(document: unknown, grok: GrokReview): PendingTeamImport {
+  return { ...teamImportPreview(document), grok };
+}
+
+export function withRoutineTime(pending: PendingTeamImport, key: string, time: string): PendingTeamImport {
+  const [hour, minute] = time.split(":").map(Number);
+  const document = structuredClone(pending.manifest) as PackageDocument;
+  const routine = document.package.routines?.find((candidate) => candidate.key === key);
+  if (!routine || routine.schedule.type !== "cron" || !Number.isInteger(hour) || !Number.isInteger(minute)) return pending;
+  const days = routine.schedule.expression.trim().split(/\s+/).slice(2);
+  routine.schedule = { ...routine.schedule, expression: [minute, hour, ...days].join(" ") };
+  return { ...pending, manifest: document };
+}
+
+export function routineTime(pending: PendingTeamImport, key: string): string {
+  const routine = (pending.manifest as PackageDocument).package.routines?.find((candidate) => candidate.key === key);
+  const [minute, hour] = routine?.schedule.type === "cron" ? routine.schedule.expression.trim().split(/\s+/) : [];
+  return /^\d+$/.test(minute ?? "") && /^\d+$/.test(hour ?? "") ? `${hour!.padStart(2, "0")}:${minute!.padStart(2, "0")}` : "";
+}
+
+export function grokOpening(pending: PendingTeamImport): TemplateOpening | undefined {
+  if (!pending.grok) return undefined;
+  const flagged = new Set(pending.grok.flaggedSkills);
+  const skills = (pending.manifest as PackageDocument).package.agents.flatMap((agent) => agent.skills ?? []).filter((skill) => !flagged.has(skill));
+  const startingSkill = pending.grok.startingSkill && skills.includes(pending.grok.startingSkill) ? pending.grok.startingSkill : undefined;
+  return { skills, ...(startingSkill ? { startingSkill } : {}) };
 }

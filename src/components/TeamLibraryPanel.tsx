@@ -1,18 +1,21 @@
 import { track } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { teamImportPreview, type PendingTeamImport } from "@/lib/team-import";
+import { grokImportPreview, grokOpening, teamImportPreview, withRoutineTime, type PendingTeamImport } from "@/lib/team-import";
 import { addTemplate } from "@/lib/template-add";
 import { orgCardAction, orgPackagePreview, type OrgLibraryListing, type OrgLibraryPackage } from "@/lib/org-library";
 import type { PackageDocument } from "../../shared/package-format";
+import { isGrokAddress, type GrokImportReply, type GrokMarketplaceErrorCode } from "../../shared/grok-marketplace";
+import type { LocaleKey } from "@/locales";
 import type { Routine } from "@/lib/routines";
-import { api, useStore, type Bot, type Group } from "@/state/store";
-import { ArrowLeft, Check, Compass, ExternalLink, FolderOpen, Github, Loader2, Search, UploadCloud, X } from "../icons";
+import { api, ApiError, useStore, type Bot, type Group } from "@/state/store";
+import { ArrowLeft, Check, Compass, ExternalLink, FolderOpen, Link, Loader2, Search, UploadCloud, X } from "../icons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "../styles/settings.css";
 
 import { TEAM_GLYPHS, TeamImportDetails } from "./TeamImportDetails";
+import { GrokImportDetails } from "./GrokImportDetails";
 import { ReadyBotGallery } from "./ReadyBotGallery";
 import { OrgLibraryTab } from "./TeamLibraryPanelOrg";
 import { MAX_TEAM_BACKUP_BYTES } from "../../shared/team-backup";
@@ -31,7 +34,20 @@ export interface TeamImportResult {
   connections?: number;
 }
 
-type ImportSource = "library" | "file" | "github";
+type ImportSource = "library" | "file" | "github" | "grok";
+
+const GROK_ERRORS: Record<GrokMarketplaceErrorCode, LocaleKey> = {
+  bad_link: "grokImport.error.badLink",
+  not_listed: "grokImport.error.notListed",
+  changed: "grokImport.error.changed",
+  too_large: "grokImport.error.tooLarge",
+  unavailable: "grokImport.error.unavailable",
+};
+
+function linkError(cause: unknown): string {
+  const code = cause instanceof ApiError ? cause.body?.code : undefined;
+  return typeof code === "string" && Object.hasOwn(GROK_ERRORS, code) ? t(GROK_ERRORS[code as GrokMarketplaceErrorCode]) : friendlyError(cause);
+}
 type TeamTab = "org" | "explore" | "import" | "scout";
 
 interface ScoutResult {
@@ -87,9 +103,10 @@ export function TeamLibraryPanel({
   // the page slides in once, on arrival from Connect apps; a page swapped in later (a preview, back to the list) stays still
   const [slideIn, setSlideIn] = useState(handoff);
   const [pending, setPending] = useState<PendingTeamImport | null>(null);
+  const [retimedRoutines, setRetimedRoutines] = useState<ReadonlySet<string>>(new Set());
   const [source, setSource] = useState<ImportSource>("file");
-  const [githubUrl, setGithubUrl] = useState("");
-  const [githubLoading, setGithubLoading] = useState(false);
+  const [linkUrl, setLinkUrl] = useState("");
+  const [linkLoading, setLinkLoading] = useState(false);
   const [importing, setImporting] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [search, setSearch] = useState("");
@@ -184,6 +201,7 @@ export function TeamLibraryPanel({
 
   const previewManifest = (preview: PendingTeamImport, nextSource: ImportSource) => {
     setPending(preview);
+    setRetimedRoutines(new Set());
     setSource(nextSource);
     setError("");
   };
@@ -203,24 +221,25 @@ export function TeamLibraryPanel({
     previewManifest(teamImportPreview(manifest), "file");
   };
 
-  const loadGithubTeam = async () => {
-    await loadGithubUrl(githubUrl);
-  };
-
-  const loadGithubUrl = async (requestedUrl: string) => {
+  const loadLink = async (requestedUrl: string) => {
     if (!requestedUrl.trim()) return;
-    setGithubLoading(true);
+    setLinkLoading(true);
     setError("");
     try {
+      if (isGrokAddress(requestedUrl)) {
+        const loaded = (await api("/api/team-library/grok", { method: "POST", body: JSON.stringify({ url: requestedUrl.trim() }) })) as GrokImportReply;
+        previewManifest(grokImportPreview(loaded.document, loaded.grok), "grok");
+        return;
+      }
       const manifest = await api("/api/team-library/github", {
         method: "POST",
         body: JSON.stringify({ url: requestedUrl.trim() }),
       });
       previewManifest(teamImportPreview(manifest), "github");
     } catch (cause) {
-      setError(friendlyError(cause));
+      setError(linkError(cause));
     } finally {
-      setGithubLoading(false);
+      setLinkLoading(false);
     }
   };
 
@@ -228,8 +247,8 @@ export function TeamLibraryPanel({
     if (!initialUrl) return;
     tabChosen.current = true;
     setTab("import");
-    setGithubUrl(initialUrl);
-    void loadGithubUrl(initialUrl);
+    setLinkUrl(initialUrl);
+    void loadLink(initialUrl);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialUrl]);
 
@@ -238,7 +257,7 @@ export function TeamLibraryPanel({
     setImporting(true);
     setError("");
     try {
-      const response = await addTemplate(pending.manifest, dispatch);
+      const response = await addTemplate(pending.manifest, dispatch, grokOpening(pending));
       track("team_imported", { members: response.bots.length, source, mode: "add", format: pending.kind });
       onImported({
         name: pending.name,
@@ -478,6 +497,18 @@ export function TeamLibraryPanel({
           <>
             <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-6 sm:px-8">
               <TeamImportDetails pending={pending} importedNames={importedNames} org={pendingOrg !== null} />
+              {pending.grok && (
+                <GrokImportDetails
+                  pending={pending}
+                  grok={pending.grok}
+                  retimed={retimedRoutines}
+                  onTime={(key, time) => {
+                    setPending(withRoutineTime(pending, key, time));
+                    setRetimedRoutines(new Set([...retimedRoutines, key]));
+                  }}
+                  onOpen={(url) => void openExternal(url)}
+                />
+              )}
               {error && <div role="alert" className="mt-4 text-[13px] text-danger">{error}</div>}
             </div>
 
@@ -659,24 +690,24 @@ export function TeamLibraryPanel({
                     </button>
 
                     <div className="flex min-h-56 flex-col justify-center px-6">
-                      <Github size={25} className="text-ink-secondary" />
-                      <h3 className="mt-3 text-[14px] font-medium text-ink">{t("templates.loadGithub")}</h3>
-                      <p className="mt-1 text-[13px] leading-relaxed text-ink-secondary">{t("templates.githubHint")}</p>
+                      <Link size={25} className="text-ink-secondary" />
+                      <h3 className="mt-3 text-[14px] font-medium text-ink">{t("templates.loadLink")}</h3>
+                      <p className="mt-1 text-[13px] leading-relaxed text-ink-secondary">{t("templates.linkHint")}</p>
                       <div className="mt-4 flex gap-2">
                         <input
-                          value={githubUrl}
-                          onChange={(event) => setGithubUrl(event.target.value)}
-                          onKeyDown={(event) => event.key === "Enter" && void loadGithubTeam()}
-                          placeholder={t("templates.githubPlaceholder")}
-                          aria-label={t("templates.githubUrl")}
+                          value={linkUrl}
+                          onChange={(event) => setLinkUrl(event.target.value)}
+                          onKeyDown={(event) => event.key === "Enter" && void loadLink(linkUrl)}
+                          placeholder={t("templates.linkPlaceholder")}
+                          aria-label={t("templates.linkUrl")}
                           className="min-w-0 flex-1 rounded-xl bg-raised/80 px-3 py-2.5 text-[13px] text-ink placeholder:text-ink-secondary focus:outline-none"
                         />
                         <button
-                          onClick={() => void loadGithubTeam()}
-                          disabled={!githubUrl.trim() || githubLoading}
+                          onClick={() => void loadLink(linkUrl)}
+                          disabled={!linkUrl.trim() || linkLoading}
                           className="flex items-center gap-1.5 rounded-full bg-ink px-4 py-2.5 text-[13px] font-medium text-app hover:bg-ink/85 disabled:opacity-40"
                         >
-                          {githubLoading && <Loader2 size={13} className="animate-spin" />}
+                          {linkLoading && <Loader2 size={13} className="animate-spin" />}
                           {t("templates.load")}
                         </button>
                       </div>

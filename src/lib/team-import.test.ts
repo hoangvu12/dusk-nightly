@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { teamImportPreview } from "./team-import";
+import { grokImportPreview, grokOpening, routineTime, teamImportPreview, withRoutineTime } from "./team-import";
+import { grokMarketplacePackage, grokRecipeSchema } from "../../shared/grok-marketplace";
 import { takeImportName } from "../../shared/import-name";
-import { NEWER_PACKAGE_MESSAGE } from "../../shared/package-format";
+import { NEWER_PACKAGE_MESSAGE, type PackageDocument } from "../../shared/package-format";
 
 const fixture = (name: string) =>
   JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "shared", "package-fixtures", name), "utf8"));
@@ -172,5 +173,34 @@ Create the team.`);
     const broken = fixture("full-team.v2.json");
     broken.package.rooms[0].members.push("ghost");
     expect(() => teamImportPreview(broken)).toThrow("Room desk references unknown agent: ghost");
+  });
+});
+
+describe("a Grok Bot marketplace preview", () => {
+  const source = grokRecipeSchema.parse(JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "server", "fixtures", "grok-marketplace", "bot-builder.json"), "utf8")));
+  const built = grokMarketplacePackage(source, { slug: "bot-builder", name: "bot builder", shareId: "SyntheticShareId00002", creator: { name: "Example Creator" } }, {
+    timeZone: "Asia/Tokyo", cronByRoutineIndex: [{ expression: "44 8 * * 1-5", timing: "text" }, null],
+  });
+
+  it("moves a routine to the time the person picks, keeping its days, in the document Add sends", () => {
+    const pending = grokImportPreview(built.document, built.review);
+    expect(routineTime(pending, "transcript-check")).toBe("08:44");
+    const changed = withRoutineTime(withRoutineTime(pending, "transcript-check", "07:05"), "routine-check", "18:30");
+    const routines = (changed.manifest as PackageDocument).package.routines!;
+    expect(routines.map((routine) => routine.schedule)).toEqual([
+      { type: "cron", expression: "5 7 * * 1-5", timeZone: "Asia/Tokyo" },
+      { type: "cron", expression: "30 18 * * *", timeZone: "Asia/Tokyo" },
+    ]);
+    expect((pending.manifest as PackageDocument).package.routines![0]!.schedule).toMatchObject({ expression: "44 8 * * 1-5" });
+  });
+
+  it("switches on the bot's own skills the scan passed and opens with its starting skill, unless the scan flagged it", () => {
+    const pending = grokImportPreview(built.document, built.review);
+    expect(grokOpening(pending)).toEqual({
+      skills: ["design-a-bot", "routine-check"], startingSkill: "design-a-bot",
+    });
+    expect(grokOpening({ ...pending, grok: { ...built.review, flaggedSkills: ["design-a-bot", "quick-setup"] } }))
+      .toEqual({ skills: ["routine-check"] });
+    expect(grokOpening(teamImportPreview(built.document))).toBeUndefined();
   });
 });

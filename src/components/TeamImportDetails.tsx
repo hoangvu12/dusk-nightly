@@ -47,9 +47,9 @@ export function TeamImportDetails({ pending, importedNames, org = false }: {
       )}
       {Boolean(pending.skills?.length) && (
         <div className="mt-4 rounded-xl border border-transparent px-4 py-3 text-[13px] text-ink-secondary">
-          <div className="font-medium text-ink">{org ? t("orgLibrary.skillsOn") : pending.version === 2 ? t("teamImport.skillsOff") : t("templates.skillsDisabled")}</div>
+          <div className="font-medium text-ink">{org ? t("orgLibrary.skillsOn") : pending.grok ? t("grokImport.skillsOn") : pending.version === 2 ? t("teamImport.skillsOff") : t("templates.skillsDisabled")}</div>
           <p className="mt-1 break-words">{pending.skills?.join(", ")}</p>
-          {!org && <p className="mt-1">{pending.version === 2 ? t("teamImport.skillsReview") : t("templates.skillsReview")}</p>}
+          {!org && !pending.grok && <p className="mt-1">{pending.version === 2 ? t("teamImport.skillsReview") : t("templates.skillsReview")}</p>}
         </div>
       )}
       {pending.library && Boolean(pending.presets?.length) && (
@@ -102,6 +102,8 @@ export function TeamImportDetails({ pending, importedNames, org = false }: {
             ? pending.members.length ? t("orgLibrary.teamSafety") : t("orgLibrary.librarySafety")
             : pending.library
             ? t("teamImport.librarySafety")
+            : pending.grok
+            ? t("grokImport.safety")
             : pending.version === 2
             ? t("teamImport.sharedTeamSafety")
             : pending.kind === "package"
