@@ -30,6 +30,10 @@ export function parseSkillCommand(text: string, skills: Iterable<string>): Skill
   return null;
 }
 
+export function opensWithCommand(text: string): boolean {
+  return LEADING_COMMAND.test(text.trimStart());
+}
+
 /** Whether a skill can be offered as `/name` without shadowing a built-in. */
 export function offersSkillCommand(name: string): boolean {
   return isSkillName(name) && !BUILT_IN_SLASH_COMMANDS.includes(name);

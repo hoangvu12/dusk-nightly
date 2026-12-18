@@ -260,8 +260,6 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   if (parentEnv.DUSK_TEST_LOCAL_BROWSER_GUARD === "1") childEnv.DUSK_TEST_LOCAL_BROWSER_GUARD = "1";
   // The first-reply rescue's delay in ms, so a check need not sit through 20 s of silence.
   if (/^\d{1,6}$/.test(parentEnv.DUSK_FIRST_REPLY_NOTICE_MS ?? "")) childEnv.DUSK_FIRST_REPLY_NOTICE_MS = parentEnv.DUSK_FIRST_REPLY_NOTICE_MS;
-  // How long a tool call may hold the person's message unread, in ms, so a check need not sit through a minute.
-  if (/^\d{1,6}$/.test(parentEnv.DUSK_PERSON_FIRST_MS ?? "")) childEnv.DUSK_PERSON_FIRST_MS = parentEnv.DUSK_PERSON_FIRST_MS;
   // How often @devs reports are asked about, in ms, so a check sees a fix arrive without an hour's wait.
   if (/^\d{1,7}$/.test(parentEnv.DUSK_DEVS_STATUS_MS ?? "")) childEnv.DUSK_DEVS_STATUS_MS = parentEnv.DUSK_DEVS_STATUS_MS;
   // The quiet-status knobs in ms, so a long tool call shows its sign of life without a minute's wait.

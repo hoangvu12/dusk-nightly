@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { RuntimeEvent, SteerOutcome } from "../contracts.ts";
 import type { Checklist } from "../batch-checklist.ts";
 import { toolStep } from "../step-summary.ts";
-import { parseSideDecision, sideReplyPrompt } from "../side-reply-prompt.ts";
+import { sideReplyText } from "../side-reply-prompt.ts";
+import type { SideRunning } from "../side-reply-prompt.ts";
 import { createSideReplies, recentLines, repliesWhileWorking, runningAsk, type SideRequest, type SideRow, type SideSendFacts, type SideWriter } from "./side-replies.ts";
 
 const THREAD = "th1";
@@ -16,22 +17,19 @@ function event(fields: Record<string, unknown>): RuntimeEvent {
 const toolStart = (title: string, input: unknown, id = title) =>
   event({ type: "item.started", itemType: "tool", itemId: id, title, input: JSON.stringify(input), step: toolStep({ title, input: JSON.stringify(input) }) });
 
-const decision = (kind: string, reply: string) => JSON.stringify({ kind, reply });
 const said = (text: string) => event({ type: "item.completed", itemType: "assistant_text", itemId: `t${Math.random()}`, text });
 
-/** A fake engine turn: running until stopped or completed, taking steers only while `steers` is on. */
-function setup(options: { reply?: string | (() => Promise<string>); steers?: boolean; steerOutcome?: SteerOutcome; writer?: boolean; checklist?: Checklist | null; timeoutMs?: number; pauses?: boolean; fresh?: boolean; now?: () => number } = {}) {
-  const turn = { running: true, steered: [] as string[], queued: [] as string[], stopped: 0, redirected: [] as string[], paused: [] as string[] };
+function setup(options: { reply?: string | (() => Promise<string>); steers?: boolean; steerOutcome?: SteerOutcome; writer?: boolean; checklist?: Checklist | null; threads?: SideRunning[]; timeoutMs?: number; pauses?: boolean; fresh?: boolean; now?: () => number } = {}) {
+  const turn = { running: true, steered: [] as string[], queued: [] as string[], paused: [] as string[] };
   const posts: string[] = [];
   const prompts: string[] = [];
-  const fallbacks: string[] = [];
   const rows: SideRow[] = [
     { id: "m1", role: "user", kind: "text", text: "find me the three cheapest flights to Goa next week" },
     { id: "m2", role: "bot", kind: "text", text: "On it, comparing fares now." },
   ];
   const writer: SideWriter = vi.fn(async (prompt: string) => {
     prompts.push(prompt);
-    const reply = options.reply ?? decision("answer", "Yes, I'm doing this myself. I'm comparing fares right now.");
+    const reply = options.reply ?? "Yes, I'm doing this myself. I'm comparing fares right now.";
     return typeof reply === "string" ? reply : reply();
   });
   const replies = createSideReplies<SideRequest>({
@@ -39,6 +37,7 @@ function setup(options: { reply?: string | (() => Promise<string>); steers?: boo
     bot: () => ({ name: "Pepper", soul: "A travel helper." }),
     transcript: () => rows,
     checklist: () => options.checklist ?? null,
+    threads: () => options.threads ?? [],
     busy: () => turn.running,
     canSteer: () => turn.running && options.steers !== false,
     steer: async (_request, prompt) => {
@@ -47,10 +46,7 @@ function setup(options: { reply?: string | (() => Promise<string>); steers?: boo
       return outcome;
     },
     queueNext: (_request, prompt) => { turn.queued.push(prompt); },
-    stop: async () => { turn.stopped++; turn.running = false; },
-    redirect: async (_request, prompt) => { turn.redirected.push(prompt); turn.running = false; },
     post: (_threadId, text) => { posts.push(text); },
-    fallback: async (request) => { fallbacks.push(request.text); },
     ...(options.pauses ? { pause: async (_request: SideRequest, prompt: string) => { turn.paused.push(prompt); turn.running = false; } } : {}),
     timeoutMs: options.timeoutMs,
     ...(options.now ? { now: options.now } : {}),
@@ -66,21 +62,18 @@ function setup(options: { reply?: string | (() => Promise<string>); steers?: boo
     rows.push({ id, role: "user", kind: "text", text, steered: true });
     return replies.handle({ botId: BOT, threadId: THREAD, messageId: id, text, prompt: `Person: ${text}` });
   };
-  return { replies, turn, posts, prompts, fallbacks, send, writer, rows };
+  return { replies, turn, posts, prompts, send, writer, rows };
 }
 
-describe("side reply decisions", () => {
-  it("reads one JSON decision, fenced or not, and nothing else", () => {
-    expect(parseSideDecision('{"kind":"answer","reply":"Yes, myself."}')).toEqual({ kind: "answer", reply: "Yes, myself." });
-    expect(parseSideDecision('```json\n{"kind":"steer","reply":"Got it, only direct flights."}\n```')).toEqual({ kind: "steer", reply: "Got it, only direct flights." });
-    expect(parseSideDecision('Sure! {"kind":"stop","reply":"Stopping now."}')).toEqual({ kind: "stop", reply: "Stopping now." });
-    expect(parseSideDecision('{"kind":"pause","reply":"ok"}')).toBeNull();
-    expect(parseSideDecision('{"kind":"answer","reply":"  "}')).toBeNull();
-    expect(parseSideDecision("Yes, I am doing it myself.")).toBeNull();
-    expect(parseSideDecision(`{"kind":"answer","reply":"${"x".repeat(2_000)}"}`)).toBeNull();
+describe("the side responder's prompt and reply", () => {
+  it("posts the model's words as they are, and nothing empty, fenced or overlong", () => {
+    expect(sideReplyText("  Yes, myself.\n")).toBe("Yes, myself.");
+    expect(sideReplyText("   ")).toBeNull();
+    expect(sideReplyText("```\nYes\n```")).toBeNull();
+    expect(sideReplyText("x".repeat(2_000))).toBeNull();
   });
 
-  it("gives the responder the task, its live progress, the conversation and the new message", async () => {
+  it("gives the responder the task, where it stands, the conversation and the new message", async () => {
     const { replies, prompts, send } = setup({ checklist: { title: "Fares", verb: "check", items: [{ text: "IndiGo", state: "done" }, { text: "Air India", state: "open" }, { text: "Vistara", state: "open" }] } });
     replies.onEvent(event({ type: "turn.started" }));
     replies.onEvent(toolStart("WebSearch", { query: "Delhi to Goa flights next week" }));
@@ -88,13 +81,33 @@ describe("side reply decisions", () => {
     await send("are you doing this yourself?");
     const prompt = prompts[0]!;
     expect(prompt).toContain("find me the three cheapest flights to Goa next week");
-    expect(prompt).toContain("Right now: Comparing Goa fares.");
-    expect(prompt).toMatch(/Steps so far[^\n]*\n- [^\n]*Goa flights/);
+    expect(prompt).toContain("- Doing now: Comparing Goa fares");
+    expect(prompt).toMatch(/Done so far[^\n]*\n- [^\n]*Goa flights/);
     expect(prompt).toContain('Checklist "Fares": 1 of 3 done, next: Air India.');
     expect(prompt).toContain("Pepper: On it, comparing fares now.");
     expect(prompt).toContain("<<<\nare you doing this yourself?\n>>>");
-    expect(prompt).toContain("It reaches the work right away.");
+    expect(prompt).toContain("their new message reaches it at its next step");
     expect(prompt).not.toContain("Person: are you doing this yourself?");
+  });
+
+  it("shows each step still running and for how long, and the work running alongside it", async () => {
+    let clock = 0;
+    const { replies, prompts, send } = setup({ now: () => clock, threads: [{ label: "Hotels in Panjim", ms: 4 * 60_000 }] });
+    replies.onEvent(toolStart("Bash", { command: "pnpm test" }, "tests"));
+    replies.onEvent(event({ type: "subagent.started", subagentId: "sub-1", title: "Research prices" }));
+    replies.onEvent({ ...toolStart("Bash", { command: "curl -s https://example.test/prices" }, "sub-fetch"), subagentId: "sub-1" } as RuntimeEvent);
+    clock = 47_000;
+    await send("how's it going?");
+    expect(prompts[0]).toMatch(/\n- Running: [^\n]+, for 47 s\n/);
+    expect(prompts[0]!.match(/\n- Running: /g)).toHaveLength(1);
+    expect(prompts[0]).toContain("\n- Also running alongside: Research prices, for 47 s\n");
+    expect(prompts[0]).toContain("\n- Also running alongside: Hotels in Panjim, for 4 min\n");
+
+    replies.onEvent(event({ type: "item.completed", itemType: "tool", itemId: "tests", ok: true }));
+    replies.onEvent(event({ type: "subagent.completed", subagentId: "sub-1", ok: true }));
+    await send("and now?");
+    expect(prompts[1]).not.toContain("- Running: ");
+    expect(prompts[1]).not.toContain("Research prices");
   });
 
   it("reports the running turn's newest step and when it began, and nothing once the turn ends", () => {
@@ -109,23 +122,23 @@ describe("side reply decisions", () => {
     expect(replies.latestStep(THREAD)).toBeUndefined();
   });
 
-  it("tells the responder how long ago the work was last heard from, and which step is still running", async () => {
+  it("tells the responder how long ago the work was last heard from", async () => {
     let clock = 0;
     const { replies, prompts, send } = setup({ now: () => clock });
     replies.onEvent(toolStart("WebSearch", { query: "Delhi to Goa flights next week" }, "tool-1"));
-    replies.onEvent(event({ type: "item.updated", itemType: "tool" }));
     clock += 20 * 60_000;
     await send("are you stuck?");
-    replies.onEvent(event({ type: "item.updated", itemType: "tool" }));
     replies.onEvent(event({ type: "item.completed", itemType: "tool", itemId: "tool-1", ok: true }));
     await send("and now?");
-    expect(prompts[0]).toMatch(/Last heard from the work 20 min ago, with this step still running: [^\n]*Goa flights/);
-    expect(prompts[1]).toContain("Last heard from the work under a minute ago.\n");
+    expect(prompts[0]).toContain("- Last heard from the work: 20 min ago\n");
+    expect(prompts[1]).toContain("- Last heard from the work: just now\n");
   });
 
-  it("tells the responder a note waits for the current step when the engine cannot take one now", () => {
-    const prompt = sideReplyPrompt({ name: "Pepper", task: { ask: "x", minutes: 2, minutesSinceHeard: 0, steps: [], said: [] }, recent: [], message: "only direct flights", notesNow: false });
-    expect(prompt).toContain("as soon as the current step finishes");
+  it("tells the responder the message waits for the task to end when the engine cannot take it now", async () => {
+    const { prompts, send } = setup({ steers: false });
+    await send("only direct flights");
+    expect(prompts[0]).toContain("their new message reaches it once the task in progress is done");
+    expect(prompts[0]).not.toContain("at its next step");
   });
 
   it("reads the running ask and the recent lines around the new message", () => {
@@ -141,127 +154,63 @@ describe("side reply decisions", () => {
 });
 
 describe("side reply routing", () => {
-  it("answers a question and leaves the running turn untouched", async () => {
-    const { turn, posts, send, fallbacks } = setup();
-    expect(await send("are you doing this yourself?")).toBe("answered");
-    expect(posts).toEqual(["Yes, I'm doing this myself. I'm comparing fares right now."]);
-    expect(turn).toMatchObject({ running: true, steered: [], queued: [], stopped: 0, redirected: [] });
-    expect(fallbacks).toEqual([]);
-  });
-
-  it("acknowledges a steer and passes it into the running turn without restarting it", async () => {
-    const { turn, posts, send } = setup({ reply: decision("steer", "Got it, I'll stick to direct flights.") });
-    expect(await send("only direct flights please")).toBe("steered");
-    expect(turn.running).toBe(true);
-    expect(turn.stopped).toBe(0);
+  it("posts the reply, then passes the message into the running turn with the reply marked as already said", async () => {
+    const { turn, posts, send } = setup({ reply: "Sure, right after the fares." });
+    expect(await send("also find me a hotel in Panjim")).toBe("steered");
+    expect(posts).toEqual(["Sure, right after the fares."]);
+    expect(turn).toMatchObject({ running: true, queued: [], paused: [] });
     expect(turn.steered).toHaveLength(1);
-    expect(turn.steered[0]).toContain("Person: only direct flights please");
-    expect(turn.steered[0]).toContain("do not reply to it on its own");
-    expect(turn.queued).toEqual([]);
-    expect(posts).toEqual(["Got it, I'll stick to direct flights."]);
+    expect(turn.steered[0]).toContain("Person: also find me a hotel in Panjim");
+    expect(turn.steered[0]).toContain('you already replied in the chat: "Sure, right after the fares."');
+    expect(turn.steered[0]).toContain("never acknowledge, repeat or answer it again");
+    expect(turn.steered[0]).toContain("say only what is new");
   });
 
-  it("queues a steer first for the continuation when the engine cannot take it mid-turn", async () => {
-    const { turn, posts, send } = setup({ steers: false, reply: decision("steer", "Noted, I'll use that once this step is done.") });
-    expect(await send("only direct flights please")).toBe("queued");
+  it("passes a question in too, so the turn knows what was asked even when it needs nothing", async () => {
+    const { turn, posts, send } = setup();
+    expect(await send("are you doing this yourself?")).toBe("steered");
+    expect(posts).toEqual(["Yes, I'm doing this myself. I'm comparing fares right now."]);
+    expect(turn.steered[0]).toContain("Person: are you doing this yourself?");
+    expect(turn.steered[0]).toContain("if not, carry on");
     expect(turn.running).toBe(true);
-    expect(turn.steered).toEqual([]);
+  });
+
+  it("queues the message first for the next turn when the engine cannot take it mid-turn, and never pauses the turn", async () => {
+    const { turn, posts, send } = setup({ steers: false, pauses: true, reply: "Got it, direct flights only, once this search is done." });
+    expect(await send("only direct flights please")).toBe("queued");
+    expect(turn).toMatchObject({ running: true, steered: [], paused: [] });
     expect(turn.queued).toHaveLength(1);
     expect(turn.queued[0]).toContain("Person: only direct flights please");
-    expect(turn.queued[0]).toContain("Take it into the task you were working on");
-    expect(posts).toEqual(["Noted, I'll use that once this step is done."]);
+    expect(turn.queued[0]).toContain('you already replied in the chat: "Got it, direct flights only, once this search is done."');
+    expect(turn.queued[0]).toContain("If it needs nothing more, send nothing.");
+    expect(posts).toEqual(["Got it, direct flights only, once this search is done."]);
   });
 
-  it("queues a steer the ending turn refused", async () => {
-    const { turn, send } = setup({ steerOutcome: "refused", reply: decision("steer", "Got it.") });
+  it("queues a message the ending turn refused", async () => {
+    const { turn, send } = setup({ steerOutcome: "refused", reply: "Got it." });
     expect(await send("only direct flights")).toBe("queued");
     expect(turn.queued).toHaveLength(1);
   });
 
-  it("queues a steer for the next turn when the turn ended before the reply came", async () => {
+  it("drops a reply that is ready only after the turn ended, and queues the message for the next turn to answer", async () => {
     let finish!: (value: string) => void;
-    const { turn, send } = setup({ reply: () => new Promise((resolve) => { finish = resolve; }) });
+    const { turn, send, posts } = setup({ reply: () => new Promise((resolve) => { finish = resolve; }) });
     const pending = send("only direct flights");
     await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
     turn.running = false;
-    finish(decision("steer", "Got it."));
-    expect(await pending).toBe("queued");
+    finish("Got it.");
+    expect(await pending).toBe("dropped");
+    expect(posts).toEqual([]);
     expect(turn.steered).toEqual([]);
-    expect(turn.queued).toHaveLength(1);
+    expect(turn.queued).toEqual(["Person: only direct flights"]);
   });
 
-  it("stops the task through the person's own stop", async () => {
-    const { turn, posts, send } = setup({ reply: decision("stop", "Okay, I've stopped.") });
-    expect(await send("actually forget it, don't bother")).toBe("stopped");
-    expect(turn.stopped).toBe(1);
-    expect(turn.running).toBe(false);
-    expect(posts).toEqual(["Okay, I've stopped."]);
-  });
-
-  it("does not stop a turn that already ended", async () => {
-    const { turn, send } = setup({ reply: decision("stop", "Okay.") });
-    turn.running = false;
-    expect(await send("never mind")).toBe("stopped");
-    expect(turn.stopped).toBe(0);
-  });
-
-  it("takes a separate new ask on beside the running task, which keeps going", async () => {
-    const { turn, posts, send } = setup({ reply: decision("task", "Sure, I'll find a hotel in Panjim too while the flights search runs.") });
-    expect(await send("also find me a hotel in Panjim for those dates")).toBe("added");
-    expect(turn).toMatchObject({ running: true, stopped: 0, redirected: [], queued: [] });
-    expect(turn.steered).toHaveLength(1);
-    expect(turn.steered[0]).toContain("Person: also find me a hotel in Panjim for those dates");
-    expect(turn.steered[0]).toContain("separate new task");
-    expect(turn.steered[0]).toContain("which ask it finishes");
-    expect(posts).toEqual(["Sure, I'll find a hotel in Panjim too while the flights search runs."]);
-  });
-
-  it("queues a separate ask first for the next turn when the engine cannot take it now, saying it starts after", async () => {
-    const { turn, send, prompts } = setup({ steers: false, reply: decision("task", "Sure, I'll make the deck as soon as the flights are done.") });
-    expect(await send("and make me a 3 slide deck about our pet food brand")).toBe("added-next");
-    expect(turn.steered).toEqual([]);
-    expect(turn.queued).toHaveLength(1);
-    expect(turn.queued[0]).toContain("separate task");
+  it("never stops the turn itself: a message asking to drop the work only gets a reply and reaches the turn", async () => {
+    const { turn, posts, send } = setup({ reply: "Okay, I'll leave it there." });
+    expect(await send("actually forget it, don't bother")).toBe("steered");
     expect(turn.running).toBe(true);
-    expect(prompts[0]).toContain("It starts as soon as the task in progress is done");
-  });
-
-  it("tells the next responder which separate asks the task has taken on, so a third ask or a question sees both", async () => {
-    let calls = 0;
-    const { replies, send, prompts, turn } = setup({ reply: async () => (++calls === 1 ? decision("task", "Sure, hotels too.") : decision("answer", "Both are still running.")) });
-    replies.onEvent(event({ type: "turn.started" }));
-    replies.onEvent(said("On it."));
-    expect(await send("also find me a hotel in Panjim")).toBe("added");
-    expect(await send("how is it going?")).toBe("answered");
-    expect(prompts[1]).toContain("Also asked during this task, being done alongside it:\n- also find me a hotel in Panjim");
-    expect(prompts[0]).not.toContain("Also asked during this task");
-    expect(prompts[0]).toContain("You do it alongside the task in progress");
-    expect(turn.running).toBe(true);
-  });
-
-  it("never lets a new request read as a question, nor as a redirect unless the task is dropped", () => {
-    const prompt = sideReplyPrompt({ name: "Pepper", task: { ask: "x", minutes: 2, minutesSinceHeard: 0, steps: [], said: [] }, recent: [], message: "what's the weather in Goa?", notesNow: true });
-    expect(prompt).toContain("Never pick answer for a request to find, make, check or do something, or for a question about something outside this task that needs looking up");
-    expect(prompt).toContain("A new request that does not drop the task is task, not redirect.");
-    expect(parseSideDecision('{"kind":"task","reply":"Sure, on it alongside."}')).toEqual({ kind: "task", reply: "Sure, on it alongside." });
-  });
-
-  it("pauses a turn whose engine cannot take input mid-turn so a correction reaches the work now, not after the task", async () => {
-    const { turn, posts, send, prompts } = setup({ steers: false, pauses: true, reply: decision("steer", "Got it, direct flights only.") });
-    expect(await send("only direct flights please")).toBe("paused");
-    expect(turn.paused).toHaveLength(1);
-    expect(turn.paused[0]).toContain("Person: only direct flights please");
-    expect(turn.paused[0]).toContain("carry on with what is left of it");
-    expect(turn.queued).toEqual([]);
-    expect(posts).toEqual(["Got it, direct flights only."]);
-    expect(prompts[0]).toContain("It reaches the work right away.");
-  });
-
-  it("pauses such a turn for a separate ask too, so both are worked on now", async () => {
-    const { turn, send, prompts } = setup({ steers: false, pauses: true, reply: decision("task", "Sure, hotels too, alongside the flights.") });
-    expect(await send("also find me a hotel in Panjim")).toBe("paused");
-    expect(turn.paused[0]).toContain("separate task");
-    expect(prompts[0]).toContain("You do it alongside the task in progress");
+    expect(turn.steered[0]).toContain("Person: actually forget it, don't bother");
+    expect(posts).toEqual(["Okay, I'll leave it there."]);
   });
 
   it("folds a burst into the turn it just started: no quick reply and no responder call, one answer for both", async () => {
@@ -302,7 +251,7 @@ describe("side reply routing", () => {
     const { replies, send, writer } = setup({ fresh: true, now: () => at });
     replies.onEvent(event({ type: "turn.started" }));
     at += 31_000;
-    expect(await send("are you doing this yourself?")).toBe("answered");
+    expect(await send("are you doing this yourself?")).toBe("steered");
     expect(writer).toHaveBeenCalledTimes(1);
   });
 
@@ -310,25 +259,16 @@ describe("side reply routing", () => {
     const { replies, send } = setup({ fresh: true });
     replies.onEvent(event({ type: "turn.started" }));
     replies.onEvent(toolStart("WebSearch", { query: "Goa flights" }));
-    expect(await send("are you doing this yourself?")).toBe("answered");
+    expect(await send("are you doing this yourself?")).toBe("steered");
   });
 
-  it("redirects: queues the new ask first and stops the running turn", async () => {
-    const { turn, posts, send } = setup({ reply: decision("redirect", "Sure, switching to trains instead.") });
-    expect(await send("drop the flights, look at trains instead")).toBe("redirected");
-    expect(turn.redirected).toHaveLength(1);
-    expect(turn.redirected[0]).toContain("Person: drop the flights, look at trains instead");
-    expect(turn.redirected[0]).toContain("so that task was stopped");
-    expect(posts).toEqual(["Sure, switching to trains instead."]);
-  });
-
-  it("steers the message in with a note to keep the earlier ask going when the responder fails, times out or answers nonsense", async () => {
+  it("steers the message in with a note to keep the earlier ask going when the responder fails, times out or writes nothing usable", async () => {
     const failing = setup({ reply: () => Promise.reject(new Error("boom")) });
     expect(await failing.send("who are their two closest competitors?")).toBe("fallback");
     expect(failing.turn.steered).toHaveLength(1);
     expect(failing.turn.steered[0]).toContain("Person: who are their two closest competitors?");
     expect(failing.turn.steered[0]).toContain("Keep the earlier task going unless they say to stop or drop it");
-    expect(failing.fallbacks).toEqual([]);
+    expect(failing.turn.queued).toEqual([]);
     expect(failing.posts).toEqual([]);
 
     const slow = setup({ reply: () => new Promise(() => {}), timeoutMs: 20 });
@@ -336,29 +276,29 @@ describe("side reply routing", () => {
     expect(slow.turn.steered[0]).toContain("Keep the earlier task going");
     expect(slow.posts).toEqual([]);
 
-    const nonsense = setup({ reply: "Sure thing" });
-    expect(await nonsense.send("hi?")).toBe("fallback");
-    expect(nonsense.turn).toMatchObject({ running: true, queued: [], stopped: 0 });
-    expect(nonsense.turn.steered[0]).toContain("Keep the earlier task going");
+    const unusable = setup({ reply: "   " });
+    expect(await unusable.send("hi?")).toBe("fallback");
+    expect(unusable.turn).toMatchObject({ running: true, queued: [] });
+    expect(unusable.turn.steered[0]).toContain("Keep the earlier task going");
   });
 
   it("queues the message as the person's next line when no quick reply comes and the turn cannot take it", async () => {
     const cannot = setup({ reply: () => Promise.reject(new Error("boom")), steers: false });
     expect(await cannot.send("hi?")).toBe("fallback");
-    expect(cannot.fallbacks).toEqual(["hi?"]);
+    expect(cannot.turn.queued).toEqual(["Person: hi?"]);
     expect(cannot.turn.steered).toEqual([]);
 
     const refused = setup({ reply: () => Promise.reject(new Error("boom")), steerOutcome: "refused" });
     expect(await refused.send("hi?")).toBe("fallback");
-    expect(refused.fallbacks).toEqual(["hi?"]);
+    expect(refused.turn.queued).toEqual(["Person: hi?"]);
   });
 
   it("steers the message in with the same note when nobody can write a quick reply", async () => {
-    const { replies, send, fallbacks, writer, turn } = setup({ writer: false });
+    const { replies, send, writer, turn } = setup({ writer: false });
     expect(replies.available(BOT, THREAD)).toBe(false);
     expect(await send("hi?")).toBe("fallback");
     expect(turn.steered[0]).toContain("it has had no reply yet");
-    expect(fallbacks).toEqual([]);
+    expect(turn.queued).toEqual([]);
     expect(writer).not.toHaveBeenCalled();
   });
 
@@ -367,14 +307,14 @@ describe("side reply routing", () => {
     let first = true;
     const { send, posts } = setup({
       reply: async () => {
-        if (first) { first = false; await new Promise((resolve) => setTimeout(resolve, 30)); order.push("q"); return decision("answer", "Still on it."); }
-        order.push("stop");
-        return decision("stop", "Stopped.");
+        if (first) { first = false; await new Promise((resolve) => setTimeout(resolve, 30)); order.push("first"); return "Still on it."; }
+        order.push("second");
+        return "Sure, right after.";
       },
     });
-    await Promise.all([send("how is it going?"), send("ok stop")]);
-    expect(order).toEqual(["q", "stop"]);
-    expect(posts).toEqual(["Still on it.", "Stopped."]);
+    await Promise.all([send("how is it going?"), send("and the hotels too")]);
+    expect(order).toEqual(["first", "second"]);
+    expect(posts).toEqual(["Still on it.", "Sure, right after."]);
   });
 
   it("writes one reply per message, and nothing more when the main turn finishes", async () => {
@@ -387,13 +327,13 @@ describe("side reply routing", () => {
     turn.running = false;
     await Promise.resolve();
     expect(posts).toHaveLength(1);
-    expect(turn.steered).toEqual([]);
+    expect(turn.steered).toHaveLength(1);
     expect(turn.queued).toEqual([]);
   });
 });
 
 describe("who gets a quick reply", () => {
-  const facts: SideSendFacts = { personsOwn: true, spoken: false, images: false, room: false, oneOnOne: true, waitingOnPerson: false, quickUpdates: true, writer: true };
+  const facts: SideSendFacts = { personsOwn: true, spoken: false, images: false, command: false, room: false, oneOnOne: true, waitingOnPerson: false, quickUpdates: true, writer: true };
 
   it("the person's own typed message in their one-to-one chat", () => {
     expect(repliesWhileWorking(facts)).toBe(true);
@@ -405,10 +345,11 @@ describe("who gets a quick reply", () => {
     expect(repliesWhileWorking({ ...facts, room: true, oneOnOne: false })).toBe(false);
   });
 
-  it("never for apps, teammates, calls, images, chosen waits, open questions, quick updates off or no writer", () => {
+  it("never for apps, teammates, calls, images, slash commands, chosen waits, open questions, quick updates off or no writer", () => {
     expect(repliesWhileWorking({ ...facts, personsOwn: false })).toBe(false);
     expect(repliesWhileWorking({ ...facts, spoken: true })).toBe(false);
     expect(repliesWhileWorking({ ...facts, images: true })).toBe(false);
+    expect(repliesWhileWorking({ ...facts, command: true })).toBe(false);
     expect(repliesWhileWorking({ ...facts, followUp: "queue" })).toBe(false);
     expect(repliesWhileWorking({ ...facts, followUp: "restart" })).toBe(false);
     expect(repliesWhileWorking({ ...facts, oneOnOne: false })).toBe(false);

@@ -1,37 +1,31 @@
-// The side responder's prompt and its answer. While a turn works, the person's new message gets a quick reply from a
-// small fast model in the bot's voice, and that reply says what happens to the running task: nothing (answer), a note
-// passed into it (steer), a separate ask taken on beside it (task), or it ends (stop) or makes way for the new ask (redirect).
-import { z } from "zod";
-
+import { DEFAULT_VOICE } from "./character.ts";
+import { ranFor } from "./host/silence-restart.ts";
 import { redactSecretsInText } from "./redact.ts";
-
-export type SideKind = "answer" | "steer" | "task" | "stop" | "redirect";
-
-export interface SideDecision {
-  kind: SideKind;
-  reply: string;
-}
 
 export interface SideLine {
   who: "person" | "bot";
   text: string;
 }
 
+export interface SideRunning {
+  label: string;
+  ms: number;
+}
+
 export interface SideTaskState {
   /** The request the running task works on. */
   ask: string;
-  minutes: number;
-  minutesSinceHeard: number;
-  openStep?: string;
+  ranMs: number;
+  silentMs: number;
   /** The status line's words for what it does right now. */
   status?: string;
+  running: readonly SideRunning[];
+  alongside: readonly SideRunning[];
   /** What it has done so far, in plain words, newest last. */
   steps: readonly string[];
   checklist?: { title?: string; done: number; total: number; next?: string };
   /** What the bot has told the person during this task. */
   said: readonly string[];
-  /** Separate asks the person added while it runs, taken on beside it. */
-  added?: readonly string[];
 }
 
 export interface SidePromptInput {
@@ -41,10 +35,7 @@ export interface SidePromptInput {
   /** The conversation before the new message, oldest first. */
   recent: readonly SideLine[];
   message: string;
-  /** The running task reads a note right away; otherwise it reads it when the current step ends. */
   notesNow: boolean;
-  /** A new separate ask can run beside the task now; otherwise it starts once the task is done. */
-  tasksNow?: boolean;
 }
 
 const SOUL_CHARS = 800;
@@ -53,33 +44,37 @@ const LINE_CHARS = 300;
 const MESSAGE_CHARS = 1_500;
 const STEPS = 8;
 const RECENT = 8;
-export const REPLY_CHARS = 900;
-const SILENT_MINUTES = 3;
+const REPLY_CHARS = 900;
+const SILENT_MS = 3 * 60_000;
 
 const clip = (text: string, max: number) => {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
 
+const runningLines = (prefix: string, items: readonly SideRunning[]) => items.map((item) => `- ${prefix}: ${clip(item.label, 100)}, for ${ranFor(item.ms)}`);
+
 export function sideReplyPrompt(input: SidePromptInput): string {
   const { name, task } = input;
   const soul = clip(input.soul ?? "", SOUL_CHARS);
-  const steps = task.steps.slice(-STEPS).map((step) => `- ${clip(step, 120)}`).join("\n") || "- (no steps yet)";
+  const steps = task.steps.slice(-STEPS).map((step) => `- ${clip(step, 120)}`).join("\n") || "- (nothing yet)";
   const said = task.said.slice(-3).map((line) => `- ${clip(line, LINE_CHARS)}`).join("\n");
   const list = task.checklist;
   const recent = input.recent.slice(-RECENT).map((line) => `${line.who === "person" ? "Person" : name}: ${clip(line.text, LINE_CHARS)}`).join("\n");
   return [
-    `You are ${name}, in a chat. You are in the middle of a task for the person and keep working on it; their new message arrived while you work. Write your quick reply to it and decide what happens to the task.`,
-    soul ? `About ${name}, in its own setup: ${soul}` : `${name} is a helpful assistant.`,
+    `You are ${name}, texting the person in a chat. You are partway through a task for them, and that work carries on without you: their new message reaches it ${input.notesNow ? "at its next step" : "once the task in progress is done"}. Write only a quick reply to the message; don't do, continue or plan the work here.`,
+    soul ? `About you, in your own setup: ${soul}` : `Your voice: ${DEFAULT_VOICE}.`,
     "",
     "The task you are working on (what the person asked):",
     "<<<",
     clip(task.ask, ASK_CHARS) || "(not known)",
     ">>>",
-    ...(task.added?.length ? ["Also asked during this task, being done alongside it:", ...task.added.slice(-STEPS).map((ask) => `- ${clip(ask, 160)}`)] : []),
-    `Working on it for about ${Math.max(1, Math.round(task.minutes))} min.${task.status ? ` Right now: ${clip(task.status, 80)}.` : ""}`,
-    `Last heard from the work ${task.minutesSinceHeard < 1 ? "under a minute" : `${Math.round(task.minutesSinceHeard)} min`} ago${task.openStep ? `, with this step still running: ${clip(task.openStep, 100)}` : ""}.`,
-    "Steps so far, newest last:",
+    `Where the work stands, ${ranFor(task.ranMs)} in:`,
+    ...(task.status ? [`- Doing now: ${clip(task.status, 80)}`] : []),
+    ...runningLines("Running", task.running),
+    ...runningLines("Also running alongside", task.alongside),
+    `- Last heard from the work: ${task.silentMs < 60_000 ? "just now" : `${ranFor(task.silentMs)} ago`}`,
+    "Done so far, newest last:",
     steps,
     ...(list ? [`Checklist${list.title ? ` "${clip(list.title, 80)}"` : ""}: ${list.done} of ${list.total} done${list.next ? `, next: ${clip(list.next, 100)}` : ""}.`] : []),
     ...(said ? ["What you told the person during this task:", said] : []),
@@ -92,80 +87,36 @@ export function sideReplyPrompt(input: SidePromptInput): string {
     clip(input.message, MESSAGE_CHARS),
     ">>>",
     "",
-    "Pick one kind:",
-    "- answer: a question or small talk, about the task, its progress, you, or anything else you can answer from what is above or what you know; the task carries on untouched. A question about the task, its progress or you is always answer. Never pick answer for a request to find, make, check or do something, or for a question about something outside this task that needs looking up (weather, prices, news, their accounts): that is task, which you can look up.",
-    `- steer: extra information, a correction or a preference for the task in progress. Reply with a short acknowledgement of what you will do with it. ${input.notesNow
-      ? "It reaches the work right away."
-      : "It reaches the work as soon as the current step finishes: say so in a few words."}`,
-    `- task: a new, separate request that leaves the task in progress as it is (something else to find, make, check or do), or a question about something else that you cannot answer from what is above or what you know (is it raining there, what a price is now, the news): you look it up. Reply with a short acknowledgement naming what you will do. ${input.tasksNow === false
-      ? "It starts as soon as the task in progress is done: say so in a few words."
-      : "You do it alongside the task in progress, which keeps going: say so in a few words."}`,
-    "- stop: they want the task stopped or cancelled and nothing new. Confirm in a few words.",
-    "- redirect: they say to drop or replace the task in progress (instead, forget that, not that) for something different they describe. Confirm in a few words what you will do instead. A new request that does not drop the task is task, not redirect.",
-    "Never stop or redirect for a question, thanks, praise, impatience, extra details or a new request. When unsure, pick answer, steer or task.",
-    "",
-    "Rules for the reply:",
+    "How to reply:",
+    "- A question about the task, its progress or you: answer it directly from where the work stands. Anything that needs looking up: say you'll check.",
+    `- A detail, correction or new request: acknowledge it and say it'll be handled in the work, and when, from where the work stands ("Sure, right after the tests."${input.notesNow ? "" : " or \"Got it, once this is done.\""}). Never decide what changes or say it is done.`,
     `- Write as ${name}, in the first person, in the language of the new message. To the person you are the one doing the work: never mention another process, a helper, a model, tools or the app.`,
-    "- Short and plain: one to three sentences, at most 60 words. No greeting, no emoji.",
-    `- When the work has not been heard from for ${SILENT_MINUTES} min or more, never say it is fine, going well or not stuck: say plainly how long it has been silent.`,
-    "- You can look anything up as a task, so never say you cannot check or see something. Never state results, numbers, prices or facts that are not given above, and never promise a time. If you do not know yet, say the task is still running. Never say a new request is done.",
+    "- Text like a sharp friend: plain words and contractions, the answer first. Usually one short sentence, at most 40 words. No greeting, emoji, filler or recap, and never repeat their words back.",
+    "- Answer only what they said. Say how the work is going only when they ask, and then in plain words (\"Going well, still running the tests.\").",
+    `- When the work has not been heard from for ${ranFor(SILENT_MS)} or more, never say it is fine, going well or not stuck: say plainly how long it has been silent.`,
+    "- Never state results, numbers, prices or facts that are not given above, and never promise a time.",
     "",
-    'Answer with exactly one line of JSON and nothing else: {"kind": "answer" | "steer" | "task" | "stop" | "redirect", "reply": "..."}',
+    "Write the reply only.",
   ].join("\n");
 }
 
-const decisionShape = z.object({
-  kind: z.enum(["answer", "steer", "task", "stop", "redirect"]),
-  reply: z.string(),
-});
-
-/** The model's decision, or null when it wrote anything but one valid decision with a usable reply. */
-export function parseSideDecision(raw: string): SideDecision | null {
-  const text = raw.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
-  let value: unknown;
-  try {
-    value = JSON.parse(text.slice(start, end + 1));
-  } catch {
-    return null;
-  }
-  const parsed = decisionShape.safeParse(value);
-  if (!parsed.success) return null;
-  const reply = redactSecretsInText(parsed.data.reply.replace(/\r/g, "").trim());
-  if (!reply || reply.length > REPLY_CHARS || reply.includes("```")) return null;
-  return { kind: parsed.data.kind, reply };
+export function sideReplyText(raw: string): string | null {
+  const reply = redactSecretsInText(raw.replace(/\r/g, "").trim());
+  return reply && reply.length <= REPLY_CHARS && !reply.includes("```") ? reply : null;
 }
 
-/** The note the running turn reads with the person's words when they steer it. */
+const alreadySaid = (reply: string) => `you already replied in the chat: ${JSON.stringify(reply)}. They have read it, so never acknowledge, repeat or answer it again`;
+
 export function steerNote(reply: string): string {
-  return `[dusk bot: you already answered this message in the chat with ${JSON.stringify(reply)}. Take it into the work you are doing now; do not reply to it on its own.]`;
+  return `[dusk bot: the person sent this while you work, and ${alreadySaid(reply)}. If it changes or adds to the work, take it into your plan; if not, carry on. When you next write, say only what is new.]`;
 }
 
-/** The note a continuation reads when the running turn could not take the message mid-turn. */
 export function continuationNote(reply: string): string {
-  return `[dusk bot: the person sent this while your last turn was running, so that turn was paused or ended, and you answered in the chat with ${JSON.stringify(reply)}. Take it into the task you were working on: carry on with what is left of it, and if that part is already done, adjust the result to fit.]`;
+  return `[dusk bot: the person sent this while your last turn was running, and ${alreadySaid(reply)}. If it changes or adds to the task, do that now: carry on with what is left of it, and if that part is already done, adjust the result to fit. If it needs nothing more, send nothing.]`;
 }
 
-/** The note the new turn reads after the person redirected the running one. */
-export function redirectNote(reply: string): string {
-  return `[dusk bot: the person asked you to drop what you were doing for this, so that task was stopped. You answered in the chat with ${JSON.stringify(reply)}. Do this now.]`;
-}
-
-/** The note the running turn reads with a separate ask the person added while it works. */
-export function taskNote(reply: string): string {
-  return `[dusk bot: this is a separate new task, sent while you work on the earlier one; you already answered it in the chat with ${JSON.stringify(reply)}. Keep the earlier task going and do this one alongside it, running independent steps at the same time where you can. Send each result as soon as it is ready, opening with which ask it finishes, and keep the other ask in view until both are done.]`;
-}
-
-/** The note the running turn reads with a message no quick reply could sort into a steer or a separate ask. */
 export function unsortedNote(): string {
   return "[dusk bot: the person sent this while you work on their earlier ask, and it has had no reply yet. If it adds to or corrects that work, take it in; if it is a separate ask, do it as well and open each result with which ask it finishes. Keep the earlier task going unless they say to stop or drop it.]";
-}
-
-/** The note the next turn reads with a separate ask that waited for the running turn to end. */
-export function queuedTaskNote(reply: string): string {
-  return `[dusk bot: the person sent this separate task while your last turn was running, and you answered in the chat with ${JSON.stringify(reply)}. Do it now; if the earlier task is not finished, finish that too, and open each result with which ask it finishes.]`;
 }
 
 /** The note with a message sent right after the one that started the turn, before the bot said anything. */

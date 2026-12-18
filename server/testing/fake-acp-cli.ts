@@ -27,6 +27,7 @@
 //       OpenCode's shared log, {session} replaced by the session id) | mcp-tools (list each mcpServers entry's tools with
 //       grok 1.0.25's initialize, or FAKE_ACP_MCP_HANDSHAKE; FAKE_ACP_MCP_SCHEMA_BYTES=1 adds each schema's length)
 //     | list-peers (list_bots through the agents MCP; keeps the first agents server it is offered, like Hermes)
+//   FAKE_ACP_TEXT_ROUTES  path of {"marker": "reply"}: a prompt containing a marker gets that reply at once
 //   FAKE_ACP_MCP_TRANSPORTS  remote MCP transports advertised in initialize, e.g. "http,sse"
 //   FAKE_ACP_PERMISSION_OPTIONS  JSON options override in permission mode
 //   FAKE_ACP_DUMP  path for {argv, env}; with FAKE_ACP_MODES, FAKE_ACP_MODELS or FAKE_ACP_DUMP_PROMPT=1 also
@@ -1189,6 +1190,14 @@ function handle(msg: any) {
             : { stopReason: "end_turn", _meta: { inputTokens: 10, outputTokens: 5 } },
         );
       };
+      const routes = process.env.FAKE_ACP_TEXT_ROUTES && existsSync(process.env.FAKE_ACP_TEXT_ROUTES)
+        ? JSON.parse(readFileSync(process.env.FAKE_ACP_TEXT_ROUTES, "utf8")) as Record<string, string> : {};
+      const routed = Object.entries(routes).find(([marker]) => fullPrompt.includes(marker));
+      if (routed) {
+        out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: routed[1] } } } });
+        complete();
+        return;
+      }
       if (mode === "quiet-then-answer") {
         const lines: string[] = process.env.FAKE_ACP_QWEN_LOG ? JSON.parse(process.env.FAKE_ACP_QWEN_LOG) : [];
         let logTimer: ReturnType<typeof setInterval> | null = null;

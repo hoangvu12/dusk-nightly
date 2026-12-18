@@ -33,6 +33,7 @@
 //   FAKE_CLAUDE_PING_RESULT  raw json result for a keep-warm ping
 //   FAKE_CLAUDE_TEXT_DUMP  FAKE_CLAUDE_DUMP for one-shot text runs
 //   FAKE_CLAUDE_TEXT_LOG  JSON-lines file every one-shot prompt is appended to
+//   FAKE_CLAUDE_STEERS  JSON-lines file every message steered into a running turn is appended to, as its text
 //   FAKE_CLAUDE_TEXT_HANG  set: the one-shot text mode never replies
 //   FAKE_CLAUDE_TEXT_RESULT  raw --output-format json one-shot response
 //   FAKE_CLAUDE_BEAT  the one-shot reply to a turn beat's prompt (default SKIP)
@@ -1575,6 +1576,7 @@ process.stdin.on("data", (c) => {
         steered.push(steeredText(prompt));
         steeredMessages.push(prompt);
       }
+      if (process.env.FAKE_CLAUDE_STEERS) appendFileSync(process.env.FAKE_CLAUDE_STEERS, `${JSON.stringify(steeredText(prompt))}\n`);
       if (process.env.FAKE_CLAUDE_STEER_RECEIVED) writeFileSync(process.env.FAKE_CLAUDE_STEER_RECEIVED, "received");
     } else {
       playTurn(prompt);

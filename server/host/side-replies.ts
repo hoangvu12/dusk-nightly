@@ -1,13 +1,7 @@
-// Reply while working: the person's own message, sent in their one-to-one chat while the bot works, gets a quick reply
-// from a small fast model (side-reply-prompt.ts) instead of waiting for the turn. Its decision routes the message: a
-// question is answered and the turn runs on untouched; a steer is acknowledged and passed into the running turn, or
-// first in the queue with the running turn paused when its engine cannot take input mid-turn (queued for the continuation
-// when the turn is already ending); a separate new ask (task) goes into the running turn to be done beside it, or the
-// same way; a stop or redirect ends the turn through the person's own Stop. When no quick reply comes, the message is steered in with a note to keep the earlier ask going, or queued when the turn cannot take it.
 import type { RuntimeEvent, SteerOutcome } from "../contracts.ts";
 import type { Checklist } from "../batch-checklist.ts";
 import { derivedLabel } from "../harness/derived-status.ts";
-import { burstNote, continuationNote, parseSideDecision, queuedTaskNote, redirectNote, sideReplyPrompt, steerNote, taskNote, unsortedNote, type SideDecision, type SideLine } from "../side-reply-prompt.ts";
+import { burstNote, continuationNote, sideReplyPrompt, sideReplyText, steerNote, unsortedNote, type SideLine, type SideRunning } from "../side-reply-prompt.ts";
 
 export const SIDE_REPLY_TIMEOUT_MS = 12_000;
 /** How long a turn that has said and done nothing yet counts as just started: a message then is part of the same burst. */
@@ -45,6 +39,7 @@ export interface SideSendFacts {
   /** Said on a Live call. */
   spoken: boolean;
   images: boolean;
+  command: boolean;
   /** What the person chose for a follow-up, when they chose. */
   followUp?: string;
   /** A room thread: several people and bots share it, its messages queue for the room's next turn and routing picks
@@ -61,17 +56,18 @@ export interface SideSendFacts {
 
 /** Whether a message sent while the bot works gets a quick reply instead of the old steer-or-queue path. */
 export function repliesWhileWorking(facts: SideSendFacts): boolean {
-  return facts.personsOwn && !facts.spoken && !facts.images && (facts.followUp === undefined || facts.followUp === "steer") &&
+  return facts.personsOwn && !facts.spoken && !facts.images && !facts.command && (facts.followUp === undefined || facts.followUp === "steer") &&
     !facts.room && facts.oneOnOne && !facts.waitingOnPerson && facts.quickUpdates && facts.writer;
 }
 
-export type SideOutcome = "answered" | "steered" | "queued" | "paused" | "folded" | "added" | "added-next" | "stopped" | "redirected" | "fallback";
+export type SideOutcome = "steered" | "queued" | "folded" | "dropped" | "fallback";
 
 export interface SideRepliesDeps<R extends SideRequest> {
   writer(botId: string, threadId: string): SideWriter | null;
   bot(botId: string): { name: string; soul?: string } | null | undefined;
   transcript(threadId: string): readonly SideRow[];
   checklist(botId: string, threadId: string): Checklist | null;
+  threads(botId: string, threadId: string): readonly SideRunning[];
   /** The thread's turn still runs. */
   busy(botId: string, threadId: string): boolean;
   /** The running turn's engine takes input mid-turn. */
@@ -79,16 +75,9 @@ export interface SideRepliesDeps<R extends SideRequest> {
   steer(request: R, prompt: string): Promise<SteerOutcome>;
   /** Queued ahead of the thread's queue, as the person's row, so the continuation runs it first. */
   queueNext(request: R, prompt: string): void;
-  /** Queues `prompt` first and stops the running turn of an engine that cannot take input mid-turn, so it carries on with
-   * the message at once instead of after the whole task. */
   pause?(request: R, prompt: string): Promise<void>;
-  stop(request: R): Promise<void>;
-  /** Queues `prompt` first and stops the running turn, so it runs next. */
-  redirect(request: R, prompt: string): Promise<void>;
   /** The quick reply, a bot message of its own outside any turn. */
   post(threadId: string, text: string): void;
-  /** The message's path without a quick reply when the running turn cannot take it: queued as the person's next line. */
-  fallback(request: R): Promise<void>;
   timeoutMs?: number;
   now?: () => number;
   log?: (line: string) => void;
@@ -98,12 +87,12 @@ interface Progress {
   turnId?: string;
   startedAt: number;
   heardAt: number;
-  openStepByItemId: Map<string, string>;
+  openSteps: Map<string, { step: string; at: number }>;
+  subagents: Map<string, { title: string; at: number }>;
   status?: string;
   steps: string[];
   latest?: { step: string; at: number };
   said: string[];
-  added: string[];
 }
 
 const textOf = (row: SideRow) => (row.kind === "text" && typeof row.text === "string" ? row.text.trim() : "");
@@ -136,34 +125,34 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
   const progress = new Map<string, Progress>();
   /** Bursts waiting for their thread's turn to start on its engine. */
   const launches = new Map<string, Array<(started: boolean) => void>>();
-  /** Separate asks queued for a thread's next turn, so a later message's responder knows they are coming. */
-  const waiting = new Map<string, string[]>();
   const chains = new Map<string, Promise<unknown>>();
 
-  const decide = async (request: R): Promise<SideDecision | null> => {
+  const steerable = (request: R) => deps.busy(request.botId, request.threadId) && deps.canSteer(request.threadId);
+
+  const write = async (request: R): Promise<string | null> => {
     const writer = deps.writer(request.botId, request.threadId);
     const bot = deps.bot(request.botId);
     if (!writer || !bot) return null;
     const rows = deps.transcript(request.threadId);
     const live = progress.get(request.threadId);
+    const at = now();
     const prompt = sideReplyPrompt({
       name: bot.name,
       soul: bot.soul,
       task: {
         ask: runningAsk(rows, request.messageId),
-        minutes: live ? (now() - live.startedAt) / 60_000 : 1,
-        minutesSinceHeard: live ? (now() - live.heardAt) / 60_000 : 0,
-        ...(live?.openStepByItemId.size ? { openStep: [...live.openStepByItemId.values()].at(-1) } : {}),
+        ranMs: live ? at - live.startedAt : 0,
+        silentMs: live ? at - live.heardAt : 0,
         ...(live?.status ? { status: live.status } : {}),
+        running: [...(live?.openSteps.values() ?? [])].map((open) => ({ label: open.step, ms: at - open.at })),
+        alongside: [...[...(live?.subagents.values() ?? [])].map((sub) => ({ label: sub.title, ms: at - sub.at })), ...deps.threads(request.botId, request.threadId)],
         steps: live?.steps ?? [],
         checklist: checklistState(deps.checklist(request.botId, request.threadId)),
         said: live?.said ?? [],
-        added: [...(live?.added ?? []), ...(waiting.get(request.threadId) ?? [])],
       },
       recent: recentLines(rows, request.messageId),
       message: request.text,
-      notesNow: deps.canSteer(request.threadId) || Boolean(deps.pause),
-      tasksNow: deps.busy(request.botId, request.threadId) && (deps.canSteer(request.threadId) || Boolean(deps.pause)),
+      notesNow: steerable(request),
     });
     const timeoutMs = deps.timeoutMs ?? SIDE_REPLY_TIMEOUT_MS;
     const abort = new AbortController();
@@ -175,11 +164,11 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
         writer(prompt, { signal: abort.signal, timeoutMs }),
         new Promise<never>((_, reject) => abort.signal.addEventListener("abort", () => reject(new Error("timed out")), { once: true })),
       ]);
-      const decision = parseSideDecision(raw);
-      deps.log?.(decision
-        ? `side reply: ${decision.kind} in ${request.threadId} after ${now() - startedAt} ms`
-        : `side reply: unreadable answer in ${request.threadId}, the message takes its usual path`);
-      return decision;
+      const reply = sideReplyText(raw);
+      deps.log?.(reply
+        ? `side reply: written in ${request.threadId} after ${now() - startedAt} ms`
+        : `side reply: unusable answer in ${request.threadId}, the message takes its usual path`);
+      return reply;
     } catch (error) {
       deps.log?.(`side reply: none in ${request.threadId} (${error instanceof Error ? error.message.slice(0, 160) : "unknown"}), the message takes its usual path`);
       return null;
@@ -189,34 +178,13 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
     }
   };
 
-  const steerOrQueue = async (request: R, reply: string): Promise<SideOutcome> => {
-    if (deps.busy(request.botId, request.threadId) && deps.canSteer(request.threadId)) {
+  const passOn = async (request: R, reply: string): Promise<SideOutcome> => {
+    if (steerable(request)) {
       const outcome = await deps.steer(request, `${request.prompt}\n\n${steerNote(reply)}`).catch((): SteerOutcome => "indeterminate");
       if (outcome !== "refused") return "steered";
-    } else if (deps.pause && deps.busy(request.botId, request.threadId)) {
-      await deps.pause(request, `${request.prompt}\n\n${continuationNote(reply)}`);
-      return "paused";
     }
     deps.queueNext(request, `${request.prompt}\n\n${continuationNote(reply)}`);
     return "queued";
-  };
-
-  const addTask = async (request: R, reply: string): Promise<SideOutcome> => {
-    if (deps.busy(request.botId, request.threadId) && deps.canSteer(request.threadId)) {
-      const outcome = await deps.steer(request, `${request.prompt}\n\n${taskNote(reply)}`).catch((): SteerOutcome => "indeterminate");
-      if (outcome !== "refused") {
-        const live = progress.get(request.threadId);
-        if (live) live.added = [...live.added, request.text];
-        return "added";
-      }
-    } else if (deps.pause && deps.busy(request.botId, request.threadId)) {
-      await deps.pause(request, `${request.prompt}\n\n${queuedTaskNote(reply)}`);
-      waiting.set(request.threadId, [...(waiting.get(request.threadId) ?? []), request.text]);
-      return "paused";
-    }
-    deps.queueNext(request, `${request.prompt}\n\n${queuedTaskNote(reply)}`);
-    waiting.set(request.threadId, [...(waiting.get(request.threadId) ?? []), request.text]);
-    return "added-next";
   };
 
   /** A turn that started moments ago and has neither said nor done anything: the new message is the rest of its ask. */
@@ -258,39 +226,20 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
 
   const act = async (request: R): Promise<SideOutcome> => {
     if (justStarted(request)) return fold(request);
-    const decision = await decide(request);
-    if (!decision) {
+    const reply = await write(request);
+    if (!reply) {
       const outcome = deps.canSteer(request.threadId)
         ? await deps.steer(request, `${request.prompt}\n\n${unsortedNote()}`).catch((): SteerOutcome => "indeterminate")
         : "refused";
-      if (outcome === "refused") await deps.fallback(request);
+      if (outcome === "refused") deps.queueNext(request, request.prompt);
       return "fallback";
     }
-    const { botId, threadId } = request;
-    switch (decision.kind) {
-      case "answer":
-        deps.post(threadId, decision.reply);
-        return "answered";
-      case "steer": {
-        const outcome = await steerOrQueue(request, decision.reply);
-        deps.post(threadId, decision.reply);
-        return outcome;
-      }
-      case "task": {
-        const outcome = await addTask(request, decision.reply);
-        deps.post(threadId, decision.reply);
-        return outcome;
-      }
-      case "stop":
-        deps.post(threadId, decision.reply);
-        if (deps.busy(botId, threadId)) await deps.stop(request);
-        return "stopped";
-      case "redirect":
-        deps.post(threadId, decision.reply);
-        if (deps.busy(botId, threadId)) await deps.redirect(request, `${request.prompt}\n\n${redirectNote(decision.reply)}`);
-        else deps.queueNext(request, `${request.prompt}\n\n${redirectNote(decision.reply)}`);
-        return "redirected";
+    if (!deps.busy(request.botId, request.threadId)) {
+      deps.queueNext(request, request.prompt);
+      return "dropped";
     }
+    deps.post(request.threadId, reply);
+    return passOn(request, reply);
   };
 
   return {
@@ -318,8 +267,7 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
     onEvent(event: RuntimeEvent): void {
       const { threadId } = event;
       if (event.type === "turn.started") {
-        progress.set(threadId, { turnId: event.turnId, startedAt: now(), heardAt: now(), openStepByItemId: new Map(), steps: [], said: [], added: waiting.get(threadId) ?? [] });
-        waiting.delete(threadId);
+        progress.set(threadId, { turnId: event.turnId, startedAt: now(), heardAt: now(), openSteps: new Map(), subagents: new Map(), steps: [], said: [] });
         for (const done of launches.get(threadId) ?? []) done(true);
         return;
       }
@@ -335,9 +283,13 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
         const step = derivedLabel(event, "en", undefined, STEP_CHARS)?.label;
         if (step && live.steps.at(-1) !== step) live.steps = [...live.steps, step].slice(-KEPT_STEPS);
         if (step) live.latest = { step, at: now() };
-        if (event.itemId) live.openStepByItemId.set(event.itemId, step ?? event.title ?? "a step");
+        if (event.itemId && !event.subagentId) live.openSteps.set(event.itemId, { step: step ?? event.title ?? "a step", at: now() });
       } else if (event.type === "item.completed" && event.itemType === "tool" && event.itemId) {
-        live.openStepByItemId.delete(event.itemId);
+        live.openSteps.delete(event.itemId);
+      } else if (event.type === "subagent.started") {
+        live.subagents.set(event.subagentId, { title: event.title, at: now() });
+      } else if (event.type === "subagent.completed") {
+        live.subagents.delete(event.subagentId);
       } else if (event.type === "turn.progress" && event.label) {
         live.status = event.label;
       } else if (event.type === "item.completed" && event.itemType === "assistant_text" && event.text.trim()) {

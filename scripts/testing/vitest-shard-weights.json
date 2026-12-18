@@ -651,7 +651,6 @@
     "server/pdf-extract.e2e.test.ts": 8,
     "server/peer-allowlist.e2e.test.ts": 17,
     "server/peer-approval.e2e.test.ts": 10,
-    "server/person-first.e2e.test.ts": 6,
     "server/person-only-answers.e2e.test.ts": 4,
     "server/person-stop.e2e.test.ts": 8,
     "server/person-waits.e2e.test.ts": 35,

@@ -1,6 +1,6 @@
 // POSIX-gated like the other CLI e2es: the fakes are shebang scripts.
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,6 +37,11 @@ posixOnly("mid-turn steering e2e", () => {
   let lateSteerDump: string;
   let codexSteerGate: string;
   let quickFinishGate: string;
+  let longRelease: string;
+  let longSteers: string;
+  let quickPrompts: string;
+  let acpToolGate: string;
+  let acpDump: string;
 
   const api = async (method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> => {
     const res = await fetch(`${BASE}${path}`, {
@@ -93,16 +98,23 @@ posixOnly("mid-turn steering e2e", () => {
     codexSteerGate = join(home, "codex-steer-refused.gate");
     writeFileSync(codexSteerGate, "refuse live steers until the queue test clears this gate");
     quickFinishGate = join(home, "finish-quick-turn.gate");
+    longRelease = join(home, "long-step.release");
+    longSteers = join(home, "long-steers.jsonl");
+    quickPrompts = join(home, "quick-prompts.jsonl");
+    acpToolGate = join(home, "acp-tool.gate");
+    acpDump = join(home, "acp-long.json");
     const quickRoutes = join(home, "quick-routes.json");
     writeFileSync(quickRoutes, JSON.stringify({
-      "<<<\nok please stop now, I'll book it myself": JSON.stringify({ kind: "stop", reply: "Okay, I've stopped." }),
-      "<<<\nonly direct flights please": JSON.stringify({ kind: "steer", reply: "Got it, direct flights only." }),
-      "<<<\nare you doing this yourself?": JSON.stringify({ kind: "answer", reply: "Yes, I'm doing this myself, comparing fares now." }),
-      "<<<\nalso find me a hotel in Panjim for those dates": JSON.stringify({ kind: "task", reply: "Sure, I'll find a hotel in Panjim too while the flights search runs." }),
-      "<<<\nand make me a packing list for the trip": JSON.stringify({ kind: "task", reply: "I'll put a packing list together alongside the rest." }),
-      "<<<\nhow is it going?": JSON.stringify({ kind: "answer", reply: "Flights, the hotel and the packing list are all still running." }),
-      "<<<\nmake the flights one-way": JSON.stringify({ kind: "steer", reply: "Got it, one-way flights." }),
-      "<<<\nfrom my phone: and the return train too": JSON.stringify({ kind: "task", reply: "Sure, I'll look at the return train as well." }),
+      "<<<\nok please stop now, I'll book it myself": "Okay, I'll leave the booking to you.",
+      "<<<\nonly direct flights please": "Got it, direct flights only.",
+      "<<<\nare you doing this yourself?": "Yes, I'm doing this myself, comparing fares now.",
+      "<<<\nalso find me a hotel in Panjim for those dates": "Sure, I'll find a hotel in Panjim too while the flights search runs.",
+      "<<<\nand make me a packing list for the trip": "I'll put a packing list together alongside the rest.",
+      "<<<\nhow is it going?": "Flights, the hotel and the packing list are all still running.",
+      "<<<\nmake the flights one-way": "Got it, one-way flights.",
+      "<<<\nfrom my phone: and the return train too": "Sure, I'll look at the return train as well.",
+      "<<<\nhow's it going?": "Going well, still running the tests.",
+      "<<<\nalso make the hero button green": "Sure, right after the tests.",
     }));
     writeFileSync(
       join(home, ".duskbot", "config.json"),
@@ -144,7 +156,16 @@ posixOnly("mid-turn steering e2e", () => {
             environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: quickFinishGate, FAKE_CLAUDE_TEXT_ROUTES: quickRoutes },
             config: { cli: FAKE_CLAUDE, permissionMode: "bypassPermissions" },
           },
+          claudeLong: {
+            driver: "claudeAgent",
+            environment: {
+              FAKE_CLAUDE_TOOL_CALLS: JSON.stringify([{ name: "Bash", input: { command: "pnpm test" }, hold: true }]),
+              FAKE_CLAUDE_RELEASE: longRelease, FAKE_CLAUDE_STEERS: longSteers, FAKE_CLAUDE_TEXT_ROUTES: quickRoutes, FAKE_CLAUDE_TEXT_LOG: quickPrompts,
+            },
+            config: { cli: FAKE_CLAUDE, permissionMode: "bypassPermissions" },
+          },
           acp: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "hang" }, config: { cli: FAKE_ACP, fullAuto: true } },
+          acpLong: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "slow-tool", FAKE_ACP_TOOL_GATE: acpToolGate, FAKE_ACP_DUMP: acpDump, FAKE_ACP_DUMP_PROMPT: "1", FAKE_ACP_TEXT_ROUTES: quickRoutes }, config: { cli: FAKE_ACP, fullAuto: true } },
           // codex parks its turn on an unanswered question; turn/steer folds new input into that live turn without ending it.
           codex: { driver: "codex", environment: { FAKE_CODEX_MODE: "question", FAKE_CODEX_ASK_HOLD: "1" }, config: { cli: FAKE_CODEX } },
           // a codex turn parked on an unanswered approval: a typed line is not its answer, so it is steered
@@ -676,7 +697,7 @@ posixOnly("mid-turn steering e2e", () => {
     await waitFor(async () => (await getBot(created.id)).busy === false, "the queued turns to settle");
   }, 40_000);
 
-  it("replies while working: a question is answered on the side, a steer is acknowledged and folded in, a stop ends the turn", async () => {
+  it("replies while working: a question is answered on the side, a correction is acknowledged, each reaches the turn marked as answered, and the reply never stops it", async () => {
     rmSync(quickFinishGate, { force: true });
     const created = (await api("POST", "/api/bots")).body.bot;
     await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "claudeQuick", model: "claude-fake" } });
@@ -701,25 +722,27 @@ posixOnly("mid-turn steering e2e", () => {
     expect((await getBot(created.id)).busy).toBe(true);
     writeFileSync(quickFinishGate, "finish");
     await waitFor(async () => (await getBot(created.id)).busy === false, "the turn to finish");
-    // one result for the turn, never a quick reply; the steer reached the running turn with its note, the answered question never did
     const finals = (await getBot(created.id)).messages.filter((m: any) => m.role === "bot" && m.kind === "text" && m.turnTerminal);
     expect(finals).toHaveLength(1);
     expect(finals[0].sideReply).toBeUndefined();
     expect(finals[0].text).toContain("only direct flights please");
-    expect(finals[0].text).toContain("do not reply to it on its own");
-    expect(finals[0].text).not.toContain("are you doing this yourself");
+    expect(finals[0].text).toContain("are you doing this yourself");
+    expect(finals[0].text).toContain('you already replied in the chat: "Got it, direct flights only."');
+    expect(finals[0].text.match(/say only what is new/g)).toHaveLength(2);
     expect(await sideReplies()).toHaveLength(2);
 
     rmSync(quickFinishGate, { force: true });
     expect((await person("POST", `/api/bots/${created.id}/messages`, { text: "and hotels too" })).status).toBe(202);
     await waitFor(async () => (await getBot(created.id)).busy === true, "the second turn to start");
     await waitFor(async () => (await getBot(created.id)).messages.filter((m: any) => m.text === QUICK_ACK).length === 2, "the second turn's ack");
-    // a line made only of stop words ("ok please stop now") is the person's Stop itself and gets no side reply; one with
-    // more in it is the side writer's to read
     expect((await person("POST", `/api/bots/${created.id}/messages`, { text: "ok please stop now, I'll book it myself" })).status).toBe(202);
-    await waitFor(async () => (await getBot(created.id)).busy === false, "the stop", 15_000);
-    expect((await sideReplies()).at(-1).text).toBe("Okay, I've stopped.");
+    await waitFor(async () => (await sideReplies()).length === 3, "the reply to the longer stop", 15_000);
+    expect((await sideReplies()).at(-1).text).toBe("Okay, I'll leave the booking to you.");
+    expect((await getBot(created.id)).busy).toBe(true);
     writeFileSync(quickFinishGate, "finish");
+    await waitFor(async () => (await getBot(created.id)).busy === false, "the second turn to finish");
+    const second = (await getBot(created.id)).messages.filter((m: any) => m.role === "bot" && m.kind === "text" && m.turnTerminal).at(-1);
+    expect(second.text).toContain("ok please stop now, I'll book it myself");
   }, 60_000);
 
   it("several things at once in one chat: new asks join the running task, a question is answered at once, a correction redirects it, nothing is lost", async () => {
@@ -753,20 +776,79 @@ posixOnly("mid-turn steering e2e", () => {
     await waitFor(async () => (await getBot(created.id)).busy === false, "the turn to finish");
     const bot = await getBot(created.id);
     const finals = bot.messages.filter((m: any) => m.role === "bot" && m.kind === "text" && m.turnTerminal);
-    // one turn did all of it: task A was never stopped, B and C reached it as separate tasks, the correction as a steer
     expect(finals).toHaveLength(1);
     const result = finals[0].text as string;
     expect(result).toContain("reply to: ");
     expect(result).toContain("find me cheap flights to Goa");
-    expect(result).toContain("also find me a hotel in Panjim for those dates");
-    expect(result).toContain("and make me a packing list for the trip");
-    expect(result.match(/separate new task/g)).toHaveLength(2);
-    expect(result).toContain("make the flights one-way");
-    expect(result).toContain("do not reply to it on its own");
-    expect(result).not.toContain("how is it going");
+    for (const text of sends) expect(result).toContain(text);
+    expect(result.match(/you already replied in the chat/g)).toHaveLength(sends.length);
     expect(bot.messages.some((m: any) => m.kind === "activity" && /stopped/i.test(m.tool?.name ?? ""))).toBe(false);
     for (const text of ["find me cheap flights to Goa", ...sends]) expect(bot.messages.filter((m: any) => m.role === "user" && m.text === text)).toHaveLength(1);
   }, 90_000);
+
+  it("a message during a long step never stops it: the quick reply sees the step and its age, and a request reaches the step's turn with that reply marked as said", async () => {
+    rmSync(longRelease, { force: true });
+    const created = (await api("POST", "/api/bots")).body.bot;
+    await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "claudeLong", model: "claude-fake" } });
+    const person = await asPairedPerson();
+    const sideReplies = async () => (await getBot(created.id)).messages.filter((m: any) => m.sideReply).map((m: any) => m.text);
+    const steers = () => (existsSync(longSteers) ? readFileSync(longSteers, "utf8").trim().split("\n").map((line) => JSON.parse(line) as string) : []);
+    try {
+      expect((await person("POST", `/api/bots/${created.id}/messages`, { text: "add New arrivals to the homepage" })).status).toBe(202);
+      await waitFor(async () => (await getBot(created.id)).messages.some((m: any) => m.kind === "activity" && JSON.stringify(m.tool ?? {}).includes("pnpm test")), "the long step");
+      for (const [index, text] of ["how's it going?", "also make the hero button green"].entries()) {
+        expect((await person("POST", `/api/bots/${created.id}/messages`, { text })).status).toBe(202);
+        await waitFor(async () => (await sideReplies()).length === index + 1, `the quick reply to "${text}"`, 15_000);
+      }
+      expect(await sideReplies()).toEqual(["Going well, still running the tests.", "Sure, right after the tests."]);
+      const asked = readFileSync(quickPrompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).prompt as string).find((prompt) => prompt.includes("<<<\nhow's it going?\n>>>"));
+      expect(asked).toMatch(/\n- Running: [^\n]+, for \d+ s\n/);
+      await waitFor(async () => steers().length === 2, "both messages to reach the running turn");
+      const [question, request] = steers();
+      expect(question).toContain("how's it going?");
+      expect(question).toContain('you already replied in the chat: "Going well, still running the tests."');
+      expect(request).toContain("also make the hero button green");
+      expect(request).toContain('you already replied in the chat: "Sure, right after the tests."');
+      expect(request).toContain("say only what is new");
+      expect((await getBot(created.id)).busy).toBe(true);
+    } finally {
+      writeFileSync(longRelease, "release");
+    }
+    await waitFor(async () => (await getBot(created.id)).busy === false, "the turn to finish");
+    const messages = (await getBot(created.id)).messages;
+    expect(new Set(messages.filter((m: any) => m.turnId).map((m: any) => m.turnId)).size).toBe(1);
+    expect(messages.find((m: any) => m.kind === "activity" && JSON.stringify(m.tool ?? {}).includes("pnpm test")).tool.ok).toBe(true);
+    expect(messages.filter((m: any) => m.kind === "activity" && /stopped/i.test(m.tool?.name ?? ""))).toEqual([]);
+    for (const text of ["how's it going?", "also make the hero button green"]) expect(messages.filter((m: any) => m.role === "user" && m.text === text)).toHaveLength(1);
+  }, 60_000);
+
+  it("on an engine that cannot take a message mid-turn, a message during a long step waits for the next turn and the step is never stopped", async () => {
+    rmSync(acpToolGate, { force: true });
+    const created = (await api("POST", "/api/bots")).body.bot;
+    await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "acpLong", model: "fake-model" } });
+    const person = await asPairedPerson();
+    const ASK = "also make the hero button green";
+    const turnsWithAsk = () => (existsSync(`${acpDump}.prompts.jsonl`) ? readFileSync(`${acpDump}.prompts.jsonl`, "utf8").trim().split("\n") : [])
+      .map((line) => JSON.stringify(JSON.parse(line).prompt)).filter((prompt) => prompt.includes(ASK) && !prompt.includes("Write only a quick reply") && !prompt.includes("You write one short chat message"));
+    const stops = async () => (await getBot(created.id)).messages.filter((m: any) => m.kind === "activity" && /stopped|paused/i.test(m.tool?.name ?? ""));
+    try {
+      expect((await person("POST", `/api/bots/${created.id}/messages`, { text: "run the full test suite" })).status).toBe(202);
+      await waitFor(async () => (await getBot(created.id)).messages.some((m: any) => m.kind === "activity" && /sleep/.test(JSON.stringify(m.tool ?? {}))), "the long step");
+      expect((await person("POST", `/api/bots/${created.id}/messages`, { text: ASK })).status).toBe(202);
+      await waitFor(async () => (await getBot(created.id)).messages.some((m: any) => m.sideReply && m.text === "Sure, right after the tests."), "the quick reply", 20_000);
+      expect((await getBot(created.id)).busy).toBe(true);
+      expect(await stops()).toEqual([]);
+      expect(turnsWithAsk()).toEqual([]);
+    } finally {
+      writeFileSync(acpToolGate, "go");
+    }
+    await waitFor(async () => turnsWithAsk().length === 1 && (await getBot(created.id)).busy === false, "the waiting message to run as the next turn", 30_000);
+    const messages = (await getBot(created.id)).messages;
+    expect(new Set(messages.filter((m: any) => m.turnId).map((m: any) => m.turnId)).size).toBe(2);
+    expect(messages.filter((m: any) => m.role === "user" && m.text === ASK)).toHaveLength(1);
+    expect(turnsWithAsk()[0]).toContain('you already replied in the chat: \\"Sure, right after the tests.\\"');
+    expect(await stops()).toEqual([]);
+  }, 60_000);
 
   it("the phone and the desktop sending at the same moment: one turn runs, both lines are kept, nothing is refused", async () => {
     rmSync(quickFinishGate, { force: true });

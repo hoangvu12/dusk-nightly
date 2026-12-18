@@ -6,31 +6,30 @@
   gets a quick reply from a small fast model in a separate call, usually within
   a few seconds, as an ordinary bot message (`sideReply: true`, no `turnId`,
   so no tool chips, receipts or "Worked for" fold). The working line stays
-  below it.
-- The same call decides what happens to the running task:
-  - **answer** (a question or small talk): only the reply; the turn runs on
-    untouched and never sees the question.
-  - **steer** (extra information or a correction): an acknowledgement, and the
-    person's words go into the running turn with a note not to answer them on
-    their own. An engine that cannot take input mid-turn, or a turn that is
-    ending, gets them first in the queue, so its continuation runs them.
-  - **task** (a separate new ask: something else to find, make or check, or a
-    question that needs a lookup): an acknowledgement, and the ask goes into the
-    running turn with a note to do it alongside the first and open each result
-    with which ask it finishes; the first task is never stopped. An engine that
-    cannot take input mid-turn gets it first in the queue, and the reply says it
-    starts once the current task is done. Later quick replies see every ask the
-    turn has taken on.
-  - **stop**: the reply, then the person's own Stop.
-  - **redirect**: the reply, the new ask queued first, then Stop, so it runs next.
+  below it. The turn never pauses or stops for it.
+- The responder sees where the work stands: the ask, the status line, each
+  step still running and for how long, subagents and threads the request
+  started that still run, the steps done, the checklist and what the bot told
+  the person. It only answers, and never decides what happens to the work: a
+  question gets a one-line answer, a detail or correction a short
+  acknowledgement, a new request when it fits in ("Sure, right after the
+  tests."), and a change is left to the work.
+- Every message then reaches the running turn at its next step with a note that
+  quotes the reply as already said, so the turn decides whether it changes the
+  work and says only what is new. An engine that cannot take input mid-turn
+  gets it first in the queue for the next turn. A reply that is ready only after
+  the turn ended is dropped, and the next turn answers the message itself.
+- Side replies stay in the chat but are left out of the history a rebuilt
+  session replays.
 - No quick reply (no writer, an error, a timeout after 12 s, an unreadable
   answer): the message goes into the running turn with a neutral note (take it
   in, or do it as well if it is a separate ask, and keep the earlier task going
-  unless told to stop), or is queued first when the turn cannot take it, with
-  person-first.
+  unless told to stop), or is queued first when the turn cannot take it.
+- Only bare stop words stop the turn (the person's own Stop); anything longer
+  is a message like any other.
 - Never in rooms: room messages keep queueing for the room's next turn and room
   routing picks who answers. Never for apps, teammates, routines, relayed
-  lines, calls, images, an explicit queue or restart choice, a turn waiting on
+  lines, calls, images, slash commands, an explicit Queue or Send now, a turn waiting on
   the person, or with `features.quickUpdates` off (the default; it is on only
   once the person turns on Quick updates while working).
 
@@ -40,7 +39,8 @@ In a one-to-one chat Enter (a tap of Send on a phone) steers by default: the
 line shows in the chat at once as an ordinary user bubble and nothing waits
 above the composer. Ctrl/⌘+Enter (a held Send on a phone) is the explicit
 queue: only that message waits in the card above the composer, until the turn
-ends, on every engine. Settings can swap the two.
+ends, on every engine. Settings can swap the two. The send menu's Send now
+stops the turn and starts over with the message.
 
 | Engine | How a steer reaches the running turn |
 |---|---|
@@ -48,7 +48,7 @@ ends, on every engine. Settings can swap the two.
 | Codex | `turn/steer` on the app-server's live turn |
 | API bots (OpenAI-compatible, OpenRouter, Groq, Cerebras, Mistral, Claude API, xAI, ...) | added to the running loop's messages before its next request |
 | Pi, Muse Code | the engine's own mid-turn input |
-| ACP engines (OpenCode, Gemini, Kimi, Qwen, Copilot, Cursor, Cline, Grok, Droid, Antigravity, Hermes) | no mid-turn input: the quick reply's `steer` stops the turn and carries on with the line; with no quick reply the line is shown at once, runs first after the turn, and person-first stops a tool call it has waited 60 s on |
+| ACP engines (OpenCode, Gemini, Kimi, Qwen, Copilot, Cursor, Cline, Grok, Droid, Antigravity, Hermes) | no mid-turn input: the line is shown at once and runs first after the turn, which is never stopped for it; only a burst into a turn that has said and done nothing yet stops it so one turn takes both lines |
 
 In advanced mode (`features.advancedStopInComposer`, which follows advanced mode
 unless set) the composer's call button is Stop while a turn runs and the call
@@ -88,9 +88,8 @@ FAKE_CLAUDE_TEXT_ROUTES=$PWD/routes.json \
 
 ```json
 {
-  "<<<\nok please stop now": "{\"kind\":\"stop\",\"reply\":\"Okay, I've stopped.\"}",
-  "<<<\nonly direct flights please": "{\"kind\":\"steer\",\"reply\":\"Got it, direct flights only.\"}",
-  "<<<\nare you doing this yourself?": "{\"kind\":\"answer\",\"reply\":\"Yes, I'm doing this myself.\"}"
+  "<<<\nonly direct flights please": "Got it, direct flights only.",
+  "<<<\nare you doing this yourself?": "Yes, I'm doing this myself."
 }
 ```
 
@@ -106,13 +105,13 @@ renderer shows the result over SSE.
 
 Expected, in `GET /api/bots`: the question's row is `steered: true`, a
 `sideReply` bot row follows it within a second and the turn stays busy with its
-next tool call after it; the steer gets its `sideReply` acknowledgement and the
-turn then says the `ifSteered` text; the stop gets its reply, a
+next tool call after it; the correction gets its `sideReply` acknowledgement and
+the turn then says the `ifSteered` text. A bare "stop" gets no reply, a
 `stopped: You stopped this.` row and `busy: false`. The server log has one
-`side reply: answer|steer|stop in THREAD after N ms` line per message.
+`side reply: written in THREAD after N ms` line per message.
 
-The permanent form is the `replies while working` and `several things at once
-in one chat` cases in `server/steer-e2e.test.ts`; routing, timeouts, ordering and who gets a quick
+The permanent form is the `replies while working`, `several things at once in
+one chat` and `long step` cases in `server/steer-e2e.test.ts`; routing, timeouts, ordering and who gets a quick
 reply are in `server/host/side-replies.test.ts`, and the writer choice in
 `server/side-jobs.test.ts`.
 

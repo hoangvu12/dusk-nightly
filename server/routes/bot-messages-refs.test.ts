@@ -122,7 +122,6 @@ describe("POST /api/bots/:id/messages with refs", () => {
       { kind: "document", id: own.id }, { kind: "thread", threadId: other.threadId }, { kind: "file", path: join(root, "quote.txt") },
     ] });
     expect(answer.status, JSON.stringify(answer.body)).toBe(202);
-    // refs alone never make the line an app's: person-first queueing and a typed stop read `app`
     expect(accepted[0]!.app).toBeUndefined();
     expect(accepted[0]!.refs).toEqual([
       { kind: "document", id: own.id, botId: bot.id, label: "Q3 launch plan" },

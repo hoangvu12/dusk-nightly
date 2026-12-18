@@ -1,8 +1,11 @@
 import type { RuntimeEvent } from "../contracts.ts";
 import type { WatchedTurn } from "../turn-watchdog.ts";
-import { ranFor } from "./person-first.ts";
 
 const START_DELAY_MS = 400;
+
+export function ranFor(ms: number): string {
+  return ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`;
+}
 
 export interface SilenceRestartDeps {
   oneOnOneBot(threadId: string): string | null;

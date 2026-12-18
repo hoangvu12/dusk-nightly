@@ -8,7 +8,7 @@ import { enabledSkillFile, installSkill, setSkillEnabled } from "./skills.ts";
 import type { BotRecord, Store } from "./store.ts";
 import { noteTypedSend, typedWords } from "./typed-sends.ts";
 import { workspaceDir } from "./workspace.ts";
-import { blankCode, BUILT_IN_SLASH_COMMANDS, offersSkillCommand, parseSkillCommand, skillCalls, skillMentions } from "../shared/skill-command.ts";
+import { blankCode, BUILT_IN_SLASH_COMMANDS, offersSkillCommand, opensWithCommand, parseSkillCommand, skillCalls, skillMentions } from "../shared/skill-command.ts";
 
 const SKILL = (name: string) =>
   `---\nname: ${name}\ndescription: Writes the weekly standup note.\n---\n\n# Standup\n\nSummarize {input} as three bullets.\n`;
@@ -34,6 +34,15 @@ function botWith(name: string, enabled = true, bot = `slash-bot-${Math.random().
   if (enabled) expect("error" in setSkillEnabled(bot, name, true)).toBe(false);
   return bot;
 }
+
+describe("opensWithCommand", () => {
+  it("is a skill's or the engine's own slash command at the start, never a path or a slash mid-text", () => {
+    expect(opensWithCommand("/standup again")).toBe(true);
+    expect(opensWithCommand("  /compact")).toBe(true);
+    expect(opensWithCommand("see /tmp/notes")).toBe(false);
+    expect(opensWithCommand("/ hi")).toBe(false);
+  });
+});
 
 describe("parseSkillCommand", () => {
   it("reads a leading /name and the request after it", () => {
