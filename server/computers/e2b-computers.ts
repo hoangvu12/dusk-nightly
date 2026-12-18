@@ -15,7 +15,6 @@ export interface E2bComputersDeps {
 
 export function createE2bComputers(deps: E2bComputersDeps) {
   const sandboxes = new Map<string, E2bSandboxes>();
-  const fakeApi = process.env.DUSK_E2B_API_URL;
   const dirOf = (computerId: string) => join(deps.dataDir, "e2b", computerId);
 
   const of = (computerId: string): E2bSandboxes => {
@@ -26,7 +25,6 @@ export function createE2bComputers(deps: E2bComputersDeps) {
         apiKey: () => deps.apiKey(computerId),
         hostFor: (botId) => e2bBotHost(`${E2B_COMPUTER_ALIAS_PREFIX}${computerId}`, botId),
         tags: { duskComputer: computerId },
-        ...(fakeApi ? { endpoints: { apiUrl: fakeApi, sandboxUrl: fakeApi } } : {}),
       });
       found.start();
       sandboxes.set(computerId, found);

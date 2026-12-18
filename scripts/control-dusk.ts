@@ -298,6 +298,7 @@ export function verificationServerArgs(childEnv: NodeJS.ProcessEnv): string[] {
     ...(childEnv.DUSK_TEST_MEMORY_GATE === "1" ? hook("memory-gate-hooks.mjs") : []),
     ...(childEnv.DUSK_TEST_VPS_IDLE_CLOCK === "1" ? hook("vps-idle-clock-hooks.mjs") : []),
     ...(childEnv.DUSK_TEST_LOCAL_BROWSER_GUARD === "1" ? hook("local-browser-guard.mjs") : []),
+    ...(childEnv.DUSK_E2B_API_URL ? hook("e2b-endpoint-hooks.mjs") : []),
     join(ROOT, "server", "index.ts"),
   ];
 }
