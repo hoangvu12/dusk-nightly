@@ -289,6 +289,20 @@ export function parseTriggerRequest(body: unknown, kindOf: (id: string) => "sche
  * `none`: a turn from outside, where nothing confines what it starts, reaches no other bot's automations. */
 export type TriggerReach = "owner" | "managed" | "none";
 
+export function setsUpAutomations(from: RosterMember, target: RosterMember, reach: TriggerReach): boolean {
+  if (target.id === from.id) return true;
+  if (reach === "none") return false;
+  return reach === "owner" ? !target.hidden && peerAllowed({ visibility: from.visibility }, target) : canManage(from, target);
+}
+
+export interface AutomationsElsewhere {
+  forBot: { botId: string; name: string };
+  read(triggerId: string | undefined, includeAddress: boolean): Promise<TriggerListing>;
+  change(request: Record<string, unknown>, fromThreadId: string): Promise<{ status: number; body: Record<string, unknown> }>;
+}
+
+export type TriggerTarget = { forBot?: { botId: string; name: string } } | { status: number; error: string } | AutomationsElsewhere;
+
 export function triggerTarget<T extends RosterMember>(from: T, forBotId: unknown, bot: (id: string) => T | null | undefined, bots?: readonly T[], reach: TriggerReach = "managed"):
   { forBot?: { botId: string; name: string } } | { status: number; error: string } {
   if (forBotId === undefined) return {};
@@ -301,6 +315,6 @@ export function triggerTarget<T extends RosterMember>(from: T, forBotId: unknown
   if (target?.id === from.id) return {};
   if (!target) return { status: 404, error: "no bot with that id: call list_bots and copy the exact id from the result" };
   if (reach === "none") return { status: 403, error: "Only a turn the person started sets up another bot's automations. Tell them what you would set up." };
-  if (reach === "owner" ? target.hidden || !peerAllowed({ visibility: from.visibility }, target) : !canManage(from, target)) return { status: 403, error: "that bot's automations are set up by its Chief, or it is unavailable. You can still hand it the work itself with coordinate_bots, or tell the person what to set up there." };
+  if (!setsUpAutomations(from, target, reach)) return { status: 403, error: "that bot's automations are set up by its Chief, or it is unavailable. You can still hand it the work itself with coordinate_bots, or tell the person what to set up there." };
   return { forBot: { botId: target.id, name: target.name } };
 }

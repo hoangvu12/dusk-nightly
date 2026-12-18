@@ -130,7 +130,10 @@ describe("delete_trigger", () => {
     const { calls, context: ctx } = context();
     const result = await callTool("delete_trigger", { trigger_id: " t-1 ", for_bot_id: "helper" }, ctx);
     expect(result.text).toContain("Applied delete to trigger t-1 (trigger id t-1). It applied at once");
-    expect(calls).toEqual([{ path: "/api/internal/trigger-requests", body: { fromBotId: "scout", fromThreadId: "thread-1", action: "delete", triggerId: "t-1", forBotId: "helper" } }]);
+    expect(calls).toEqual([
+      { path: "/api/internal/trigger-requests", body: { fromBotId: "scout", fromThreadId: "thread-1", action: "delete", triggerId: "t-1", forBotId: "helper" } },
+      { path: "/api/internal/triggers?fromBotId=scout&fromThreadId=thread-1&triggerId=t-1&forBotId=helper" },
+    ]);
   });
 });
 

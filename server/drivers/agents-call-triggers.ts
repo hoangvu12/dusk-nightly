@@ -422,14 +422,26 @@ function closingWords(r: Json, action: string, forOtherBot: boolean): string {
   return "Tell the person in one sentence what will happen.";
 }
 
-function appliedText(r: Json, done: string, action: string, forOtherBot: boolean): ToolCallResult {
+const resultIdOf = (r: Json) => typeof r.resultId === "string" ? r.resultId : jsonRecord(r.result) && typeof r.result.resultId === "string" ? r.result.resultId : "";
+
+async function readBack(id: string, action: string, forBotId: unknown, context: ToolCallContext): Promise<string> {
+  const query = new URLSearchParams({ fromBotId: context.botId, fromThreadId: context.threadId, triggerId: id, ...(typeof forBotId === "string" ? { forBotId } : {}) });
+  const r = await context.client.api(`${LIST_ROUTE}?${query.toString()}`).catch(() => null);
+  if (!r) return "";
+  const at = `Read back at ${typeof r.now === "string" ? r.now : new Date().toISOString()}`;
+  if (!jsonRecord(r.trigger)) return action === "delete" && typeof r.error === "string" && r.error.startsWith("No trigger with that id") ? `\n\n${at}: it is no longer stored.` : `\n\n${at}: ${typeof r.error === "string" ? r.error : "not found"}`;
+  const next = "nextRunAt" in r.trigger ? `; next run ${r.trigger.nextRunAt ?? "none"}` : "";
+  return `\n\n${at}: "${String(r.trigger.name)}" is stored, ${r.trigger.enabled === false ? "paused" : "on"}${next}.`;
+}
+
+function appliedText(r: Json, done: string, action: string, forOtherBot: boolean, stored: string): ToolCallResult {
   const summary = typeof r.summary === "string" && r.summary.trim() ? `\n\n${r.summary.trim()}` : "";
   const detail = typeof r.detail === "string" && r.detail.trim() ? `\n\n${r.detail.trim()}` : "";
-  const id = typeof r.resultId === "string" ? r.resultId : jsonRecord(r.result) && typeof r.result.resultId === "string" ? r.result.resultId : "";
+  const id = resultIdOf(r);
   const attention = r.settlementPending && typeof r.message === "string" ? `\n\nNeeds attention: ${r.message}`
     : jsonRecord(r.result) && typeof r.result.message === "string" ? `\n\nNeeds attention: ${r.result.message}` : "";
   return {
-    text: `${done}${id ? ` (trigger id ${id})` : ""}. It applied at once; the person sees it right here in the chat, with Pause, Edit and Undo.${summary}${detail}${attention}${addressText(r)}\n\nDo not ask for confirmation. ${closingWords(r, action, forOtherBot)}`,
+    text: `${done}${id ? ` (trigger id ${id})` : ""}${typeof r.device === "string" ? ` on ${r.device}` : ""}. It applied at once; the person sees it ${typeof r.where === "string" ? r.where : "right here in the chat"}, with Pause, Edit and Undo.${summary}${detail}${attention}${addressText(r)}${stored}\n\nDo not ask for confirmation. ${closingWords(r, action, forOtherBot)}`,
   };
 }
 
@@ -443,7 +455,9 @@ async function request(body: Json, context: ToolCallContext, done: string): Prom
     return { text: `The trigger change did not apply: ${error}\n\nDo not claim it was applied. Fix what the error says, or tell the person plainly what is missing.`, isError: true };
   }
   if (r.state === "pending") return { text: "Not applied yet: this check runs a command with no AI, so a card in this chat now asks the person to allow it, showing the exact command. It applies once they confirm. Tell them in one sentence and end your turn; do not set it up again." };
-  return appliedText(r, done, String(body.action ?? ""), typeof body.forBotId === "string" && body.forBotId !== context.botId);
+  const action = String(body.action ?? "");
+  const id = typeof body.triggerId === "string" ? body.triggerId : resultIdOf(r);
+  return appliedText(r, done, action, typeof body.forBotId === "string" && body.forBotId !== context.botId, id ? await readBack(id, action, body.forBotId, context) : "");
 }
 
 /** Everything a trigger call may carry beyond the fields it sets. */
@@ -519,10 +533,17 @@ async function listTriggers(args: Json, forBotId: string | undefined, context: T
   const timeZone = typeof r.timeZone === "string" && r.timeZone ? r.timeZone : "local computer timezone";
   const clock = `current time: ${now}; timezone: ${timeZone}`;
   if (typeof r.error === "string") return { text: `${r.error} (${clock})`, isError: true };
+  if (Array.isArray(r.bots)) return { text: `Automations of every bot you set up, on every Device (${clock}):\n${JSON.stringify(r.bots, null, 2)}${unreachableText(r)}` };
   if (r.trigger) return { text: `Trigger (${clock}):\n${JSON.stringify(r.trigger, null, 2)}` };
   const triggers = Array.isArray(r.triggers) ? r.triggers : [];
   if (!triggers.length) return { text: `This bot has no triggers. Current time: ${now}. Timezone: ${timeZone}.${others}` };
   return { text: `This bot's triggers (${clock}):\n${JSON.stringify(triggers, null, 2)}${tidyText(triggers)}${others}` };
+}
+
+function unreachableText(r: Json): string {
+  const missed = Array.isArray(r.unreachable) ? r.unreachable.filter(jsonRecord) : [];
+  const lines = missed.map((one) => `- ${String(one.device)}: ${String(one.error)}`);
+  return (lines.length ? `\n\nunreachable, so its bots' automations are not listed:\n${lines.join("\n")}` : "") + (typeof r.incomplete === "string" ? `\n\nincomplete: ${r.incomplete}` : "");
 }
 
 /** The bot's automations that need tidying, as a line to act on: they are its own, so it acts without asking. */

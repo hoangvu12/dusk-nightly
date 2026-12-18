@@ -2367,7 +2367,7 @@
           },
           "for_bot_id": {
             "type": "string",
-            "description": "list: ANOTHER bot's triggers, from list_bots."
+            "description": "list: ANOTHER bot's triggers (list_bots), or \"all\" across Devices."
           },
           "app": {
             "type": "string",

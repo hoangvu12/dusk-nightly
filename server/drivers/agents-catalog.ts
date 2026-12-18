@@ -662,7 +662,7 @@ const TOOL_DEFINITIONS = [
         action: { type: "string", enum: ["list", "events", "usage"] },
         trigger_id: { type: "string", description: "list: one trigger's details and recent fires." },
         include_address: { type: "boolean", description: "list, with a webhook's or routine's trigger_id: also its private address. For the bot that owns it, or a Chief of Staff." },
-        for_bot_id: { type: "string", description: "list: ANOTHER bot's triggers, from list_bots." },
+        for_bot_id: { type: "string", description: "list: ANOTHER bot's triggers (list_bots), or \"all\" across Devices." },
         app: { type: "string", description: "events: optional app slug, e.g. gmail." },
         search: { type: "string", description: "events: optional words in event names." },
       },

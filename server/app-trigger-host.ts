@@ -1,6 +1,5 @@
 // Wires app-event automations into the server: the manager over the managed connected-apps service, the routes the
 // app and the bot tools use, and the chat receipts. index.ts builds it once and hands it what it needs.
-import type { ServerResponse } from "node:http";
 
 import { botMayWatchApp, type AppEventCatalog } from "../shared/app-triggers.ts";
 import type { ConnectorToolGrant } from "../shared/wire.ts";
@@ -13,7 +12,7 @@ import type { RequestAuth } from "./request-auth.ts";
 import type { RoutineManager } from "./routines.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./routes/table.ts";
 import { routineUsageReport, type UsageReportInput } from "./routine-usage-report.ts";
-import { listTriggers, type triggerTarget } from "./trigger-tools.ts";
+import { listTriggers, type TriggerTarget } from "./trigger-tools.ts";
 import { addressFor, addressRefusal, routineAddress } from "./webhook-address.ts";
 import type { WebhookManager } from "./webhooks.ts";
 import type { JsonValue } from "./schema.ts";
@@ -56,7 +55,8 @@ export interface InternalTriggerContext {
   /** A run a webhook or app event started, or work one handed on. */
   outsideDriven: () => boolean;
   canCommit: () => boolean;
-  triggerTarget: (forBotId: unknown) => Promise<ReturnType<typeof triggerTarget>>;
+  triggerTarget: (forBotId: unknown) => Promise<TriggerTarget>;
+  everywhere: () => Promise<Record<string, unknown>>;
 }
 
 const GUEST_REFUSAL = "Only the Cloud's owner can make a bot watch their connected apps. Tell the person to ask from their own conversation.";
@@ -168,6 +168,11 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
     }
   };
 
+  const listingOf = (botId: string, triggerId?: string) => listTriggers({
+    botId, triggerId, routines: deps.routines().listRoutines(),
+    webhooks: deps.webhooks.list(), appTriggers: manager.list(), runs: deps.routines().listRuns(), timeZone: deps.timeZone(), now: Date.now(),
+  });
+
   /** The bot's side: trigger_info list and events, for the bot whose turn holds the capability. */
   const internalRoutes = (context: InternalTriggerContext): RouteHandler => async ({ res, url, path, method, json }: RouteContext) => {
     if (method !== "GET" || (path !== "/api/internal/triggers" && path !== "/api/internal/trigger-events" && path !== "/api/internal/trigger-usage")) return PASS;
@@ -196,15 +201,17 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
         return json(res, 200, { error: `The events could not be listed: ${error instanceof Error ? error.message : String(error)}` });
       }
     }
-    const target = await context.triggerTarget(url.searchParams.get("forBotId") ?? undefined);
+    const forBotId = url.searchParams.get("forBotId") ?? undefined;
+    if (forBotId === "all") return json(res, 200, await context.everywhere());
+    const target = await context.triggerTarget(forBotId);
     if ("error" in target) return json(res, target.status, { error: target.error });
+    const triggerId = url.searchParams.get("triggerId") ?? undefined;
+    const includeAddress = url.searchParams.get("includeAddress") === "1";
+    if ("read" in target) return json(res, 200, await target.read(triggerId, includeAddress));
     const ownerId = target.forBot?.botId ?? context.from.id;
-    const listing = listTriggers({
-      botId: ownerId, triggerId: url.searchParams.get("triggerId") ?? undefined, routines: deps.routines().listRoutines(),
-      webhooks: deps.webhooks.list(), appTriggers: manager.list(), runs: deps.routines().listRuns(), timeZone: deps.timeZone(), now: Date.now(),
-    });
+    const listing = listingOf(ownerId, triggerId);
     const shown = listing.trigger;
-    if (url.searchParams.get("includeAddress") !== "1" || !shown) return json(res, 200, listing);
+    if (!includeAddress || !shown) return json(res, 200, listing);
     if (shown.kind === "app_event") return json(res, 200, { ...listing, trigger: { ...shown, addressRefused: "An app-event automation has no address; a webhook or a routine does." } });
     const owner = deps.store.bot(ownerId);
     if (!owner) return json(res, 200, listing);
@@ -224,28 +231,28 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
   };
 
   /** trigger create (when=app_event) and every change to one: applies at once and leaves the receipt card. */
-  async function submit(res: ServerResponse, json: RouteContext["json"], input: InternalTriggerContext & {
+  async function apply(input: Pick<InternalTriggerContext, "from" | "threadId" | "guestDriven" | "canCommit"> & {
     operation: { action: string; trigger?: unknown; triggerId?: string; changes?: unknown };
     forBot?: { botId: string; name: string };
     sender?: { botId: string; name: string; color: string };
     /** run_now: the bot's sample event, run through the real steps. */
     payload?: JsonValue;
-  }): Promise<void> {
+  }): Promise<{ status: number; body: Record<string, unknown> }> {
     // Its events would stream the owner's app data into a conversation someone else drives.
-    if (input.guestDriven) return json(res, 403, { error: GUEST_REFUSAL });
+    if (input.guestDriven) return { status: 403, body: { error: GUEST_REFUSAL } };
     const owner = deps.store.bot(input.forBot?.botId ?? input.from.id);
     const app = input.operation.action === "create" && input.operation.trigger && typeof input.operation.trigger === "object"
       ? String((input.operation.trigger as { app?: unknown }).app ?? "").toLowerCase() : "";
     if (owner && app && !botMayWatchApp(owner, app)) {
-      return json(res, 403, { error: `${owner.name} has not been given access to ${appLabel(app)}. Ask the person to allow it under the bot's Access settings; do not retry until they have.` });
+      return { status: 403, body: { error: `${owner.name} has not been given access to ${appLabel(app)}. Ask the person to allow it under the bot's Access settings; do not retry until they have.` } };
     }
     try {
       const applied = await requests.submit({ botId: input.from.id, threadId: input.threadId, operation: { ...input.operation, forBot: input.forBot }, from: input.sender, canCommit: input.canCommit, ...(input.payload !== undefined ? { payload: input.payload } : {}) });
       deps.audit({ threadId: input.threadId, requestId: applied.requestId, botId: input.from.id, botName: input.from.name,
         tool: applied.action === "create" ? "create_trigger" : "manage_trigger", summary: applied.summary });
-      return json(res, 201, applied);
+      return { status: 201, body: { ...applied } };
     } catch (error) {
-      return json(res, status(error), { error: error instanceof Error ? error.message : String(error) });
+      return { status: status(error), body: { error: error instanceof Error ? error.message : String(error) } };
     }
   }
 
@@ -253,7 +260,8 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
     manager,
     routes,
     internalRoutes,
-    submit,
+    apply,
+    listing: listingOf,
     undo: (args: { botId: string; threadId: string; requestId: string }) => requests.undo(args),
     isApp: (id: string) => manager.get(id) !== null,
     start: () => manager.start(),

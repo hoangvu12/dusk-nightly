@@ -331,21 +331,20 @@ describe("createAppTriggerHost", () => {
       audit: () => {},
     });
     const answers: Array<{ status: number; body: any }> = [];
-    const json = ((_res: unknown, status: number, body: unknown) => { answers.push({ status, body }); }) as never;
     const operation = { action: "create", trigger: { name: "Acme", instructions: "Draft a reply.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE", filter: { from: "acme.com" } } };
-    const context = (from: any, guestDriven = false) => ({ from, threadId: "thread-1", ownsThread: () => true, guestDriven, outsideDriven: () => false, canCommit: () => true, triggerTarget: async () => ({}) });
-    await host.submit({} as never, json, { ...context(bots.scout, true), operation });
+    const context = (from: any, guestDriven = false) => ({ from, threadId: "thread-1", ownsThread: () => true, guestDriven, outsideDriven: () => false, canCommit: () => true });
+    answers.push(await host.apply({ ...context(bots.scout, true), operation }));
     expect(answers.at(-1)).toMatchObject({ status: 403, body: { error: expect.stringContaining("Only the Cloud's owner") } });
-    await host.submit({} as never, json, { ...context(bots.narrow), operation });
+    answers.push(await host.apply({ ...context(bots.narrow), operation }));
     expect(answers.at(-1)).toMatchObject({ status: 403, body: { error: expect.stringContaining("Narrow has not been given access to Gmail") } });
     expect(host.manager.list()).toEqual([]);
-    await host.submit({} as never, json, { ...context(bots.scout), operation });
+    answers.push(await host.apply({ ...context(bots.scout), operation }));
     expect(answers.at(-1)).toMatchObject({ status: 201, body: { state: "applied", action: "create" } });
     const card = messages.get("thread-1")!.at(-1)!.card;
     expect(card).toMatchObject({ autoApplied: true, answered: "allow", tool: "create_trigger", appTriggerRequest: { operation: { action: "create" } } });
     expect(card.subtitle).toBe("When an email arrives in Gmail (sales) from acme.com (it checks every 15 minutes), Scout follows: Draft a reply.");
     const id = card.appTriggerRequest.resultId as string;
-    await host.submit({} as never, json, { ...context(bots.scout), operation: { action: "update", triggerId: id, changes: { filter: { from: "globex.com" } } } });
+    answers.push(await host.apply({ ...context(bots.scout), operation: { action: "update", triggerId: id, changes: { filter: { from: "globex.com" } } } }));
     const updateCard = messages.get("thread-1")!.at(-1)!.card;
     expect(host.manager.get(id)?.config).toEqual({ query: "from:globex.com" });
     // An event arriving later does not count as a change, so Undo still applies.

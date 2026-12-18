@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { runControlDusk } from "../scripts/control-dusk.ts";
-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 
 const POLL = { timeout: 60_000, interval: 250 };
 const FAKE_CLAUDE = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-claude-cli.ts");
@@ -82,10 +82,43 @@ describe("list_bots and get_bot read each bot from the Device it runs on", () =>
     expect(listed!.text).not.toContain("incomplete:");
   }, 120_000);
 
-  it("says a bot on another Device runs there when asked for its automations", async () => {
-    const [info] = await leadSays("Courier's automations 7d1e", [{ tool: "trigger_info", arguments: { for_bot_id: courier.id }, anyOutcome: true }]);
-    expect(info!.text).toContain("Courier runs on device-b; automations there aren't reachable yet.");
+  it("sets up and pauses an automation of a bot on another Device on that Device, and each receipt reads it back from there", async () => {
+    const [created] = await leadSays("Courier's parcel check 7d1e", [{ tool: "trigger", arguments: {
+      action: "create", when: "schedule", for_bot_id: courier.id, name: "Parcel check", instructions: "Check the parcel queue.", schedule: { type: "daily", time: "09:00" },
+    } }]);
+    expect(created).toMatchObject({ error: false, text: expect.stringContaining(`on device-b. It applied at once; the person sees it in Courier's chat "@Lead · work"`) });
+    expect(created!.text).toMatch(/Read back at \S+: "Parcel check" is stored, on; next run \d{4}-\d\d-\d\dT/);
+    const id = created!.text.match(/trigger id ([\w-]+)/)![1]!;
+    const routinesOn = async (server: LinkedServer) => (await api(server, "GET", "/api/routines")).body.routines as Array<{ id: string; botId: string; enabled: boolean }>;
+    expect((await routinesOn(deviceB)).find((one) => one.id === id)).toMatchObject({ botId: courier.id, enabled: true });
+    expect((await routinesOn(deviceA)).some((one) => one.id === id)).toBe(false);
+
+    const [paused, listed] = await leadSays("Pause Courier's parcel check 4e2a", [
+      { tool: "trigger", arguments: { action: "pause", trigger_id: id, for_bot_id: courier.id } },
+      { tool: "trigger_info", arguments: { action: "list", for_bot_id: courier.id } },
+    ]);
+    expect(paused!.text).toMatch(/Read back at \S+: "Parcel check" is stored, paused; next run none\./);
+    expect((await routinesOn(deviceB)).find((one) => one.id === id)?.enabled).toBe(false);
+    expect(listed).toMatchObject({ error: false, text: expect.stringContaining(`"id": "${id}"`) });
+    expect(listed!.text).toContain('"enabled": false');
   }, 120_000);
+
+  it("lists every bot's automations on every Device, and names a Device that is offline with when it was last seen", async () => {
+    const [online] = await leadSays("Everyone's automations 3c9b", [{ tool: "trigger_info", arguments: { action: "list", for_bot_id: "all" } }]);
+    expect(online!.text).toContain('"bot": "Courier"');
+    expect(online!.text).toContain('"name": "Parcel check"');
+    expect(online!.text).not.toContain("unreachable");
+    await deviceB.stop();
+    try {
+      const [offline] = await leadSays("Everyone's automations now 8f2d", [{ tool: "trigger_info", arguments: { action: "list", for_bot_id: "all" } }]);
+      expect(offline!.text).toContain('"bot": "Lead"');
+      expect(offline!.text).not.toContain('"bot": "Courier"');
+      expect(offline!.text).toContain("unreachable, so its bots' automations are not listed:");
+      expect(offline!.text).toMatch(recentlyOfflineError("device-b", "."));
+    } finally {
+      await deviceB.start();
+    }
+  }, 180_000);
 
   it("with Home stopped, lists the bots of the Devices that answer, live, says the list is incomplete, and says why work can't be sent", async () => {
     await homeC.stop();

@@ -206,13 +206,7 @@ export function createBotDirectory(deps: BotDirectoryDeps) {
         return { error: `${member.name} runs on ${member.device}, but Home can't be reached, so nothing was sent. Tell the person; it can be sent once Home answers.` };
       };
     },
-    async automationsElsewhere(from: RosterMember, raw: unknown): Promise<string | null> {
-      if (typeof raw !== "string" || !raw.trim()) return null;
-      const members = reachablePeers((await directory(false)).members, from).filter((bot) => bot.owner !== link.id);
-      const resolved = resolveTeammate(members, from, raw.trim());
-      const member = "id" in resolved ? members.find((bot) => bot.id === resolved.id) : undefined;
-      return member ? `${member.name} runs on ${member.device}; automations there aren't reachable yet. Hand it the work with coordinate_bots, or tell the person to set it up there.` : null;
-    },
+    members: () => directory(false),
     internalRoutes(from: BotRecord): RouteHandler {
       return async ({ res, url, path, method, json }) => {
         if (method !== "GET") return PASS;
