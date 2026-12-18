@@ -80,7 +80,7 @@ export interface SkillCurator {
   /** The person switched an archived skill back on: it comes back pinned. */
   restore(botId: string, name: string): void;
   /** Moves the clocks forward and says which skills to switch off; the caller switches them off. */
-  curate(botId: string, skills: readonly CuratedSkill[]): CuratePlan;
+  curate(botId: string, skills: readonly CuratedSkill[], keepClocksOf?: readonly string[]): CuratePlan;
   dropBot(botId: string): void;
 }
 
@@ -174,13 +174,14 @@ export function createSkillCurator(options: { statePath: string; now?: () => num
       own[name] = fresh(own[name], true);
       save();
     },
-    curate(botId, skills) {
+    curate(botId, skills, keepClocksOf = []) {
       const own = clocks(botId);
       const plan: CuratePlan = { archive: [], restored: [] };
       const present = new Map(skills.map((skill) => [skill.name, skill]));
+      const kept = new Set(keepClocksOf);
       let changed = false;
       for (const name of Object.keys(own)) {
-        if (present.has(name)) continue;
+        if (present.has(name) || kept.has(name)) continue;
         delete own[name];
         changed = true;
       }

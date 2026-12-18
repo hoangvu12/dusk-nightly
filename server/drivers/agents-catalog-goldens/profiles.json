@@ -1,7 +1,7 @@
 {
   "default": {
-    "bytes": 90023,
-    "sha256": "d66ff7232776df06e9c8ccccfda5caf7789961b273a833d4ee71decb10057d08",
+    "bytes": 90118,
+    "sha256": "00d389d31d3794583e30c125a43e53b60381816baef2fe049212c4759f676d40",
     "tools": [
       "set_status",
       "send_message",
@@ -73,12 +73,13 @@
       "background_job",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "mcp_server"
     ]
   },
   "voice": {
-    "bytes": 90801,
-    "sha256": "241cd58aeffd3bfa287fd10e8c4cda66206d75bcba88b61c712f134622c77311",
+    "bytes": 90896,
+    "sha256": "a613980a98b48487021b98a3197821a46fd4becc0c0c385505a3b56ba4c61013",
     "tools": [
       "set_status",
       "send_message",
@@ -151,12 +152,13 @@
       "background_job",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "mcp_server"
     ]
   },
   "skills": {
-    "bytes": 93259,
-    "sha256": "abac0917bccf8b05c2d0c6990ec03ef2078434580023811e9c6cb52566ad3b1e",
+    "bytes": 93354,
+    "sha256": "f621c08d76522ef65f5324b226c62dbedf231ad6ade5353d8e738e1c9ce6c684",
     "tools": [
       "set_status",
       "send_message",
@@ -228,14 +230,15 @@
       "background_job",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "skills_list",
       "skill_manage",
       "mcp_server"
     ]
   },
   "skills+voice": {
-    "bytes": 94037,
-    "sha256": "acc814aadd7f71fdff2fe33d587d36fae75aa10c9cc6ee5ea2c94f1cf54fbc97",
+    "bytes": 94132,
+    "sha256": "613456f37b23ba5786214ce3805feb4d009256eaaa1f7ddcb76df8ebb8a336a0",
     "tools": [
       "set_status",
       "send_message",
@@ -308,14 +311,15 @@
       "background_job",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "skills_list",
       "skill_manage",
       "mcp_server"
     ]
   },
   "non-chief": {
-    "bytes": 81742,
-    "sha256": "cb38df94569faa5849ad3afd3a8fa19d09f3e102d930600658f7d97a34005a73",
+    "bytes": 81837,
+    "sha256": "a8f66f2a746fabd00ced9229bb7ef47d86514f8c09253cc1ba6bb88b6a703183",
     "tools": [
       "set_status",
       "send_message",
@@ -382,12 +386,13 @@
       "background_job",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "mcp_server"
     ]
   },
   "voice+non-chief": {
-    "bytes": 82520,
-    "sha256": "7765c976ddb2be19cf65d3f4f5918421191d4b533db6dee7cc9105810c7e2f38",
+    "bytes": 82615,
+    "sha256": "0599b9f01d25f4a4e3e5854752e5015827187ebb242f8e832edd63ef290e1aff",
     "tools": [
       "set_status",
       "send_message",
@@ -455,12 +460,13 @@
       "background_job",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "mcp_server"
     ]
   },
   "skills+non-chief": {
-    "bytes": 84978,
-    "sha256": "4cf71d26034552e78be9b8524d39252a8bc39b156c2a06c06407fb560b682fb5",
+    "bytes": 85073,
+    "sha256": "f78a6e5b4077dbc53e3cf8a84346c4a1a08afc3768025d18867b2af746e873e2",
     "tools": [
       "set_status",
       "send_message",
@@ -527,14 +533,15 @@
       "background_job",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "skills_list",
       "skill_manage",
       "mcp_server"
     ]
   },
   "skills+voice+non-chief": {
-    "bytes": 85756,
-    "sha256": "d07824d4869753b60726cba66add7215a5efa72ff54483b38326886ea92240cc",
+    "bytes": 85851,
+    "sha256": "bacb187838895df37b0b41233d325efced8dfa311a0a24ee52167b2cdf8975ae",
     "tools": [
       "set_status",
       "send_message",
@@ -602,14 +609,15 @@
       "background_job",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "skills_list",
       "skill_manage",
       "mcp_server"
     ]
   },
   "skills+voice+cloud-home": {
-    "bytes": 92929,
-    "sha256": "f8b1607458110f9079d79cea8e2d0e3eeca9fc8979cb22b573f506b68b5cb408",
+    "bytes": 93024,
+    "sha256": "793bee08286f48794d42459c158490a3c9042f963be2686172a872b86468ec19",
     "tools": [
       "set_status",
       "send_message",
@@ -681,14 +689,15 @@
       "background_job",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "skills_list",
       "skill_manage",
       "mcp_server"
     ]
   },
   "skills+voice+non-chief+cloud-home": {
-    "bytes": 84648,
-    "sha256": "8fae8f41eda6a6f7fe8d948b94fe79729b6858bde6377a3aa840e0a5a9727381",
+    "bytes": 84743,
+    "sha256": "5ce49e99dc3f5874f13cc768d72de87322e50243a1215abec33fa98fe2196923",
     "tools": [
       "set_status",
       "send_message",
@@ -755,103 +764,15 @@
       "background_job",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "skills_list",
       "skill_manage",
       "mcp_server"
     ]
   },
   "skills+voice+x": {
-    "bytes": 102906,
-    "sha256": "19a3d5c253b588ec89c0bb751587a44159e5ca0232fcee0b3f3417e1776f5c0d",
-    "tools": [
-      "set_status",
-      "send_message",
-      "tool_result_read",
-      "list_room_targets",
-      "coordinate_bots",
-      "submit_output",
-      "assignment_status",
-      "assignment_control",
-      "list_bots",
-      "usage_limits",
-      "checklist",
-      "react",
-      "create_document",
-      "update_document",
-      "list_documents",
-      "create_artifact",
-      "update_artifact",
-      "list_artifacts",
-      "share_artifact",
-      "list_rooms",
-      "select_computer",
-      "list_threads",
-      "close_thread",
-      "start_thread",
-      "message_thread",
-      "read_thread",
-      "stop_thread",
-      "list_engines",
-      "list_models",
-      "vm_exec",
-      "attach_file",
-      "show_widget",
-      "show_html",
-      "publish_page",
-      "unpublish_page",
-      "show_ui",
-      "confirm_purchase",
-      "show_products",
-      "post_to_room",
-      "create_bot",
-      "list_team_setup",
-      "list_team_library",
-      "propose_team_setup",
-      "propose_bot_deletion",
-      "manage_room",
-      "request_credential",
-      "use_secret",
-      "request_sign_in",
-      "fill_login",
-      "send_voice_note",
-      "web_search_many",
-      "x_search",
-      "research_search",
-      "research_endpoint",
-      "research_call",
-      "decide",
-      "extract",
-      "message_person",
-      "report_bug",
-      "app_settings",
-      "manage_dusk",
-      "dusk_action",
-      "manage_bot_skills",
-      "connect_ai_key",
-      "chat_app_bots",
-      "list_devices",
-      "run_command",
-      "memory_update",
-      "retry_thread",
-      "memory_log",
-      "session_search",
-      "trigger_info",
-      "trigger",
-      "delete_trigger",
-      "wait_until",
-      "list_waits",
-      "cancel_wait",
-      "background_job",
-      "propose_profile",
-      "propose_model",
-      "skills_list",
-      "skill_manage",
-      "mcp_server"
-    ]
-  },
-  "skills+voice+x+team": {
-    "bytes": 103322,
-    "sha256": "8fe83f2e3c6cd206950c7be84916ce4249f9c82bcf5bb369469866f11eb9fbd1",
+    "bytes": 103001,
+    "sha256": "c6fe866f08d6415b4f48139765f7fd0d149c2075e95640ea551f34ba93bd7d31",
     "tools": [
       "set_status",
       "send_message",
@@ -939,9 +860,9 @@
       "mcp_server"
     ]
   },
-  "skills+skill-reader": {
-    "bytes": 93675,
-    "sha256": "65903cbfc0a7c75f6c26d47fc8fc57c9ba4e6bff02a8c5d551ca9f6761feffcd",
+  "skills+voice+x+team": {
+    "bytes": 103001,
+    "sha256": "c6fe866f08d6415b4f48139765f7fd0d149c2075e95640ea551f34ba93bd7d31",
     "tools": [
       "set_status",
       "send_message",
@@ -958,6 +879,10 @@
       "create_document",
       "update_document",
       "list_documents",
+      "create_artifact",
+      "update_artifact",
+      "list_artifacts",
+      "share_artifact",
       "list_rooms",
       "select_computer",
       "list_threads",
@@ -988,6 +913,12 @@
       "use_secret",
       "request_sign_in",
       "fill_login",
+      "send_voice_note",
+      "web_search_many",
+      "x_search",
+      "research_search",
+      "research_endpoint",
+      "research_call",
       "decide",
       "extract",
       "message_person",
@@ -1020,8 +951,8 @@
     ]
   },
   "default+legacy-switches": {
-    "bytes": 90023,
-    "sha256": "d66ff7232776df06e9c8ccccfda5caf7789961b273a833d4ee71decb10057d08",
+    "bytes": 90118,
+    "sha256": "00d389d31d3794583e30c125a43e53b60381816baef2fe049212c4759f676d40",
     "tools": [
       "set_status",
       "send_message",
@@ -1093,12 +1024,13 @@
       "background_job",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "mcp_server"
     ]
   },
   "default+dusk": {
-    "bytes": 90674,
-    "sha256": "16fc283643da241e178acbfcae5887e15ec9b3f9a2d2b1f078ac6b48c9ad58de",
+    "bytes": 90769,
+    "sha256": "6c8ef3b6ee2093091a7e211a8d63ea580cfca27af8bc9a80b95c767d72a5c82d",
     "tools": [
       "set_status",
       "send_message",
@@ -1170,14 +1102,15 @@
       "background_job",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "mcp_server",
       "list_unread_notifications",
       "mark_notifications_read"
     ]
   },
   "skills+voice+dusk": {
-    "bytes": 94688,
-    "sha256": "9805e81e429b8104318b10adae982cacd3dbb9ea41b51b1db0b2c68aae4a7732",
+    "bytes": 94783,
+    "sha256": "2cff9e99c5cf94cb6a027b49cf2fad2fc7a8d7d73e9fa03a466ce4d44c48aafe",
     "tools": [
       "set_status",
       "send_message",
@@ -1250,6 +1183,7 @@
       "background_job",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "skills_list",
       "skill_manage",
       "mcp_server",
@@ -1258,8 +1192,8 @@
     ]
   },
   "default+no-computer-pick": {
-    "bytes": 88582,
-    "sha256": "317094d3d2bf6ec2cac04b124f575752abf85f6a6d68885cfff0cf53e9584c37",
+    "bytes": 88677,
+    "sha256": "ed1f76a898823483401e90c8b7e7e820b87f30776957aa6fa904d0e89ebf36bd",
     "tools": [
       "set_status",
       "send_message",
@@ -1330,12 +1264,13 @@
       "background_job",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "mcp_server"
     ]
   },
   "default+room": {
-    "bytes": 73556,
-    "sha256": "ddfa3a831069cc7faa8516b3c94216aba15fa5c71ca863daf57135c50e5d563b",
+    "bytes": 73651,
+    "sha256": "9bb983ef831b468e2b6bfb6f1ef9673b1949d01cb6455c8f5055fd1c09ba26fb",
     "tools": [
       "set_status",
       "send_message",
@@ -1393,12 +1328,13 @@
       "delete_trigger",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "mcp_server"
     ]
   },
   "non-chief+room": {
-    "bytes": 65275,
-    "sha256": "7ab6d155a71421bc53a81de955168ff2774c39a28f49bc5b47801376f65efd73",
+    "bytes": 65370,
+    "sha256": "6aa70ab5a1103a80fa80d41cc48d505573f119559c7554200c8633c575cbb3c6",
     "tools": [
       "set_status",
       "send_message",
@@ -1451,6 +1387,7 @@
       "delete_trigger",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "mcp_server"
     ]
   }

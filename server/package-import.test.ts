@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -236,6 +237,23 @@ describe("importing a whole team", () => {
       [false, { type: "cron", expression: "44 8 * * 1-5", timeZone: "Asia/Tokyo" }],
       [false, { type: "cron", expression: "0 9 * * *", timeZone: "Asia/Tokyo" }],
     ]);
+  });
+
+  it("starts the bots it adds with only their own skills: this computer's stay off for them and on for a bot already here", async () => {
+    const app = await installation();
+    const imported = await import("./imported-skills.ts");
+    const text = "---\nname: csv-tools\ndescription: Cleans CSV files.\n---\n\nSteps.\n";
+    const root = join(home, ".codex", "skills");
+    imported.storeImportedSkills([{ name: "csv-tools", skillMd: text, files: [], entry: {
+      description: "Cleans CSV files.", source: "codex", root, origin: join(root, "csv-tools"), label: "~/.codex/skills/csv-tools",
+      sha256: createHash("sha256").update(text).digest("hex"), warnings: [] } }]);
+    const already = app.store.createBot({ name: "Here" });
+    const result = app.importer.importPackageDocument(app.parsePackageDocument(fixture("full-team.v2.json")), { trust: "file", mode: "add" }, app.deps);
+    if (result.alreadyAdded) throw new Error("unexpected");
+    const on = (botId: string) => imported.importedSkillListings(botId, new Set()).find((skill) => skill.name === "csv-tools")?.enabled;
+    expect(on(already.id)).toBe(true);
+    expect(result.bots.length).toBeGreaterThan(0);
+    for (const bot of result.bots) expect(on(bot.id), bot.name).toBe(false);
   });
 
   it("switches skills on and stamps provenance only for the organization channel, once", async () => {

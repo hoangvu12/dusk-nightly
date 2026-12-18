@@ -4,7 +4,7 @@ import type { SkillsLibrarySkillWire } from "../../shared/wire.ts";
 import type { AppConfig } from "../config.ts";
 import { readImportedSkills, setImportedSkillEnabled } from "../imported-skills.ts";
 import { botSkillTemplateSchema } from "../new-bot-defaults.ts";
-import { skillsOffFor } from "../skill-choices.ts";
+import { choiceOff, readSkillChoices } from "../skill-choices.ts";
 import { fetchSkillFromSource } from "../skill-fetch.ts";
 import { installLibrarySkill, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillEveryBot, setLibrarySkillReviewState, skillsLibraryEnabled } from "../skill-library.ts";
 import {
@@ -133,7 +133,10 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
           ...(listing.compatibility ? { compatibility: listing.compatibility } : {}),
           warnings: listing.warnings,
           assignedBots: store.bots
-            .filter((bot) => (index[listing.name]?.everyBot === true || bot.assignedSkills?.includes(listing.name)) && !skillsOffFor(bot.id).has(listing.name))
+            .filter((bot) => {
+              const assigned = bot.assignedSkills?.includes(listing.name) === true;
+              return (index[listing.name]?.everyBot === true || assigned) && !choiceOff(readSkillChoices(bot.id), listing.name, assigned);
+            })
             .map((bot) => ({ id: bot.id, name: bot.name })),
         }))
         .sort((a, b) => a.name.localeCompare(b.name));

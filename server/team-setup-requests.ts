@@ -93,6 +93,7 @@ interface Options {
   ownsThread(botId: string, threadId: string): boolean;
   /** `request` only for a reviewed deletion; Undo of a creation deletes without one. */
   deleteBot(botId: string, revalidate: () => void, request?: TeamSetupRequest): Promise<void>;
+  onBotCreated?(botId: string): void;
 }
 
 /** What a bot that is not a Chief may do when its person asks it for a new bot: make exactly that one, in its own
@@ -344,7 +345,9 @@ export class TeamSetupRequestService {
           if (target) await this.options.prepareChange?.(target, operation.fields, { botId: request.botId, threadId: request.threadId });
         }
         revalidate();
-        return this.options.store.applyTeamSetup(request);
+        const result = this.options.store.applyTeamSetup(request);
+        for (const bot of result.bots) if (bot.action === "created") this.options.onBotCreated?.(bot.id);
+        return result;
       }
       await this.options.deleteBot(request.deletion.botId, revalidate, request);
       return { state: "applied", bots: [{ id: request.deletion.botId, name: request.deletion.name, action: "deleted" }], newTeams: [] };

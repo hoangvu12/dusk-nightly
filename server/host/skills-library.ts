@@ -8,9 +8,10 @@ import { DATA_DIR, type AppConfig } from "../config.ts";
 import { appendDecision } from "../decision-log.ts";
 import { UNDO_STALE, type DirectApply } from "../direct-apply.ts";
 import {
-  importedSkillListings, importedSkillsFor, importedSkillsPrompt, nativeSkillFolders, readImportedSkillFile, readImportedSkills, setImportedSkillEnabled,
-  type ImportedSkillView, type SkillTurnEngine,
+  IMPORTED_SKILLS_DIR, importedSkillListings, importedSkillsFor, importedSkillsPrompt, nativeSkillFolders, readImportedSkillFile, readImportedSkills,
+  setImportedSkillEnabled, type ImportedSkillView, type SkillTurnEngine,
 } from "../imported-skills.ts";
+import { bm25Ranker } from "../mcp-directory.ts";
 import { nativeSkillListing, nativeSkills, readNativeSkillFile } from "../native-skills.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { librarySkillDirectory, skillsLibraryRoot, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, skillsLibraryEnabled } from "../skill-library.ts";
@@ -25,10 +26,12 @@ import {
   updateSharedLearnedSkill,
   type ShareBot,
 } from "../skill-share.ts";
-import { setSkillOff, skillsOffFor } from "../skill-choices.ts";
+import { setSkillOff, borrowedSkillOffFor } from "../skill-choices.ts";
 import { skillCurator } from "../skill-curator.ts";
+import { skillIndexBlock } from "../skill-index.ts";
 import { enabledSkillFiles, listSkills, readSkillFile, readSkillReferences, resolveBotSkills, setSkillEnabled, skillsSystemPrompt, type SkillListing } from "../skills.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
+import { threadSkills } from "../thread-skills.ts";
 import { typedWords } from "../typed-sends.ts";
 import { supportsWorkspaceFiles, TASK_WORKSPACES_DIR } from "../workspace.ts";
 
@@ -76,6 +79,21 @@ export interface TurnShareNote {
 
 const NO_TURN_NOTE: TurnShareNote = { text: "", after: (dispatch) => dispatch };
 
+interface ReadableSkill {
+  name: string;
+  description: string;
+  on: boolean;
+  native: boolean;
+  folder?: string;
+  text(): string | null;
+}
+
+const POOL_MATCHES_MAX = 8;
+
+const approvedOrClean = (skill: SkillListing) => skill.enabled || !skill.warnings.length;
+/** The engine loads its own skills itself once the bot's switch for them is lifted. */
+const addedForThread = (skill: ReadableSkill) => !skill.on && !skill.native;
+
 export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   const { store, cfg } = deps;
   const mode = () => shareLearnedSkillsMode(cfg);
@@ -87,10 +105,10 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     const own = ownSkills(bot);
     const listed = [...own, ...importedSkillListings(bot.id, new Set(own.map((skill) => skill.name)))];
     const names = new Set(listed.map((skill) => skill.name));
-    const off = skillsOffFor(bot.id);
+    const off = borrowedSkillOffFor(bot.id);
     const perBot = deps.instanceOf?.(bot.modelSelection.instanceId)?.driverKind === "claudeAgent";
     return [...listed, ...nativesFor(bot, threadId).filter((skill) => !names.has(skill.name))
-      .map((skill) => nativeSkillListing(skill, !perBot ? "engine-wide" : off.has(skill.name) ? "off" : "on"))];
+      .map((skill) => nativeSkillListing(skill, !perBot ? "engine-wide" : off(skill.name) ? "off" : "on"))];
   };
   const readBotSkillFile = (bot: BotRecord, name: string): string | null => {
     const own = readSkillFile(bot.id, name);
@@ -182,6 +200,51 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   };
 
   const readingFor = (instance: TurnInstance | undefined): SkillReading => (instance && !supportsWorkspaceFiles(instance.driverKind) ? "tool" : "files");
+
+  const readableSkills = (bot: BotRecord, threadId = bot.threadId): ReadableSkill[] => {
+    const listed: ListedSkill[] = listBotSkills(bot, threadId);
+    const own = new Set(listSkills(bot.id).map((skill) => skill.name));
+    const approved = new Map((skillsLibraryEnabled(cfg) ? listLibrarySkills() : []).filter((skill) => skill.enabled).map((skill) => [skill.name, skill]));
+    const listedNames = new Set(listed.map((skill) => skill.name));
+    const natives = new Map(nativesFor(bot, threadId).map((skill) => [skill.name, skill]));
+    const fromListing = (skill: ListedSkill): ReadableSkill[] => {
+      const entry = { name: skill.name, description: skill.description, on: skill.enabled, native: false };
+      if (own.has(skill.name)) return approvedOrClean(skill) ? [{ ...entry, text: () => readSkillFile(bot.id, skill.name) }] : [];
+      if (skill.origin === "imported") return approvedOrClean(skill) ? [{ ...entry, folder: join(IMPORTED_SKILLS_DIR, skill.name), text: () => readImportedSkillFile(skill.name) }] : [];
+      const native = skill.origin === "native" ? natives.get(skill.name) : undefined;
+      if (native) return [{ ...entry, native: true, folder: native.folder, text: () => readNativeSkillFile(native) }];
+      return approved.has(skill.name) ? [{ ...entry, folder: librarySkillDirectory(skillsLibraryRoot(), skill.name), text: () => readLibrarySkillFile(skill.name) }] : [];
+    };
+    const claudeCode = deps.claudeUserSkills() ? nativeSkills({ driverKind: "claudeAgent" }, { claudeUserSkills: true, cwd: null }) : [];
+    return [...listed.flatMap(fromListing), ...[...approved.values()].filter((skill) => !listedNames.has(skill.name))
+      .flatMap((skill) => fromListing({ ...skill, enabled: false })),
+    ...claudeCode.filter((skill) => !listedNames.has(skill.name) && !approved.has(skill.name))
+      .map((skill) => ({ name: skill.name, description: skill.description, on: false, native: false, folder: skill.folder, text: () => readNativeSkillFile(skill) }))];
+  };
+  const usesOf = (botId: string) => {
+    const usage = skillCurator.usage(botId);
+    return (name: string) => usage.get(name)?.uses ?? 0;
+  };
+  const threadSkillsPrompt = (bot: BotRecord, threadId: string): string => {
+    const named = new Set(threadSkills(bot.id, threadId));
+    if (!named.size) return "";
+    const uses = usesOf(bot.id);
+    const skills = readableSkills(bot, threadId).filter((skill) => named.has(skill.name) && addedForThread(skill));
+    return skillIndexBlock("Skills for this thread", "This thread was opened with these skills for its job. Before a task one covers, load it with read_skill (its name) and follow it.",
+      skills.map((skill) => ({ name: skill.name, description: skill.description, howToOpen: "", uses: uses(skill.name) })));
+  };
+  const searchPool = async (bot: BotRecord, threadId: string, query: string): Promise<{ text: string; isError?: true }> => {
+    const skills = readableSkills(bot, threadId);
+    const found = await bm25Ranker(query, skills.map((skill) => ({ name: skill.name, description: skill.description })), POOL_MATCHES_MAX);
+    const byName = new Map(skills.map((skill) => [skill.name, skill]));
+    const lines = found.flatMap((match) => {
+      const skill = byName.get(match.name);
+      return skill ? [`- ${skill.name} (${skill.on ? "on" : "off"}): ${skill.description}`] : [];
+    });
+    return lines.length
+      ? { text: `Skills matching "${query}":\n${lines.join("\n")}\nLoad one with read_skill (its name) and follow it for this job. One that is off stays off: switch it on for good only when the person asks, with manage_bot_skills.` }
+      : { text: `No skill matched "${query}" among the ${skills.length} you can read. Try other words.`, isError: true };
+  };
 
   const editable = (botId: string, name: string): boolean =>
     mode() !== "off" && sharedSkillEditable(botId, store.bot(botId)?.assignedSkills, name);
@@ -280,10 +343,14 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     setBotSkillEnabled,
 
     nativeSkillsOff(bot: BotRecord, threadId: string, instance?: TurnInstance): string[] {
-      const off = skillsOffFor(bot.id);
-      if (!off.size) return [];
-      const own = new Set(listSkills(bot.id).map((skill) => skill.name));
-      return nativesFor(bot, threadId, instance).map((skill) => skill.name).filter((name) => off.has(name) && !own.has(name));
+      const off = borrowedSkillOffFor(bot.id);
+      const kept = new Set([...listSkills(bot.id).map((skill) => skill.name), ...threadSkills(bot.id, threadId)]);
+      return nativesFor(bot, threadId, instance).map((skill) => skill.name).filter((name) => off(name) && !kept.has(name));
+    },
+
+    notInPool(bot: BotRecord, threadId: string, names: readonly string[]): string[] {
+      const reachable = new Set(readableSkills(bot, threadId).map((skill) => skill.name));
+      return names.filter((name) => !reachable.has(name));
     },
 
     mode,
@@ -298,24 +365,24 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       const assigned = threadId === undefined ? (skillsLibraryEnabled(cfg) ? bot.assignedSkills ?? [] : undefined) : conversationSkills(bot, threadId);
       const reading = readingFor(instance);
       return skillsSystemPrompt(bot.id, assigned, threadId === undefined ? undefined : conversationStartedAt(threadId), reading) +
-        importedSkillsPrompt(importsFor(bot, assigned, instance), reading);
+        importedSkillsPrompt(importsFor(bot, assigned, instance), reading, usesOf(bot.id)) + (threadId === undefined ? "" : threadSkillsPrompt(bot, threadId));
     },
 
-    /** read_skill: an enabled skill's SKILL.md and the names of its other files, or one of those files. Read-only, and only
-     * the skills this bot's index can list. */
-    readForTool(bot: BotRecord, threadId: string, name: string, file?: string): { text: string; isError?: true } {
-      const enabled = listBotSkills(bot, threadId).filter((skill) => skill.enabled);
-      if (!enabled.some((skill) => skill.name === name)) {
-        return { text: `No enabled skill named "${name}". Enabled: ${enabled.map((skill) => skill.name).join(", ") || "none"}.`, isError: true };
+    async readSkillTool(bot: BotRecord, threadId: string, request: { name?: string; file?: string; query?: string }): Promise<{ text: string; isError?: true }> {
+      if (request.query) return searchPool(bot, threadId, request.query);
+      const skill = readableSkills(bot, threadId).find((candidate) => candidate.name === request.name);
+      if (!skill) return { text: `No skill named "${request.name ?? ""}" among the ones you can read. Search for one with read_skill query.`, isError: true };
+      const references = readSkillReferences(bot.id, skill.name) ?? [];
+      if (request.file) {
+        const found = references.find((reference) => reference.path === request.file);
+        return found ? { text: found.content } : { text: `"${skill.name}" has no file "${request.file}" to read here. Its files: SKILL.md${references.map((reference) => `, ${reference.path}`).join("")}.`, isError: true };
       }
-      const references = readSkillReferences(bot.id, name) ?? [];
-      if (file) {
-        const found = references.find((reference) => reference.path === file);
-        return found ? { text: found.content } : { text: `"${name}" has no file "${file}". Its files: SKILL.md${references.map((reference) => `, ${reference.path}`).join("")}.`, isError: true };
-      }
-      const body = readBotSkillFile(bot, name);
-      if (body === null) return { text: `The skill "${name}" could not be read.`, isError: true };
-      return { text: references.length ? `${body}\n\nOther files in this skill (read one with read_skill and file): ${references.map((reference) => reference.path).join(", ")}` : body };
+      const body = skill.text();
+      if (body === null) return { text: `The skill "${skill.name}" could not be read.`, isError: true };
+      const files = references.length ? `\n\nOther files in this skill (read one with read_skill and file): ${references.map((reference) => reference.path).join(", ")}` : "";
+      const folder = skill.folder ? `\n\nIts folder, with any scripts it names: ${skill.folder}` : "";
+      const off = skill.on ? "" : "\n\nThis skill is off for you: follow it for this job; switch it on for good only when the person asks, with manage_bot_skills.";
+      return { text: `${body}${files}${folder}${off}` };
     },
 
     /** The imported skills a turn links into its task folder: the same ones its index lists. */
@@ -337,8 +404,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       if (files.size < mentioned.length) add(importsFor(bot, assigned, instance));
       if (files.size < mentioned.length) {
         // A skill switched off on the Skills page stays off, even when the engine holds one of the same name.
-        const switched = new Set([...[...resolveBotSkills(bot.id, assigned), ...importedSkillListings(bot.id, new Set())]
-          .filter((skill) => !skill.enabled).map((skill) => skill.name), ...skillsOffFor(bot.id)]);
+        const switched = new Set([...resolveBotSkills(bot.id, assigned), ...listBotSkills(bot, threadId)].filter((skill) => !skill.enabled).map((skill) => skill.name));
         add(nativesFor(bot, threadId, instance).filter((skill) => !switched.has(skill.name)));
       }
       return skillCommandTurnText(text, files, typed, ownStart, readingFor(instance) === "tool");

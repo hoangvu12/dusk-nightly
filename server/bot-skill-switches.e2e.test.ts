@@ -87,7 +87,7 @@ afterAll(async () => {
   if (gates) await removeTempDir(gates);
 });
 
-it("on the person's ask the Chief makes a bot, sees every skill that reaches it, and leaves it only what its role needs", async () => {
+it("on the person's ask the Chief makes a bot that starts with none of the shared skills, and switches on only what its role needs", async () => {
   let writer: Bot | undefined;
   await whileChiefTurnHeldOpen("Make me a bot that writes the weekly newsletter.", async (manage, token) => {
     const created = await api("POST", "/api/internal/create-bot", {
@@ -97,18 +97,18 @@ it("on the person's ask the Chief makes a bot, sees every skill that reaches it,
     writer = (await api("GET", "/api/bots")).bots.find((bot: Bot) => bot.id === created.id);
 
     const listed = (await manage({ action: "list", forBotId: writer!.id })).text as string;
-    for (const name of [EVERY_BOT, IMPORTED, NATIVE]) expect(listed).toContain(`${name} (on`);
+    for (const name of [EVERY_BOT, IMPORTED, NATIVE]) expect(listed).toContain(`${name} (off`);
     expect(listed).not.toContain(ASSIGNED);
 
-    for (const name of [EVERY_BOT, IMPORTED, NATIVE]) await manage({ action: "disable", forBotId: writer!.id, name });
+    await manage({ action: "enable", forBotId: writer!.id, name: EVERY_BOT });
     await manage({ action: "install", forBotId: writer!.id, skillMd: SKILL(OWN, "Lays out the newsletter.") });
     const after = (await manage({ action: "list", forBotId: writer!.id })).text as string;
-    for (const name of [EVERY_BOT, IMPORTED, NATIVE]) expect(after).toContain(`${name} (off`);
-    expect(after).toContain(`${OWN} (on`);
+    for (const name of [IMPORTED, NATIVE]) expect(after).toContain(`${name} (off`);
+    for (const name of [EVERY_BOT, OWN]) expect(after).toContain(`${name} (on`);
   });
 
   const seen = await claudeTurnSkills(writer!);
-  expect(seen.told([OWN, EVERY_BOT, IMPORTED])).toEqual([OWN]);
+  expect(seen.told([OWN, EVERY_BOT, IMPORTED])).toEqual([OWN, EVERY_BOT]);
   expect(seen.off).toEqual([NATIVE]);
   const other = await claudeTurnSkills(untouched);
   expect(other.told([EVERY_BOT, IMPORTED])).toEqual([EVERY_BOT, IMPORTED]);
@@ -119,7 +119,7 @@ it("on the person's ask the Chief makes a bot, sees every skill that reaches it,
     expect((await manage({ action: "list", forBotId: writer!.id })).text).toContain(`${ASSIGNED} (on`);
   });
   const later = await claudeTurnSkills(writer!);
-  expect(later.told([OWN, ASSIGNED, EVERY_BOT, IMPORTED])).toEqual([OWN, ASSIGNED]);
+  expect(later.told([OWN, ASSIGNED, EVERY_BOT, IMPORTED])).toEqual([OWN, ASSIGNED, EVERY_BOT]);
   expect(later.off).toEqual([NATIVE]);
 }, 240_000);
 

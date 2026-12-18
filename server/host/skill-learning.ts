@@ -10,6 +10,7 @@ export interface SkillLearningDeps {
   /** Whether bots may write skills at all; archiving follows it. */
   enabled: () => boolean;
   botIds: () => string[];
+  reachableSkills?: (botId: string) => string[];
   /** The bot's own and team-library skills as the review may see them. */
   withLibrary: (botId: string, own: ReviewSkill[]) => ReviewSkill[];
   /** The bot's routines, webhooks and app-event automations: their instructions already hold their steps. */
@@ -42,7 +43,7 @@ export function createSkillLearning(deps: SkillLearningDeps) {
     if (!deps.enabled()) return;
     for (const botId of deps.botIds()) {
       try {
-        const plan = skillCurator.curate(botId, listSkills(botId));
+        const plan = skillCurator.curate(botId, listSkills(botId), deps.reachableSkills?.(botId));
         for (const name of plan.archive) {
           const text = readSkillFile(botId, name);
           const result = setSkillEnabled(botId, name, false);

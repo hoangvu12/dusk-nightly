@@ -22,7 +22,6 @@ import {
   applyStagedSkillWrite,
   applySkillWriteWithReceipt,
   installSkill,
-  INDEX_MAX_BYTES,
   listSkills,
   listStagedSkillWrites,
   parseSkillMd,
@@ -37,7 +36,9 @@ import {
   syncSkillLinks,
   undoSkillWrite,
 } from "./skills.ts";
+import { skillCurator } from "./skill-curator.ts";
 import { parseSkillSource } from "./skill-fetch.ts";
+import { DESCRIPTIONS_MAX_BYTES } from "./skill-index.ts";
 import { ensureTaskWorkspaceWithSkills, syncTaskSkillLinks } from "./skill-task-links.ts";
 import { buildSystemPrompt } from "./system-prompt.ts";
 import { ensureTaskWorkspace, TASK_WORKSPACES_DIR, workspaceDir } from "./workspace.ts";
@@ -105,65 +106,50 @@ describe("skills prompt index budget", () => {
     } finally { warn.mockRestore(); }
   });
 
-  it("reports byte omissions in the prompt and logs omitted names once per skill set", () => {
+  const listedNames = (prompt: string) => [...prompt.matchAll(/^- ([a-z0-9-]+):/gm)].map((match) => match[1]);
+  const lineOf = (prompt: string, name: string) => prompt.split("\n").find((line) => line.startsWith(`- ${name}:`)) ?? "";
+  const describedAs = (prompt: string, name: string) => lineOf(prompt, name).slice(`- ${name}: `.length).replace(/ ?Read "[^"]*"\.$/, "");
+
+  it("lists every one of sixty enabled skills, cutting the descriptions of the least used first", () => {
+    const names = Array.from({ length: 60 }, (_, i) => `skill-${String(i).padStart(2, "0")}`);
+    const whole = (name: string) => `Handles ${name} work: ${"step ".repeat(30)}done.`;
+    manifestSkills(Object.fromEntries(names.map((name) => [name, whole(name)])));
+    for (let turn = 0; turn < 3; turn += 1) skillCurator.used(bot, ["skill-59"]);
+    const prompt = skillsSystemPrompt(bot);
+    expect(listedNames(prompt)).toEqual(names);
+    expect(lineOf(prompt, "skill-59")).toContain(whole("skill-59"));
+    expect(lineOf(prompt, "skill-58")).not.toContain(whole("skill-58"));
+    for (const name of names) expect(lineOf(prompt, name)).toContain(`${name}/SKILL.md`);
+    expect(prompt).not.toContain("omitted");
+  });
+
+  it("fits its descriptions in their budget by cutting, never dropping a skill, and cuts the used one last", () => {
     manifestSkills({ alpha: "a".repeat(2500), bravo: "b".repeat(2500), charlie: "c".repeat(2500) });
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const prompt = skillsSystemPrompt(bot);
-      expect(Buffer.byteLength(prompt, "utf8")).toBeLessThanOrEqual(INDEX_MAX_BYTES);
-      expect(prompt).toContain("2 enabled skills omitted");
-      expect(prompt).toContain("skills_list");
-      expect(prompt).toContain("Bot Settings > Skills");
-      expect(prompt).not.toContain("- bravo:");
-      expect(listSkills(bot).filter((skill) => skill.enabled).map((skill) => skill.name)).toEqual(["alpha", "bravo", "charlie"]);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("bravo, charlie"));
-      skillsSystemPrompt(bot);
-      expect(warn).toHaveBeenCalledTimes(1);
-      manifestSkills({ aardvark: "a".repeat(2500), bravo: "b".repeat(2500), charlie: "c".repeat(2500) });
-      skillsSystemPrompt(bot);
-      expect(warn).toHaveBeenCalledTimes(1);
-      manifestSkills({ alpha: "a".repeat(2500), bravo: "b".repeat(2500), charlie: "c".repeat(2500), delta: "d" });
-      expect(skillsSystemPrompt(bot)).toContain("3 enabled skills omitted");
-      expect(warn).toHaveBeenCalledTimes(2);
-    } finally { warn.mockRestore(); }
-  });
-
-  it("reports the applicable entry or byte limit and excludes disabled skills", () => {
-    const descriptions = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`skill-${String(i).padStart(2, "0")}`, "x"]));
-    manifestSkills(descriptions, ["skill-31"]);
+    skillCurator.used(bot, ["alpha"]);
     const prompt = skillsSystemPrompt(bot);
-    const indexed = prompt.match(/^- skill-\d{2}:/gm) ?? [];
-    const omitted = 31 - indexed.length;
-    expect(Buffer.byteLength(prompt, "utf8")).toBeLessThanOrEqual(INDEX_MAX_BYTES);
-    expect(prompt).toContain(`${omitted} enabled skill${omitted === 1 ? "" : "s"} omitted`);
-    expect(prompt).toContain(indexed.length === 30 ? "30-skill cap" : "4000-byte cap");
-    expect(prompt).not.toContain("skill-31");
+    expect(listedNames(prompt)).toEqual(["alpha", "bravo", "charlie"]);
+    expect(describedAs(prompt, "alpha")).toBe("a".repeat(2500));
+    const described = ["alpha", "bravo", "charlie"].map((name) => Buffer.byteLength(describedAs(prompt, name), "utf8"));
+    expect(described.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(DESCRIPTIONS_MAX_BYTES);
   });
 
-  it("explains when even the first entry cannot fit", () => {
+  it("cuts a description on a character boundary", () => {
     manifestSkills({ alpha: "🐈".repeat(1200) });
-    const prompt = skillsSystemPrompt(bot);
-    expect(Buffer.byteLength(prompt, "utf8")).toBeLessThanOrEqual(INDEX_MAX_BYTES);
-    expect(prompt).toContain("1 enabled skill omitted");
-    expect(prompt).toContain("skills_list");
-    expect(prompt).not.toContain("- alpha:");
+    const described = describedAs(skillsSystemPrompt(bot), "alpha");
+    expect(described).toMatch(/^(🐈)+…$/u);
+    expect(Buffer.byteLength(described, "utf8")).toBeLessThanOrEqual(DESCRIPTIONS_MAX_BYTES);
   });
 
-  it("fits the exact UTF-8 boundary and reserves notice bytes when it grows", () => {
-    manifestSkills({ alpha: "x" });
-    const baseBytes = Buffer.byteLength(skillsSystemPrompt(bot), "utf8");
-    const exact = "x".repeat(INDEX_MAX_BYTES - baseBytes + 1);
+  it("keeps descriptions that fit exactly as they are, and cuts the least used once another skill pushes them over", () => {
+    const exact = "x".repeat(DESCRIPTIONS_MAX_BYTES);
     manifestSkills({ alpha: exact });
-    expect(Buffer.byteLength(skillsSystemPrompt(bot), "utf8")).toBe(INDEX_MAX_BYTES);
+    expect(lineOf(skillsSystemPrompt(bot), "alpha")).toContain(exact);
     manifestSkills({ alpha: exact, bravo: "tiny" });
-    const withNotice = skillsSystemPrompt(bot);
-    expect(Buffer.byteLength(withNotice, "utf8")).toBeLessThanOrEqual(INDEX_MAX_BYTES);
-    expect(withNotice).toContain("2 enabled skills omitted");
-    expect(withNotice).not.toContain("- alpha:");
-    manifestSkills({ alpha: `${exact}é` });
-    const over = skillsSystemPrompt(bot);
-    expect(Buffer.byteLength(over, "utf8")).toBeLessThanOrEqual(INDEX_MAX_BYTES);
-    expect(over).toContain("1 enabled skill omitted");
+    skillCurator.used(bot, ["bravo"]);
+    const grown = skillsSystemPrompt(bot);
+    expect(listedNames(grown)).toEqual(["alpha", "bravo"]);
+    expect(lineOf(grown, "alpha")).not.toContain(exact);
+    expect(lineOf(grown, "bravo")).toContain("tiny");
   });
 
   it("does not advertise an integrity-rejected entry", () => {

@@ -58,8 +58,7 @@ function profiles(): Record<string, Record<string, string>> {
     all[`${name}+cloud-home`] = { ...all[name]!, DUSK_CLOUD_HOME: "1" };
   }
   all["skills+voice+x"] = { ...all["skills+voice"]!, DUSK_X_RESEARCH: "1", DUSK_RESEARCH: "1", DUSK_ARTIFACTS: "1" };
-  all["skills+voice+x+team"] = { ...all["skills+voice+x"]!, DUSK_TEAM_PEOPLE: "1", DUSK_SKILL_READER: "1" };
-  all["skills+skill-reader"] = { ...all.skills!, DUSK_SKILL_READER: "1" };
+  all["skills+voice+x+team"] = { ...all["skills+voice+x"]!, DUSK_TEAM_PEOPLE: "1" };
   all["default+legacy-switches"] = { ...all.default!, DUSK_ROOM_TURN: "1", DUSK_OWN_THREAD_CREATION: "1", DUSK_EXTERNAL_RUNTIME: "1", DUSK_ACTIVE_WAITS: "0" };
   for (const name of ["default", "skills+voice"]) all[`${name}+dusk`] = { ...all[name]!, DUSK_DEFAULT_BOT: "1" };
   all["default+no-computer-pick"] = { ...all.default!, DUSK_COMPUTER_SELECTION: "0" };
@@ -90,7 +89,6 @@ const BUDGET_BASELINE: Record<string, number> = {
   "skills+voice+non-chief+cloud-home": 9830,
   "skills+voice+x": 11088,
   "skills+voice+x+team": 11100,
-  "skills+skill-reader": 9159,
   "default+legacy-switches": 9120,
   "default+dusk": 9172,
   "skills+voice+dusk": 9977,

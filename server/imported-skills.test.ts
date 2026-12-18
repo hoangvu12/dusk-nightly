@@ -204,7 +204,7 @@ describe("skills brought in from this computer", () => {
     expect(existsSync(join(DATA_DIR, "decoy", "skills"))).toBe(false);
   });
 
-  it("lists after the bot's own skills with a budget of its own, so many brought in never push the bot's own out", () => {
+  it("lists every one after the bot's own skills, with a budget of its own, so many brought in never push the bot's own out", () => {
     const many = Array.from({ length: 40 }, (_, i) => input(`skill-${String(i).padStart(2, "0")}`, { files: [] }));
     store(many);
     const bot = newBot();
@@ -220,8 +220,8 @@ describe("skills brought in from this computer", () => {
     const index = host.skillsIndex(record, undefined, { instanceId: "claude", driverKind: "claudeAgent" });
     expect(index).toContain("Skills:\n- zeta-own: Works with zeta-own.");
     expect(index.indexOf("zeta-own")).toBeLessThan(index.indexOf("Skills from this computer:"));
-    expect(index).toMatch(/\d+ more skills from this computer are not listed here/);
-    expect(Buffer.byteLength(index.slice(index.indexOf("Skills from this computer:")), "utf8")).toBeLessThanOrEqual(4_000);
+    const fromComputer = index.slice(index.indexOf("Skills from this computer:"));
+    expect([...fromComputer.matchAll(/^- (skill-\d{2}):/gm)].map((match) => match[1])).toEqual(many.map((one) => one.name));
     // The same set: listed in Bot Settings, readable, and run by /name.
     expect(host.listBotSkills(record).map((skill) => skill.name)).toEqual(["zeta-own", ...many.map((one) => one.name)]);
     expect(host.readBotSkillFile(record, "skill-03")).toBe(skillMd("skill-03"));

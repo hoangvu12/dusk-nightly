@@ -48,8 +48,9 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
   const targetBusy = vi.fn((id: string, _sourceThreadId?: string) => Boolean(store.bot(id)?.busy));
   const validateChange = vi.fn();
   const canPersist = vi.fn((): { ok: true } | { ok: false; status: number; error: string } => ({ ok: true }));
+  const created = vi.fn();
   const service = new TeamSetupRequestService({ store, teams: () => teams, maxBots: 100, hasTeamAuthority, botLimit: createBotLimit({ starter: () => plan.starter, bots: () => bots }),
-    canPersist, ownsThread: () => sourceExists, targetBusy, deleteBot, autoApply, validateChange,
+    canPersist, ownsThread: () => sourceExists, targetBusy, deleteBot, autoApply, validateChange, onBotCreated: created,
     validateModel: (selection, current) => {
       if (!({ claude: ["sonnet", "opus"], codex: ["gpt-fixture"] }[selection.instanceId]?.includes(selection.model))) return "Model is not in the current catalog";
       return current?.approvalMode === "full" && selection.instanceId !== current.modelSelection.instanceId ? "Existing permissions are incompatible" : null;
@@ -59,7 +60,7 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
   const propose = (operations: unknown[], newTeams: string[] = []) => service.propose({ botId: chief.id, threadId: chief.threadId, plan: { reason: "Requested specialist setup", operations, newTeams } });
   const submit = (operations: unknown[], newTeams: string[] = []) => service.submit({ botId: chief.id, threadId: chief.threadId, plan: { reason: "Requested specialist setup", operations, newTeams } });
   const resolve = (requestId: string, behavior = "allow") => service.resolve({ botId: chief.id, threadId: chief.threadId, requestId, behavior });
-  return { service, store, chief, peer, bot, teams, propose, submit, resolve, apply, deleteBot, messages, autoApply, targetBusy, validateChange, canPersist, removeSource: () => { sourceExists = false; } };
+  return { service, store, chief, peer, bot, teams, propose, submit, resolve, apply, deleteBot, messages, autoApply, targetBusy, validateChange, canPersist, created, removeSource: () => { sourceExists = false; } };
 }
 const specialist = (key: string, section: string, modelSelection = { instanceId: "claude", model: "sonnet" }) => ({ action: "create", key,
   fields: { name: key, title: "Specialist", soul: "Finish the assigned work.", section, modelSelection } });
@@ -91,6 +92,14 @@ describe("reviewed Chief team setup", () => {
     // without the person's ask it stays a Chief's
     await expect(h.service.submit({ botId: h.peer.id, threadId: h.peer.threadId, plan: { reason: "x", operations: [specialist("Three", "Work")] } })).rejects.toThrow(/Only an active Chief/);
   });
+  it("hands each bot it makes to its caller once the bot exists, and never a bot it only changed", async () => {
+    const h = harness();
+    h.autoApply.mockReturnValue("level");
+    expect(await h.submit([specialist("Scout", "Work")])).toMatchObject({ state: "applied" });
+    expect(await h.submit([{ action: "update", botId: h.peer.id, fields: { title: "Renamed" } }])).toMatchObject({ state: "applied" });
+    expect(h.created.mock.calls).toEqual([[h.store.bots.find((bot) => bot.name === "Scout")!.id]]);
+  });
+
   it("gives a new bot the colour and body it was made with, and keeps a bot's look out of later changes", async () => {
     const h = harness();
     h.autoApply.mockReturnValue("level");

@@ -441,6 +441,8 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const body: Json & { modelSelection?: { instanceId: string; model: string } } = { fromBotId: BOT_ID, fromThreadId: THREAD_ID, title, message, depth: DEPTH };
     if (toBotId) body.toBotId = toBotId;
     if (folder) body.folder = folder;
+    const skills = Array.isArray(args.skills) ? args.skills.flatMap((skill) => (typeof skill === "string" && skill.trim() ? [skill.trim()] : [])) : [];
+    if (skills.length) body.skills = skills;
     if (args.model_selection !== undefined) {
       const fields = jsonRecord(args.model_selection) ? args.model_selection : null;
       if (!fields || typeof fields.instanceId !== "string" || !fields.instanceId.trim() || typeof fields.model !== "string" || !fields.model.trim()) {
@@ -881,7 +883,10 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     return { text: `[${when} · ${where} · ${recallSpeaker(r)} · message ${messageId}]\n\n${String(r.text ?? "")}\n\n${note}` };
   }
   if (name === "read_skill") {
-    const query = new URLSearchParams({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, name: String(args.name ?? ""), ...(typeof args.file === "string" && args.file ? { file: args.file } : {}) });
+    const given = (key: string) => (typeof args[key] === "string" ? String(args[key]).trim() : "");
+    const [skill, file, search] = [given("name"), given("file"), given("query")];
+    if (!skill && !search) return { text: "read_skill needs query (a few words about the job) or name (a skill's name).", isError: true };
+    const query = new URLSearchParams({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, ...(skill ? { name: skill } : {}), ...(file ? { file } : {}), ...(search ? { query: search } : {}) });
     const r = await api(`/api/internal/skills/read?${query.toString()}`);
     return { text: String(r.text ?? ""), ...(r.isError ? { isError: true } : {}) };
   }

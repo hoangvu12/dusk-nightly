@@ -407,7 +407,7 @@ import { skillExport } from "./skill-export.ts";
 import { pickBotName } from "./names.ts";
 import { botSkillTemplateSchema, newBotDefaultsSchema } from "./new-bot-defaults.ts";
 import { expandLearnTurnText, learnSource } from "./skill-learn.ts";
-import { skillCurator, skillsReadInTurn } from "./skill-curator.ts"; import { createSkillLearning } from "./host/skill-learning.ts";
+import { skillCurator, skillsReadInTurn } from "./skill-curator.ts"; import { createSkillLearning } from "./host/skill-learning.ts"; import { startFocused } from "./skill-choices.ts"; import { setThreadSkills } from "./thread-skills.ts";
 import { connectedAppsForSetup, expandSetupTurnText, setupModeActive, setupSystemPrompt, type SetupConnectedApps } from "./setup-mode.ts"; import { forgetSetupPresser, setupPresser, setupTurnText, takeSetupRequest } from "./setup-request.ts"; import { setupSuggestionsFor } from "./setup-suggestions.ts"; import { createSetupRequestRoutes } from "./routes/setup-request.ts";
 import type { SkillRequestCardData } from "../shared/skill-request.ts";
 import { checkSoulDrift, readSoulDrift, soulFile, writeSoulMirror } from "./bot-folder.ts";
@@ -5591,7 +5591,7 @@ bus.subscribe((event: RuntimeEvent) => {
   }
 });
 
-const skillLearning = createSkillLearning({ enabled: () => skillAuthoringEnabled(cfg), botIds: () => store.bots.map((bot) => bot.id), withLibrary: (botId, own) => skillsHost.reviewSkills(botId, own), lastAsk: (threadId) => store.activePath(threadId).findLast((message) => message.role === "user" && message.kind === "text")?.text ?? "",
+const skillLearning = createSkillLearning({ enabled: () => skillAuthoringEnabled(cfg), botIds: () => store.bots.map((bot) => bot.id), reachableSkills: (botId) => { const bot = store.bot(botId); return bot ? listBotSkills(bot).map((skill) => skill.name) : []; }, withLibrary: (botId, own) => skillsHost.reviewSkills(botId, own), lastAsk: (threadId) => store.activePath(threadId).findLast((message) => message.role === "user" && message.kind === "text")?.text ?? "",
   automations: (botId) => [...(routines?.listRoutines() ?? []), ...(appTriggers.manager?.list() ?? []), ...webhooks.list()].filter((one) => one.botId === botId).map((one) => ({ name: one.name, instructions: one.prompt })), routineRun: (threadId) => Boolean(routines?.runForThread(threadId)), bigWorkflow: (botId, threadId) => bigWorkflowIn(store.activePath(threadId), botId, Boolean(store.groupByThread(threadId))), noteWork: (botId, threadId, name, description) => skillReview.noteWork(botId, threadId, name, description) });
 const skillReview = createSkillReview({
   enabled: () => skillReviewEnabled(cfg),
@@ -5636,7 +5636,7 @@ bus.subscribe((event: RuntimeEvent) => {
       && !(CLOUD_HOME && !cloudOwnerOnlyThread(event.threadId)) && registry.get(bot.modelSelection.instanceId)?.adapter.capabilities.agentsMcp === true;
     if (counts) skillReview.noteTurn(bot.id, event.threadId, turnToolSteps(messages, event.turnId, bot.id, Boolean(room)));
     skillReview.botSettled(bot.id);
-    if (event.ok) skillCurator.used(bot.id, skillsReadInTurn(messages, event.turnId, listSkills(bot.id).map((skill) => skill.name))); if (skillAuthoringEnabled(cfg)) skillLearning.retireCopies(bot.id);
+    if (event.ok) skillCurator.used(bot.id, skillsReadInTurn(messages, event.turnId, listBotSkills(bot, event.threadId).map((skill) => skill.name))); if (skillAuthoringEnabled(cfg)) skillLearning.retireCopies(bot.id);
   } catch (error) {
     console.warn(`skill review: could not count a turn: ${(error as Error).message}`);
   }
@@ -10329,7 +10329,7 @@ const modelRequests = new ModelRequestService({
 });
 const teamSetupTeams = () => [...new Set(["", ...readSections(), ...store.bots.map((bot) => sectionKey(bot.section)), ...store.groups.map((group) => sectionKey(group.section))])];
 const teamSetupRequests = new TeamSetupRequestService({
-  store, teams: teamSetupTeams, hasTeamAuthority, canPersist: proposalPersistence, maxBots: MAX_WORKSPACE_BOTS, botLimit,
+  store, teams: teamSetupTeams, hasTeamAuthority, canPersist: proposalPersistence, maxBots: MAX_WORKSPACE_BOTS, botLimit, onBotCreated: startFocused,
   autoApply: appliesDirectly,
   validateChange: (before, fields, asking) => assertTeamComputerChangeIdle(before, { ...before, ...fields }, asking),
   prepareChange: (before, fields, asking) => prepareTeamComputerChange(before, { ...before, ...fields }, asking),
@@ -14947,7 +14947,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         });
       }
       if (method === "GET" && path === "/api/internal/skills/read") { const from = internalSender, threadId = internalCapability.threadId;
-        return connectorThread(from.id, threadId) ? json(res, 200, skillsHost.readForTool(from, threadId, url.searchParams.get("name") ?? "", url.searchParams.get("file") || undefined)) : json(res, 403, { error: "source conversation does not belong to sender" }); }
+        return connectorThread(from.id, threadId) ? json(res, 200, await skillsHost.readSkillTool(from, threadId, { name: url.searchParams.get("name") ?? undefined, file: url.searchParams.get("file") || undefined, query: url.searchParams.get("query") || undefined })) : json(res, 403, { error: "source conversation does not belong to sender" }); }
       if (method === "GET" && path === "/api/internal/skills") {
         if (!skillAuthoringEnabled(cfg)) return json(res, 403, { error: "skill authoring is not enabled in Settings" });
         if (!internalCapability.skillAuthoring) return json(res, 403, { error: store.groupByThread(internalCapability.threadId) ? roomSkillsRefusal(Boolean(internalCapability.roomHandoffId)) : "skill authoring is not enabled for this turn" });
@@ -15480,11 +15480,12 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
           projectId = project.id;
         }
         const sourceTitle = owner.group ? owner.group.name : (store.taskByThread(from.id, fromThreadId)?.title ?? "");
+        const skills = Array.isArray(body.skills) ? body.skills.filter((name: unknown): name is string => typeof name === "string") : [], strayed = target.id !== from.id ? skills : skillsHost.notInPool(from, fromThreadId, skills); if (strayed.length) return json(res, 400, { error: target.id !== from.id ? "skills are only for threads on yourself" : `no skill named ${strayed.join(", ")} among the ones you can read; find one with read_skill query` });
         const picked = body.modelSelection === undefined ? null : checkedModelSelection(body.modelSelection, undefined, true); const refused = !picked ? null : target.id !== from.id ? "model_selection is only for threads on yourself" : !picked.ok ? picked.error : validateModelProposal(picked.selection, from); if (refused) return json(res, 400, { error: refused });
         if (target.id === from.id) { if (outsideDrivenThread(fromThreadId)) return json(res, 403, fromOutside); if (threadDepthHere(fromThreadId) >= MAX_THREAD_DEPTH) return json(res, 403, { error: THREAD_DEPTH_REFUSAL });
           const inherited = picked?.ok ? { modelSelection: picked.selection, approvalMode: undefined } : parentThreadModel(from.id, fromThreadId);
           const task = store.createTask(from.id, title, false, projectId, { botId: from.id, name: from.name, threadId: fromThreadId, at: Date.now() }, inherited.approvalMode, inherited.modelSelection, undefined, false, true);
-          if (!task) return json(res, 500, { error: "couldn't create that thread" });
+          if (!task) return json(res, 500, { error: "couldn't create that thread" }); if (skills.length) setThreadSkills(from.id, task.threadId, skills);
           threadStarters.set(task.threadId, (CLOUD_TEAM ? teamConnections.handOnFor(internalCapability.threadId, internalCapability.generation) : null) ?? openerFrom(fromThreadId));
           const chip: Omit<Message, "id" | "at"> = {
             role: "bot",

@@ -7,7 +7,7 @@ export const THREAD_TOOL_DEFINITIONS = [
   {
     name: "start_thread",
     description:
-      "Open a thread of your own under this conversation and hand it work: one conversation with its own history and its own run, working apart from this one, on this conversation's engine or another one (model_selection). Use it when separate or parallel work helps: one thread per independent job (one review per pull request), or another engine for part of the work. Its result comes back into this conversation and resumes you, so after starting threads end your turn instead of waiting. The title names the thread, so make it short and specific, and write it as #Title when you mention it to the person; give complete instructions, since the thread will not see this conversation. A thread can open threads of its own, down to 3 levels below a top-level conversation. For a teammate, use coordinate_bots instead. If a call is refused, do not retry it: say what you still wanted started.",
+      "Open a thread of your own under this conversation and hand it work: its own history and run, apart from this one, on this conversation's engine or another (model_selection). Use it for separate or parallel jobs, one thread each. Its result comes back here and resumes you, so after starting threads end your turn instead of waiting. Give it a short, specific title (write it as #Title to the person) and complete instructions: the thread will not see this conversation. Threads can open threads, down to 3 levels below a top-level conversation. For a teammate, use coordinate_bots. If a call is refused, do not retry it: say what you still wanted started.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -15,6 +15,7 @@ export const THREAD_TOOL_DEFINITIONS = [
         title: { type: "string", description: "The thread's name: one short line, at most 80 characters, specific enough to tell it apart from the others (for example \"QA: PR #412 login fix\")." },
         message: { type: "string", description: "The complete first message of the thread: everything the run needs, since it will not see this conversation." },
         folder: { type: "string", description: "Optional: the name of one of your existing folders to file the thread under. Leave out unless the person named one." },
+        skills: { type: "array", maxItems: 20, items: { type: "string" }, description: "Skills from read_skill it starts with." },
         model_selection: {
           type: "object",
           additionalProperties: false,

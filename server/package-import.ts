@@ -9,6 +9,7 @@ import {
 } from "./package-parts.ts";
 import type { BotLimit } from "./host/starter-bot-limit.ts";
 import type { PresetRegistry } from "./presets.ts";
+import { startFocused } from "./skill-choices.ts";
 import type { Routine, RoutineInput, RoutineManager } from "./routines.ts";
 import type { SkillListing, SkillPackageStamp } from "./skills.ts";
 import type { BotRecord, GroupRecord, InstalledPackageMetadata, Store } from "./store.ts";
@@ -308,6 +309,7 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
         },
         { seedMessages: false },
       );
+      startFocused(created.id);
       importedBots.push(created);
       botIds.set(member.key, created.id);
       const playbooks = (agent?.playbooks ?? []).flatMap((key) => {

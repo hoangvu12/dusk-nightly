@@ -48,17 +48,20 @@ describe("skills for engines with no file tools", () => {
     expect(host().skillsIndex(bot, undefined, { instanceId: "claude", driverKind: "claudeAgent" })).toMatch(/weekly-report[\\/]+SKILL\.md/);
   });
 
-  it("read_skill returns an enabled skill and its files, one file on request, and nothing it may not read", () => {
+  it("read_skill returns a skill and its files, one file on request, a skill that is off as off, and nothing it may not read", async () => {
     const bot = botWith({ name: "weekly-report", references: [{ path: "references/format.md", content: "Use a table." }] }, { name: "off-skill" });
     setSkillEnabled(bot.id, "off-skill", false);
     const reading = host();
-    const full = reading.readForTool(bot, bot.threadId, "weekly-report");
+    const full = await reading.readSkillTool(bot, bot.threadId, { name: "weekly-report" });
     expect(full.text).toContain("# weekly-report");
     expect(full.text).toContain("Other files in this skill (read one with read_skill and file): references/format.md");
-    expect(reading.readForTool(bot, bot.threadId, "weekly-report", "references/format.md")).toEqual({ text: "Use a table." });
-    expect(reading.readForTool(bot, bot.threadId, "weekly-report", "../../config.json")).toEqual(expect.objectContaining({ isError: true }));
-    expect(reading.readForTool(bot, bot.threadId, "off-skill")).toEqual({ text: 'No enabled skill named "off-skill". Enabled: weekly-report.', isError: true });
-    expect(reading.readForTool(bot, bot.threadId, "../weekly-report")).toEqual(expect.objectContaining({ isError: true }));
+    expect(full.text).not.toContain("off for you");
+    expect(await reading.readSkillTool(bot, bot.threadId, { name: "weekly-report", file: "references/format.md" })).toEqual({ text: "Use a table." });
+    expect(await reading.readSkillTool(bot, bot.threadId, { name: "weekly-report", file: "../../config.json" })).toEqual(expect.objectContaining({ isError: true }));
+    const off = await reading.readSkillTool(bot, bot.threadId, { name: "off-skill" });
+    expect(off.text).toContain("# off-skill");
+    expect(off.text).toContain("This skill is off for you");
+    expect(await reading.readSkillTool(bot, bot.threadId, { name: "../weekly-report" })).toEqual(expect.objectContaining({ isError: true }));
   });
 
   it("/name tells the engine to load the skill with read_skill", () => {
@@ -67,10 +70,10 @@ describe("skills for engines with no file tools", () => {
     expect(text).not.toContain("/x/SKILL.md");
   });
 
-  it("mounts read_skill only for an engine with no file tools", () => {
+  it("mounts read_skill for every engine, with file tools or without", () => {
     const conversation = (engine: string) => ({ bot: { id: "b", memoryEnabled: true }, host: { skillAuthoring: true, cloudHome: false, team: false, voiceNotes: false, x: false, research: false }, threadId: "t", room: false, engine });
     const tools = (engine: string) => availableTools(catalogProfileFromEnv(agentsServerEnv(conversation(engine) as never, { generation: "g", depth: 0, skillAuthoring: true }, () => "token", "http://127.0.0.1:1"))).map((tool) => tool.name);
     expect(tools("openai-compat")).toContain("read_skill");
-    expect(tools("claudeAgent")).not.toContain("read_skill");
+    expect(tools("claudeAgent")).toContain("read_skill");
   });
 });
