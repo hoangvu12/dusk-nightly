@@ -901,12 +901,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const isolated = !inheritsUserConfig(turnEnvironment);
       const disallowed = [...(config.disallowedTools ?? []), ...unusableBuiltIns({ isolated, listsTools: config.tools !== undefined, guest: Boolean(turn.guestConfined) })];
       if (disallowed.length) args.push("--disallowedTools", disallowed.join(","));
-      if (turn.toolScope !== undefined && (!isolated || turn.mcpFromUserConfig || cliVersion === null || !claudeCliSupports(cliVersion, "--strict-mcp-config"))) {
+      if (turn.toolScope !== undefined && (!isolated || cliVersion === null || !claudeCliSupports(cliVersion, "--strict-mcp-config"))) {
         throw new Error("Claude cannot confirm a restricted MCP configuration for this account. Disable inherited Claude MCP servers and use a current, identifiable Claude CLI before using tool selection.");
       }
       if (isolated) {
         // Without these every turn gets this machine's MCP servers, connectors, skills, hooks and CLAUDE.md (one desktop: 407 tools, ~10k tokens).
-        if (!turn.mcpFromUserConfig && claudeCliSupports(cliVersion, "--strict-mcp-config")) args.push("--strict-mcp-config");
+        if (claudeCliSupports(cliVersion, "--strict-mcp-config")) args.push("--strict-mcp-config");
         if (claudeCliSupports(cliVersion, "--setting-sources")) args.push("--setting-sources", "project");
         if (turn.userSkillsDir) args.push("--add-dir", turn.userSkillsDir);
       }
@@ -986,10 +986,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         mcpServers[name] = { ...server };
         botOwned.add(name);
       }
-      // --strict-mcp-config makes this the CLI's only MCP source, so the bot project's servers merge
-      // last, never shadowing a harness mount. Never for a guest: its folder could declare a command.
-      if (isolated && turn.cwd && !turn.guestConfined) {
-        for (const [name, server] of Object.entries(projectMcpServers(turn.cwd))) {
+      // --strict-mcp-config makes this the CLI's only MCP source, so the bot project's servers and the person's Claude Code
+      // servers chosen for it merge last, never shadowing a harness mount, the project's over the person's as the CLI ranks
+      // them. Never for a guest: its folder could declare a command.
+      if (isolated && !turn.guestConfined) {
+        for (const [name, server] of Object.entries({ ...turn.claudeCodeMcp, ...(turn.cwd ? projectMcpServers(turn.cwd) : {}) })) {
           if (Object.hasOwn(mcpServers, name)) continue;
           mcpServers[name] = server;
           botOwned.add(name);

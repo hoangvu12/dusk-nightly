@@ -7,7 +7,7 @@ import { useBotEditor } from "./BotEditorContext";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { mcpServersForBot, mcpServersOfBot, useMcpServers } from "@/lib/mcp-servers";
+import { claudeCodeFor, mcpServerLabel, mcpServersForBot, mcpServersOfBot, useMcpServers } from "@/lib/mcp-servers";
 import { placeFacts, placeViewFor, usePlaceSeat } from "@/lib/place-view";
 import { shortPath } from "@/lib/short-path";
 import { isOwnThreadFolder } from "../../../shared/thread-folder";
@@ -129,9 +129,9 @@ export function WorkingFolder({ bot }: { bot: Bot }) {
  * bot.
  */
 export function McpServersCard({ bot, patch }: { bot: Bot; patch: (patch: { mcpServers: string[] | null }) => void }) {
-  const { dispatch } = useStore();
-  const { servers: all, error, refresh } = useMcpServers();
-  const servers = all ? mcpServersOfBot(all, bot.id) : null;
+  const { state, dispatch } = useStore();
+  const { servers: all, claudeCode, error, refresh } = useMcpServers();
+  const servers = all ? mcpServersOfBot(all, bot.id, claudeCodeFor(claudeCode, state.instances, bot)) : null;
   const mounted = new Set((servers ? mcpServersForBot(servers, bot.mcpServers, bot.id) : []).map((server) => server.name));
   const usesAll = bot.mcpServers == null;
 
@@ -170,14 +170,15 @@ export function McpServersCard({ bot, patch }: { bot: Bot; patch: (patch: { mcpS
           {servers.map((server) => (
             <div key={server.name} className="flex items-center justify-between gap-3 px-3 py-2">
               <div className="min-w-0 flex-1">
-                <div className="truncate font-mono text-[13px] text-ink">{server.name}</div>
+                <div className="truncate font-mono text-[13px] text-ink">{mcpServerLabel(server)}</div>
+                {server.claudeCode && <div className="text-[12px] text-ink-secondary">{t("botAccess.mcpClaudeCode")}</div>}
                 {!server.enabled && <div className="text-[12px] text-ink-secondary">{t("botAccess.mcpDisabled")}</div>}
                 {server.enabled && server.offFor?.includes(bot.id) && <div className="text-[12px] text-ink-secondary">{t("mcp.offFor", { bots: bot.name })}</div>}
               </div>
               <Switch
                 checked={mounted.has(server.name)}
                 disabled={!server.enabled || !!bot.busy || error}
-                aria-label={t("botAccess.mcpAllow", { name: server.name })}
+                aria-label={t("botAccess.mcpAllow", { name: mcpServerLabel(server) })}
                 onClick={() => toggle(server.name)}
                 className="disabled:cursor-not-allowed"
               />

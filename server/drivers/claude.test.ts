@@ -380,13 +380,6 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(JSON.parse(readFileSync(dump, "utf8")).argv).toContain("--add-dir");
   });
 
-  it("refuses native MCP inheritance when a bot has an explicit selection", async () => {
-    const dump = join(scratch, "scope-inherited-mcp.json"); process.env.FAKE_CLAUDE_DUMP = dump;
-    await create();
-    await expect(instance.adapter.sendTurn({ threadId: "scope-inherited-mcp", text: "Must not run", mcpFromUserConfig: true, toolScope: { allow: ["native:*"] } })).rejects.toThrow(/restricted MCP configuration/);
-    expect(existsSync(dump)).toBe(false);
-  });
-
   afterEach(async () => {
     delete process.env.FAKE_CLAUDE_MODE;
     delete process.env.FAKE_CLAUDE_AUTO_UNAVAILABLE_MODELS;
@@ -1759,17 +1752,19 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.settings?.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBeUndefined();
   });
 
-  it("loads the machine's own MCP servers when the turn asks, keeping the rest isolated", async () => {
+  it("mounts only the person's Claude Code servers the turn was given, with the CLI reading no MCP server of its own", async () => {
     await create();
     const dump = join(scratch, "user-mcp.json");
     process.env.FAKE_CLAUDE_DUMP = dump;
+    const sentry = { type: "http", url: "https://mcp.sentry.example/mcp" };
 
-    await instance.adapter.sendTurn({ threadId: "t-user-mcp", text: "hi", mcpFromUserConfig: true });
+    await instance.adapter.sendTurn({ threadId: "t-user-mcp", text: "hi", claudeCodeMcp: { sentry } });
     await recorder.until((e) => e.type === "turn.completed");
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.argv).not.toContain("--strict-mcp-config");
+    expect(seen.argv).toContain("--strict-mcp-config");
     expect(seen.argv[seen.argv.indexOf("--setting-sources") + 1]).toBe("project");
+    expect(Object.keys(seen.mcpConfig.mcpServers)).toContain("sentry");
   });
 
   it("adds the person's own skills folder when the turn asks, keeping everything else isolated", async () => {

@@ -19,12 +19,14 @@ const audience = (bot: Placed) => JSON.stringify(bot.visibility ?? "everyone");
  * Security: only a bot with the Chief's owner and exactly the Chief's audience gets them, so nobody reaches an app
  * through it that they could not reach through the Chief; any other starts with connected apps and MCP servers off.
  * On a Team Cloud a grant names an app, never a connection: whose connection a turn uses stays the relay's call. */
-export function appsFromCreator(creator: AppGrants & Placed, created: Placed): AppGrants {
+export function appsFromCreator(creator: AppGrants & Placed, created: Placed & Pick<AppGrants, "mcpServers">): AppGrants {
   if (botOwner(creator) !== botOwner(created) || audience(creator) !== audience(created)) {
     return { composio: false, connectorTools: {}, mcpServers: [] };
   }
   const grants: AppGrants = {};
   for (const key of GRANTS) if (creator[key] !== undefined) Object.assign(grants, { [key]: structuredClone(creator[key]) });
+  const picked = created.mcpServers ?? [];
+  grants.mcpServers = creator.mcpServers ? picked.filter((name) => creator.mcpServers!.includes(name)) : [...picked];
   // Absent would mean every tool once connected apps are turned on.
   if (grants.composio === false) grants.connectorTools ??= {};
   return grants;

@@ -12,6 +12,8 @@ export interface McpChangeRequest {
    * synced to phones and visible to teammates, so the hash must never cover a raw secret a reader could guess offline;
    * a change confined to a masked part is not detected. */
   targetHash: string;
+  /** A thread the bot opened: the server turns on for that thread only, not for the bot. */
+  forThread?: string;
   result?: { state: "applied" | "denied" | "expired" | "failed"; text: string };
   /** The bot's parked turn took the result. */
   resumed?: boolean;

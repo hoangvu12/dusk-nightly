@@ -167,11 +167,7 @@ describe("which engines a turn is bridged on", () => {
       expect(agentsToolBridgeEnv(ON, bot, { ...CLAUDE, environment: { DUSK_CLAUDE_INHERIT_USER_CONFIG: "1" } }, {})).toEqual(off);
       // the instance's environment is laid over the server's, as the driver lays it
       expect(agentsToolBridgeEnv(ON, bot, { ...CLAUDE, environment: { DUSK_CLAUDE_INHERIT_USER_CONFIG: "0" } }, { DUSK_CLAUDE_INHERIT_USER_CONFIG: "1" })).toEqual(on);
-      // and the person's own Claude Code MCP servers are part of that setup
-      expect(agentsToolBridgeEnv({ features: { agentsToolBridge: true }, claudeUserMcp: true }, bot, CLAUDE, {})).toEqual(off);
-      expect(agentsToolBridgeEnv({ features: { agentsToolBridge: true }, claudeUserMcp: false }, bot, CLAUDE, {})).toEqual(on);
-      // neither is a reason on another engine
-      expect(agentsToolBridgeEnv({ features: { agentsToolBridge: true }, claudeUserMcp: true }, bot, { driverKind: "openai-compat" }, { DUSK_CLAUDE_INHERIT_USER_CONFIG: "1" })).toEqual(on);
+      expect(agentsToolBridgeEnv(ON, bot, { driverKind: "openai-compat" }, { DUSK_CLAUDE_INHERIT_USER_CONFIG: "1" })).toEqual(on);
     });
 
     const PATTERNS = "the engine's tool patterns name the agents server or match tools by pattern";

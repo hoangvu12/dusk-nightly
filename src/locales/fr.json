@@ -3146,7 +3146,6 @@
   "skills.library.empty": "Aucune compétence pour l’instant. Importez-en une ci-dessous.",
   "skills.library.subtitle": "Les compétences que vos bots peuvent utiliser. Tout reste sur cet ordinateur.",
   "mcp.claudeSkills.desc": "Les bots Claude chargent aussi les compétences de ~/.claude/skills.",
-  "mcp.claude.desc": "Les bots Claude utilisent aussi les serveurs de votre propre configuration Claude Code. Consomme plus de jetons par message.",
   "mcp.empty.desc": "Ajoutez un serveur pour donner plus d’outils à vos bots.",
   "mcp.trustNotice": "N’ajoutez que des serveurs de confiance. Les commandes s’exécutent sur cet ordinateur.",
   "mcp.subtitle": "Ajoutez un serveur une seule fois et tous les bots compatibles pourront utiliser ses outils. Les approbations s’appliquent toujours.",

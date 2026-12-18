@@ -24,7 +24,7 @@ export const agentsProxyLaunch = () => ({ command: process.execPath, args: [SPAW
  * hand its MCP children this server's environment, where DUSK_AGENTS_TOOL_BRIDGE=1 is the operator switch. */
 export const AGENTS_PROXY_ENV = { ...AGENTS_NODE_FLAG, [TOOL_BRIDGE_ENV]: "0" } as const;
 
-type BridgeConfig = { features?: { agentsToolBridge?: boolean }; claudeUserMcp?: boolean };
+type BridgeConfig = { features?: { agentsToolBridge?: boolean } };
 
 /** The workspace switch: `{"features": {"agentsToolBridge": true}}` in ~/.duskbot/config.json, or
  * DUSK_AGENTS_TOOL_BRIDGE set to exactly "1" or "0", which wins over the saved setting. */
@@ -222,8 +222,8 @@ function claudeSettings(file: string, managed: boolean): SettingsReading {
 
 /** Why a Claude Code turn is not bridged, or null. `--allowedTools mcp__agents` pre-allows the whole
  * agents server, so the harness asks nothing by name; what the CLI itself reads is checked here. */
-function claudeRefusal(cfg: BridgeConfig, engine: BridgeEngine, env: NodeJS.ProcessEnv, host: EngineHost): string | null {
-  if ({ ...env, ...engine.environment }.DUSK_CLAUDE_INHERIT_USER_CONFIG === "1" || cfg.claudeUserMcp === true) {
+function claudeRefusal(engine: BridgeEngine, env: NodeJS.ProcessEnv, host: EngineHost): string | null {
+  if ({ ...env, ...engine.environment }.DUSK_CLAUDE_INHERIT_USER_CONFIG === "1") {
     return "the bot inherits this machine's own Claude Code setup";
   }
   const config = engine.config && typeof engine.config === "object" ? engine.config as { tools?: unknown; disallowedTools?: unknown } : {};
@@ -266,7 +266,7 @@ export function engineBridgeRefusal(
 ): string | null {
   if (!engine) return "no engine";
   const { driverKind } = engine;
-  if (driverKind === "claudeAgent") return agentsToolBridgeEnabled(cfg, env) ? claudeRefusal(cfg, engine, env, host) : "Claude Code has its own tool search";
+  if (driverKind === "claudeAgent") return agentsToolBridgeEnabled(cfg, env) ? claudeRefusal(engine, env, host) : "Claude Code has its own tool search";
   if (CHAT_RUNTIME_DRIVERS.has(driverKind) || driverKind === "piAgent") return null;
   if (driverKind === "codex") return (engine.config as { authMode?: unknown } | undefined)?.authMode === "chatgpt-plan" ? null : "Codex has its own tool search";
   return "this engine keeps its own tool permissions";

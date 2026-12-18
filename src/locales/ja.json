@@ -4150,8 +4150,6 @@
   "mcp.oauth.scopes": "スコープ · スペースで区切る",
   "mcp.oauth.saved": "サインインアプリ: {clientId}",
   "mcp.oauth.savedWithSecret": "サインインアプリ: {clientId} · シークレット保存済み",
-  "mcp.claude.title": "自分の Claude Code の MCP サーバーも使う",
-  "mcp.claude.desc": "Claude ボットは、ご自身の Claude Code 設定にあるサーバーも利用します。メッセージあたりのトークン消費が増えます。",
   "mcp.claude.aria": "自分の Claude Code の MCP サーバーを使う",
   "mcp.claude.error": "この設定を保存できませんでした。もう一度お試しください。",
   "mcp.claudeSkills.title": "Claude Codeのスキルも使用する",

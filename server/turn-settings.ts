@@ -2,6 +2,7 @@ import { lstatSync, mkdirSync, readlinkSync, rmdirSync, statSync, symlinkSync, u
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AppSettings } from "../shared/app-settings.ts";
+import { claudeCodeMcpFor } from "./claude-code-mcp.ts";
 import { mcpCallTimeoutMinutes, type AppConfig } from "./config.ts";
 import { correctiveRounds } from "./host/loop-guard.ts";
 
@@ -53,8 +54,8 @@ export function forgetClaudeUserSkillsDir(dataDir: string): void {
 }
 
 /** The fields of an engine turn that come from Settings. */
-export function settingsTurnFields(cfg: AppConfig, shared: AppSettings, dataDir: string, restrictsMcp: boolean, home = homedir()): {
-  mcpFromUserConfig: boolean;
+export function settingsTurnFields(cfg: AppConfig, shared: AppSettings, dataDir: string, restrictsMcp: boolean, botMcpServers: readonly string[] | undefined, home = homedir()): {
+  claudeCodeMcp?: Record<string, Record<string, unknown>>;
   userSkillsDir?: string;
   claudeUserSetupDir?: string;
   mcpCallTimeoutMs: number;
@@ -63,8 +64,9 @@ export function settingsTurnFields(cfg: AppConfig, shared: AppSettings, dataDir:
   const userSkillsDir = shared.claudeUserSkills ? claudeUserSkillsDir(dataDir, home) : null;
   if (!shared.claudeUserSkills) forgetClaudeUserSkillsDir(dataDir);
   const rounds = correctiveRounds(cfg);
+  const claudeCodeMcp = shared.claudeUserMcp && !restrictsMcp ? claudeCodeMcpFor(botMcpServers, home) : {};
   return {
-    mcpFromUserConfig: shared.claudeUserMcp && !restrictsMcp,
+    ...(Object.keys(claudeCodeMcp).length ? { claudeCodeMcp } : {}),
     ...(userSkillsDir ? { userSkillsDir } : {}),
     ...(shared.claudeUserSetup ? { claudeUserSetupDir: join(home, ".claude") } : {}),
     mcpCallTimeoutMs: mcpCallTimeoutMinutes(cfg) * 60_000,

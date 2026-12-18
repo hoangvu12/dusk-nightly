@@ -16,7 +16,7 @@ import type { TeamSetupFields, TeamSetupOperation, TeamSetupRequest, TeamSetupRe
 
 const section = (value?: string) => value?.trim() || "";
 const teamName = z.string().trim().min(1).max(60).refine(fitsOnOneLine).refine((value) => redactSecretsInText(value) === value, "Team names cannot contain credentials");
-const FIELD_LABELS: Record<string, string> = { name: "Name", title: "Title", description: "Description", section: "Sidebar section", cwd: "Working folder" };
+const FIELD_LABELS: Record<string, string> = { name: "Name", title: "Title", description: "Description", section: "Sidebar section", cwd: "Working folder", mcpServers: "MCP servers" };
 const modelSelectionText = (selection: ModelSelection) =>
   `${selection.instanceId}/${selection.model}${selection.variant ? ` (variant ${selection.variant})` : " (no variant)"}${selection.effort ? ` (effort ${selection.effort})` : ""}`;
 const fieldsSchema = z.object({
@@ -25,6 +25,7 @@ const fieldsSchema = z.object({
   cwd: z.string().optional(),
   color: z.enum(MAUS_COLOR_NAMES).optional(),
   mascotBody: z.string().nullable().optional(),
+  mcpServers: z.array(z.string().min(1).max(76)).max(100).optional(),
   section: z.string().trim().max(60).refine(fitsOnOneLine).refine((value) => redactSecretsInText(value) === value, "Team names cannot contain credentials").optional(),
   modelSelection: z.object({ instanceId: z.string().trim().min(1), model: z.string().trim().min(1), effort: z.string().optional(), variant: z.string().optional() }).strict().optional(),
 }).strict();
@@ -130,7 +131,7 @@ export class TeamSetupRequestService {
   }
 
   private fields(input: z.infer<typeof fieldsSchema>, current?: BotRecord): TeamSetupFields {
-    const { section: targetSection, modelSelection, chiefOfStaff, cwd: rawCwd, color, ...profile } = input;
+    const { section: targetSection, modelSelection, chiefOfStaff, cwd: rawCwd, color, mcpServers, ...profile } = input;
     // the look is chosen once, at creation; the person changes it in the app
     if (current && (color !== undefined || profile.mascotBody !== undefined)) throw new TeamSetupError("A bot's colour and body can only be chosen when creating it; the person changes them in the app");
     const safe = Object.fromEntries(Object.entries(profile).map(([key, value]) => [key, redactSecretsInText(value!)]));
@@ -140,6 +141,10 @@ export class TeamSetupRequestService {
     if (targetSection !== undefined) result.section = targetSection;
     if (chiefOfStaff !== undefined) result.chiefOfStaff = chiefOfStaff;
     if (color !== undefined) result.color = color;
+    if (mcpServers !== undefined) {
+      if (current) throw new TeamSetupError("MCP servers can only be chosen when creating a bot; the person changes them in its settings");
+      result.mcpServers = [...new Set(mcpServers)];
+    }
     if (rawCwd !== undefined) {
       if (current) throw new TeamSetupError("A working folder can only be chosen when creating a bot; propose_profile changes it later");
       const checked = validateBotCwd(rawCwd);

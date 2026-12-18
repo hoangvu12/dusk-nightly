@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import { api } from "@/state/store";
+import { CLAUDE_CODE_MCP_PREFIX } from "../../shared/app-settings";
 
 export interface McpServerSummary {
   name: string;
@@ -9,9 +10,10 @@ export interface McpServerSummary {
   bot?: string;
   /** The bots it is off for, because it doesn't start for them. */
   offFor?: string[];
+  claudeCode?: true;
 }
 
-let cached: { servers: McpServerSummary[] | null; error: boolean } = { servers: null, error: false };
+let cached: { servers: McpServerSummary[] | null; claudeCode: string[]; error: boolean } = { servers: null, claudeCode: [], error: false };
 let inflight: Promise<McpServerSummary[]> | null = null;
 let generation = 0;
 const listeners = new Set<() => void>();
@@ -24,7 +26,7 @@ const subscribe = (listener: () => void) => {
 export function updateMcpServers(servers: McpServerSummary[]): void {
   generation += 1;
   inflight = null;
-  cached = { servers: servers.map(({ name, enabled, bot, offFor }) => ({ name, enabled: Boolean(enabled), ...(bot ? { bot } : {}), ...(offFor?.length ? { offFor } : {}) })), error: false };
+  cached = { ...cached, servers: servers.map(({ name, enabled, bot, offFor }) => ({ name, enabled: Boolean(enabled), ...(bot ? { bot } : {}), ...(offFor?.length ? { offFor } : {}) })), error: false };
   for (const listener of listeners) listener();
 }
 
@@ -34,7 +36,10 @@ export function loadMcpServers(force = false): Promise<McpServerSummary[]> {
   const requestGeneration = ++generation;
   inflight = api("/api/mcp/servers")
     .then((result) => {
-      if (requestGeneration === generation) updateMcpServers(result.servers ?? []);
+      if (requestGeneration === generation) {
+        cached = { ...cached, claudeCode: result.claudeCode ?? [] };
+        updateMcpServers(result.servers ?? []);
+      }
       return cached.servers ?? [];
     })
     .catch(() => {
@@ -50,7 +55,7 @@ export function loadMcpServers(force = false): Promise<McpServerSummary[]> {
   return inflight;
 }
 
-export function useMcpServers(): { servers: McpServerSummary[] | null; error: boolean; refresh: () => Promise<McpServerSummary[]> } {
+export function useMcpServers(): { servers: McpServerSummary[] | null; claudeCode: string[]; error: boolean; refresh: () => Promise<McpServerSummary[]> } {
   const current = useSyncExternalStore(subscribe, snapshot, snapshot);
   useEffect(() => {
     void loadMcpServers(true);
@@ -58,10 +63,15 @@ export function useMcpServers(): { servers: McpServerSummary[] | null; error: bo
   return { ...current, refresh: () => loadMcpServers(true) };
 }
 
-/** The servers a bot can be given: every bot's, and its own. */
-export function mcpServersOfBot(all: McpServerSummary[], botId: string): McpServerSummary[] {
-  return all.filter((server) => !server.bot || server.bot === botId);
+export function mcpServersOfBot(all: McpServerSummary[], botId: string, claudeCode: readonly string[] = []): McpServerSummary[] {
+  return [...all.filter((server) => !server.bot || server.bot === botId), ...claudeCode.map((name) => ({ name, enabled: true, claudeCode: true as const }))];
 }
+
+export function claudeCodeFor(claudeCode: readonly string[], instances: ReadonlyArray<{ instanceId: string; driverKind: string }>, bot: { modelSelection: { instanceId: string } }): readonly string[] {
+  return instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId)?.driverKind === "claudeAgent" ? claudeCode : [];
+}
+
+export const mcpServerLabel = (server: McpServerSummary): string => (server.claudeCode ? server.name.slice(CLAUDE_CODE_MCP_PREFIX.length) : server.name);
 
 export function mcpServersForBot(all: McpServerSummary[], own: string[] | null | undefined, botId: string): McpServerSummary[] {
   const enabled = mcpServersOfBot(all, botId).filter((server) => server.enabled);

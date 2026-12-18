@@ -31,7 +31,7 @@ import { skillCurator } from "../skill-curator.ts";
 import { skillIndexBlock } from "../skill-index.ts";
 import { enabledSkillFiles, listSkills, readSkillFile, readSkillReferences, resolveBotSkills, setSkillEnabled, skillsSystemPrompt, type SkillListing } from "../skills.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
-import { threadSkills } from "../thread-skills.ts";
+import { threadSkills } from "../thread-picks.ts";
 import { typedWords } from "../typed-sends.ts";
 import { supportsWorkspaceFiles, TASK_WORKSPACES_DIR } from "../workspace.ts";
 

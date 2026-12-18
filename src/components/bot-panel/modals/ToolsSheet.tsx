@@ -1,7 +1,7 @@
 import { xResearchAction } from "@/lib/cloud-plan";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { mcpServersForBot, mcpServersOfBot, useMcpServers } from "@/lib/mcp-servers";
+import { claudeCodeFor, mcpServerLabel, mcpServersForBot, mcpServersOfBot, useMcpServers } from "@/lib/mcp-servers";
 import { useStore, type Bot } from "@/state/store";
 import type { ConnectorScope } from "../../../../shared/connector-scopes";
 import { ConnectorGrantPage, ConnectorGrantRows, GRANT_PAGE } from "../../bot-settings/ConnectorGrantRows";
@@ -138,8 +138,9 @@ function AppLimitsPage({ bot, derived, apps }: { bot: Bot; derived: Derived; app
 
 function ToolsCard({ bot, derived, selection }: { bot: Bot; derived: Derived; selection: Selection }) {
   const { open } = useSubPage();
-  const { servers: all, error } = useMcpServers();
-  const servers = all ? mcpServersOfBot(all, bot.id) : null;
+  const { state } = useStore();
+  const { servers: all, claudeCode, error } = useMcpServers();
+  const servers = all ? mcpServersOfBot(all, bot.id, claudeCodeFor(claudeCode, state.instances, bot)) : null;
   const mounted = servers ? mcpServersForBot(servers, bot.mcpServers, bot.id).length : 0;
   const always = bot.alwaysAllow?.length ?? 0;
   const busy = Boolean(bot.busy);
@@ -244,9 +245,9 @@ function SelectionPage({ bot, selection }: { bot: Bot; selection: Selection }) {
 }
 
 function ServersPage({ bot, patch }: { bot: Bot; patch: Derived["patch"] }) {
-  const { dispatch } = useStore();
-  const { servers: all, error, refresh } = useMcpServers();
-  const servers = all ? mcpServersOfBot(all, bot.id) : null;
+  const { state, dispatch } = useStore();
+  const { servers: all, claudeCode, error, refresh } = useMcpServers();
+  const servers = all ? mcpServersOfBot(all, bot.id, claudeCodeFor(claudeCode, state.instances, bot)) : null;
   const mounted = new Set((servers ? mcpServersForBot(servers, bot.mcpServers, bot.id) : []).map((server) => server.name));
   const usesAll = bot.mcpServers == null;
   const busy = Boolean(bot.busy);
@@ -265,9 +266,9 @@ function ServersPage({ bot, patch }: { bot: Bot; patch: Derived["patch"] }) {
             : servers.map((server) => (
               <SwitchRow
                 key={server.name}
-                title={server.name}
-                hint={!server.enabled ? t("botPanel.sheet.serverOff") : server.offFor?.includes(bot.id) ? t("botPanel.sheet.serverOffHere") : undefined}
-                label={t("botPanel.ui.botAccessMcpAllow", { name: server.name })}
+                title={mcpServerLabel(server)}
+                hint={server.claudeCode ? t("botAccess.mcpClaudeCode") : !server.enabled ? t("botPanel.sheet.serverOff") : server.offFor?.includes(bot.id) ? t("botPanel.sheet.serverOffHere") : undefined}
+                label={t("botPanel.ui.botAccessMcpAllow", { name: mcpServerLabel(server) })}
                 checked={mounted.has(server.name)}
                 disabled={!server.enabled || busy || Boolean(error)}
                 onChange={() => toggle(server.name)}

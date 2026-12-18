@@ -56,6 +56,7 @@ async function serve(options: { botsPath?: () => BrokerPath | null; bots?: Bot[]
     cloudHome: null,
     fallbackPublicUrl: null,
     mcpServerResponse,
+    readAppSettings: async () => {},
     savedCustomDomain: () => null,
     config,
   });

@@ -11,7 +11,7 @@ import { startFocused } from "./skill-choices.ts";
 import { installLibrarySkill } from "./skill-library.ts";
 import { installSkill, resolveBotSkills } from "./skills.ts";
 import type { BotRecord, Store } from "./store.ts";
-import { setThreadSkills } from "./thread-skills.ts";
+import { setThreadSkills } from "./thread-picks.ts";
 
 const HOME = homedir();
 const CLAUDE_SKILLS = join(HOME, ".claude", "skills");

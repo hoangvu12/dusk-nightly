@@ -21,7 +21,7 @@ import { isValidSshAlias, type AppConfig } from "../config.ts";
 import type { ModelSelection } from "../contracts.ts";
 import type { createApprovalModeSupport } from "../harness-capabilities.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
-import { MAX_MCP_SERVERS, mcpServerNameError } from "../mcp-registry.ts";
+import { botMcpListError } from "../claude-code-mcp.ts";
 import type { MemoryUpkeep } from "../memory-upkeep.ts";
 import { phoneAppsFor } from "../phones/access.ts";
 import { profileSnapshot } from "../profile-revision.ts";
@@ -325,13 +325,11 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         }
         if (body.mcpServers === null) {
           requestedMcpServers = undefined;
-        } else if (!Array.isArray(body.mcpServers) || body.mcpServers.some((t: unknown) => typeof t !== "string" || mcpServerNameError(t) !== null)) {
-          return json(res, 400, { error: "mcpServers must be a list of server names, or null" });
         } else {
-          requestedMcpServers = [...new Set(body.mcpServers as string[])];
-          if (requestedMcpServers.length > MAX_MCP_SERVERS) {
-            return json(res, 400, { error: `Select at most ${MAX_MCP_SERVERS} MCP servers.` });
-          }
+          const listed = Array.isArray(body.mcpServers) ? [...new Set(body.mcpServers as unknown[])] : [null];
+          const refused = botMcpListError(listed);
+          if (refused) return json(res, 400, { error: refused });
+          requestedMcpServers = listed as string[];
         }
         patch.mcpServers = requestedMcpServers;
       }

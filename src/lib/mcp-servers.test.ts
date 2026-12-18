@@ -8,7 +8,7 @@ vi.mock("react", async (importOriginal) => ({
   useSyncExternalStore: (_subscribe: unknown, snapshot: () => unknown) => snapshot(),
 }));
 
-import { mcpServersForBot, mcpServersOfBot } from "./mcp-servers";
+import { claudeCodeFor, mcpServerLabel, mcpServersForBot, mcpServersOfBot } from "./mcp-servers";
 
 describe("mcpServersForBot", () => {
   const all = [
@@ -32,6 +32,20 @@ describe("mcpServersForBot", () => {
     expect(mcpServersForBot(owned, undefined, "ingo").map((s) => s.name)).toEqual(["notes", "linear", "blender"]);
     expect(mcpServersForBot(owned, ["blender"], "pepe")).toEqual([]);
     expect(mcpServersOfBot(owned, "pepe").map((s) => s.name)).toEqual(["notes", "linear", "off"]);
+  });
+});
+
+describe("the person's Claude Code servers", () => {
+  const all = [{ name: "notes", enabled: true }];
+  const instances = [{ instanceId: "claude", driverKind: "claudeAgent" }, { instanceId: "codex", driverKind: "codex" }];
+  const pool = ["claude-code:github"];
+
+  it("join the switches of a bot on Claude Code only, shown by their own names", () => {
+    const rows = mcpServersOfBot(all, "b1", claudeCodeFor(pool, instances, { modelSelection: { instanceId: "claude" } }));
+    expect(rows.map(mcpServerLabel)).toEqual(["notes", "github"]);
+    expect(mcpServersForBot(rows, ["claude-code:github"], "b1").map((server) => server.name)).toEqual(["claude-code:github"]);
+    expect(mcpServersForBot(rows, undefined, "b1").map((server) => server.name)).toEqual(["notes", "claude-code:github"]);
+    expect(claudeCodeFor(pool, instances, { modelSelection: { instanceId: "codex" } })).toEqual([]);
   });
 });
 
@@ -76,6 +90,14 @@ describe("shared MCP inventory", () => {
     expect(await loadMcpServers()).toEqual([changed]);
     expect(fixture.api).toHaveBeenCalledOnce();
     expect(useMcpServers().error).toBe(false);
+  });
+
+  it("keeps the person's Claude Code servers from the last read when a save replaces the servers", async () => {
+    fixture.api.mockResolvedValue({ servers: [notes], claudeCode: ["claude-code:github"] });
+    const { loadMcpServers, updateMcpServers, useMcpServers } = await import("./mcp-servers");
+    await loadMcpServers(true);
+    updateMcpServers([changed]);
+    expect(useMcpServers()).toMatchObject({ servers: [changed], claudeCode: ["claude-code:github"] });
   });
 
   it("settles failures as errors and allows a retry without discarding known servers", async () => {

@@ -3641,8 +3641,6 @@
   "mcp.oauth.scopes": "範圍・以空格分隔",
   "mcp.oauth.saved": "登入應用程式：{clientId}",
   "mcp.oauth.savedWithSecret": "登入應用程式：{clientId}・已儲存密鑰",
-  "mcp.claude.title": "同時使用我的 Claude Code MCP 伺服器",
-  "mcp.claude.desc": "Claude 機器人也會取得您自己 Claude Code 設定中的伺服器。每則訊息會使用較多 token。",
   "mcp.claude.aria": "使用我的 Claude Code MCP 伺服器",
   "mcp.claude.error": "無法儲存此設定，請再試一次。",
   "mcp.claudeSkills.desc": "Claude 機器人也會載入 ~/.claude/skills 中的技能。",

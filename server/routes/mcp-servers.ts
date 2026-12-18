@@ -26,6 +26,7 @@ export interface McpServerRouteDeps extends Pick<McpConfigDeps, "cfg" | "session
   bot(id: string): { id: string; mcpServers?: readonly string[] | null } | null;
   /** Secrets as booleans, sign-in state attached. */
   mcpServerResponse(): { servers: readonly ListedMcpServer[] };
+  readAppSettings(): Promise<unknown>;
   /** Connector sync hears what the person changed here, so the person's other places follow (connector-sync.ts). */
   synced?: { added(url: string): void; removed(url: string): void; signedOut(url: string): void; edited(url: string): void };
 }
@@ -54,6 +55,7 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
     : send(res, result.status, { error: result.error, ...(result.code ? { code: result.code } : {}) });
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (method === "GET" && path === "/api/mcp/servers") {
+      await deps.readAppSettings();
       return json(res, 200, withServerDetails(mcpServerResponse()));
     }
 

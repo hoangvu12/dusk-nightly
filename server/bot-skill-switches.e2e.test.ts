@@ -11,7 +11,7 @@ import { agentsEnv } from "./testing/mounted-mcp.ts";
 const SKILL = (name: string, description: string) => `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n\nDo it plainly.\n`;
 const OWN = "newsletter-format", EVERY_BOT = "house-style", ASSIGNED = "git-flow", IMPORTED = "review-pr", NATIVE = "release-notes";
 
-type Bot = { id: string; threadId: string; name: string };
+type Bot = { id: string; threadId: string; name: string; mcpServers?: string[] };
 let fixture: VerificationServer;
 let gates: string;
 let gate: string;
@@ -87,14 +87,15 @@ afterAll(async () => {
   if (gates) await removeTempDir(gates);
 });
 
-it("on the person's ask the Chief makes a bot that starts with none of the shared skills, and switches on only what its role needs", async () => {
+it("on the person's ask the Chief makes a bot that starts with none of the shared skills and only the MCP servers it names, and switches on only what its role needs", async () => {
   let writer: Bot | undefined;
   await whileChiefTurnHeldOpen("Make me a bot that writes the weekly newsletter.", async (manage, token) => {
     const created = await api("POST", "/api/internal/create-bot", {
       fromBotId: chief.id, fromThreadId: chief.threadId, name: "Newsletter Writer", role: "Writes the weekly newsletter",
-      instructions: "Write the weekly newsletter.", greet: false,
+      instructions: "Write the weekly newsletter.", greet: false, mcpServers: ["notes"],
     }, 201, token);
     writer = (await api("GET", "/api/bots")).bots.find((bot: Bot) => bot.id === created.id);
+    expect(writer!.mcpServers).toEqual(["notes"]);
 
     const listed = (await manage({ action: "list", forBotId: writer!.id })).text as string;
     for (const name of [EVERY_BOT, IMPORTED, NATIVE]) expect(listed).toContain(`${name} (off`);

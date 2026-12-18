@@ -4433,8 +4433,6 @@
   "mcp.oauth.scopes": "범위 · 공백으로 구분",
   "mcp.oauth.saved": "로그인 앱: {clientId}",
   "mcp.oauth.savedWithSecret": "로그인 앱: {clientId} · 시크릿 저장됨",
-  "mcp.claude.title": "내 Claude Code MCP 서버도 사용",
-  "mcp.claude.desc": "Claude 봇은 사용자의 Claude Code 설정에 있는 서버도 사용합니다. 메시지당 토큰 사용량이 늘어납니다.",
   "mcp.claude.aria": "내 Claude Code MCP 서버 사용",
   "mcp.claude.error": "이 설정을 저장하지 못했어요. 다시 시도하세요.",
   "mcp.claudeSkills.title": "내 Claude Code 스킬도 사용",

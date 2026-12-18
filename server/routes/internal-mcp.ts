@@ -3,6 +3,7 @@ import { relative } from "node:path";
 
 import type { McpChangeRequest } from "../../shared/mcp-request.ts";
 import type { WireMessage as Message } from "../../shared/wire.ts";
+import { isClaudeCodeKey } from "../claude-code-mcp.ts";
 import type { AppConfig } from "../config.ts";
 import { SERVER_PREFIXES } from "../drivers/agents-bridge.ts";
 import { MCP_CONFIG_BUSY, runsElsewhere, type McpConfig, type McpConfigRefusal } from "../host/mcp-config.ts";
@@ -28,6 +29,7 @@ const ASK_ADMIN = "Ask a workspace admin to add it.";
 const WHEN = {
   live: { arrive: "The new tools arrive on your next turn.", leave: "Its tools leave on your next turn." },
   approved: { arrive: "Its tools are yours from this turn.", leave: "Its tools are gone from this turn." },
+  thread: (title: string) => ({ arrive: `Its tools reach your thread ${title} from its next turn.`, leave: "" }),
   restart: "This turn keeps talking to the old process; your next turn starts the new code.",
 };
 const ASKED: Record<McpCardAction, ServerLineKey> = { enable: "server.mcp.askedTurnOn", update: "server.mcp.askedChange", remove: "server.mcp.askedRemove" };
@@ -70,6 +72,8 @@ export interface InternalMcpDeps {
   language(): string | undefined;
   /** The other bots that use this server now, by name. */
   usedBy(name: string): string[];
+  claudeCodeServerKeys(): string[];
+  openedThreadTitle?: string;
   /** Shows the person a card for a change below Full access; the bot ends its turn and their answer resumes it. */
   requestApproval(proposal: { action: McpCardAction; name: string; subtitle: string; targetHash: string; fields?: McpUpdateFields }): { text: string };
   /** Shows the person a Sign in card for a server reached by URL; the bot ends its turn and dusk bot resumes it when
@@ -139,7 +143,7 @@ export function showMcpActivity(
 
 async function act(deps: Ctx, body: unknown, signal: AbortSignal): Promise<Outcome> {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { status: 400, error: "request body must be a JSON object" };
-  const { action, name, for: audience, ...rest } = body as Record<string, unknown>;
+  const { action, name, for: audience, reason, ...rest } = body as Record<string, unknown>;
   if (!ACTIONS.includes(action as McpAction)) return { status: 400, error: `mcp_server needs action: one of ${ACTIONS.join(", ")}.` };
   if (action === "list") return list(deps);
   if (typeof name !== "string" || !name) return { status: 400, error: `mcp_server ${String(action)} needs name.` };
@@ -148,6 +152,8 @@ async function act(deps: Ctx, body: unknown, signal: AbortSignal): Promise<Outco
   }
   const fields = Object.fromEntries(Object.entries(rest).filter(([key]) => !BOT_STRIPPED_KEYS.includes(key)));
   if (action === "add") return add(deps, name, fields, (audience as McpAudience | undefined) ?? "me", signal);
+  const why = typeof reason === "string" ? reason.trim().slice(0, MAX_REASON) : "";
+  if (isClaudeCodeKey(name)) return enableClaudeCodeServer(deps, action as McpAction, name, why);
 
   const servers = deps.cfg().mcpServers ?? {};
   if (!Object.hasOwn(servers, name)) {
@@ -162,6 +168,7 @@ async function act(deps: Ctx, body: unknown, signal: AbortSignal): Promise<Outco
   if (action === "sign_in") return signIn(deps, name, server, owner);
   if (action === "test") {
     if (server.runsOn) return { status: 409, error: runsElsewhere(server.runsOn) };
+    if (!onForSender(deps, name)) return { status: 403, error: notOnForYou(name) };
     return test(deps, name, server, signal);
   }
 
@@ -173,7 +180,7 @@ async function act(deps: Ctx, body: unknown, signal: AbortSignal): Promise<Outco
   // A deliberate exception to server/direct-apply.ts, which applies a bot's change at every level with Undo: turning an
   // MCP server on runs a command on the person's computer or sends their data to a new service, the kind of action the
   // approval mode governs for shell commands. Turning one off or signing out only lowers what bots can do.
-  if (!deps.fullAccess()) return propose(deps, action as McpCardAction, name, server, fields);
+  if (!deps.fullAccess() || (action === "enable" && !onForSender(deps, name) && !deps.approved)) return propose(deps, action as McpCardAction, name, server, fields, why);
   if (action === "update") return update(deps, name, server, fields, signal);
   if (action === "enable") return enable(deps, name, server, signal);
   return remove(deps, name, server);
@@ -182,7 +189,13 @@ async function act(deps: Ctx, body: unknown, signal: AbortSignal): Promise<Outco
 const ONLY_AT_ADD = "Which bots get a server is chosen when it is added. After that the person changes it in Settings, under MCP.";
 
 const OWN_NOTE = "A server you add is yours alone (owner \"own\"): no other bot gets it, so adding one for yourself gives nothing to any other bot. Add with for \"every_bot\" only when the person wants every bot to have it. You can't add one for another bot or take over a shared one; the person does that in Settings, under MCP.";
-const SHARED_NOTE = "owner \"shared\": every bot's already, and each shared server connected later joins every bot that has servers. There is no setting or preference that shares connections with other bots, so never save one. forThisBot false on a server that is on: your own server selection leaves it out; call mcp_server with action enable and its name, which asks the person to add it for you.";
+const SHARED_NOTE = "owner \"shared\": every bot's already, and each shared server connected later joins every bot that has servers. There is no setting or preference that shares connections with other bots, so never save one.";
+const CLAUDE_CODE_NOTE = "owner \"claude-code\": one of the person's own Claude Code servers; the only action on it is enable.";
+const OFF_NOTE = "forThisBot false: not turned on for you, so you can't use it. When a job needs it, call mcp_server with action enable, its name and a reason: the person sees a card, and it turns on for you once they approve.";
+const MAX_REASON = 300;
+
+const onForSender = (deps: Deps, name: string) => !deps.sender.mcpServers || deps.sender.mcpServers.includes(name);
+const notOnForYou = (name: string) => `${name} is not turned on for you. Ask the person: call mcp_server with action enable, name ${name} and a reason.`;
 
 function list(deps: Deps): Outcome {
   const personal = deps.personal();
@@ -199,9 +212,12 @@ function list(deps: Deps): Outcome {
       managedBy: deps.managedBy(name, server),
     })];
   });
+  const claudeCode = deps.claudeCodeServerKeys().map((name) => ({ name, owner: "claude-code", forThisBot: onForSender(deps, name) }));
+  const all = [...rows, ...claudeCode];
   say(deps, { action: "list" }, ["server.mcp.listed"]);
-  const note = rows.some((row) => row.owner === "shared") ? ` ${SHARED_NOTE}` : "";
-  return { status: 200, text: `MCP servers you can see (${rows.length}): ${OWN_NOTE}${note}\n${JSON.stringify(rows)}` };
+  const notes = [[rows.some((row) => row.owner === "shared"), SHARED_NOTE], [claudeCode.length > 0, CLAUDE_CODE_NOTE], [all.some((row) => !row.forThisBot), OFF_NOTE]] as const;
+  const note = notes.filter(([shown]) => shown).map(([, text]) => ` ${text}`).join("");
+  return { status: 200, text: `MCP servers you can see (${all.length}): ${OWN_NOTE}${note}\n${JSON.stringify(all)}` };
 }
 
 async function add(deps: Deps, name: string, fields: Record<string, unknown>, audience: McpAudience, signal: AbortSignal): Promise<Outcome> {
@@ -355,7 +371,9 @@ export async function applyMcpChange(deps: Deps, request: Pick<McpChangeRequest,
   const { name } = request;
   const language = deps.language();
   const servers = deps.cfg().mcpServers ?? {};
-  if (!Object.hasOwn(servers, name)) return { state: "failed", text: `${name} no longer exists.`, note: serverLine(language, "server.mcp.card.gone", { name }) };
+  if (!Object.hasOwn(servers, name) && !(isClaudeCodeKey(name) && deps.claudeCodeServerKeys().includes(name))) {
+    return { state: "failed", text: `${name} no longer exists.`, note: serverLine(language, "server.mcp.card.gone", { name }) };
+  }
   const parsed = parseStoredMcpServer(name, servers[name]);
   if (parsed.ok && targetHash(parsed.server) !== request.targetHash) {
     return { state: "failed", text: `${name} changed since you were asked, so nothing was applied.`, note: serverLine(language, "server.mcp.card.changedSince", { name }) };
@@ -367,10 +385,17 @@ export async function applyMcpChange(deps: Deps, request: Pick<McpChangeRequest,
   return { state: "applied", text: outcome.text };
 }
 
+export async function askMcpServerForThread(deps: Deps, name: string): Promise<Outcome> {
+  const stored = deps.cfg().mcpServers?.[name];
+  const parsed = stored === undefined ? null : parseStoredMcpServer(name, stored);
+  if (parsed?.ok && parsed.server.enabled && onForSender(deps, name)) return { status: 200, text: `${name} is already on.` };
+  return act(deps, { action: "enable", name }, new AbortController().signal);
+}
+
 /** What a card's answer must still find: a different address or command is a different server. */
 const targetHash = (server: StoredMcpServer) => createHash("sha256").update(botServerTarget(server)).digest("hex");
 
-function propose(deps: Deps, action: McpCardAction, name: string, server: StoredMcpServer, fields: Record<string, unknown>): Outcome {
+function propose(deps: Deps, action: McpCardAction, name: string, server: StoredMcpServer, fields: Record<string, unknown>, why: string): Outcome {
   if (action === "update") {
     const planned = planUpdate(deps, name, server, fields);
     if ("error" in planned) return planned;
@@ -392,9 +417,25 @@ function propose(deps: Deps, action: McpCardAction, name: string, server: Stored
     return ask(deps, { action, name, targetHash: targetHash(server), subtitle: others.length
       ? serverLine(language, "server.mcp.card.usedBy", { names: others.join(", ") }) : serverLine(language, "server.mcp.card.usedByNone") });
   }
-  if (server.enabled && (!deps.sender.mcpServers || deps.sender.mcpServers.includes(name))) return { status: 200, text: `${name} is already on.` };
-  return ask(deps, { action, name, subtitle: turnOnText(deps, server), targetHash: targetHash(server) });
+  if (server.enabled && onForSender(deps, name)) return { status: 200, text: `${name} is already on.` };
+  return ask(deps, { action, name, subtitle: turnOnText(deps, server, why), targetHash: targetHash(server) });
 }
+
+function enableClaudeCodeServer(deps: Ctx, action: McpAction, name: string, why: string): Outcome {
+  if (!deps.claudeCodeServerKeys().includes(name)) return { status: 404, error: `${name} doesn't exist. Call mcp_server with action list to see the servers.` };
+  if (action !== "enable") return { status: 400, error: `${name} is in the person's Claude Code setup: you can only ask for it to be turned on for you (enable). They change it in Claude Code.` };
+  if (onForSender(deps, name)) return { status: 200, text: `${name} is already on.` };
+  if (!deps.approved) {
+    const lines = [serverLine(deps.language(), "server.mcp.card.claudeCode"), scopeLine(deps), ...whyLine(deps, why)];
+    return ask(deps, { action: "enable", name, subtitle: lines.join("\n"), targetHash: createHash("sha256").update(name).digest("hex") });
+  }
+  deps.addToBotList(name);
+  return { status: 200, text: `Turned on ${name} for you. ${when(deps).arrive}` };
+}
+
+const whyLine = (deps: Deps, why: string) => (why ? [serverLine(deps.language(), "server.mcp.card.why", { reason: why })] : []);
+const scopeLine = (deps: Deps) => (deps.openedThreadTitle === undefined ? serverLine(deps.language(), "server.mcp.card.forBot", { bot: deps.sender.name })
+  : serverLine(deps.language(), "server.mcp.card.forThread", { bot: deps.sender.name, thread: deps.openedThreadTitle }));
 
 function ask(deps: Deps, proposal: Parameters<Deps["requestApproval"]>[0]): Outcome {
   const card = deps.requestApproval(proposal);
@@ -402,15 +443,15 @@ function ask(deps: Deps, proposal: Parameters<Deps["requestApproval"]>[0]): Outc
   return { status: 202, text: card.text };
 }
 
-function turnOnText(deps: Deps, server: StoredMcpServer): string {
+function turnOnText(deps: Deps, server: StoredMcpServer, why = ""): string {
   const remote = isRemoteMcpServer(server);
-  const line = server.bot
-    ? serverLine(deps.language(), remote ? "server.mcp.card.internetOwn" : "server.mcp.card.localOwn", { bot: deps.sender.name })
-    : serverLine(deps.language(), remote ? "server.mcp.card.internet" : "server.mcp.card.local");
-  return `${botServerTarget(server)}\n${line}`;
+  const line = server.enabled ? scopeLine(deps)
+    : server.bot ? serverLine(deps.language(), remote ? "server.mcp.card.internetOwn" : "server.mcp.card.localOwn", { bot: deps.sender.name })
+      : serverLine(deps.language(), remote ? "server.mcp.card.internet" : "server.mcp.card.local");
+  return [botServerTarget(server), line, ...whyLine(deps, why)].join("\n");
 }
 
-const when = (deps: Ctx) => (deps.approved ? WHEN.approved : WHEN.live);
+const when = (deps: Ctx) => (deps.openedThreadTitle !== undefined ? WHEN.thread(deps.openedThreadTitle) : deps.approved ? WHEN.approved : WHEN.live);
 
 async function test(deps: Deps, name: string, server: StoredMcpServer, signal: AbortSignal): Promise<Outcome> {
   if (!server.enabled && !deps.fullAccess()) {

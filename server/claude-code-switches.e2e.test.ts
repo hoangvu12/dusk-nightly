@@ -135,6 +135,19 @@ it("turning a switch off on any Device turns it off everywhere, and only Home ke
   expect(keepsOwnCopy(laptopC)).toBe(false);
 }, 120_000);
 
+it("with the MCP switch on, a Claude bot's turn has only the Claude Code servers switched on for it, and Claude reads no other", async () => {
+  const sentry = { type: "http", url: "https://mcp.sentry.example/mcp" };
+  writeFileSync(join(laptopC.dataDir, ".claude.json"), JSON.stringify({ mcpServers: { github: { command: "npx", args: ["-y", "github-mcp"] }, sentry } }));
+  expect((await flip(desktopD, { claudeUserMcp: true })).status).toBe(200);
+  expect((await api<{ claudeCode?: string[] }>(laptopC, "/api/mcp/servers")).body.claudeCode).toEqual(["claude-code:github", "claude-code:sentry"]);
+  expect((await api(laptopC, `/api/bots/${writer.id}`, { method: "PATCH", body: { mcpServers: ["claude-code:sentry"] } })).status).toBe(200);
+  const on = await writerTurn();
+  expect(on.argv).toContain("--strict-mcp-config");
+  expect(Object.keys(on.mcpConfig.mcpServers)).toContain("sentry");
+  expect(Object.keys(on.mcpConfig.mcpServers)).not.toContain("github");
+  expect((await flip(desktopD, { claudeUserMcp: false })).status).toBe(200);
+}, 120_000);
+
 it("with Home stopped, the settings read as off and can't be changed", async () => {
   expect((await flip(desktopD, { claudeUserSkills: true, claudeUserSetup: true })).status).toBe(200);
   await desktopD.stop();

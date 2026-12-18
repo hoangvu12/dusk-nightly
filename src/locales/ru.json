@@ -4121,8 +4121,6 @@
   "mcp.oauth.scopes": "Области доступа · через пробел",
   "mcp.oauth.saved": "Приложение для входа: {clientId}",
   "mcp.oauth.savedWithSecret": "Приложение для входа: {clientId} · секрет сохранён",
-  "mcp.claude.title": "Также использовать мои MCP-серверы Claude Code",
-  "mcp.claude.desc": "Боты Claude также получают серверы из вашей настройки Claude Code. Расходует больше токенов на сообщение.",
   "mcp.claude.aria": "Использовать мои MCP-серверы Claude Code",
   "mcp.claude.error": "Не удалось сохранить этот параметр. Повторите попытку.",
   "mcp.claudeSkills.title": "Также использовать мои навыки Claude Code",

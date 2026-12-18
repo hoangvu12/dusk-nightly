@@ -19,7 +19,7 @@ import { SecretVault } from "../secret-vault.ts";
 import type { OptionCardData, WireMessage } from "../../shared/wire.ts";
 import { McpRequestService } from "../host/mcp-requests.ts";
 import { MCP_SECRET_FIELDS, mcpSecretField } from "../host/secret-cards.ts";
-import { applyMcpChange, createInternalMcpRoutes, showMcpActivity, type InternalMcpDeps } from "./internal-mcp.ts";
+import { applyMcpChange, askMcpServerForThread, createInternalMcpRoutes, showMcpActivity, type InternalMcpDeps } from "./internal-mcp.ts";
 import { PASS, type RouteContext } from "./table.ts";
 
 const BOT = "kiwi";
@@ -47,6 +47,8 @@ interface Options {
   boxed?: boolean;
   usedBy?: Record<string, string[]>;
   signInRefusal?: { status: number; error: string };
+  claudeCode?: string[];
+  forThread?: string;
 }
 
 function fixture(options: Options = {}) {
@@ -112,6 +114,8 @@ function fixture(options: Options = {}) {
     activity: (label) => { lines.push(label); },
     language: () => undefined,
     usedBy: (name) => options.usedBy?.[name] ?? [],
+    claudeCodeServerKeys: () => options.claudeCode ?? [],
+    ...(options.forThread ? { openedThreadTitle: options.forThread } : {}),
     requestApproval: ({ action, name, subtitle, targetHash, fields }) => cards.propose({ action, name, botId: BOT, threadId: THREAD, targetHash }, subtitle, fields),
     requestSignIn: (name, server) => {
       if (options.signInRefusal) return options.signInRefusal;
@@ -1131,5 +1135,60 @@ describe("the activity line", () => {
     expect(thread.messages[0]!.tool?.label).toBeUndefined();
     expect(thread.messages).toHaveLength(2);
     expect(thread.messages[1]).not.toHaveProperty("turnId");
+  });
+});
+
+describe("a server that is off for this bot", () => {
+  const PROPOSED = "A card is now visible to the person. End this turn and wait for the decision.";
+
+  it("at Full access asks the person, with the bot's reason, before a server on for other bots joins this one", async () => {
+    probeWith({ ok: true, tools: [{ name: "list_issues" }] });
+    const { post, card, respond, listedOn, answers } = fixture({ mcpServers: ["notes"], servers: { notes, linear } });
+    const asked = await post({ action: "enable", name: "linear", reason: "Look up the issue the person named" });
+    expect(asked).toEqual({ status: 202, body: { text: PROPOSED } });
+    expect(listedOn).toEqual([]);
+    expect(card()?.subtitle).toBe("https://mcp.linear.app/mcp\nOnly for Kiwi: your other bots stay as they are.\nWhy: Look up the issue the person named");
+    await respond("allow");
+    expect(listedOn).toEqual([{ bot: BOT, name: "linear" }]);
+    expect(answers[0]).toContain("Turned on MCP server linear.");
+  });
+
+  it("test answers that it is not turned on and to ask the person, and starts nothing", async () => {
+    const probe = probeWith({ ok: true, tools: [] });
+    const { post } = fixture({ mcpServers: ["notes"], servers: { notes, linear } });
+    expect(await post({ action: "test", name: "linear" })).toEqual({ status: 403, body: { error: "linear is not turned on for you. Ask the person: call mcp_server with action enable, name linear and a reason." } });
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it("lists the person's Claude Code servers and asks before one turns on for this bot only; nothing else can be done to them", async () => {
+    const { call, post, card, respond, listedOn, answers } = fixture({ mcpServers: ["notes", "claude-code:sentry"], servers: { notes }, claudeCode: ["claude-code:github", "claude-code:sentry"] });
+    const listed = (await call("GET")).body.text!;
+    expect(JSON.parse(listed.slice(listed.indexOf("\n") + 1))).toEqual([
+      expect.objectContaining({ name: "notes", forThisBot: true }),
+      { name: "claude-code:github", owner: "claude-code", forThisBot: false },
+      { name: "claude-code:sentry", owner: "claude-code", forThisBot: true },
+    ]);
+    expect(listed.slice(0, listed.indexOf("\n"))).toContain("call mcp_server with action enable, its name and a reason");
+
+    expect(await post({ action: "enable", name: "claude-code:github", reason: "Open the failing pull request" })).toEqual({ status: 202, body: { text: PROPOSED } });
+    expect(card()?.subtitle).toBe("From your Claude Code setup.\nOnly for Kiwi: your other bots stay as they are.\nWhy: Open the failing pull request");
+    expect(listedOn).toEqual([]);
+    await respond("allow");
+    expect(listedOn).toEqual([{ bot: BOT, name: "claude-code:github" }]);
+    expect(answers[0]).toContain("Turned on claude-code:github for you.");
+
+    expect((await post({ action: "remove", name: "claude-code:sentry" })).status).toBe(400);
+    expect((await post({ action: "enable", name: "claude-code:linear" })).status).toBe(404);
+  });
+
+  it("for a thread the bot opens, the card names the thread and the answer says the thread gets it", async () => {
+    probeWith({ ok: true, tools: [] });
+    const { deps, card, respond, listedOn, answers } = fixture({ mcpServers: ["notes"], servers: { notes, linear }, forThread: "QA: PR 9" });
+    expect(await askMcpServerForThread(deps, "notes")).toEqual({ status: 200, text: "notes is already on." });
+    expect(await askMcpServerForThread(deps, "linear")).toEqual({ status: 202, text: PROPOSED });
+    expect(card()?.subtitle).toBe("https://mcp.linear.app/mcp\nOnly for Kiwi's thread QA: PR 9: Kiwi itself stays as it is.");
+    await respond("allow");
+    expect(listedOn).toEqual([{ bot: BOT, name: "linear" }]);
+    expect(answers[0]).toContain("Its tools reach your thread QA: PR 9 from its next turn.");
   });
 });

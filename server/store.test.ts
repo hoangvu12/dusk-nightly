@@ -2715,23 +2715,24 @@ describe("soul", () => {
     expect(open.bot("created-open")?.visibility).toBeUndefined();
   });
 
-  const createdBy = (store: Store, chief: BotRecord, botId: string, requestId = `setup-${botId}`) => {
+  const createdBy = (store: Store, chief: BotRecord, botId: string, requestId = `setup-${botId}`, mcpServers?: string[]) => {
     store.applyTeamSetup({ version: 1, requestId, botId: chief.id, threadId: chief.threadId, reason: "Requested", createdAt: 1,
       requesterRevision: "fixture", newTeams: [], operations: [
-        { action: "create", botId, threadId: `${botId}-thread`, fields: { name: botId, section: chief.section, modelSelection: selection() } },
+        { action: "create", botId, threadId: `${botId}-thread`, fields: { name: botId, section: chief.section, modelSelection: selection(), ...(mcpServers ? { mcpServers } : {}) } },
       ] });
     return store.bot(botId)!;
   };
   const grantsOf = (bot: BotRecord) => ({ composio: bot.composio, connectorTools: bot.connectorTools, connectorScopes: bot.connectorScopes, mcpServers: bot.mcpServers });
 
-  it("starts a bot a Chief creates with the Chief's own connected apps and levels, copied, never more", () => {
+  it("starts a bot a Chief creates with the Chief's own connected apps and levels, copied, never more, and of its MCP servers only the ones its role was given", () => {
     const store = new Store(selection);
     const chief = store.createBot({ name: "Ops", section: "Ops" });
     store.patchBot(chief.id, { chiefOfStaff: true, composio: true, mcpServers: ["notes"],
       connectorTools: { gmail: { tools: ["GMAIL_FETCH_EMAILS"] }, slack: { tools: "*" } },
       connectorScopes: { apps: { gmail: "read", slack: "write" } } });
+    expect(createdBy(store, chief, "writer", undefined, ["notes", "linear"]).mcpServers, "only servers the Chief has").toEqual(["notes"]);
     const helper = createdBy(store, chief, "helper");
-    expect(grantsOf(helper)).toEqual({ composio: true, mcpServers: ["notes"],
+    expect(grantsOf(helper)).toEqual({ composio: true, mcpServers: [],
       connectorTools: { gmail: { tools: ["GMAIL_FETCH_EMAILS"] }, slack: { tools: "*" } },
       connectorScopes: { apps: { gmail: "read", slack: "write" } } });
     expect(grantsOf(new Store(selection).bot("helper")!)).toEqual(grantsOf(helper));
@@ -2748,7 +2749,8 @@ describe("soul", () => {
     expect(grantsOf(helper).connectorScopes, "a bot made earlier keeps its own").toEqual({ apps: { gmail: "read", slack: "write" } });
 
     store.patchBot(chief.id, { composio: false, connectorTools: undefined, connectorScopes: undefined, mcpServers: undefined });
-    expect(grantsOf(createdBy(store, chief, "off")), "off stays off, even once the switch is turned on").toEqual({ composio: false, connectorTools: {} });
+    expect(grantsOf(createdBy(store, chief, "off")), "off stays off, even once the switch is turned on").toEqual({ composio: false, connectorTools: {}, mcpServers: [] });
+    expect(createdBy(store, chief, "all", undefined, ["linear"]).mcpServers, "a Chief with every server gives what the role names").toEqual(["linear"]);
   });
 
   it("leaves a bot the person creates with today's defaults, whatever a Chief has", () => {
@@ -2767,12 +2769,12 @@ describe("soul", () => {
       connectorScopes: { apps: { gmail: "write", slack: "read" } } });
     const helper = createdBy(store, chief, "ada-helper");
     expect(helper).toMatchObject({ createdBy: ada, visibility: { people: [ada] } });
-    expect(grantsOf(helper)).toEqual(grantsOf(chief));
+    expect(grantsOf(helper)).toEqual({ ...grantsOf(chief), mcpServers: [] });
     const shared = store.createBot({ name: "Team Chief", section: "Ops" });
     store.patchBot(shared.id, { chiefOfStaff: true, connectorScopes: { apps: { slack: "write" } } });
     const teamHelper = createdBy(store, shared, "team-helper");
     expect(teamHelper.createdBy, "a bot nobody owns makes bots nobody owns").toBeUndefined();
-    expect(grantsOf(teamHelper)).toEqual({ connectorScopes: { apps: { slack: "write" } } });
+    expect(grantsOf(teamHelper)).toEqual({ connectorScopes: { apps: { slack: "write" } }, mcpServers: [] });
   });
 
   it("deleteBot removes the bot folder with the workspace", () => {

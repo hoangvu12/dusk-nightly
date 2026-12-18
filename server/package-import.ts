@@ -345,7 +345,7 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
         ...(agent?.recordBrowserSteps === true ? { recordBrowserSteps: true } : {}),
         ...(playbooks.length ? { playbooks } : {}),
         ...(installed ? { installedPackage: installed } : {}),
-        ...(agent?.connections ? { mcpServers: agent.connections.flatMap((key) => serverForKey.has(key) ? [serverForKey.get(key)!] : []) } : {}),
+        mcpServers: (agent?.connections ?? []).flatMap((key) => serverForKey.has(key) ? [serverForKey.get(key)!] : []),
         ...avatar,
       });
       for (const skillName of agent?.skills ?? []) {

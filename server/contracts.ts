@@ -204,8 +204,8 @@ export interface SendTurnInput {
   cwd?: string;
   /** Engines with no working folder (the chat drivers): where an MCP result too big for the model is saved whole; a folder attach_file can deliver from. */
   toolResultFolder?: string;
-  /** Also load the person's own CLI MCP setup (Claude Code user scope, claude.ai connectors). */
-  mcpFromUserConfig?: boolean;
+  /** The person's Claude Code MCP servers switched on for this bot, by name, as ~/.claude.json writes them. */
+  claudeCodeMcp?: Record<string, Record<string, unknown>>;
   /** Claude Code loads the person's own `~/.claude/skills` from this folder's `.claude/skills` (`--add-dir`). */
   userSkillsDir?: string;
   /** The person's own Claude Code folder (`~/.claude`): the turn also follows its CLAUDE.md, and its settings.json's hooks,

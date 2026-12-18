@@ -4780,8 +4780,6 @@
   "mcp.oauth.scopes": "范围 · 以空格分隔",
   "mcp.oauth.saved": "登录应用：{clientId}",
   "mcp.oauth.savedWithSecret": "登录应用：{clientId} · 密钥已保存",
-  "mcp.claude.title": "同时使用我的 Claude Code MCP 服务器",
-  "mcp.claude.desc": "Claude 机器人还会使用你自己的 Claude Code 配置中的服务器。每条消息会消耗更多 token。",
   "mcp.claude.aria": "使用我的 Claude Code MCP 服务器",
   "mcp.claude.error": "无法保存此设置，请再试一次。",
   "mcp.claudeSkills.title": "同时使用我的 Claude Code 技能",

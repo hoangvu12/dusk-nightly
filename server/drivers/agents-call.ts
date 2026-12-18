@@ -443,6 +443,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (folder) body.folder = folder;
     const skills = Array.isArray(args.skills) ? args.skills.flatMap((skill) => (typeof skill === "string" && skill.trim() ? [skill.trim()] : [])) : [];
     if (skills.length) body.skills = skills;
+    if (Array.isArray(args.mcp_servers) && args.mcp_servers.length) body.mcpServers = args.mcp_servers;
     if (args.model_selection !== undefined) {
       const fields = jsonRecord(args.model_selection) ? args.model_selection : null;
       if (!fields || typeof fields.instanceId !== "string" || !fields.instanceId.trim() || typeof fields.model !== "string" || !fields.model.trim()) {
@@ -461,7 +462,8 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const where = r.self === true ? `on yourself${remote ? ` here on ${remote.here}, this device` : ""}` : `on @${String(r.botName ?? receipt?.botName ?? "that bot")}`;
     const opened = `Opened thread #${threadTitle} ${where} [thread id: ${threadId}].`;
     if (r.self === true) {
-      const back = `Its result comes back here and resumes you: end your turn, and do not wait for it or check on it in this turn. Mention it to the person as #${threadTitle}.`;
+      const servers = Array.isArray(r.mcp) ? ` Its MCP servers: ${r.mcp.join(" ")}` : "";
+      const back = `Its result comes back here and resumes you: end your turn, and do not wait for it or check on it in this turn. Mention it to the person as #${threadTitle}.${servers}`;
       if (r.state === "running") return { text: `${opened} It is running now. ${back}` };
       if (r.state === "queued") {
         const position = Number(r.position) || 1;
@@ -519,6 +521,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
         ...(args.modelSelection !== undefined ? { modelSelection: args.modelSelection } : {}),
         ...(typeof args.cwd === "string" ? { cwd: args.cwd.trim() } : {}),
         ...(args.greet === false ? { greet: false } : {}),
+        ...(Array.isArray(args.mcp_servers) ? { mcpServers: args.mcp_servers } : {}),
       }),
     });
     const shown = botName || (typeof r.name === "string" ? r.name : "") || "the new bot";

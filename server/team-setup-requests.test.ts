@@ -109,6 +109,12 @@ describe("reviewed Chief team setup", () => {
     expect(() => h.propose([{ action: "create", key: "Odd", fields: { ...specialist("Odd", "Work").fields, color: "plaid" } }])).toThrow();
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { color: "red" } }])).toThrow(/only be chosen when creating/);
   });
+
+  it("takes the MCP servers a new bot's role needs, and never changes an existing bot's", () => {
+    const h = harness();
+    expect(h.propose([{ ...specialist("Scout", "Work"), fields: { ...specialist("Scout", "Work").fields, mcpServers: ["notes", "notes"] } }]).detail).toContain('MCP servers: "notes"\n');
+    expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { mcpServers: ["notes"] } }])).toThrow(/MCP servers can only be chosen when creating a bot/);
+  });
   it("reviews a handover in any sidebar section without changing anything on denial", async () => {
     const h = harness(); h.peer.section = "Engineering";
     const before = structuredClone(h.store.bots);

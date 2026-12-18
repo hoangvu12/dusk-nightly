@@ -51,34 +51,38 @@ describe("turn fields from Settings", () => {
   it("adds the skills folder only when its switch is on", () => {
     const data = temp(), home = temp();
     mkdirSync(join(home, ".claude", "skills"), { recursive: true });
-    expect(settingsTurnFields({} as AppConfig, OFF, data, false, home)).not.toHaveProperty("userSkillsDir");
-    expect(settingsTurnFields({} as AppConfig, SKILLS, data, false, home).userSkillsDir).toBe(join(data, "claude-user-skills"));
+    expect(settingsTurnFields({} as AppConfig, OFF, data, false, undefined, home)).not.toHaveProperty("userSkillsDir");
+    expect(settingsTurnFields({} as AppConfig, SKILLS, data, false, undefined, home).userSkillsDir).toBe(join(data, "claude-user-skills"));
   });
 
   it("takes the link away once the switch is off, never what it points to", () => {
     const data = temp(), home = temp();
     mkdirSync(join(home, ".claude", "skills", "deploy"), { recursive: true });
     writeFileSync(join(home, ".claude", "skills", "deploy", "SKILL.md"), "mine");
-    settingsTurnFields({} as AppConfig, SKILLS, data, false, home);
+    settingsTurnFields({} as AppConfig, SKILLS, data, false, undefined, home);
     expect(existsSync(join(data, "claude-user-skills", ".claude", "skills"))).toBe(true);
-    settingsTurnFields({} as AppConfig, OFF, data, false, home);
+    settingsTurnFields({} as AppConfig, OFF, data, false, undefined, home);
     expect(existsSync(join(data, "claude-user-skills"))).toBe(false);
     expect(readFileSync(join(home, ".claude", "skills", "deploy", "SKILL.md"), "utf8")).toBe("mine");
   });
 
   it("points the turn at this Device's own ~/.claude only when the setup switch is on", () => {
     const home = temp();
-    expect(settingsTurnFields({} as AppConfig, OFF, temp(), false, home)).not.toHaveProperty("claudeUserSetupDir");
-    const on = settingsTurnFields({} as AppConfig, { ...OFF, claudeUserSetup: true }, temp(), false, home);
+    expect(settingsTurnFields({} as AppConfig, OFF, temp(), false, undefined, home)).not.toHaveProperty("claudeUserSetupDir");
+    const on = settingsTurnFields({} as AppConfig, { ...OFF, claudeUserSetup: true }, temp(), false, undefined, home);
     expect(on.claudeUserSetupDir).toBe(join(home, ".claude"));
-    expect(on.mcpFromUserConfig).toBe(false);
+    expect(on).not.toHaveProperty("claudeCodeMcp");
   });
 
-  it("keeps the MCP switch its own, and an organization's MCP limit wins", () => {
-    const cfg = {} as AppConfig;
-    expect(settingsTurnFields(cfg, MCP, temp(), false, temp()).mcpFromUserConfig).toBe(true);
-    expect(settingsTurnFields(cfg, OFF, temp(), false, temp()).mcpFromUserConfig).toBe(false);
-    expect(settingsTurnFields(cfg, MCP, temp(), true, temp()).mcpFromUserConfig).toBe(false);
-    expect(settingsTurnFields(cfg, MCP, temp(), false, temp())).not.toHaveProperty("userSkillsDir");
+  it("gives a turn only the Claude Code servers switched on for its bot, with the MCP switch on and no organization's MCP limit", () => {
+    const cfg = {} as AppConfig, home = temp();
+    const github = { command: "npx", args: ["-y", "github-mcp"] }, sentry = { type: "http", url: "https://mcp.sentry.example/mcp" };
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ projects: { "/work": { mcpServers: { local: { command: "x" } } } }, mcpServers: { github, sentry } }));
+    expect(settingsTurnFields(cfg, MCP, temp(), false, ["notes", "claude-code:sentry"], home).claudeCodeMcp).toEqual({ sentry });
+    expect(settingsTurnFields(cfg, MCP, temp(), false, undefined, home).claudeCodeMcp).toEqual({ github, sentry });
+    expect(settingsTurnFields(cfg, MCP, temp(), false, ["notes"], home)).not.toHaveProperty("claudeCodeMcp");
+    expect(settingsTurnFields(cfg, OFF, temp(), false, undefined, home)).not.toHaveProperty("claudeCodeMcp");
+    expect(settingsTurnFields(cfg, MCP, temp(), true, undefined, home)).not.toHaveProperty("claudeCodeMcp");
+    expect(settingsTurnFields(cfg, MCP, temp(), false, undefined, home)).not.toHaveProperty("userSkillsDir");
   });
 });

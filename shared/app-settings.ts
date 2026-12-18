@@ -1,6 +1,6 @@
 /** The settings every Device reads from Home. Each Device still applies them to its own files. */
 export interface AppSettings {
-  /** Claude bots also load this Device's Claude Code MCP servers. */
+  /** This Device's Claude Code MCP servers join the pool: a Claude bot uses the ones switched on for it. */
   claudeUserMcp: boolean;
   /** Claude bots also load the skills in this Device's `~/.claude/skills`, in place. */
   claudeUserSkills: boolean;
@@ -14,3 +14,6 @@ export interface AppSettingsView {
   /** False while Home can't be reached: `settings` are then all off. */
   available: boolean;
 }
+
+/** How a bot's MCP server list names one of the person's Claude Code servers, apart from every dusk server name. */
+export const CLAUDE_CODE_MCP_PREFIX = "claude-code:";

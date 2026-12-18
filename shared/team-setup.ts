@@ -11,6 +11,8 @@ export interface TeamSetupFields {
   /** Create only: the new bot's colour and pixel body. */
   color?: MausColor;
   mascotBody?: StoredBodyId | null;
+  /** Create only: the MCP servers its role needs; every other starts off for it. */
+  mcpServers?: string[];
   section?: string;
   modelSelection?: ModelSelection;
   chiefOfStaff?: boolean;

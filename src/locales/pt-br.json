@@ -3957,8 +3957,6 @@
   "mcp.oauth.scopes": "Escopos · separados por espaços",
   "mcp.oauth.saved": "App de login: {clientId}",
   "mcp.oauth.savedWithSecret": "App de login: {clientId} · segredo salvo",
-  "mcp.claude.title": "Usar também meus servidores MCP do Claude Code",
-  "mcp.claude.desc": "Os bots Claude também recebem os servidores da sua configuração do Claude Code. Usa mais tokens por mensagem.",
   "mcp.claude.aria": "Usar meus servidores MCP do Claude Code",
   "mcp.claude.error": "Não foi possível salvar esta configuração. Tente novamente.",
   "mcp.claudeSkills.title": "Usar também minhas habilidades do Claude Code",

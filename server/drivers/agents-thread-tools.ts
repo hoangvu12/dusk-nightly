@@ -7,21 +7,22 @@ export const THREAD_TOOL_DEFINITIONS = [
   {
     name: "start_thread",
     description:
-      "Open a thread of your own under this conversation and hand it work: its own history and run, apart from this one, on this conversation's engine or another (model_selection). Use it for separate or parallel jobs, one thread each. Its result comes back here and resumes you, so after starting threads end your turn instead of waiting. Give it a short, specific title (write it as #Title to the person) and complete instructions: the thread will not see this conversation. Threads can open threads, down to 3 levels below a top-level conversation. For a teammate, use coordinate_bots. If a call is refused, do not retry it: say what you still wanted started.",
+      "Open a thread of your own under this conversation and hand it work: its own history and run, on this engine or another (model_selection). Use it for separate or parallel jobs, one thread each. Its result comes back here and resumes you: after starting threads, end your turn. Give it a short, specific title (write it as #Title to the person) and complete instructions: the thread will not see this conversation. Threads can open threads, 3 levels deep. For a teammate, use coordinate_bots. If a call is refused, do not retry it: say what you still wanted started.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        title: { type: "string", description: "The thread's name: one short line, at most 80 characters, specific enough to tell it apart from the others (for example \"QA: PR #412 login fix\")." },
-        message: { type: "string", description: "The complete first message of the thread: everything the run needs, since it will not see this conversation." },
-        folder: { type: "string", description: "Optional: the name of one of your existing folders to file the thread under. Leave out unless the person named one." },
+        title: { type: "string", description: "One short line, at most 80 characters, specific enough to tell it apart (e.g. \"QA: PR #412 login fix\")." },
+        message: { type: "string", description: "Its complete first message: everything the run needs." },
+        folder: { type: "string", description: "One of your existing folders to file it under, only when the person named one." },
         skills: { type: "array", maxItems: 20, items: { type: "string" }, description: "Skills from read_skill it starts with." },
+        mcp_servers: { type: "array", maxItems: 20, items: { type: "string" }, description: "MCP servers it starts with." },
         model_selection: {
           type: "object",
           additionalProperties: false,
           properties: { instanceId: { type: "string", minLength: 1 }, model: { type: "string", minLength: 1 } },
           required: ["instanceId", "model"],
-          description: `Optional: the engine instance and model id the thread runs on. Leave out for this conversation's model. ${ENGINE_IDS}`,
+          description: `Optional engine instance and model for the thread; leave out for this conversation's. ${ENGINE_IDS}`,
         },
       },
       required: ["title", "message"],

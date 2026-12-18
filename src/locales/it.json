@@ -3993,8 +3993,6 @@
   "mcp.oauth.scopes": "Ambiti · separati da spazi",
   "mcp.oauth.saved": "App di accesso: {clientId}",
   "mcp.oauth.savedWithSecret": "App di accesso: {clientId} · segreto salvato",
-  "mcp.claude.title": "Usa anche i miei server MCP di Claude Code",
-  "mcp.claude.desc": "I bot Claude ricevono anche i server della tua configurazione di Claude Code. Usa più token per messaggio.",
   "mcp.claude.aria": "Usa i miei server MCP di Claude Code",
   "mcp.claude.error": "Impossibile salvare questa impostazione. Riprova.",
   "mcp.claudeSkills.title": "Usa anche le mie abilità di Claude Code",

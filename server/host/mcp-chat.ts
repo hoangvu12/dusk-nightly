@@ -11,8 +11,9 @@ import type { ManagedDesktopPolicy } from "../managed-policy.ts";
 import { mcpOAuthRedirectUri, type McpOAuthManager } from "../mcp-oauth.ts";
 import { listMcpServers } from "../mcp-registry.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { applyMcpChange, showMcpActivity, type InternalMcpDeps } from "../routes/internal-mcp.ts";
+import { applyMcpChange, askMcpServerForThread, showMcpActivity, type InternalMcpDeps } from "../routes/internal-mcp.ts";
 import type { BotRecord, Store } from "../store.ts";
+import { addThreadMcpServer, withThreadMcp } from "../thread-picks.ts";
 import { workspaceDir } from "../workspace.ts";
 import type { McpConfig } from "./mcp-config.ts";
 import { McpRequestService } from "./mcp-requests.ts";
@@ -42,7 +43,11 @@ export interface McpChatDeps {
   broadcast(payload: Record<string, unknown>): void;
   publicOrigins(): ReadonlyArray<string | null | undefined>;
   threadVisible(auth: RequestAuth, threadId: string): boolean;
+  claudeCodeServerKeys(): string[];
+  runsClaudeCode(bot: BotRecord): boolean;
 }
+
+type OpenedThread = { id: string; title: string };
 
 const mcpServerUrl = (server: object) => ("url" in server && typeof server.url === "string" ? server.url : undefined);
 
@@ -52,7 +57,8 @@ export function createMcpChat(deps: McpChatDeps) {
     store, teamCloud: deps.teamCloud, language: threadLanguage,
     apply: async (request, fields) => {
       const bot = store.bot(request.botId);
-      return bot ? applyMcpChange(mcpServerDeps(bot, request.threadId), request, fields) : { state: "failed", text: "This bot no longer exists." };
+      const opened = request.forThread === undefined ? undefined : { id: request.forThread, title: store.taskByThread(request.botId, request.forThread)?.title ?? "" };
+      return bot ? applyMcpChange(mcpServerDeps(bot, request.threadId, undefined, opened), request, fields) : { state: "failed", text: "This bot no longer exists." };
     },
     answer: answerCardNode,
     decide: (row) => appendDecision(DATA_DIR, { ...row, botName: store.bot(row.botId)?.name, tool: "mcp_server", source: row.decision === "card-shown" ? "no-grant" : "user" }),
@@ -81,10 +87,11 @@ export function createMcpChat(deps: McpChatDeps) {
 
   /** The mcp_server route for one bot in one conversation. `generation` is the live turn's; absent when the person's answer
    * to a card applies the change. */
-  function mcpServerDeps(sender: BotRecord, threadId: string, generation?: string): Omit<InternalMcpDeps, "readBody"> {
+  function mcpServerDeps(bot: BotRecord, threadId: string, generation?: string, openedThread?: OpenedThread): Omit<InternalMcpDeps, "readBody"> {
+    const sender = openedThread ? withThreadMcp(bot, openedThread.id) : bot;
     const from = store.groupByThread(threadId) ? { botId: sender.id, name: sender.name, color: sender.color } : undefined;
     return {
-      sender, threadId,
+      sender, threadId, ...(openedThread ? { openedThreadTitle: openedThread.title } : {}),
       fullAccess: () => fullAccessForSource(sender.id, threadId),
       guestDriven: () => cloudGuestDriven(threadId),
       teamAdmin: () => teamConnections.actsForAdmin(threadId, generation),
@@ -98,7 +105,11 @@ export function createMcpChat(deps: McpChatDeps) {
         return person ? teamConnections.people.connection(person, name, url) : null;
       },
       redeem: (body) => deps.secretCards().redeemMcpServer(body, sender.id, threadId),
-      addToBotList: (name) => { const bot = store.bot(sender.id); if (bot?.mcpServers) store.patchBot(bot.id, { mcpServers: [...new Set([...bot.mcpServers, name])] }); },
+      addToBotList: (name) => {
+        if (openedThread) return addThreadMcpServer(sender.id, openedThread.id, name);
+        const listed = store.bot(sender.id)?.mcpServers;
+        if (listed) store.patchBot(sender.id, { mcpServers: [...new Set([...listed, name])] });
+      },
       botAdd: (current, body, audience) => mcpServersHost.botAdd(current, body, sender.id, audience),
       botKeep: (server) => mcpServersHost.botKeep(server, sender.id),
       ownCwd: () => (existsSync(workspaceDir(sender.id)) ? workspaceDir(sender.id) : DATA_DIR),
@@ -106,9 +117,20 @@ export function createMcpChat(deps: McpChatDeps) {
       activity: (label, call) => showMcpActivity(store, { threadId, turnId: liveTurnByThread.get(threadId), ...(from ? { from } : {}) }, call, label),
       language: () => threadLanguage(threadId),
       usedBy: (name) => store.bots.filter((bot) => bot.id !== sender.id && !bot.hidden && Object.hasOwn(mcpServersHost.mounted(bot), name) && canUseMcpServer(bot.toolScope, name)).map((bot) => bot.name),
-      requestApproval: ({ action, name, subtitle, targetHash, fields }) => mcpRequests.propose({ action, name, botId: sender.id, threadId, targetHash }, subtitle, fields, from),
+      claudeCodeServerKeys: () => (deps.runsClaudeCode(sender) ? deps.claudeCodeServerKeys() : []),
+      requestApproval: ({ action, name, subtitle, targetHash, fields }) => mcpRequests.propose({ action, name, botId: sender.id, threadId, targetHash, ...(openedThread ? { forThread: openedThread.id } : {}) }, subtitle, fields, from),
       requestSignIn: (name, server) => mcpSignInCards.request({ bot: sender, threadId, ...(from ? { from } : {}) }, name, server),
     };
+  }
+
+  async function askMcpServersForThread(bot: BotRecord, threadId: string, generation: string, thread: OpenedThread, names: readonly string[]): Promise<string[]> {
+    const deps = mcpServerDeps(bot, threadId, generation, thread);
+    const outcomes = [];
+    for (const name of names) {
+      const outcome = await askMcpServerForThread(deps, name);
+      outcomes.push(`${name}: ${"error" in outcome ? outcome.error : outcome.text}`);
+    }
+    return outcomes;
   }
 
   function mcpServerResponse() {
@@ -122,7 +144,8 @@ export function createMcpChat(deps: McpChatDeps) {
       const managedBy = mcpManagedBy(server.name, server);
       return managedBy ? { ...server, managedBy } : server;
     });
-    return { servers, ...(policy && !policy.mcp.allowCustom ? { managed: { organizationName: policy.organizationName, allowlist: policy.mcp.allowlist } } : {}) };
+    const claudeCode = deps.claudeCodeServerKeys();
+    return { servers, ...(claudeCode.length ? { claudeCode } : {}), ...(policy && !policy.mcp.allowCustom ? { managed: { organizationName: policy.organizationName, allowlist: policy.mcp.allowlist } } : {}) };
   }
   function mcpPolicyRefusal(name: string, server: object): string | undefined {
     return managedPolicy.mcpRefusal(name, mcpServerUrl(server));
@@ -132,5 +155,5 @@ export function createMcpChat(deps: McpChatDeps) {
     return managedPolicy.mcpAllowed(name, mcpServerUrl(server), "bot" in server && Boolean(server.bot)) ? undefined : managedPolicy.current()?.organizationName;
   }
 
-  return { mcpRequests, mcpSignInCards, mcpServerDeps, resolveAndSendMcp, mcpServerResponse, mcpPolicyRefusal };
+  return { mcpRequests, mcpSignInCards, mcpServerDeps, resolveAndSendMcp, mcpServerResponse, mcpPolicyRefusal, askMcpServersForThread };
 }

@@ -3289,8 +3289,6 @@
   "mcp.oauth.scopes": "Kapsamlar · boşluklarla ayrılmış",
   "mcp.oauth.saved": "Oturum açma uygulaması: {clientId}",
   "mcp.oauth.savedWithSecret": "Oturum açma uygulaması: {clientId} · gizli anahtar kaydedildi",
-  "mcp.claude.title": "Claude Code MCP sunucularımı da kullan",
-  "mcp.claude.desc": "Claude botları, kendi Claude Code kurulumunuzdaki sunucuları da kullanır. Mesaj başına daha fazla token harcar.",
   "mcp.claude.aria": "Claude Code MCP sunucularımı kullan",
   "mcp.claude.error": "Bu ayar kaydedilemedi. Tekrar deneyin.",
   "engineSetup.device.description": "ChatGPT hesabınızı Codex'e bağlayın. Oturum açmayı kendi tarayıcınızda tamamlayın; terminal veya şifre paylaşımı gerekmez.",
