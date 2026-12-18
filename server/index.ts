@@ -15186,8 +15186,8 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         const id = url.searchParams.get("id")?.trim() ?? "";
         const fromThreadId = internalCapability.threadId;
         if (!connectorThread(internalSender.id, fromThreadId)) return json(res, 403, { error: "source conversation does not belong to sender" });
-          // Only this conversation's own tree; a row of another conversation is refused.
-        const owned = (a: Row) => coordinator.node(a.rootId)?.threadId === fromThreadId;
+          // Only this conversation's own tree, or work it handed out further down; a row of another conversation is refused.
+        const owned = (a: Row) => [a.rootId, a.parentId].some(id => id !== undefined && coordinator.node(id)?.threadId === fromThreadId);
         const reachable = (a: Row) => { const target = store.bot(a.assignee.botId); return !target || target.id === internalSender.id || canReach(internalSender, target); };
         if (!id) {
           const outstanding = coordinator.outstandingFor(fromThreadId).flatMap(n => { const row = coordinator.status(n.id)?.assignment; return row && reachable(row) ? [shape(row)] : []; });
