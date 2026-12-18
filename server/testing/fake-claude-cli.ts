@@ -44,7 +44,8 @@
 //     with `hold` keeps running until FAKE_CLAUDE_RELEASE exists, sending a tool_progress every FAKE_CLAUDE_TOOL_PROGRESS_MS
 //     (default 30000) as 2.1.306 does; hold "busy" | "idle" | "network" also keeps a stand-in child process that burns CPU,
 //     sleeps, or holds a loopback TCP connection, as the call's command would
-//   FAKE_CLAUDE_TOOL_CALLS_FILE  path of the same JSON, read again each turn (a warm process's turns differ); missing: none
+//   FAKE_CLAUDE_TOOL_CALLS_FILE  path of the same JSON, read again each turn (a warm process's turns differ); missing: none.
+//     A call with `for: "text"` runs only on a turn whose own message holds that text, one with `unless: "text"` only on one that does not
 //   FAKE_CLAUDE_TOOL_CALLS_FOR  text: only a turn whose own message holds it runs FAKE_CLAUDE_TOOL_CALLS_FILE's calls, taking the file
 //   FAKE_CLAUDE_TOOL_RESULTS  JSON-lines file every scripted MCP call's full, uncut result is appended to
 //   FAKE_CLAUDE_TOOL_CALLS_BY_TURN  JSON array, one FAKE_CLAUDE_TOOL_CALLS list per reply of FAKE_CLAUDE_REPLIES (by its REPLY_STATE)
@@ -178,7 +179,7 @@ const scriptedReplies = (() => {
   }
 })();
 type ScriptedHold = true | "busy" | "idle" | "network";
-type ScriptedToolCall = { name: string; id?: string; input: Record<string, unknown>; ok: boolean; output?: unknown; server?: string; hold?: ScriptedHold; ms?: number };
+type ScriptedToolCall = { name: string; id?: string; input: Record<string, unknown>; ok: boolean; output?: unknown; server?: string; hold?: ScriptedHold; ms?: number; for?: string; unless?: string };
 const HOLDS = new Set<unknown>([true, "busy", "idle", "network"]);
 const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
   if (raw === undefined) return null;
@@ -186,7 +187,7 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return null;
     return parsed
-      .filter((call): call is { name: string; id?: unknown; input?: unknown; ok?: unknown; output?: unknown; server?: unknown; hold?: unknown; ms?: unknown } => typeof call?.name === "string")
+      .filter((call): call is { name: string; id?: unknown; input?: unknown; ok?: unknown; output?: unknown; server?: unknown; hold?: unknown; ms?: unknown; for?: unknown; unless?: unknown } => typeof call?.name === "string")
       .map((call) => ({
         name: call.name,
         ...(typeof call.id === "string" ? { id: call.id } : {}),
@@ -196,6 +197,8 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
         ...(typeof call.server === "string" ? { server: call.server } : {}),
         ...(HOLDS.has(call.hold) ? { hold: call.hold as ScriptedHold } : {}),
         ...(Number.isSafeInteger(call.ms) && (call.ms as number) > 0 ? { ms: call.ms as number } : {}),
+        ...(typeof call.for === "string" ? { for: call.for } : {}),
+        ...(typeof call.unless === "string" ? { unless: call.unless } : {}),
       }));
   } catch {
     return null;
@@ -237,7 +240,10 @@ const turnToolCalls = (prompt: JsonValue): ScriptedToolCall[] | null => {
     try { renameSync(file, taken); } catch { return []; }
     try { return parseToolCalls(readFileSync(taken, "utf8")) ?? []; } finally { rmSync(taken, { force: true }); }
   }
-  try { return parseToolCalls(readFileSync(file, "utf8")) ?? []; } catch { return []; }
+  let calls: ScriptedToolCall[];
+  try { calls = parseToolCalls(readFileSync(file, "utf8")) ?? []; } catch { return []; }
+  const own = ownTurnText(prompt);
+  return calls.filter((call) => (call.for === undefined || own.includes(call.for)) && (call.unless === undefined || !own.includes(call.unless)));
 };
 let toolUseCount = 0;
 let scriptedReplyIndex = 0;

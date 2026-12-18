@@ -225,7 +225,7 @@ it("gives work her own message hands to another bot her own Gmail, and never wor
   const created = await team.as(owner, "POST", "/api/bots", { name: "Helper" });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   const helper = created.body.bot as { id: string; mainThreadId: string };
-  const handOn = (who: string) => ({ name: "coordinate_bots", server: "agents", input: { bot_ids: [helper.id], message: `Fetch ${who}'s latest email.` } });
+  const handOn = (who: string) => ({ name: "coordinate_bots", server: "agents", for: "Have Helper fetch", input: { bot_ids: [helper.id], message: `Fetch ${who}'s latest email.` } });
   const helperThreads = () => (JSON.parse(readFileSync(join(team.home, ".duskbot", "bots.json"), "utf8")) as Array<{ id: string; tasks: Array<{ threadId: string }> }>)
     .find((entry) => entry.id === helper.id)!.tasks.map((task) => task.threadId).filter((threadId) => threadId !== helper.mainThreadId);
   /** The Gmail step the helper ran in the work it was handed, once it has finished. */
@@ -291,7 +291,7 @@ it("runs work her group-chat line hands on in the receiving bot's chat with her,
     const clerkReplied = async () => ((await messages(ada, roomThread)).body.messages as Array<{ roomRequest?: { phase?: string }; tool?: { name?: string } }>)
       .filter((message) => message.roomRequest?.phase === "result" && message.tool?.name === "Clerk replied").length;
     const before = gmailCallsBy(adaUser), teamBefore = gmailCallsBy(teamUser);
-    const handOn = { name: "coordinate_bots", server: "agents", input: { bot_ids: [clerk.id], message: "Fetch Ada's latest email." } };
+    const handOn = { name: "coordinate_bots", server: "agents", for: "have Clerk fetch", unless: "The result is in Clerk's chat", input: { bot_ids: [clerk.id], message: "Fetch Ada's latest email." } };
     await turn(ada, roomThread, "@Scout have Clerk fetch my latest email", { room: roomId, calls: [handOn, gmailCall("own_apps")] });
     // Clerk's work is done once Scout, resumed with it in the room, has finished too: everyone idle two polls running.
     let quiet = false;
