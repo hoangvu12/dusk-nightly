@@ -170,31 +170,12 @@ describe("turn beats", () => {
     expect(posts.map((p) => p.kind)).toEqual(["ack"]);
   });
 
-  it("asks for a missing detail instead of claiming a search that never runs, and drops the question once a tool runs", async () => {
-    const ask = "ASK: Which area or landmark are you near?";
-    const asking = setup({ replies: { ack: ask } });
-    asking.beats.start({ botId: "b", threadId: THREAD, text: "find the closest pharmacy open right now", attachments: 0, unattended: false });
-    expect(asking.prompts[0]!.prompt).toContain("never say the work is underway: reply ASK:");
-    asking.send(event({ type: "turn.started" }));
-    asking.send(event({ type: "content.delta", streamKind: "reasoning_text", delta: "No location given." }));
-    await vi.advanceTimersByTimeAsync(ACK_IDLE_MS + 100);
-    expect(asking.posts).toEqual([{ kind: "ack", text: "Which area or landmark are you near?", turnId: TURN }]);
-    vi.useRealTimers();
-
-    const working = setup({ replies: { ack: ask } });
-    working.beats.start({ botId: "b", threadId: THREAD, text: "find the closest pharmacy open right now", attachments: 0, unattended: false });
-    working.send(event({ type: "turn.started" }));
-    working.send(toolStart("WebSearch", { query: "pharmacy open now near Indiranagar" }, "s1"));
-    await vi.advanceTimersByTimeAsync(ACK_IDLE_MS * 2);
-    expect(working.posts).toEqual([]);
-  });
-
-  it("never asks back on a go-ahead, whose earlier chat the writer cannot see", async () => {
-    const { beats, posts, send, prompts } = setup({ replies: { ack: "ASK: What would you like me to set up?" } });
-    beats.start({ botId: "b", threadId: THREAD, text: "go ahead and set it up", attachments: 0, unattended: false });
-    expect(prompts[0]!.prompt).toContain("a go-ahead or a pointer back");
+  it("never posts a question as the ack: the writer sees only this message, so the engine asks when a detail is missing", async () => {
+    const { beats, posts, send, prompts } = setup({ replies: { ack: "ASK: Which area or landmark are you near?" } });
+    beats.start({ botId: "b", threadId: THREAD, text: "find the closest pharmacy open right now", attachments: 0, unattended: false });
+    expect(prompts[0]!.prompt).not.toContain("ASK:");
     send(event({ type: "turn.started" }));
-    send(event({ type: "content.delta", streamKind: "reasoning_text", delta: "Setting it up." }));
+    send(event({ type: "content.delta", streamKind: "reasoning_text", delta: "No location given." }));
     await vi.advanceTimersByTimeAsync(ACK_IDLE_MS * 2);
     expect(posts).toEqual([]);
   });
@@ -454,9 +435,9 @@ describe("general acks", () => {
     expect(parrotsAsk("I'll compare the Notion and Obsidian pricing pages", ask)).toBe(true);
     expect(parrotsAsk("I'll check both sites and compare the team plans", ask)).toBe(false);
     expect(parrotsAsk("I'll summarise the EndNote export and flag duplicate references", "summarise this EndNote library export and flag duplicate references")).toBe(false);
-    expect(cleanBeatLine("ack", "Comparing the Notion and Obsidian pricing pages now", ask)).toEqual({ text: "", asks: false, general: true });
+    expect(cleanBeatLine("ack", "Comparing the Notion and Obsidian pricing pages now", ask)).toEqual({ text: "", general: true });
     expect(cleanBeatLine("ack", "Voy a buscar el mejor precio para un iPhone 16 en Madrid", "busca el mejor precio para un iPhone 16 en Madrid")).toBeNull();
-    expect(cleanBeatLine("ack", "I'll check both sites and compare the team plans", ask)).toEqual({ text: "I'll check both sites and compare the team plans", asks: false });
+    expect(cleanBeatLine("ack", "I'll check both sites and compare the team plans", ask)).toEqual({ text: "I'll check both sites and compare the team plans" });
   });
 });
 
@@ -473,9 +454,6 @@ describe("beat text", () => {
     expect(cleanBeat("ack", "Good evening, checking your support inbox.")).toBe("Checking your support inbox.");
     expect(cleanBeat("ack", "I'll start by opening the site, then read every pricing page, then compare each plan and write it up")).toBe("GENERAL");
     expect(cleanBeat("ack", "Want me to check prices too?")).toBeNull();
-    expect(cleanBeat("ack", "ASK: Which area are you near?")).toBe("Which area are you near?");
-    expect(cleanBeat("ack", "ASK: Looking for the closest pharmacy now.")).toBeNull();
-    expect(cleanBeat("plan", "ASK: Which format do you want?")).toBeNull();
     expect(cleanBeat("ack", "word ".repeat(40))).toBeNull();
     expect(cleanBeat("plan", "one\ntwo\nthree")).toBeNull();
     expect(cleanBeat("plan", "I'll give you a brief confirmation, leaving the other details unchanged. Before sending, I'll check that both corrections match your message.")).toBeNull();
