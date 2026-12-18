@@ -148,10 +148,9 @@ export function workspaceLocationsPrompt(botId: string, cwd: string | undefined,
   }) + ". For an existing file, use the exact path from the conversation; if missing here, check this bot's listed folders before saying it is gone or recreating it." +
     " Follow an explicitly requested destination. Otherwise put new task output in the current working folder, and give its absolute path to threads and teammates." +
     " Do not move old files, edit another active thread's work, or read another bot's private folders without authorization. These paths do not grant additional access." +
-    " Chat links and inline images open only files in currentWorkingFolder and sharedBotFolder." +
     (opts.attachFile
-      ? " When you save a file or picture for the person somewhere else, also attach it with attach_file in the same turn so it opens from chat. For many files, attach the few that matter most, such as a preview."
-      : " Save a file or picture you want to show in chat there.") +
+      ? " Attach any file or picture meant for them with attach_file in the same turn; chat links open only files in currentWorkingFolder and sharedBotFolder."
+      : " Chat links and inline images open only files in currentWorkingFolder and sharedBotFolder. Save a file or picture you want to show in chat there.") +
     (opts.lostFolder ? ` The folder ${JSON.stringify(opts.lostFolder)} this conversation worked in was moved or deleted, so this turn runs in currentWorkingFolder. Say so to the person in one short sentence and that they can pick a folder in your settings.` : "");
 }
 

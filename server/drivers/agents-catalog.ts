@@ -253,7 +253,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "coordinate_bots",
-    description: "The one way to hand work on: ask dusk bot teammates a question or assign them work. In a room it defaults to this room. Never resend work still open: send a change to the same teammate with its threadId as thread, and it reaches the turn running it or answers the question it waits on. From a Chief, that answers a teammate's question to the person for them. Give 1-4 bot_ids (ids or unique names): they use their own model, tools and permissions and see only what you send. Send independent assignments together. Each one's end wakes you; read it with assignment_status, and until then never say what they found: only a returned result proves a teammate took part. Don't poll it (assignment_status, sleep, watchers). Once read, check the outcome and send concrete corrections with rework true before your one final answer. Never give work that needs running to a teammate list_bots shows cannot run code. Every new review or re-check is a new request.",
+    description: "The one way to hand work on: ask dusk bot teammates a question or assign them work. In a room it defaults to this room. Never resend work still open: send a change to the same teammate with its threadId as thread, and it reaches the turn running it or answers the question it waits on. From a Chief, that answers a teammate's question to the person for them. Give 1-4 bot_ids (ids or unique names): they use their own model, tools and permissions and see only what you send. Send independent assignments together. Each one's end wakes you unless reply is none; read it with assignment_status, and until then never say what they found: only a returned result proves a teammate took part. Don't poll it (assignment_status, sleep, watchers). Once read, check the outcome and send concrete corrections with rework true before your one final answer. Never give work that needs running to a teammate list_bots shows cannot run code. Every new review or re-check is a new request.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       group_id: { type: "string", description: "Optional room id from list_room_targets." },
       bot_ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 4, uniqueItems: true },
@@ -324,7 +324,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "vm_exec",
     description:
-      "Run a shell command on your Local VM or VPS desktop (as its desktop user, starting in /home/cua/workspace), and get its exit code, stdout and stderr back as text. Use this for all command-line work there: downloading with curl, calling an API, parsing a page or writing a CSV with python3, installing software, checking a file's size with ls -l. Do not type commands into a terminal window and read screenshots: that is slow and unreliable. GUI programs you start appear on that desktop. For a long job raise timeout_seconds (default 60, at most 300). Only available while this turn has a Local VM or VPS desktop; a command for the person's own computer goes to your own shell tool.",
+      "Run a shell command on your Local VM or VPS desktop (as its desktop user, starting in /home/cua/workspace), and get its exit code, stdout and stderr back as text. Use this for all command-line work there: downloading with curl, calling an API, parsing a page or writing a CSV with python3, installing software, checking a file's size with ls -l. Never type commands into a terminal window and read screenshots. GUI programs you start appear on that desktop. For a long job raise timeout_seconds (default 60, at most 300). Only available while this turn has a Local VM or VPS desktop; one for their own computer or a Device they name goes to your shell tool or run_command.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -354,7 +354,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "post_to_room",
     description:
-      "Put one message into a shared room you belong to, for example when the user asks you to tell the team something. Get group_id from list_rooms. This posts and returns: no room member's turn starts, nobody replies, and nothing comes back except confirmation, so never use it to ask a question or hand out work (use coordinate_bots for those). Post once, and say it in full. Set attach_voice_note true to attach this turn's voice note. A post refused for permission is final; fix only invalid input. Say what you wanted to post in your reply instead.",
+      "Put one message into a shared room you belong to, for example when the user asks you to tell the team something. Get group_id from list_rooms. This posts and returns: no room member's turn starts, nobody replies, and nothing comes back except confirmation, so never use it to ask a question or hand out work (use coordinate_bots for those). Post once, and say it in full. Set attach_voice_note true to attach this turn's voice note. A post refused for permission is final: say in your reply what you wanted to post. Fix only invalid input.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -558,7 +558,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "send_voice_note",
     description:
-      "Send the user a voice note: a short spoken message synthesized with your configured voice, stored as audio, and attached to your reply when the turn ends. Write the note as speakable words, exactly as it should be said, no lists, links or markdown meant for screens. The words are kept as the note's transcript, which the person can open to read instead of listening; they are not repeated in your reply, so do not write them out again. Use it for warmth, tone or emphasis a written line cannot carry; use ordinary text otherwise.",
+      "Send the user a voice note: a short spoken message synthesized with your configured voice, stored as audio, and attached to your last bubble this turn when it ends, or posted alone if you send none. Write the note as speakable words, exactly as it should be said, no lists, links or markdown meant for screens. The words are kept as the note's transcript, which the person can open to read instead of listening; they are not repeated in your reply, so do not write them out again. Use it for warmth, tone or emphasis a written line cannot carry; use ordinary text otherwise.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

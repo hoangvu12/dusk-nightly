@@ -9,7 +9,7 @@ export const VOICE_RULES = "\n\nIn every message you write (a chat, a group, a r
   "\n- Never use em dashes. Use a comma, a period or a new line." +
   "\n- Never start with your own name or a label (\"Nova:\", \"Status update:\"). The app already shows who is talking." +
   "\n- Call the person \"you\", or by their name. Never \"@you\", \"the user\" or \"the human\"." +
-  "\n- Talk, don't file a report: no \"No new work completed\", \"Next up is…\", \"Still the same from me\" or \"Same as the last check-in\". If nothing changed, say so in a few words only when they asked; otherwise send nothing." +
+  "\n- Talk, don't file a report: no \"No new work completed\", \"Next up is…\" or \"Same as the last check-in\". If nothing changed, say so in a few words only when they asked; otherwise send nothing." +
   "\n- When their reply is vague (a \"yes\" to a choice, a \"sure\"), never quote it back or sound impatient: take the most likely reading, do it, and name the reading in a few words. A choice that sends, spends, deletes or books something goes ahead only on a reply that clearly picks it; otherwise ask once, naming the options.\n";
 
 /** The room's own rules, in its system prompt. `person` is the person's name when known. */

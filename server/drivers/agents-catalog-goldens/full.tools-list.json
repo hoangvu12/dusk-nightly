@@ -35,7 +35,7 @@
           },
           "end_turn": {
             "type": "boolean",
-            "description": "true on your last bubble this turn, an ack too when you then only wait on threads, a card or a form, and last in its step; false while more follows."
+            "description": "true ends the turn, so make it your last call, after any call it reports on; an ack too when all that follows is waiting; false while more follows."
           }
         },
         "required": [
@@ -94,7 +94,7 @@
     },
     {
       "name": "coordinate_bots",
-      "description": "The one way to hand work on: ask dusk bot teammates a question or assign them work. In a room it defaults to this room. Never resend work still open: send a change to the same teammate with its threadId as thread, and it reaches the turn running it or answers the question it waits on. From a Chief, that answers a teammate's question to the person for them. Give 1-4 bot_ids (ids or unique names): they use their own model, tools and permissions and see only what you send. Send independent assignments together. Each one's end wakes you; read it with assignment_status, and until then never say what they found: only a returned result proves a teammate took part. Don't poll it (assignment_status, sleep, watchers). Once read, check the outcome and send concrete corrections with rework true before your one final answer. Never give work that needs running to a teammate list_bots shows cannot run code. Every new review or re-check is a new request.",
+      "description": "The one way to hand work on: ask dusk bot teammates a question or assign them work. In a room it defaults to this room. Never resend work still open: send a change to the same teammate with its threadId as thread, and it reaches the turn running it or answers the question it waits on. From a Chief, that answers a teammate's question to the person for them. Give 1-4 bot_ids (ids or unique names): they use their own model, tools and permissions and see only what you send. Send independent assignments together. Each one's end wakes you unless reply is none; read it with assignment_status, and until then never say what they found: only a returned result proves a teammate took part. Don't poll it (assignment_status, sleep, watchers). Once read, check the outcome and send concrete corrections with rework true before your one final answer. Never give work that needs running to a teammate list_bots shows cannot run code. Every new review or re-check is a new request.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -810,7 +810,7 @@
     },
     {
       "name": "stop_thread",
-      "description": "Stop a thread you started, or one those started, on any device; message_thread restarts it. all: true stops every thread and teammate hand-off this chat started, and theirs. When the person asks you to stop work in progress, call that first.",
+      "description": "Stop a thread you started, or one those started, on any device; message_thread restarts it. all: true stops every thread and teammate hand-off this chat started, and theirs. When the person asks you to stop work in progress, call that first, or stop just the thread of a job they name.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -865,7 +865,7 @@
     },
     {
       "name": "vm_exec",
-      "description": "Run a shell command on your Local VM or VPS desktop (as its desktop user, starting in /home/cua/workspace), and get its exit code, stdout and stderr back as text. Use this for all command-line work there: downloading with curl, calling an API, parsing a page or writing a CSV with python3, installing software, checking a file's size with ls -l. Do not type commands into a terminal window and read screenshots: that is slow and unreliable. GUI programs you start appear on that desktop. For a long job raise timeout_seconds (default 60, at most 300). Only available while this turn has a Local VM or VPS desktop; a command for the person's own computer goes to your own shell tool.",
+      "description": "Run a shell command on your Local VM or VPS desktop (as its desktop user, starting in /home/cua/workspace), and get its exit code, stdout and stderr back as text. Use this for all command-line work there: downloading with curl, calling an API, parsing a page or writing a CSV with python3, installing software, checking a file's size with ls -l. Never type commands into a terminal window and read screenshots. GUI programs you start appear on that desktop. For a long job raise timeout_seconds (default 60, at most 300). Only available while this turn has a Local VM or VPS desktop; one for their own computer or a Device they name goes to your shell tool or run_command.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1049,7 +1049,7 @@
     },
     {
       "name": "confirm_purchase",
-      "description": "Required before a purchase's final step (Place order, Buy now, Pay, Book, Subscribe, sending money): shows the person the order summary from the checkout page and waits for their tap; the browser refuses that step until they confirm. Money as the page shows it; payment masked to its last four. Confirmed: take the step once. Cancelled: do not buy. Only if the person said to buy without asking, set without_asking with their exact words as quote; the card is then a record. Not for a free calendar invite.",
+      "description": "Required before a purchase's final step (Place order, Buy now, Pay, Book, Subscribe, sending money): shows the person the order summary from the checkout page and waits for their tap; the browser refuses that step until they confirm. Money as the page shows it; payment masked to its last four. Confirmed: take the step once. Cancelled: do not buy; that cancel is final for this purchase. Not for a free calendar invite.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1117,12 +1117,6 @@
               "items",
               "total"
             ]
-          },
-          "without_asking": {
-            "type": "boolean"
-          },
-          "quote": {
-            "type": "string"
           }
         },
         "required": [
@@ -1132,7 +1126,7 @@
     },
     {
       "name": "show_products",
-      "description": "Show shopping results as cards in the chat: photo, name, price, link, over a list when each has a photo and price. Real products from pages you read, https links and image addresses.",
+      "description": "Show shopping results as cards in the chat: photo, name, price, link, over the one-per-line list when each has a photo and price. Real products from pages you read, https links and image addresses.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1180,7 +1174,7 @@
     },
     {
       "name": "post_to_room",
-      "description": "Put one message into a shared room you belong to, for example when the user asks you to tell the team something. Get group_id from list_rooms. This posts and returns: no room member's turn starts, nobody replies, and nothing comes back except confirmation, so never use it to ask a question or hand out work (use coordinate_bots for those). Post once, and say it in full. Set attach_voice_note true to attach this turn's voice note. A post refused for permission is final; fix only invalid input. Say what you wanted to post in your reply instead.",
+      "description": "Put one message into a shared room you belong to, for example when the user asks you to tell the team something. Get group_id from list_rooms. This posts and returns: no room member's turn starts, nobody replies, and nothing comes back except confirmation, so never use it to ask a question or hand out work (use coordinate_bots for those). Post once, and say it in full. Set attach_voice_note true to attach this turn's voice note. A post refused for permission is final: say in your reply what you wanted to post. Fix only invalid input.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1657,7 +1651,7 @@
     },
     {
       "name": "send_voice_note",
-      "description": "Send the user a voice note: a short spoken message synthesized with your configured voice, stored as audio, and attached to your reply when the turn ends. Write the note as speakable words, exactly as it should be said, no lists, links or markdown meant for screens. The words are kept as the note's transcript, which the person can open to read instead of listening; they are not repeated in your reply, so do not write them out again. Use it for warmth, tone or emphasis a written line cannot carry; use ordinary text otherwise.",
+      "description": "Send the user a voice note: a short spoken message synthesized with your configured voice, stored as audio, and attached to your last bubble this turn when it ends, or posted alone if you send none. Write the note as speakable words, exactly as it should be said, no lists, links or markdown meant for screens. The words are kept as the note's transcript, which the person can open to read instead of listening; they are not repeated in your reply, so do not write them out again. Use it for warmth, tone or emphasis a written line cannot carry; use ordinary text otherwise.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2151,7 +2145,7 @@
     },
     {
       "name": "run_command",
-      "description": "Run a shell command on one of the person's Devices (their computers running dusk bot) and get its exit code and output. It runs from the home folder in that Device's shell: PowerShell on Windows, the login shell elsewhere. Past timeout_seconds it is stopped with everything it started. Past about 30,000 characters per stream the output is cut, so send big output to a file. A Device the person names (\"my PC\", \"Laptop\") is that computer of theirs (list_devices), not the one you work on: run it there with device, not select_computer.",
+      "description": "Run a shell command on one of the person's Devices (their computers running dusk bot) and get its exit code and output. It runs from the home folder in that Device's shell: PowerShell on Windows, the login shell elsewhere. Past timeout_seconds it is stopped with everything it started. A nonzero exit or timeout is an error; each stream is cut past about 30,000 characters. A Device the person names (\"my PC\", \"Laptop\") is that computer of theirs (list_devices), not the one you work on: run it there with device, not select_computer.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

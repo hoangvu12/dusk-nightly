@@ -149,13 +149,13 @@ describe("a send that ends its turn", () => {
 });
 
 describe("the resume after a reply that stayed private", () => {
-  it("tells the engine to send nothing when its last send already said it", () => {
+  it("tells the engine to send only what it owes and its last send did not say", () => {
     vi.useFakeTimers();
     const notes: string[] = [];
     resumeOnce({ busy: () => false, start: async (note) => { notes.push(note); } });
     vi.runAllTimers();
     vi.useRealTimers();
     expect(notes).toHaveLength(1);
-    expect(notes[0]).toContain("If your last send already said it, send nothing.");
+    expect(notes[0]).toContain("If they are owed it and your last send did not say it, send it now with send_message; otherwise send nothing.");
   });
 });

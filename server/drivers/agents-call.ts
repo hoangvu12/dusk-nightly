@@ -685,7 +685,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
         method: "POST",
         body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, text }),
       });
-      return { text: "Voice note recorded. It will be attached to this turn's reply when the turn ends; the note text is also the visible caption." };
+      return { text: "Voice note recorded. It goes on your last bubble this turn, or alone if you send none; the note text is also its visible caption." };
     } catch (error) {
       return { text: `Voice note not sent: ${error instanceof Error ? error.message : String(error)}`, isError: true };
     }

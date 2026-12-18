@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import { DECLINED_BEFORE, declinedBefore, sendKey } from "../shared/declined-sends.ts";
 
 import { draftSent, editedEmailArguments, editedEmailReview, emailReviewOf, type EmailEdits, type EmailReview } from "../shared/email-review.ts";
@@ -104,9 +102,8 @@ export interface OutboundHold {
     emailApp?: string }): Promise<OutboundHoldAnswer>;
   /** At dispatch time: a send with an allowance reserves against its cap; otherwise the hold must have been approved. Throws the refusal text. */
   reserve(input: { bot: OutboundHoldBot; threadId: string; tool: string; calls: ConnectorCall[]; opaque: boolean; fullAccess: boolean; approved: boolean }): void;
-  /** The "Confirm purchase" card for a purchase the bot makes in its browser. `recorded`: the person said to buy without
-   * asking, so the card is posted as the receipt and nothing waits. */
-  confirmPurchase(input: { bot: OutboundHoldBot; threadId: string; summary: PurchaseSummary; recorded: boolean; active: () => boolean }): Promise<OutboundHoldAnswer>;
+  /** The "Confirm purchase" card for a purchase the bot makes in its browser; it waits for the person's tap. */
+  confirmPurchase(input: { bot: OutboundHoldBot; threadId: string; summary: PurchaseSummary; active: () => boolean }): Promise<OutboundHoldAnswer>;
 }
 
 export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
@@ -253,20 +250,8 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
         refuseDispatch("The outbound policy changed. Ask for approval again before sending.");
       }
     },
-    async confirmPurchase({ bot, threadId, summary, recorded, active }) {
+    async confirmPurchase({ bot, threadId, summary, active }) {
       const text = purchaseText(summary);
-      if (recorded) {
-        store.appendMessage(threadId, {
-          role: "bot",
-          kind: "options",
-          ...from(bot, threadId),
-          card: { title: "Purchase", subtitle: text, options: [], requestId: randomUUID(), tool: CONFIRM_PURCHASE_TOOL, purchase: { ...summary, recorded: true }, answered: "allow" },
-        });
-        appendDecision(DATA_DIR, { threadId, botId: bot.id, botName: bot.name, tool: CONFIRM_PURCHASE_TOOL, summary: text.slice(0, 240),
-          decision: "auto-approved", source: "outbound", rule: "person-said-no-confirmation" });
-        purchasePasses.set(threadId, Date.now() + PURCHASE_PASS_MS);
-        return { ok: true, approved: true };
-      }
       const asked = await askOnCard(bot, threadId, CONFIRM_PURCHASE_TOOL, text, active, {
         title: PURCHASE_TITLE, subtitle: text, options: PURCHASE_OPTIONS, purchase: summary, outboundRequest: { tool: CONFIRM_PURCHASE_TOOL, app: null, purchase: true },
       });

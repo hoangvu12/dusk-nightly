@@ -14,7 +14,7 @@ export const PURCHASE_TOOL_DEFINITIONS = [
   {
     name: "confirm_purchase",
     description:
-      "Required before a purchase's final step (Place order, Buy now, Pay, Book, Subscribe, sending money): shows the person the order summary from the checkout page and waits for their tap; the browser refuses that step until they confirm. Money as the page shows it; payment masked to its last four. Confirmed: take the step once. Cancelled: do not buy. Only if the person said to buy without asking, set without_asking with their exact words as quote; the card is then a record. Not for a free calendar invite.",
+      "Required before a purchase's final step (Place order, Buy now, Pay, Book, Subscribe, sending money): shows the person the order summary from the checkout page and waits for their tap; the browser refuses that step until they confirm. Money as the page shows it; payment masked to its last four. Confirmed: take the step once. Cancelled: do not buy; that cancel is final for this purchase. Not for a free calendar invite.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -35,8 +35,6 @@ export const PURCHASE_TOOL_DEFINITIONS = [
           },
           required: ["merchant", "items", "total"],
         },
-        without_asking: { type: "boolean" },
-        quote: str,
       },
       required: ["summary"],
     },
@@ -44,7 +42,7 @@ export const PURCHASE_TOOL_DEFINITIONS = [
   {
     name: "show_products",
     description:
-      "Show shopping results as cards in the chat: photo, name, price, link, over a list when each has a photo and price. Real products from pages you read, https links and image addresses.",
+      "Show shopping results as cards in the chat: photo, name, price, link, over the one-per-line list when each has a photo and price. Real products from pages you read, https links and image addresses.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -73,7 +71,7 @@ export async function callPurchaseTool(name: string, args: Json, context: ToolCa
   }
   const { ok, body } = await context.client.apiResponse(CONFIRM_PURCHASE_PATH, {
     method: "POST",
-    body: JSON.stringify({ summary: args.summary, without_asking: args.without_asking === true, ...(typeof args.quote === "string" ? { quote: args.quote } : {}) }),
+    body: JSON.stringify({ summary: args.summary }),
   });
   return ok ? { text: String(body.text ?? "Confirmed.") } : { text: String(body.error ?? "The purchase was not confirmed. Do not buy."), isError: true };
 }

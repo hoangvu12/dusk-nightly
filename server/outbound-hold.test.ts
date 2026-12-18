@@ -241,7 +241,7 @@ describe("purchases and emails on their own cards", () => {
     const held = setup(bot(undefined));
     const order = [{ slug: "SHOPIFY_CREATE_ORDER", arguments: { line_items: [{ title: "Mug", quantity: 2 }] } }];
     const summary = { merchant: "Acme", items: [{ name: "Mug", quantity: 2, price: "$9.00" }], total: "$23.00" };
-    const confirming = held.hold.confirmPurchase({ bot: bot(undefined), threadId: "t1", summary, recorded: false, active: () => true });
+    const confirming = held.hold.confirmPurchase({ bot: bot(undefined), threadId: "t1", summary, active: () => true });
     expect(held.appended[0]!.message.card).toMatchObject({ title: "Confirm purchase", options: ["Confirm purchase", "Cancel"], purchase: summary });
     held.outboundRequests.resolve({ threadId: "t1", requestId: requestOf(held), behavior: "allow" });
     await confirming;
@@ -258,11 +258,13 @@ describe("purchases and emails on their own cards", () => {
     const held = setup(bot(undefined));
     const order = [{ slug: "STRIPE_CREATE_PAYMENT_INTENT", arguments: { amount: 500 } }];
     const summary = { merchant: "Acme", items: [{ name: "Mug", quantity: 1 }], total: "$5.00" };
-    const cancelled = held.hold.confirmPurchase({ bot: bot(undefined), threadId: "t1", summary, recorded: false, active: () => true });
+    const cancelled = held.hold.confirmPurchase({ bot: bot(undefined), threadId: "t1", summary, active: () => true });
     held.outboundRequests.resolve({ threadId: "t1", requestId: requestOf(held), behavior: "deny" });
     await expect(cancelled).resolves.toMatchObject({ ok: false });
     await expect(held.hold.hold({ ...held.input, tool: order[0]!.slug, calls: order, active: () => true })).resolves.toEqual({ ok: false, text: APP_PURCHASE_REFUSAL });
-    await held.hold.confirmPurchase({ bot: bot(undefined), threadId: "t1", summary, recorded: true, active: () => true });
+    const confirmed = held.hold.confirmPurchase({ bot: bot(undefined), threadId: "t1", summary, active: () => true });
+    held.outboundRequests.resolve({ threadId: "t1", requestId: requestOf(held), behavior: "allow" });
+    await confirmed;
     vi.advanceTimersByTime(11 * 60_000);
     await expect(held.hold.hold({ ...held.input, tool: order[0]!.slug, calls: order, active: () => true })).resolves.toEqual({ ok: false, text: APP_PURCHASE_REFUSAL });
   });
@@ -378,16 +380,13 @@ describe("purchases and emails on their own cards", () => {
     expect(held.appended).toEqual([]);
   });
 
-  it("confirm_purchase waits on its summary card; a recorded one is posted already answered", async () => {
+  it("confirm_purchase waits on its summary card", async () => {
     const held = setup(bot(undefined));
     const summary = { merchant: "Acme", items: [{ name: "Kettle", quantity: 1, price: "$40.00" }], total: "$45.00", shipping: "$5.00", paymentMethod: "Visa •••• 4242", address: "1 Main St" };
-    const pending = held.hold.confirmPurchase({ bot: bot(undefined), threadId: "t1", summary, recorded: false, active: () => true });
+    const pending = held.hold.confirmPurchase({ bot: bot(undefined), threadId: "t1", summary, active: () => true });
     expect(held.appended[0]!.message.card).toMatchObject({ title: "Confirm purchase", purchase: summary, tool: "confirm_purchase" });
     held.outboundRequests.resolve({ threadId: "t1", requestId: requestOf(held), behavior: "allow" });
     await expect(pending).resolves.toEqual({ ok: true, approved: true });
-
-    await expect(held.hold.confirmPurchase({ bot: bot(undefined), threadId: "t1", summary, recorded: true, active: () => true })).resolves.toEqual({ ok: true, approved: true });
-    expect(held.appended[1]!.message.card).toMatchObject({ answered: "allow", purchase: { recorded: true, merchant: "Acme" } });
     expect(held.outboundRequests.pending("t1")).toEqual([]);
   });
 });

@@ -69,18 +69,18 @@ describe("workspace", () => {
     expect(workspaceLocationsPrompt(BOT, undefined)).toContain("inspect the working directory");
   });
 
-  it("tells a bot with attach_file to deliver a file saved outside its folders, and no one else", () => {
+  it("tells a bot with attach_file to attach every file or picture meant for the person, and no one else", () => {
     const thread = ensureTaskWorkspace(BOT, "thread-first");
-    expect(workspaceLocationsPrompt(BOT, thread, undefined, { attachFile: true }))
-      .toContain("also attach it with attach_file in the same turn");
+    const prompt = workspaceLocationsPrompt(BOT, thread, undefined, { attachFile: true });
+    expect(prompt).toContain("Attach any file or picture meant for them with attach_file in the same turn");
+    expect(prompt).not.toContain("inline images");
     expect(workspaceLocationsPrompt(BOT, thread)).not.toContain("attach_file");
   });
 
-  it("tells every bot that a picture it shows inline must be in the conversation's folders", () => {
+  it("tells every bot that a chat link opens only files in the conversation's folders", () => {
     const thread = ensureTaskWorkspace(BOT, "thread-first");
-    for (const prompt of [workspaceLocationsPrompt(BOT, thread), workspaceLocationsPrompt(BOT, thread, undefined, { attachFile: true })]) {
-      expect(prompt).toContain("Chat links and inline images open only files in currentWorkingFolder and sharedBotFolder.");
-    }
+    expect(workspaceLocationsPrompt(BOT, thread)).toContain("Chat links and inline images open only files in currentWorkingFolder and sharedBotFolder.");
+    expect(workspaceLocationsPrompt(BOT, thread, undefined, { attachFile: true })).toContain("chat links open only files in currentWorkingFolder and sharedBotFolder.");
     expect(workspaceLocationsPrompt(BOT, thread)).toContain("Save a file or picture you want to show in chat there.");
     expect(workspaceLocationsPrompt(BOT, thread)).not.toContain("moved or deleted");
     expect(workspaceLocationsPrompt(BOT, thread, undefined, { lostFolder: "client-site" })).toContain('The folder "client-site" this conversation worked in was moved or deleted');

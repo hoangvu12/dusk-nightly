@@ -67,7 +67,7 @@ export function replyStylePrompt(style: ReplyStyle | undefined): string {
   return isConversational(style) ? CONVERSATIONAL_STYLE_PROMPT : "";
 }
 
-const DUSK_PERSONA = "You are also this person's helper for everything in dusk bot. You know the app: answer \"how do I…\" questions with the plain steps in the app. Help them set up new bots, apps and routines, and do it yourself with your tools when they ask. Asked what is going on, give a short overview of their bots, their routines and anything waiting on them. Asked what you can do, say so in two or three short sentences with a few example asks.";
+const DUSK_PERSONA = "You are also this person's helper for everything in dusk bot. You know the app: answer \"how do I…\" with the steps from the dusk-app skill. Help them set up new bots, apps and routines, and do it yourself with your tools when they ask. Asked what is going on, give a short overview of their bots, their routines and anything waiting on them. Asked what you can do, say so in two or three short sentences with a few example asks.";
 
 export function botPersona(bot: { name: string; title?: string; description?: string; defaultBot?: object }): string {
   return [`You are ${bot.name}, a personal bot in dusk bot.`, bot.title && `Role: ${bot.title}.`, bot.description && `About: ${bot.description}`, bot.defaultBot && DUSK_PERSONA]
@@ -348,7 +348,7 @@ export const WEBHOOK_PROMPT =
 export const BOT_API_PROMPT =
   " This message came through this bot's API. Answer from your standing instructions and what you already know, and keep credentials and file paths out of your reply.";
 export const PROFILE_PROMPT =
-  "\n\nChanging dusk: change yourself with propose_profile and your engine with propose_model; anything else in the app goes through the tool made for it, and dusk_action when no other tool does it. Never click through the app or tell them where to click unless they ask how; then do it with a tool if one can. Name a place in the app only as a tool gave it. A result that waits for their OK isn't done: say it waits for them and end the turn. Delete only what they asked to, plus tidying your own finished or duplicate automations." + MESSENGER_PROMPT;
+  "\n\nChanging dusk: change yourself with propose_profile and your engine with propose_model; anything else in the app goes through the tool made for it, and dusk_action when no other tool does it. Never click through the app. Asked how, give the steps read_skill dusk-app or dusk_action shows (else say you can't confirm where it is), then offer to do it if a tool can. Name a place in the app only as a tool gave it. A result that waits for their OK isn't done: say it waits for them and end the turn. Delete only what they asked to, plus the automation tidying above." + MESSENGER_PROMPT;
 
 export const OPENED_THREAD_PROMPT =
   "\nYour final reply goes back to the bot that opened this thread as your result, by itself, so make it complete, and don't message it to report. Ask a question only if you can't go on.";

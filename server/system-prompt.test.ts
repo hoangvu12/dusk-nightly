@@ -590,3 +590,14 @@ describe("the secrets rule in a one-to-one chat", () => {
     expect(CREDENTIAL_PROMPT).not.toContain("own files");
   });
 });
+
+describe("changing dusk", () => {
+  it("answers a how question with checked steps and only offers to do it", () => {
+    expect(PROFILE_PROMPT).toContain("Never click through the app. Asked how, give the steps read_skill dusk-app or dusk_action shows (else say you can't confirm where it is), then offer to do it if a tool can.");
+  });
+
+  it("lets the bot delete only what was asked, plus the tidying the automations section names", () => {
+    expect(PROFILE_PROMPT).toContain("Delete only what they asked to, plus the automation tidying above.");
+    expect(TRIGGER_PROMPT).toContain("delete what is finished, superseded or a duplicate, fix or delete one that keeps failing");
+  });
+});
