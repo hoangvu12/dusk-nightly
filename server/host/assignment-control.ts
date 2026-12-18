@@ -7,7 +7,7 @@ import { AUTHORITY } from "../provenance-label.ts";
 import { composeRestart } from "../runtime/envelope.ts";
 import type { BotRecord, Message } from "../store.ts";
 
-/** Claude Code saves an MCP result over about 25k tokens to a file instead of showing it; bytes, because CJK text runs
+/** Claude Code (seen in 2.1.326) saves an MCP result over about 25k tokens to a file instead of showing it; bytes, because CJK text runs
  * near one token per character. */
 export const ASSIGNMENT_READ_MAX_BYTES = 30_000;
 const ITEM_MAX_CHARS = 2_000;
