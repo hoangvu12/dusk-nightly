@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { STATUS_LABEL_MAX } from "../../shared/turn-progress.ts";
 import type { RuntimeEvent } from "../contracts.ts";
-import { isStatusToolName, sentMessage, statusCallText, statusLabel, TurnStatus } from "./status-calls.ts";
+import { isStatusToolName, sendCall, statusCallText, statusLabel, TurnStatus } from "./status-calls.ts";
 
 describe("statusLabel", () => {
   it("reads the bot's words as a status line label", () => {
@@ -70,15 +70,15 @@ describe("send_message calls", () => {
       expect(status.take({ ...started(title, input), type: "item.completed", ok: true } as unknown as RuntimeEvent)).toEqual({});
     }
     expect(status.take(started("send_message", { text: "Fares are up 4%.", end_turn: true }))?.message).toMatchObject({ text: "Fares are up 4%.", sent: true, endTurn: true });
-    expect(sentMessage("send_message", "{}")).toBeUndefined();
-    expect(sentMessage("Bash", JSON.stringify({ text: "x" }))).toBeNull();
+    expect(sendCall("send_message", "{}")).toEqual({ kind: "unreadable" });
+    expect(sendCall("Bash", JSON.stringify({ text: "x" }))).toEqual({ kind: "other" });
   });
 
   it("shows the bot typing while a send is written, and nothing for a status call", () => {
     const status = new TurnStatus();
     const frame = (tool: string) => ({ type: "turn.progress", threadId: "th", turnId: "t1", activity: "tool", tool }) as never;
-    expect(status.ownCall(frame("mcp__agents__send_message"))).toMatchObject({ type: "turn.progress", threadId: "th", tool: "send_message" });
-    expect(status.ownCall(frame("mcp__agents__set_status"))).toBeNull();
-    expect(status.ownCall(frame("Bash"))).toBeUndefined();
+    expect(status.ownCall(frame("mcp__agents__send_message"))).toMatchObject({ kind: "typing", frame: { type: "turn.progress", threadId: "th", tool: "send_message" } });
+    expect(status.ownCall(frame("mcp__agents__set_status"))).toEqual({ kind: "status" });
+    expect(status.ownCall(frame("Bash"))).toEqual({ kind: "step" });
   });
 });

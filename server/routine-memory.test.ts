@@ -20,7 +20,7 @@ describe("what a routine run remembers", () => {
     const runs = [
       run("a", T0, { output: "Oldest report." }),
       run("b", T0 + 1_000, { output: "Invoice 4411 from Acme is due Friday." }),
-      run("c", T0 + 2_000, { output: "All quiet\nNOTHING NEW", report: { state: "quiet" } }),
+      run("c", T0 + 2_000, { output: "All quiet", report: { state: "quiet" } }),
       run("d", T0 + 3_000, { status: "failed", output: "half" }),
       run("e", T0 + 4_000, { output: "A test", dryRun: true }),
       run("f", T0 + 5_000, { output: "Other bot", botId: "b2" }),

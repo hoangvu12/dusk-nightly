@@ -265,7 +265,7 @@ describe("order and the grey line", () => {
   });
 
   it("says a run that found nothing to tell found nothing new, whatever its last words were", () => {
-    expect(runLine(run("completed", at(0, 9, 2), { output: "Checked 14 emails.\nNOTHING NEW", report: { state: "quiet" } }), NOW)).toEqual({ when: "today 9:02 AM", mark: "✓", text: "Nothing new" });
+    expect(runLine(run("completed", at(0, 9, 2), { output: "Checked 14 emails.", report: { state: "quiet" } }), NOW)).toEqual({ when: "today 9:02 AM", mark: "✓", text: "Nothing new" });
   });
 });
 

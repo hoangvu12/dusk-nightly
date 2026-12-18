@@ -171,7 +171,7 @@ fields `read_from`, `after`, `hand_to`, `clear_chain`; `server/routine-chain.ts`
 This is Hermes Agent's `context_from` plus its `bot-chat` and room delivery.
 
 - **`read_from`** (up to 5 trigger ids): each run first reads the latest report of
-  each of those schedules, fenced as data. Quiet runs ("NOTHING NEW") and test
+  each of those schedules, fenced as data. Quiet runs (nothing sent) and test
   runs are skipped, so a quiet stretch keeps the last real report.
 - **`after`** (up to 5 trigger ids): the routine runs when one of those finishes
   with something to say, given its report. It is the `runs` check limited to those

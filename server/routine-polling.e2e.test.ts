@@ -34,9 +34,9 @@ async function fixture(name: string, env: Record<string, string>) {
 }
 
 it("a wait_until kind=time follow-up that finds nothing new leaves no visible line and sends no push", async () => {
-  const waitCall = { server: "agents", name: "wait_until", input: { label: "the deploy", kind: "time", minutes: 1, follow_up: "Check whether the deploy finished; if nothing changed answer NOTHING NEW." } };
+  const waitCall = { server: "agents", name: "wait_until", input: { label: "the deploy", kind: "time", minutes: 1, follow_up: "Check whether the deploy finished; if nothing changed send nothing." } };
   const f = await fixture("time-wait", {
-    FAKE_CLAUDE_REPLIES: JSON.stringify(["I'll check back in a minute.", "NOTHING NEW"]),
+    FAKE_CLAUDE_REPLIES: JSON.stringify(["I'll check back in a minute.", ""]),
     FAKE_CLAUDE_TOOL_CALLS_BY_TURN: JSON.stringify([[waitCall], []]),
   });
   try {
@@ -50,7 +50,7 @@ it("a wait_until kind=time follow-up that finds nothing new leaves no visible li
     await f.idle();
     const after = await f.transcript();
     const reply = after.findLast((m) => m.role === "bot" && m.kind === "text");
-    expect(reply).toMatchObject({ text: "NOTHING NEW", quietRun: true });
+    expect(reply).toMatchObject({ text: "I'll check back in a minute." });
     expect(after.filter((m) => m.wait)).toEqual([]);
     expect(await pushes()).toBe(before);
     const run = (await f.api("GET", "/api/routines")).runs.find((one: any) => one.eventSource === "wait");

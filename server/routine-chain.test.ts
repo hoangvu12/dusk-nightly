@@ -40,7 +40,7 @@ describe("reading other routines' reports", () => {
   it("reads each source's latest report, skipping quiet, test and outside-event runs and itself", () => {
     const runs = [
       run({ id: "1", finishedAt: START + 1, output: "older" }),
-      run({ id: "2", finishedAt: START + 3, output: "NOTHING NEW" }),
+      run({ id: "2", finishedAt: START + 3, report: { state: "quiet" } }),
       run({ id: "3", finishedAt: START + 4, output: "a test", dryRun: true }),
       run({ id: "4", finishedAt: START + 5, output: "handed", triggerSource: "webhook" }),
       run({ id: "5", finishedAt: START + 2, output: "newest real token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789" }),
@@ -81,7 +81,7 @@ describe("running after other routines", () => {
     const routines = [routine({ id: "b", chain: { after: ["a"] } }), routine({ id: "c", chain: { after: ["a"] }, enabled: false }), routine({ id: "d" })];
     expect(wokenBy(run({}), routines).map((one) => one.id)).toEqual(["b"]);
     expect(wokenBy(run({ chainHops: MAX_CHAIN_HOPS }), routines)).toEqual([]);
-    expect(wokenBy(run({ output: "NOTHING NEW" }), routines)).toEqual([]);
+    expect(wokenBy(run({ output: "" }), routines)).toEqual([]);
   });
 
   it("finds loops", () => {
@@ -165,14 +165,14 @@ describe("a chain in the routine manager", () => {
     expect(posted).toEqual([{ group: "g1", bot: "b1", text: "Scraper:\nFound 3 new listings" }]);
   });
 
-  it("carries on an AI run's reply when its turn completes, but not a NOTHING NEW one", async () => {
+  it("carries on an AI run's reply when its turn completes, but not a run that sent nothing", async () => {
     const { routines, posted } = setup();
     const ai = routines.create({ name: "Watcher", prompt: "p", botId: "b1", schedule: every, chain: { handTo: { groupId: "g1" } } });
-    for (const [index, text] of ["NOTHING NEW", "Price dropped to 90"].entries()) {
+    for (const [index, text] of [undefined, "Price dropped to 90"].entries()) {
       const run = routines.runNow(ai.id)!;
       await settle();
       const threadId = routines.listRuns().find((one) => one.id === run.id)!.threadId!;
-      routines.handleRuntimeEvent({ type: "item.completed", itemType: "assistant_text", threadId, text } as never);
+      if (text) routines.handleRuntimeEvent({ type: "item.completed", itemType: "assistant_text", threadId, text } as never);
       routines.handleRuntimeEvent({ type: "turn.completed", threadId, ok: true } as never);
       expect(posted).toHaveLength(index);
     }

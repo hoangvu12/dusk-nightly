@@ -17,8 +17,6 @@ function isAutoApprovalReceipt(message: { kind: string; tool?: { name?: string }
   return message.kind === "activity" && isAutoApprovalChip(message.tool?.name);
 }
 
-/** The newest message a preview can show. A receipt, auto-approval audit chip, or screen frame says nothing about the
- * conversation on its own, and a row the chat hides (a quiet run's "NOTHING NEW") is not in it at all. */
 export function lastPreviewable(messages: readonly Message[] | undefined): Message | undefined {
   return messages?.findLast(previewable);
 }

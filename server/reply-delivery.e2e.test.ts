@@ -78,7 +78,7 @@ it("shows nothing of a bot that never sends, resumes it only once, and leaves th
     await c.ask("How big is the backup?");
     await expect.poll(c.deliveryLog, { timeout: 20_000 }).toEqual([
       expect.stringContaining("reply delivery: claudeAgent ended with its reply private; resuming once"),
-      expect.stringContaining("reply delivery: claudeAgent undelivered after the resume"),
+      expect.stringContaining("reply delivery: claudeAgent sent nothing after the resume"),
     ]);
     await expect.poll(async () => Boolean((await c.botRow()).busy), { timeout: 20_000 }).toBe(false);
     await new Promise((resolve) => setTimeout(resolve, 1_500));

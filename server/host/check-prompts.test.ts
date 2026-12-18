@@ -46,9 +46,8 @@ describe("reading a watch run's answer", () => {
     expect(parseWatchResult("{not json", given)).toBeNull();
   });
 
-  it("reads a run with nothing to say (no reply, or NOTHING NEW) as quiet, not as a failed watch", () => {
-    expect(parseWatchResult("NOTHING NEW", given)).toEqual({ quiet: true });
-    expect(parseWatchResult("Checked 12 emails.\n**Nothing new.**", given)).toEqual({ quiet: true });
+  it("reads a run that sent nothing as quiet, and words without the JSON as unreadable", () => {
     expect(parseWatchResult("", given)).toEqual({ quiet: true });
+    expect(parseWatchResult("Checked 12 emails.\n**Nothing new.**", given)).toBeNull();
   });
 });

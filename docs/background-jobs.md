@@ -28,7 +28,7 @@ Inside a job:
   untrusted event data, through the same path as a connected-app event (`routines.enqueueWebhook`, `eventSource:
   "job"`): notifications that arrive before the run starts join it. Off a Cloud the run reports in the chat the job was
   started in; on a Cloud, like every outside event, in a chat of its own named after the job. A run with nothing to
-  say replies `NOTHING NEW` and posts nothing.
+  say sends nothing and posts nothing.
 - `dusk-notify --tell "<text>"` posts the text in the chat as is, with no AI.
 - Without the helper: `POST $DUSK_JOB_NOTIFY_URL` with `authorization: Bearer $DUSK_JOB_TOKEN` and
   `{ "text": "…", "tell": false }`.

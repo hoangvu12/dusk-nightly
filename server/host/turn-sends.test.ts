@@ -39,7 +39,7 @@ describe("a turn whose reply stayed private", () => {
     expect(sends.endedNeedingResume(THREAD, "codex")).toBe(false);
     expect(logged).toEqual([
       "reply delivery: codex ended with its reply private; resuming once",
-      "reply delivery: codex undelivered after the resume",
+      "reply delivery: codex sent nothing after the resume",
       "reply delivery: codex recovered after the resume",
     ]);
   });

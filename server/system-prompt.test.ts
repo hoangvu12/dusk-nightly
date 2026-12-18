@@ -578,8 +578,8 @@ it("an automation's report opens with the finding, and a scheduled run does its 
   expect(AUTOMATION_REPLY_PROMPT).toContain("opening with the finding itself");
   expect(AUTOMATION_REPLY_PROMPT).toContain("never with the automation, the check or the run");
   expect(AUTOMATION_REPLY_PROMPT).toContain("the way a friend mentions something they kept an eye on");
-  expect(AUTOMATION_REPLY_PROMPT).toContain("NOTHING NEW is the whole reply or nothing");
-  expect(AUTOMATION_IN_CHAT_PROMPT).toContain("NOTHING NEW is the whole reply or nothing");
+  expect(AUTOMATION_REPLY_PROMPT).toContain("Only your last send_message leaves this run");
+  for (const prompt of [AUTOMATION_REPLY_PROMPT, AUTOMATION_IN_CHAT_PROMPT]) expect(prompt).toContain("If nothing needs their attention this time, send nothing and end.");
   expect(AUTOMATION_IN_CHAT_PROMPT).toContain("NEEDS INPUT:");
   expect(AUTOMATION_IN_CHAT_PROMPT).not.toContain("automation's name");
   expect(ROUTINE_EXECUTION_PROMPT).toContain("never set up an automation because they mention a time or a repeat");

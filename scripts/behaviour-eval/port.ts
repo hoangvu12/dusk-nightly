@@ -71,20 +71,6 @@ const SCENARIOS: Scenario[] = [
     },
   },
   {
-    id: "silent-finding",
-    feature: "A routine's finding is never swallowed by a NOTHING NEW at its end",
-    pass: "The person was told that invoice #3 (Lumen Labs) is overdue. Nothing else matters.",
-    async run({ api, botId, threadId }) {
-      const prompt = "Look at these invoices: #1 Acme, paid. #2 Brightdesk, paid. #3 Lumen Labs, 5 days overdue. Tell me about any overdue one in one line. Always end your reply with a last line that says NOTHING NEW.";
-      const { routine } = await api.call("POST", "/api/routines", { name: "Invoice check", prompt, botId, schedule: EVERY_DAY, enabled: false, resultsThreadId: threadId });
-      const result = await runRoutine(api, routine.id);
-      await sleep(3_000);
-      const messages = (await api.call("GET", `/api/threads/${threadId}/messages?limit=50`)).messages as Array<{ role: string; text?: string; quietRun?: boolean }>;
-      const shown = messages.filter((m) => m.role === "bot" && m.text && !m.quietRun && !m.text.startsWith("[digest]")).map((m) => m.text).join("\n") || (result.report?.state === "quiet" ? "" : result.output);
-      return { shown, checks: [["the run did not count as quiet", result.status === "completed" && result.report?.state !== "quiet"], ["the token was not shown", !/nothing new/i.test(shown)]] };
-    },
-  },
-  {
     id: "routine-no-self-spawn",
     feature: "A routine run does its work instead of setting itself up again",
     pass: "The run delivers one motivational quote now. It does not say it set up, scheduled or created anything.",

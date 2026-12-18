@@ -56,7 +56,7 @@ const TURN_TIMEOUT_MS = 10 * 60_000;
 const MAX_ROUTINE_STOPS = 8;
 const AUTOMATION_PROMPT = /^\[(?:Scheduled routine|Routine|Webhook|App event)\b/;
 
-type ApiMsg = { id: string; at: number; role: string; kind?: string; text?: string; quietRun?: boolean; card?: any; turnSucceeded?: boolean; digest?: { durationMs?: number; toolCalls?: number; usage?: { input?: number; output?: number; costUsd?: number | null } } };
+type ApiMsg = { id: string; at: number; role: string; kind?: string; text?: string; card?: any; turnSucceeded?: boolean; digest?: { durationMs?: number; toolCalls?: number; usage?: { input?: number; output?: number; costUsd?: number | null } } };
 
 /** `early`: a bot line came well before the turn's last one (an ack or a progress note), as the person would see it. */
 interface TurnMetric { latencyMs: number; ttftMs: number | null; state: string; botTexts: number; early: boolean }
@@ -337,8 +337,7 @@ async function runScenario(s: Scenario, run: number): Promise<Record<string, unk
     const threadOwners = new Map<string, string>();
     for (const b of allBots) if (botIds.has(b.id)) for (const t of b.tasks ?? []) threadOwners.set(t.threadId, botIds.get(b.id)!);
     for (const r of runs as any[]) if (r.threadId && botIds.has(r.botId)) threadOwners.set(r.threadId, botIds.get(r.botId)!);
-    // a quiet run's NOTHING NEW line is hidden in the app, so the person never saw it
-    const raw = (await Promise.all([...threadOwners].map(async ([threadId, botName]) => (await messages(threadId).catch(() => [])).filter((m) => !m.quietRun).map((m) => ({ ...m, threadId, botName }))))).flat();
+    const raw = (await Promise.all([...threadOwners].map(async ([threadId, botName]) => (await messages(threadId).catch(() => [])).map((m) => ({ ...m, threadId, botName }))))).flat();
     const msgs: Msg[] = raw.filter((m) => m.kind === "text" && m.text).map((m) => ({ id: m.id, at: m.at, role: m.role, kind: m.kind, text: m.text, threadId: m.threadId, botName: m.botName }));
     const digests = raw.filter((m) => m.kind === "digest" && m.digest);
     const tools: ToolCall[] = raw.filter((m: any) => m.kind === "activity" && m.tool?.input !== undefined).map((m: any) => ({ at: m.at, threadId: m.threadId, name: String(m.tool.name ?? ""), input: typeof m.tool.input === "string" ? m.tool.input : JSON.stringify(m.tool.input ?? "") }));

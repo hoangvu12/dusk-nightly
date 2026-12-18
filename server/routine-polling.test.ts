@@ -181,7 +181,7 @@ describe("continuity", () => {
     const base = { routineId: "r", botId: "b", target: "bot", runOn: "maus", status: "completed" } as const;
     const runs = [
       { ...base, id: "1", output: "3 new orders: A, B, C", finishedAt: 1, createdAt: 1 },
-      { ...base, id: "2", output: "NOTHING NEW", report: { state: "quiet" }, finishedAt: 2, createdAt: 2 },
+      { ...base, id: "2", output: "All quiet", report: { state: "quiet" }, finishedAt: 2, createdAt: 2 },
     ] as unknown as RoutineRun[];
     const carry = continuityCarry({ ...base, id: "3", createdAt: 3 } as unknown as RoutineRun, [{ id: "r", continuity: true }], runs);
     expect(carry?.output).toBe("3 new orders: A, B, C");

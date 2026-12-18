@@ -1,12 +1,5 @@
-// A bot's automations work in its starred chat as its own turns there. A run that keeps a conversation of its own (a
-// webhook or an app's event, a read-and-draft run, one that delivers to the brief, one someone else wrote on a Cloud)
-// reports into that chat instead: when it ends with something to say, its last reply lands there as one bot message
-// named after the automation, and a run with nothing to tell writes nothing. A card a run waits on is copied there, and answering
-// the copy answers the run. Nothing is written into a chat while a turn runs or settles in it: a line waits for the
-// next flush, which the server runs whenever it releases what was queued behind a turn, ahead of that queue. A routine
-// that delivers to the brief posts no line: its answer goes to the brief, which reads it as a small JSON result.
 import { liveCardKind } from "../shared/live-approval.ts";
-import { SILENT_LINE, type AutomationLine } from "../shared/routine-run.ts";
+import type { AutomationLine } from "../shared/routine-run.ts";
 import { signInWaits } from "../shared/sign-in-request.ts";
 import { intlLocale } from "./language.ts";
 import { needsInputQuestion } from "./runtime-coordinator.ts";
@@ -23,30 +16,11 @@ const NEEDS_INPUT = /^\s*needs input:\s*/i;
 
 export type RunReply = { quiet: true } | { quiet: false; text: string; question?: string };
 
-// "Checked 14 emails." or "No new invoices." above the token narrates the check; any other line is a finding.
-const CHECK_NARRATION = /^(?:[-*>\d.)\s]*)(?:i\s+)?(?:checked|looked|scanned|reviewed|went through|searched|read|ran)\b|^(?:[-*>\s]*)(?:no|nothing|none|all quiet|still|same as|everything)\b/i;
-
-/** A reply ending on NOTHING NEW after a real finding: the finding without the token, or null when nothing above it is
- * more than a note of what was checked (Hermes Agent: never combine [SILENT] with content). */
-export function findingBeforeSilence(lines: readonly string[]): string | null {
-  const above = lines.slice(0, -1).map((line) => line.trim()).filter((line) => line && !SILENT_LINE.test(line));
-  return above.some((line) => !CHECK_NARRATION.test(line)) ? lines.slice(0, -1).join("\n").trim() : null;
-}
-
-/** What a run's last reply says to the person. Its last line being NOTHING NEW keeps the run quiet, unless a finding
- * stands above it. */
 export function readRunReply(text: string, attached = false): RunReply {
-  let lines = text.trim().split(/\r?\n/);
   if (!text.trim() && !attached) return { quiet: true };
-  if (SILENT_LINE.test(lines.at(-1) ?? "")) {
-    const finding = findingBeforeSilence(lines);
-    if (finding === null) return { quiet: true };
-    console.warn("automation: a reply ended on NOTHING NEW after a finding; the finding is delivered");
-    text = finding;
-    lines = finding.split(/\r?\n/);
-  }
   const question = needsInputQuestion(text);
   if (question === undefined) return { quiet: false, text: text.trim() };
+  const lines = text.trim().split(/\r?\n/);
   const at = lines.findLastIndex((line) => NEEDS_INPUT.test(line));
   return { quiet: false, text: [...lines.slice(0, at), lines[at]!.replace(NEEDS_INPUT, ""), ...lines.slice(at + 1)].join("\n").trim(), question };
 }
@@ -297,24 +271,20 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       if (run.deliver === "brief") return deps.brief?.(run, turnId);
       const said = turnId ? store.activePath(run.threadId).findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId) : replyOf(run);
       const reply = read(said);
-      if (reply.quiet && said) store.patchMessage(run.threadId, said.id, { quietRun: true });
       const bot = store.bot(run.botId);
       const target = destination(run);
       if (target && (!reply.quiet || lastSaidFailed(run, target.threadId))) hold(run.id, { kind: "reply", run, ...(said ? { messageId: said.id } : {}) });
       else if (reply.quiet) deps.routines()?.noteReport(run.id, { state: "quiet" });
       else if (bot) deps.notify("done", bot, run.threadId, reply.text);
     },
-    /** A run that worked in the person's own chat and found nothing new: its NOTHING NEW line is hidden, nobody is
-     * told, and it counts as quiet. False when it had something to say. */
     quietInItsChat(run: RoutineRun, turnId?: string): boolean {
       if (run.target !== "bot" || run.status !== "completed" || !run.threadId || run.deliver === "brief") return false;
       const said = turnId ? store.activePath(run.threadId).findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId) : replyOf(run);
       const reply = read(said);
       if (!reply.quiet) {
-        if (said?.text && (reply.question !== undefined || SILENT_LINE.test(said.text.trim().split(/\r?\n/).at(-1) ?? ""))) store.patchMessage(run.threadId, said.id, { text: reply.text });
+        if (said?.text && reply.question !== undefined) store.patchMessage(run.threadId, said.id, { text: reply.text });
         return false;
       }
-      if (said) store.patchMessage(run.threadId, said.id, { quietRun: true });
       deps.routines()?.noteReport(run.id, { state: "quiet" });
       return true;
     },

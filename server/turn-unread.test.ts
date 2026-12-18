@@ -8,14 +8,14 @@ const bot = (text: string, at = 3) => ({ role: "bot", kind: "text", at, text });
 
 describe("turnShows", () => {
   it("counts a turn whose last text the chat hides as showing what came before it", () => {
-    expect(turnShows([ask, bot("Archived 3 newsletters."), bot("NOTHING NEW", 4)], 2, "NOTHING NEW")).toBe(true);
+    expect(turnShows([ask, bot("Archived 3 newsletters."), { role: "bot", kind: "digest", at: 4, text: "[digest]" }], 2, "")).toBe(true);
   });
 
   it("counts a turn that only added rows the chat hides as showing nothing", () => {
-    const digest = { role: "bot", kind: "digest", at: 5, text: "[digest] · reply: NOTHING NEW" };
+    const digest = { role: "bot", kind: "digest", at: 5, text: "[digest]" };
     const step = { role: "bot", kind: "activity", at: 4, tool: { name: "Bash" } };
-    expect(turnShows([ask, step, bot("**(pass)**"), digest], 2, "(pass)")).toBe(false);
-    expect(turnShows([ask, bot("Earlier reply", 0.5), bot("NOTHING NEW")], 2, "NOTHING NEW")).toBe(false);
+    expect(turnShows([ask, step, digest], 2, "")).toBe(false);
+    expect(turnShows([ask, bot("Earlier reply", 0.5)], 2, "")).toBe(false);
   });
 
   it("counts a failure card, an attachment, or any other card", () => {
@@ -25,9 +25,10 @@ describe("turnShows", () => {
   });
 
   it("reads the rows after the person's last message when the start is unknown, and the reply when no row landed", () => {
-    expect(turnShows([bot("NOTHING NEW", 0), ask, bot("Done.")], undefined, "Done.")).toBe(true);
+    expect(turnShows([bot("Earlier reply", 0), ask, bot("Done.")], undefined, "Done.")).toBe(true);
+    expect(turnShows([bot("Earlier reply", 0), ask], undefined, "")).toBe(false);
     expect(turnShows([ask], 2, "Done.")).toBe(true);
-    expect(turnShows([ask], 2, "NOTHING NEW")).toBe(false);
+    expect(turnShows([ask], 2, "")).toBe(false);
   });
 });
 

@@ -78,7 +78,7 @@ describe("routine guard: sign-ins, one-off watches", () => {
 
   it("stops a one-off watch once it reported, quietly", () => {
     const { routine, finish, told } = fakes("Check the store and tell me when the new iPad ships.");
-    finish("completed", [], { report: { state: "quiet" }, output: "NOTHING NEW" });
+    finish("completed", [], { report: { state: "quiet" }, output: "" });
     expect(routine.enabled).toBe(true);
     finish("completed", [], { report: { state: "posted", threadId: "t1", messageId: "m1" }, output: "It shipped today." });
     expect(routine.enabled).toBe(false);

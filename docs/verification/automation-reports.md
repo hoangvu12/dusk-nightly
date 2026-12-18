@@ -8,8 +8,8 @@ appears there like any other, with nothing naming the routine (no caption,
 badge, run bar or **See run**), and no conversation of its own is made. While
 a turn runs in that chat the run waits ("Waiting to start") and starts when
 it ends; a person writing while the run's turn works is queued behind it, as
-behind any turn. A run told it works in the chat answers `NOTHING NEW` to
-leave nothing, and ends on `NEEDS INPUT: …` to ask there.
+behind any turn. A run told it works in the chat sends nothing to leave
+nothing, and ends its send on `NEEDS INPUT: …` to ask there.
 
 These still work apart, in a hidden conversation no list shows, and report
 into the starred chat as described below: a webhook's or app event's run
@@ -19,8 +19,8 @@ owner's alone: a shared workspace or a device paired with less than admin, a
 routine someone other than the owner wrote on a Cloud, a Team Cloud. What an
 apart run leaves in the chat it reports to:
 
-- **A result**: its last reply, once, as a normal bot message.
-- **Nothing**, when its last line is `NOTHING NEW`: no message, no unread dot,
+- **A result**: its last send, once, as a normal bot message.
+- **Nothing**, when it sent nothing: no message, no unread dot,
   no notification. The trigger card, Automations and Today say "Nothing new"
   or leave it out.
 - **A question**: a last line `NEEDS INPUT: …` becomes the question in that
@@ -41,9 +41,9 @@ A file the run linked in its reply opens from the chat it reported to, as it
 would in the run's own conversation; other messages there still open only
 that chat's own files.
 
-A run working apart is told that only its last reply leaves it; a run working
-in the starred chat is told the same tokens (`NOTHING NEW`, `NEEDS INPUT:`)
-for that chat. A "when my limit resets" continuation works in the person's own
+A run working apart is told that only its last send leaves it; a run working
+in the starred chat is told the same rules (send nothing when nothing is new,
+`NEEDS INPUT:`) for that chat. A "when my limit resets" continuation works in the person's own
 chat and is told neither.
 
 On a Cloud home the owner's chats only ever hold words they chose, so a run

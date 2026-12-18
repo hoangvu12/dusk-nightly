@@ -64,9 +64,6 @@ export function routinePromptName(text: string | undefined): string | null {
   try { const name = JSON.parse(head[1]!); return typeof name === "string" ? name : null; } catch { return null; }
 }
 
-/** The exact silence token a routine run answers with when nothing needs the person: a line of its own, never shown. */
-export const SILENT_LINE = /^[\s*_`"'.!-]*(?:nothing new|\(pass\))[\s*_`"'.!-]*$/i;
-
 const ROUTINE_PROMPT_ID = /^\[(?:Scheduled routine|Routine) "(?:[^"\\]|\\.)*", do this now:\]\nTrigger id: ([^\s]+)/u;
 
 /** The routine a user row started a run of, from its mark or, on older lines, from the prompt's header; null for a

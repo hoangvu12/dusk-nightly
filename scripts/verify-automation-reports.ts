@@ -45,12 +45,12 @@ try {
       schedule: { type: "cron", expression: "* * * * *", timeZone: "UTC" },
     } }] },
     { key: "thanks", match: ["Thanks"], reply: "You're welcome. I'll keep watching and say something only when it matters." },
-    reply("Checked 3 new emails, none from Acme.\nNOTHING NEW", "run-1"),
+    reply("", "run-1"),
     reply("Acme wrote: they need the March invoice by Friday. I saved their note to your Acme folder.", "run-2"),
-    reply("NOTHING NEW", "run-3"),
+    reply("", "run-3"),
     reply("Checked the Work account: two new orders from Acme are waiting in Shopify.", "run-4", { gateFile: gate }),
-    reply("Nothing else from Acme.\nNOTHING NEW", "run-5"),
-    { ...reply("NOTHING NEW", "later"), repeat: true },
+    reply("", "run-5"),
+    { ...reply("", "later"), repeat: true },
   ] } }));
   ui = await mountPreview(fixture, { entry: "/scripts/testing/threads-preview.tsx", route: "/__automations.html", title: "Isolated dusk bot Automations", logLevel: "silent" });
   say({ ...fixture.info, previewUrl: ui.previewUrl, botId, mainThreadId: main });

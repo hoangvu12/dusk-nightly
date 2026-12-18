@@ -12,18 +12,9 @@ import { Store, type BotRecord, type Message } from "./store.ts";
 const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
 
 describe("readRunReply", () => {
-  it("delivers a finding that ends on NOTHING NEW, without the token", () => {
-    expect(readRunReply("Acme's invoice #4411 is now 3 days overdue.\n\nNOTHING NEW")).toEqual({ quiet: false, text: "Acme's invoice #4411 is now 3 days overdue." });
-    expect(readRunReply("Checked the inbox.\n- Priya asked to move Friday's call to 4pm.\nNOTHING NEW")).toEqual({ quiet: false, text: "Checked the inbox.\n- Priya asked to move Friday's call to 4pm." });
-  });
-
-  it.each(["NOTHING NEW", "Nothing new.", "**NOTHING NEW**", "Checked 14 emails.\n\nNOTHING NEW", "  nothing new  ", "No new invoices since yesterday.\nI looked at Stripe and Gmail.\nNOTHING NEW", "(pass)", "Checked the support inbox.\n(pass)"])("keeps %j quiet", (text) => {
-    expect(readRunReply(text)).toEqual({ quiet: true });
-  });
-
-  it("reports anything else, including a sentence that only mentions nothing new", () => {
+  it("reports whatever the run sent, whatever its words", () => {
     expect(readRunReply("Acme replied about the order.")).toEqual({ quiet: false, text: "Acme replied about the order." });
-    expect(readRunReply("There is nothing new from Acme, but Bob wrote twice.")).toMatchObject({ quiet: false });
+    expect(readRunReply("Nothing new.")).toEqual({ quiet: false, text: "Nothing new." });
   });
 
   it("is quiet when a run said nothing at all, unless it attached something", () => {
@@ -132,27 +123,24 @@ describe("automation reports", () => {
     expect(f.store.messagesFor(f.main).some((message) => message.kind === "routine.run")).toBe(false);
   });
 
-  it("writes nothing, marks nothing and notifies nobody for a run with nothing new", () => {
+  it("writes nothing, marks nothing and notifies nobody for a run that sent nothing", () => {
     const f = fixture();
-    const run = f.finished("Checked 14 emails.\nNOTHING NEW");
+    const run = f.finished(null);
     f.store.patchTask(f.bot.id, f.main, { unread: false });
     f.reports.runSettled(run, `turn-${run.id}`);
     expect(f.added()).toEqual([]);
-    expect(f.store.messagesFor(run.threadId!).find((message) => message.role === "bot" && message.kind === "text")?.quietRun, "hidden in the run's own conversation too").toBe(true);
     expect(f.store.taskByThread(f.bot.id, f.main)?.unread).toBe(false);
     expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet" });
     expect(f.wrote).toEqual([]);
     expect(f.notified).toEqual([]);
   });
 
-  it("hides a NOTHING NEW reply of a run that worked in the person's own chat, and tells no one", () => {
+  it("counts a run in the person's own chat that sent nothing as quiet, and tells no one", () => {
     const f = fixture();
-    const quiet = f.store.appendMessage(f.main, { role: "bot", kind: "text", text: "NOTHING NEW", turnId: "turn-q", turnTerminal: true });
     const run: RoutineRun = { id: "run-here", routineId: "routine-here", routineName: "Group watch", target: "bot", botId: f.bot.id, runOn: "maus",
       scheduledFor: 0, status: "completed", manual: false, triggerSource: "schedule", threadId: f.main, resultsThreadId: f.main, createdAt: 0 };
     f.runs.set(run.id, run);
     expect(f.reports.quietInItsChat(run, "turn-q")).toBe(true);
-    expect(f.store.messagesFor(f.main).find((message) => message.id === quiet.id)?.quietRun).toBe(true);
     expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet" });
     expect(f.notified).toEqual([]);
     f.store.appendMessage(f.main, { role: "bot", kind: "text", text: "Two new messages from Ada.", turnId: "turn-n", turnTerminal: true });
@@ -244,7 +232,7 @@ describe("automation reports", () => {
     f.reports.runSettled(joined);
     const nowhere = f.finished("Done.", "Orphan", { resultsThreadId: undefined });
     f.reports.runSettled(nowhere, `turn-${nowhere.id}`);
-    const quietly = f.finished("NOTHING NEW", "Orphan", { resultsThreadId: undefined });
+    const quietly = f.finished(null, "Orphan", { resultsThreadId: undefined });
     f.reports.runSettled(quietly, `turn-${quietly.id}`);
     expect(f.lines()).toHaveLength(1);
     expect(f.notified.map((entry) => entry.threadId)).toEqual([f.main, nowhere.threadId]);
@@ -264,15 +252,15 @@ describe("automation reports", () => {
     expect(f.lines()[1]!.automation).not.toHaveProperty("partial");
   });
 
-  it("posts one recovered line when a run with nothing new follows a failed run, and stays quiet after that", () => {
+  it("posts one recovered line when a run that sent nothing follows a failed run, and stays quiet after that", () => {
     const f = fixture();
     const failed = f.finished(null, "Inbox brief", { status: "failed", error: "Timed out" });
     f.reports.runFailed(failed, "it ran past its 25-minute limit.");
     const finishedAt = Date.UTC(2026, 9, 26, 2, 40);
-    const ok = f.finished("Checked 14 emails.\nNOTHING NEW", "Inbox brief", { finishedAt });
+    const ok = f.finished(null, "Inbox brief", { finishedAt });
     f.reports.runSettled(ok, `turn-${ok.id}`);
     for (let i = 0; i < 3; i++) {
-      const later = f.finished("NOTHING NEW");
+      const later = f.finished(null);
       f.reports.runSettled(later, `turn-${later.id}`);
       expect(f.runs.get(later.id)!.report).toEqual({ state: "quiet" });
     }
@@ -291,7 +279,7 @@ describe("automation reports", () => {
     const failed = f.finished(null, "Posteingang", { status: "failed", error: "Timed out" });
     f.reports.runFailed(failed, "it ran past its 25-minute limit.");
     const finishedAt = Date.UTC(2026, 9, 26, 2, 40);
-    const ok = f.finished("NOTHING NEW", "Posteingang", { finishedAt });
+    const ok = f.finished(null, "Posteingang", { finishedAt });
     f.reports.runSettled(ok, `turn-${ok.id}`);
     const plain = f.finished(null, "Posteingang", { status: "failed" });
     f.reports.runFailed(plain, "");
@@ -312,13 +300,13 @@ describe("automation reports", () => {
     const f = fixture();
     const other = f.finished(null, "Ops sweep", { status: "failed" });
     f.reports.runFailed(other, "");
-    const quiet = f.finished("NOTHING NEW");
+    const quiet = f.finished(null);
     f.reports.runSettled(quiet, `turn-${quiet.id}`);
     const failed = f.finished(null, "Inbox brief", { status: "failed" });
     f.reports.runFailed(failed, "");
     const spoke = f.finished("Acme replied.");
     f.reports.runSettled(spoke, `turn-${spoke.id}`);
-    const after = f.finished("NOTHING NEW");
+    const after = f.finished(null);
     f.reports.runSettled(after, `turn-${after.id}`);
     expect(f.lines().map((line) => line.text)).toEqual(["This run didn't finish.", "This run didn't finish.", "Acme replied."]);
     expect(f.lines().some((line) => line.automation?.recovered)).toBe(false);
@@ -331,7 +319,6 @@ describe("automation reports", () => {
     const run = f.finished(null, "Inbox brief", { status: "running" });
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card: { title: "Q", subtitle: "Which?", options: ["A"], requestId: "ask-1", requestType: "question" } });
     f.runs.get(run.id)!.status = "completed";
-    f.store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: "NOTHING NEW", turnId: "last", turnTerminal: true });
     f.reports.runSettled(f.runs.get(run.id)!, "last");
     expect(f.lines().map((line) => line.automation?.recovered ?? line.automation?.failed ?? line.automation?.needsYou)).toEqual([true, true, true]);
     expect(f.lines().at(-1)!.text).toMatch(/^Recovered: Inbox brief finished OK at /);
@@ -345,7 +332,6 @@ describe("automation reports", () => {
     const failed = f.finished(null, "Inbox brief", { status: "failed" });
     f.reports.runFailed(failed, "");
     f.runs.get(slow.id)!.status = "completed";
-    f.store.appendMessage(slow.threadId!, { role: "bot", kind: "text", text: "NOTHING NEW", turnId: "last", turnTerminal: true });
     f.reports.runSettled(f.runs.get(slow.id)!, "last");
     f.busy.delete(f.main);
     f.reports.flush();
@@ -359,7 +345,7 @@ describe("automation reports", () => {
     f.busy.add(f.main);
     const failed = f.finished(null, "Inbox brief", { status: "failed" });
     f.reports.runFailed(failed, "");
-    const ok = f.finished("NOTHING NEW");
+    const ok = f.finished(null);
     f.reports.runSettled(ok, `turn-${ok.id}`);
     const failedAgain = f.finished(null, "Inbox brief", { status: "failed" });
     f.reports.runFailed(failedAgain, "");
@@ -369,7 +355,7 @@ describe("automation reports", () => {
     expect(f.lines().map((line) => [line.automation?.runId, line.automation?.failed ?? false, line.automation?.recovered ?? false])).toEqual([
       [failed.id, true, false], [ok.id, false, true], [failedAgain.id, true, false],
     ]);
-    const quiet = f.finished("NOTHING NEW");
+    const quiet = f.finished(null);
     f.runs.get(quiet.id)!.report = { state: "pending" };
     f.create().flush();
     expect(f.lines().at(-1)).toMatchObject({ automation: { runId: quiet.id, recovered: true } });
@@ -462,9 +448,9 @@ describe("automation reports", () => {
     expect(f.lines()).toEqual([expect.objectContaining({ text: "Here is this week's report.", attachments })]);
   });
 
-  it("reads a report still waiting after a restart again, and writes nothing if the run's last reply had nothing new", () => {
+  it("reads a report still waiting after a restart again, and writes nothing if the run sent nothing", () => {
     const f = fixture();
-    const run = f.finished("Checked again.\nNOTHING NEW");
+    const run = f.finished(null);
     f.runs.get(run.id)!.report = { state: "pending" };
     f.create().flush();
     expect(f.added()).toEqual([]);

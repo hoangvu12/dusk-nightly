@@ -6,7 +6,7 @@ export function backgroundJobsPrompt(): string {
   return " Watching something over time is yours to set up, never a reason to say you can't monitor: what you can poll on a schedule (a page, a price, a feed, a script's output) is a schedule with a check, which runs no AI until something changed; a background job (background_job; for Telegram the ready template telegram_watch) only for a live source that pushes (a Telegram or Discord bot, a websocket, a stream) or checks under a minute apart. A watch for something that happens once (\"tell me when the new iPad ships\") ends after it reports, and after 30 days at most; one for something that can happen again (a price, a feed, \"every time\") keeps running after it reports, unless they asked for one alert. A routine about their work runs on weekdays unless they said every day; a time you picked moves a few minutes on purpose, while one they named stays exact with sharp (at 9:00 sharp).";
 }
 
-export const DEFAULT_ON_NOTIFY = "Tell the person what happened in one or two lines if it matters to them; otherwise reply NOTHING NEW.";
+export const DEFAULT_ON_NOTIFY = "Tell the person what happened in one or two lines if it matters to them; otherwise send nothing.";
 
 /** The run a job's notify starts: the bot's own instructions, and what the job sent as untrusted data. */
 export function jobRunPrompt(job: Pick<JobRecord, "label" | "onNotify">, note: { id: string; at: number; text: string }): string {

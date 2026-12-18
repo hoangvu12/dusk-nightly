@@ -64,13 +64,16 @@ export interface SentMessage {
   endTurn: boolean;
 }
 
-export function sentMessage(title: string | undefined, input: unknown): SentMessage | undefined | null {
+export type SendCall = { kind: "other" } | { kind: "unreadable" } | ({ kind: "send" } & SentMessage);
+
+export function sendCall(title: string | undefined, input: unknown): SendCall {
   const name = bareName(title);
   const args = parsed(input);
-  const message = (value: unknown) => (record(value) && typeof value.text === "string" && value.text.trim() ? { text: value.text, endTurn: value.end_turn === true } : undefined);
+  const message = (value: unknown): SendCall =>
+    record(value) && typeof value.text === "string" && value.text.trim() ? { kind: "send", text: value.text, endTurn: value.end_turn === true } : { kind: "unreadable" };
   if (name === SEND_MESSAGE_TOOL) return message(args);
   if (name === USE_TOOL && record(args) && args.name === SEND_MESSAGE_TOOL) return message(args.arguments);
-  return null;
+  return { kind: "other" };
 }
 
 const TRAILING = /[\s.,;:!?…]+$/u;
@@ -90,6 +93,8 @@ export function statusLabel(text: string | undefined): string | undefined {
 }
 
 type Started = Extract<RuntimeEvent, { type: "item.started" }>;
+
+export type OwnCall = { kind: "typing"; frame: ProgressEvent } | { kind: "status" } | { kind: "step" };
 
 export function sentEvent(base: Pick<RuntimeEvent, "provider" | "providerInstanceId" | "threadId" | "createdAt" | "turnId">, sent: SentMessage): RuntimeEvent {
   return {
@@ -135,10 +140,10 @@ export class TurnStatus {
    * status also sets the turn's label and gives the frame that shows it. */
   take(event: RuntimeEvent): { frame?: ProgressEvent; message?: RuntimeEvent } | null {
     if (event.type === "item.started" && event.itemType === "tool") {
-      const sent = sentMessage(event.title, event.input);
-      if (sent !== null) {
+      const send = sendCall(event.title, event.input);
+      if (send.kind !== "other") {
         this.hold(event);
-        return sent ? { message: sentEvent(event, sent) } : {};
+        return send.kind === "send" ? { message: sentEvent(event, send) } : {};
       }
       const text = statusCallText(event.title, event.input);
       if (text === null) return null;
@@ -173,14 +178,14 @@ export class TurnStatus {
     calls.add(event.itemId);
   }
 
-  ownCall(event: ProgressEvent): ProgressEvent | null | undefined {
-    if (event.label !== undefined) return undefined;
-    if (isStatusToolName(event.tool)) return null;
-    if (bareName(event.tool) !== SEND_MESSAGE_TOOL) return undefined;
-    return {
+  ownCall(event: ProgressEvent): OwnCall {
+    if (event.label !== undefined) return { kind: "step" };
+    if (isStatusToolName(event.tool)) return { kind: "status" };
+    if (bareName(event.tool) !== SEND_MESSAGE_TOOL) return { kind: "step" };
+    return { kind: "typing", frame: {
       eventId: event.eventId, provider: event.provider, providerInstanceId: event.providerInstanceId, threadId: event.threadId,
       createdAt: event.createdAt, turnId: event.turnId, itemId: event.itemId, type: "turn.progress", activity: "tool", tool: SEND_MESSAGE_TOOL,
-    };
+    } };
   }
 
   /** A frame of the turn carries the label the bot set last. */

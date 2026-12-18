@@ -2,7 +2,7 @@ import type { ServerResponse } from "node:http";
 
 import type { RuntimeEvent } from "../contracts.ts";
 import { SEND_MESSAGE_PATH } from "../drivers/agents-send-message-tool.ts";
-import { sentMessage, type SentMessage } from "../harness/status-calls.ts";
+import { sendCall, type SentMessage } from "../harness/status-calls.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import { PASS } from "../routes/table.ts";
 
@@ -45,6 +45,8 @@ export interface TurnSendsDeps {
 const fresh = (turnId: string | undefined, recovery: boolean): Turn =>
   ({ turnId, recovery, outcomes: [], privateText: "", endSent: false, sentAny: false, endArmed: false, interrupted: false });
 
+const endsTurn = (title: string | undefined, input: unknown) => { const send = sendCall(title, input); return send.kind === "send" && send.endTurn; };
+
 const replyStayedPrivate = (turn: Turn) => !turn.endArmed && !turn.endSent && turn.privateText.trim() !== "";
 
 const startsModelStep = (event: RuntimeEvent) => event.type === "content.delta" || event.type === "turn.progress" || event.type === "item.started" ||
@@ -79,7 +81,7 @@ export function createTurnSends(deps: TurnSendsDeps) {
       }
       const turn = turns.get(threadId);
       if (!turn || (turn.turnId && event.turnId && turn.turnId !== event.turnId)) return event;
-      if (event.type === "item.started" && event.itemType === "tool" && turn.endCall === undefined && sentMessage(event.title, event.input)?.endTurn) {
+      if (event.type === "item.started" && event.itemType === "tool" && turn.endCall === undefined && endsTurn(event.title, event.input)) {
         turn.endCall = event.itemId ?? "";
         turn.endArmed = !event.itemId;
         return event;
@@ -99,7 +101,7 @@ export function createTurnSends(deps: TurnSendsDeps) {
       return event.type === "runtime.error" && turns.get(event.threadId)?.interrupted === true;
     },
     stopsAfterPostToolUse(payload: Record<string, unknown>): boolean {
-      return sentMessage(typeof payload.tool_name === "string" ? payload.tool_name : undefined, payload.tool_input)?.endTurn === true;
+      return endsTurn(typeof payload.tool_name === "string" ? payload.tool_name : undefined, payload.tool_input);
     },
     tool(threadId: string): void {
       const turn = turnOf(threadId);
@@ -120,7 +122,7 @@ export function createTurnSends(deps: TurnSendsDeps) {
       const turn = turns.get(threadId);
       if (!turn) return false;
       if (turn.recovery) {
-        log(`reply delivery: ${engine} ${turn.sentAny ? "recovered after the resume" : "undelivered after the resume"}`);
+        log(`reply delivery: ${engine} ${turn.sentAny ? "recovered after the resume" : "sent nothing after the resume"}`);
         return false;
       }
       const missed = replyStayedPrivate(turn);

@@ -90,7 +90,8 @@ there is no brief at all. Its row says
    answers with one small JSON object: `{"quiet": true}`, or important emails
    and preps by item id. The server reads it. An answer it cannot read fails the
    run and is never posted, and its items wait for the next check. Every other
-   routine keeps the NOTHING NEW convention in `server/automation-reports.ts`.
+   routine reports with `send_message`, and one that sends nothing is quiet
+   (`server/automation-reports.ts`).
 3. **Read-and-draft runs** (`access: "read-and-draft"`), in
    `server/read-and-draft.ts`. Everything is allow-only:
    - the run runs at Ask, and the server refuses every request in it outright,
