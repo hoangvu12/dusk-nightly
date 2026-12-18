@@ -28,12 +28,17 @@ decisions made with it, its clients, its topic notes. It lives in that bot's
 folder (`MEMORY.md` plus `memory/<topic>.md` files) and is shown under **Bot
 Settings → Memory → What it remembers**.
 
-**What gets saved.** Only lasting, useful things: preferences, facts about
-you, contacts, recurring facts, decisions, ongoing projects. Small talk, the
-weather, a one-off question or task, and codes or passwords pasted for a
-moment are skipped. Anything that looks like a secret (an API key, a token,
-a `password:` line) is replaced with `«redacted»` before it is written, so it
-never sits in memory: secrets belong in the vault.
+**What gets saved.** Four kinds of fact, and nothing else: the people,
+places and organisations in your life (not public figures you have no tie
+to); lasting facts about you, such as your name, role, city, time zone and
+family; your standing rules for how a bot works (a one-off like "keep it
+short, I'm on my phone" only when you say it always applies); and named
+projects with a goal and an end. A project note keeps what is still needed
+months later: the goal, each decision with its date and reason, and final
+results with exact values, never meeting notes, this week's owners, open
+questions or numbers still coming in. Anything that looks like a secret (an
+API key, a token, a `password:` line) is replaced with `«redacted»` before
+it is written, so it never sits in memory: secrets belong in the vault.
 
 **When it gets saved.**
 - *During a chat*, the bot saves with its memory tools (`memory_update`,

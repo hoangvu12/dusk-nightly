@@ -516,7 +516,7 @@ describe("workspace", () => {
     // asked to remember, it saves at once and says so; asked to forget, it forgets everywhere
     expect(memorySystemPrompt(BOT, { managedWrites: true, fileTools: true })).toContain(REMEMBER_AND_FORGET);
     expect(refused).not.toContain(REMEMBER_AND_FORGET);
-    expect(REMEMBER_AND_FORGET).toContain("save it now with memory_update append");
+    expect(REMEMBER_AND_FORGET).toContain("save it now with memory_update, one fact per call");
     expect(REMEMBER_AND_FORGET).toContain("call memory_update forget");
     // a preference for all their bots is saved once, never passed on to each bot
     expect(REMEMBER_AND_FORGET).toContain("saved once with memory_update prefer");

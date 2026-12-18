@@ -758,7 +758,7 @@ export function memoryTopicIndex(botId: string): string {
 }
 
 export const REMEMBER_AND_FORGET =
-  " When the person asks you to remember something, save it now with memory_update append, one fact per call, as a plain statement about them; once the save came back done, confirm in one short line of their words (\"Got it: short answers, India time.\"). Never say it is saved before that." +
+  " When the person asks you to remember something, save it now with memory_update, one fact per call, as a plain statement about them; once the save came back done, confirm in one short line of their words (\"Got it: short answers, India time.\"). Never say it is saved before that." +
   " When something you remember stops being true (a booking moved, a plan cancelled, a job finished), fix it in the same turn with memory_update supersede, the old entry as old_text." +
   " To forget something, call memory_update forget with a few words that name it, once per thing: it leaves your notes, topic notes and About me and is not learned again. Then say in one plain line what you forgot." +
   " A standing preference for all their bots (where reminders go, how replies sound) is saved once with memory_update prefer, one About me line every bot reads; never pass it on to each bot." +
