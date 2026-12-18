@@ -2,6 +2,8 @@
 import { ARTIFACT_PROMPT } from "./artifact-prompt.ts";
 import { soulSystemPrompt } from "./bot-folder.ts";
 import { agentsToolBridged } from "./drivers/agents-bridge.ts";
+import { hiddenInRooms } from "./drivers/agents-catalog.ts";
+import { catalogProfileFromEnv } from "./drivers/agents-catalog-profile.ts";
 import { teammateAvailabilityPrompt, type RosterMember } from "./peer-roster.ts";
 import type { ConnectorToolGrant } from "../shared/wire.ts";
 import { loginLabel, type LoginPlace } from "../shared/logins.ts";
@@ -51,8 +53,16 @@ export function teamAvailabilityPart(team: readonly RosterMember[]): PromptPart 
 export const AGENTS_TOOL_BRIDGE_PROMPT =
   " If find_tool and use_tool are in your tool list, your other dusk bot tools are reached through them: for a tool named in these instructions, a tool's description or a tool's result that is not itself in your tool list, call find_tool with a few words about what you need or with the tool's name, which returns its description and exact input schema, then run it with use_tool, giving its name and its arguments; find_tool's own description lists the tools reached this way, and they do exactly what they would if called directly. A tool that is in your tool list is always called directly.";
 
-export const AGENTS_TOOL_MAP =
-  "\n\nAsk a tool each time, never earlier messages or this prompt, for: bots, list_bots; Devices, list_devices; hand-offs, assignment_status; threads, list_threads, read_thread; automations, trigger_info; past chats, and anything in memory not already loaded, session_search.";
+const TOOL_MAP: ReadonlyArray<readonly [string, readonly string[]]> = [
+  ["bots", ["list_bots", "get_bot"]], ["Devices", ["list_devices"]], ["hand-offs", ["assignment_status"]], ["threads", ["list_threads", "read_thread"]],
+  ["automations", ["trigger_info"]], ["past chats, and anything in memory not already loaded", ["session_search"]],
+];
+
+export function agentsToolMap(env: Record<string, string | undefined> = {}): string {
+  const room = catalogProfileFromEnv(env).room;
+  const groups = TOOL_MAP.map(([what, tools]) => [what, ...tools.filter((tool) => !(room && hiddenInRooms(tool)))].join(", "));
+  return `\n\nAsk a tool each time, never earlier messages or this prompt, for: ${groups.join("; ")}.`;
+}
 
 export const AGENTS_TOOL_SEARCH_PROMPT = " Search your tools for one not listed.";
 
@@ -84,7 +94,7 @@ export function buildSystemPrompt(
     { id: "soul", label: "Standing instructions (SOUL.md)", text: soulSystemPrompt(soul) },
     { id: "character", label: "Character", text: characterPrompt(opts?.voice ?? "open", soul) },
     // ahead of every section that names a tool
-    { id: "tool-map", label: "Where facts come from", text: agents ? AGENTS_TOOL_MAP : "" },
+    { id: "tool-map", label: "Where facts come from", text: agents ? agentsToolMap(agents.env) : "" },
     { id: "tool-bridge", label: "Tool search", text: agentsToolBridged(agents) ? AGENTS_TOOL_BRIDGE_PROMPT : agents ? AGENTS_TOOL_SEARCH_PROMPT : "" },
     { id: "talking-style", label: "Talking style", text: talkingStylePrompt(opts?.talkingStyle) },
     { id: "reply-style", label: "Reply style", text: replyStylePrompt(opts?.replyStyle) },

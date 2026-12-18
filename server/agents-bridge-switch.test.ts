@@ -34,8 +34,9 @@ import { instanceConfigs, parseConfigPatch, parseStoredConfig } from "./config.t
 import { BRIDGE_HOT_TOOL_NAMES, FIND_TOOL, USE_TOOL, agentsToolBridged } from "./drivers/agents-bridge.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { availableTools } from "./drivers/agents-catalog.ts";
+import { catalogProfileFromEnv } from "./drivers/agents-catalog-profile.ts";
 import { WATCHER_OPTIONS_CARD_BOT_ID } from "../shared/options-card.ts";
-import { AGENTS_TOOL_BRIDGE_PROMPT, AGENTS_TOOL_MAP, AGENTS_TOOL_SEARCH_PROMPT, buildSystemPrompt, type PromptPart } from "./system-prompt.ts";
+import { AGENTS_TOOL_BRIDGE_PROMPT, AGENTS_TOOL_SEARCH_PROMPT, agentsToolMap, buildSystemPrompt, type PromptPart } from "./system-prompt.ts";
 
 const ON = { features: { agentsToolBridge: true } };
 // Every folder a decision below reads is one of these: never the machine's
@@ -825,18 +826,21 @@ describe("the prompt of a bridged turn", () => {
       [{ driverKind: "piAgent" }, AGENTS_TOOL_BRIDGE_PROMPT],
       [{ driverKind: "openai-compat" }, AGENTS_TOOL_BRIDGE_PROMPT],
     ] as const) {
-      const prompt = buildSystemPrompt("You are Kiwi.", "", parts, { env: agentsToolBridgeEnv({}, bot, engine, {}) });
-      expect(prompt.stable.split(AGENTS_TOOL_MAP), engine.driverKind).toHaveLength(2);
+      const env = agentsToolBridgeEnv({}, bot, engine, {});
+      const prompt = buildSystemPrompt("You are Kiwi.", "", parts, { env });
+      expect(prompt.stable.split(agentsToolMap(env)), engine.driverKind).toHaveLength(2);
       expect(prompt.stable, engine.driverKind).toContain(search);
     }
   });
 
-  it("names in its map only tools every bot with dusk bot tools has", () => {
-    const named = AGENTS_TOOL_MAP.match(/\b[a-z]+(?:_[a-z]+)+\b/g)!;
-    expect(named).toEqual(expect.arrayContaining(["list_bots", "list_devices", "assignment_status", "list_threads", "read_thread", "trigger_info", "session_search"]));
-    for (const profile of [{}, { chief: true }, { room: true }, { cloudHome: true }, { memoryEnabled: false }, { devices: true }]) {
-      const tools = new Set(availableTools({ skillAuthoring: false, voiceNotes: false, cloudHome: false, chief: false, botId: "bot-1", ...profile }).map((tool) => tool.name));
-      expect(named.filter((name) => !tools.has(name)), JSON.stringify(profile)).toEqual([]);
+  it("names in its map only tools that turn's catalog offers, rooms included", () => {
+    for (const env of [{}, { DUSK_CHIEF_OF_STAFF: "1" }, { DUSK_ROOM: "1" }, { DUSK_CLOUD_HOME: "1" }, { DUSK_MEMORY_ENABLED: "0" }, { DUSK_DEVICES: "1" }]) {
+      const map = buildSystemPrompt("You are Kiwi.", "", parts, { env }).sections.find((section) => section.id === "tool-map")!.text;
+      const named = map.match(/\b[a-z]+(?:_[a-z]+)+\b/g)!;
+      const offered = new Set(availableTools(catalogProfileFromEnv(env)).map((tool) => tool.name));
+      expect(named, JSON.stringify(env)).toEqual(expect.arrayContaining(["list_bots", "list_devices", "assignment_status", "list_threads", "read_thread", "trigger_info", "session_search"]));
+      expect(named.filter((name) => !offered.has(name)), JSON.stringify(env)).toEqual([]);
+      expect(named.includes("get_bot"), JSON.stringify(env)).toBe(offered.has("get_bot"));
     }
   });
 
