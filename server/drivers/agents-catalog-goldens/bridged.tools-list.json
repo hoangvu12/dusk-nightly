@@ -71,7 +71,7 @@
     },
     {
       "name": "list_bots",
-      "description": "Every other bot you can contact: id, model, Device, status, and whether it is the Chief of Staff. Use it for ids before coordinate_bots and to say who is free. Never answer from earlier messages or your prompt.",
+      "description": "Every other bot you can contact: id, Device, what it is doing since when, model. A working bot still takes new work. Never answer from earlier messages or your prompt.",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -369,7 +369,7 @@
     },
     {
       "name": "find_tool",
-      "description": "Find a dusk bot tool not in your tool list: say in a few words what you want to do, or give its name. Each match comes back with its description and input schema; run one with use_tool. Tools reached this way: tool_result_read, list_room_targets, coordinate_bots, submit_output, assignment_control, usage_limits, checklist, react, create_document, update_document, list_documents, create_artifact, update_artifact, list_artifacts, list_rooms, select_computer, close_thread, start_thread, message_thread, read_thread, stop_thread, list_engines, list_models, vm_exec, attach_file, show_widget, show_html, unpublish_page, show_ui, show_products, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, request_sign_in, fill_login, web_search_many, x_search, research_search, research_endpoint, research_call, decide, extract, message_person, report_bug, app_settings, manage_dusk, dusk_action, manage_bot_skills, connect_ai_key, chat_app_bots, run_command, memory_update, retry_thread, memory_log, session_search, trigger_info, trigger, delete_trigger, wait_until, list_waits, cancel_wait, background_job, propose_profile, propose_model, read_skill, skills_list, skill_manage, mcp_server.",
+      "description": "Find a dusk bot tool not in your tool list: say in a few words what you want to do, or give its name. Each match comes back with its description and input schema; run one with use_tool. Tools reached this way: tool_result_read, list_room_targets, coordinate_bots, submit_output, assignment_control, get_bot, usage_limits, checklist, react, create_document, update_document, list_documents, create_artifact, update_artifact, list_artifacts, list_rooms, select_computer, close_thread, start_thread, message_thread, read_thread, stop_thread, list_engines, list_models, vm_exec, attach_file, show_widget, show_html, unpublish_page, show_ui, show_products, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, request_sign_in, fill_login, web_search_many, x_search, research_search, research_endpoint, research_call, decide, extract, message_person, report_bug, app_settings, manage_dusk, dusk_action, manage_bot_skills, connect_ai_key, chat_app_bots, run_command, memory_update, retry_thread, memory_log, session_search, trigger_info, trigger, delete_trigger, wait_until, list_waits, cancel_wait, background_job, propose_profile, propose_model, read_skill, skills_list, skill_manage, mcp_server.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

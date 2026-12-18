@@ -61,7 +61,7 @@ it("an owner's turn changes a sibling bot's model and sets up a routine for it",
   const before = (await f.quillNow()).modelSelection;
   const model = await f.otherModel(before);
   f.script(f.scout.id, { key: "S-OWN", match: ["E1-GO"], steps: [
-    { tool: "manage_dusk", arguments: { bot: "Quill" } },
+    { tool: "get_bot", arguments: { bot: "Quill" } },
     { tool: "dusk_action", arguments: { action: "bot.set-model", input: { id: f.quill.id, modelSelection: { instanceId: before.instanceId, model } } } },
     { tool: "trigger", arguments: { action: "create", when: "schedule", for_bot_id: f.quill.id, name: "Quill morning digest", instructions: "Send the person the day's top three items.", schedule: { type: "daily", time: "08:00" } } },
   ], reply: "E1: moved Quill and set up its digest." });

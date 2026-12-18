@@ -72,7 +72,7 @@ afterAll(async () => {
 describe("every edit goes to its Owner", () => {
   it("dusk bot on Home reads and renames a bot that lives on another Device, and the Owner's store and the Index show the new name", async () => {
     const [read, renamed] = await duskBotTurn("T24-RENAME", [
-      { tool: "manage_dusk", arguments: { bot: "Scout" } },
+      { tool: "get_bot", arguments: { bot: "Scout" } },
       { tool: "dusk_action", arguments: { action: "bot.set-name", input: { id: scout.id, name: "Ranger" } } },
     ]);
     expect(read).toContain(`@Scout (id ${scout.id})`);

@@ -5,6 +5,7 @@ describe("built-in agent tool read policy", () => {
   it("includes only the reviewed local reads", () => {
     expect([...READ_ONLY_AGENT_TOOL_NAMES]).toEqual([
       "list_bots",
+      "get_bot",
       "list_team_setup",
       "list_rooms",
       "list_threads",

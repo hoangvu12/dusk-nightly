@@ -61,6 +61,11 @@ export function whyNotOnline(device: Pick<WireDevice, "name" | "unreachablePort"
     : `${device.name} is on, but dusk there can't be reached on port ${device.unreachablePort}; its firewall may be blocking it.`;
 }
 
+export function offlineState(device: Pick<WireDevice, "name" | "unreachablePort" | "lastSeenAt">): string {
+  if (device.unreachablePort !== undefined) return `unreachable: ${whyNotOnline(device)}`;
+  return device.lastSeenAt ? `offline (${lastSeen(device.lastSeenAt)})` : "offline";
+}
+
 function linkPort(): number {
   const port = Number(process.env.DUSK_LINK_PORT);
   return Number.isInteger(port) && port > 0 && port < 65_536 ? port : DEFAULT_LINK_PORT;

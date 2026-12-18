@@ -44,7 +44,7 @@ import { callPersonTool, PERSON_TOOL_NAMES } from "./agents-person-tools.ts";
 import { APP_SETTINGS_TOOL_NAMES, callAppSettingsTool } from "./agents-app-settings-tool.ts";
 import { BOT_SETUP_TOOL_NAMES, callBotSetupTool } from "./agents-skill-tools.ts";
 import { AI_KEY_TOOL_NAMES, callAiKeyTool } from "./agents-ai-key-tool.ts";
-import { MANAGE_TOOL_NAMES, callManageTool } from "./agents-manage-tool.ts";
+import { MANAGE_TOOL_NAMES, callManageTool } from "./agents-manage-tool.ts"; import { BOT_TOOL_NAMES, callBotTool } from "./agents-bot-tools.ts";
 import { callMessengerTool, MESSENGER_TOOL } from "./agents-messenger-tool.ts";
 import { callDevsTool, DEVS_TOOL_NAMES } from "./agents-devs-tools.ts";
 import { STATUS_TOOL } from "../../shared/turn-progress.ts";
@@ -353,22 +353,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       text: `Outstanding assignments of this conversation (${outstanding.length}):\n${outstanding.map((a) => `- ${assignmentLine(a)}`).join("\n")}\n${outstanding.some((a) => a.reply === "poll") ? "Read one with its id and wait_ms to wait for its end." : "Each wakes you when it ends; do not wait on them or poll them."}`,
     };
   }
-  if (name === "list_bots") {
-    const r = await api(`/api/internal/agents?self=${encodeURIComponent(BOT_ID)}`);
-    const bots = (r.bots as Array<Json>) ?? [];
-    if (!bots.length) return { text: "No other bots you can reach yet." };
-    const lines = bots.map((b) => {
-      const role = b.title ? `: ${b.title}` : "";
-      const about = b.description ? ` (${String(b.description).slice(0, 120)})` : "";
-      const state = typeof b.statusText === "string"
-        ? (b.status === "available" ? "" : b.statusText)
-        : (b.busy ? "busy" : "");
-      return `- ${b.name}${role}${about} [id: ${b.id}${b.model ? `, model: ${b.model}` : ""}${r.device ? `, on ${b.device ?? r.device}` : ""}${b.chiefOfStaff === true ? ", Chief of Staff" : ""}${b.runsCommands === false ? ", cannot run code or commands (no computer)" : ""}${state ? `, ${state}` : ""}]`;
-    });
-    return {
-      text: `Bots you can reach (you can contact any of them):\n${lines.join("\n")}`,
-    };
-  }
+  if (BOT_TOOL_NAMES.has(name)) return callBotTool(name, args, context);
   if (name === "list_rooms") {
     const query = new URLSearchParams({ fromBotId: BOT_ID, fromThreadId: THREAD_ID });
     const r = await api(`/api/internal/rooms?${query.toString()}`);

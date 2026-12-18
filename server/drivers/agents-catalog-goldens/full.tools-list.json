@@ -275,10 +275,30 @@
     },
     {
       "name": "list_bots",
-      "description": "Every other bot you can contact: id, model, Device, status, and whether it is the Chief of Staff. Use it for ids before coordinate_bots and to say who is free. Never answer from earlier messages or your prompt.",
+      "description": "Every other bot you can contact: id, Device, what it is doing since when, model. A working bot still takes new work. Never answer from earlier messages or your prompt.",
       "inputSchema": {
         "type": "object",
         "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_bot",
+      "description": "A bot's settings (model, skills, MCP servers, memory, approval), what it is doing since when, its open threads and automations, and its Device's engines, read live there. Never answer from earlier messages or your prompt.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bot": {
+            "type": "string",
+            "description": "Id or name; omit for yourself."
+          }
+        }
       },
       "annotations": {
         "readOnlyHint": true,
@@ -1961,16 +1981,11 @@
     },
     {
       "name": "manage_dusk",
-      "description": "Read dusk's setup for the person: a bot's settings (model, backups, memory, voice, instructions) with the models it can use, and the app's settings. Change them with dusk_action.",
+      "description": "The app's settings: default model, new bots, language, memory and more. Change them with dusk_action.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {
-          "bot": {
-            "type": "string",
-            "description": "A bot's id or name; omit for yourself."
-          }
-        }
+        "properties": {}
       }
     },
     {

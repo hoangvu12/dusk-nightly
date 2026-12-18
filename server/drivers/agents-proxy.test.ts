@@ -629,7 +629,7 @@ describe("agents-proxy MCP surface", () => {
 
   it("caps large replies and retrieves the retained tail through MCP", async () => {
     const original = agentsResponse;
-    agentsResponse = { bots: Array.from({ length: 80 }, (_, i) => ({ id: `bot-${i}`, name: `Fixture-${i}`, title: "x".repeat(400) })) };
+    agentsResponse = { bots: Array.from({ length: 80 }, (_, i) => ({ id: `bot-${i}`, name: `Fixture-${i}`, device: "desktop-e", state: "x".repeat(400) })) };
     try {
       const result = await callTool("list_bots", {});
       const preview = result.result.content[0].text;
@@ -677,6 +677,7 @@ describe("agents-proxy MCP surface", () => {
       "assignment_status",
       "assignment_control",
       "list_bots",
+      "get_bot",
       "usage_limits",
       "checklist",
       "react",
@@ -760,7 +761,7 @@ describe("agents-proxy MCP surface", () => {
     expect(fullInputSchema("assignment_status")).toMatchObject({ properties: { wait_ms: { type: "integer", minimum: 0 } } });
     expect(status.inputSchema.required ?? []).toEqual([]);
     expect(JSON.stringify(list.result.tools)).not.toMatch(/Brief synchronous consultation|DEFAULT FOR ASSIGNING WORK|BLOCKING status tool|Never call it in the same turn as delegate_bot|Deprecated alias/);
-    for (const name of ["post_to_room", "create_bot", "retry_thread", "list_bots"]) {
+    for (const name of ["post_to_room", "create_bot", "retry_thread"]) {
       expect(tool(name).description, name).toContain("coordinate_bots");
       expect(tool(name).description, name).not.toMatch(/\b(delegate_bot|ask_bot)\b/);
     }
@@ -822,7 +823,7 @@ describe("agents-proxy MCP surface", () => {
     const list = await rpc("tools/list");
     const readNames = [
       "set_status", "send_message", "tool_result_read", "list_room_targets",
-      "submit_output", "assignment_status", "list_bots", "usage_limits", "list_documents", "list_rooms", "list_threads", "read_thread", "list_engines", "list_models",
+      "submit_output", "assignment_status", "list_bots", "get_bot", "usage_limits", "list_documents", "list_rooms", "list_threads", "read_thread", "list_engines", "list_models",
       "list_team_setup", "list_team_library", "decide", "extract", "list_devices",
       "session_search", "trigger_info", "list_waits", "skills_list",
     ];
@@ -895,19 +896,21 @@ describe("agents-proxy MCP surface", () => {
     expect(lastAuth).toBe(`Bearer ${TOKEN}`);
   });
 
-  it("list_bots says what each teammate is doing, not just busy", async () => {
+  it("list_bots gives each bot one line with its Device and state, and says what the list left out", async () => {
     agentsResponse = {
       bots: [
-        { id: "bot-helper", name: "Helper", model: "fake-model", busy: true, status: "waiting-on-user", statusText: "waiting on the user" },
-        { id: "bot-quill", name: "Quill", model: "fake-model", busy: false, status: "available", statusText: "available" },
-        { id: "bot-old", name: "Old", model: "fake-model", busy: true },
+        { id: "bot-helper", name: "Helper", device: "desktop-e", state: "working 4 min on \"Ledger\"", model: "fake-model" },
+        { id: "bot-far", name: "Far", device: "laptop-c", state: "offline (last seen 2026-01-01T00:00:00Z, 3 h ago)" },
       ],
+      incomplete: "Home unreachable, bots on offline Devices not shown",
     };
     try {
-      const text = (await callTool("list_bots", {})).result.content[0].text;
-      expect(text).toContain("[id: bot-helper, model: fake-model, waiting on the user]");
-      expect(text).toContain("[id: bot-quill, model: fake-model]");
-      expect(text).toContain("[id: bot-old, model: fake-model, busy]");
+      expect((await callTool("list_bots", {})).result.content[0].text).toBe([
+        "Bots you can reach (2):",
+        "- Helper [id: bot-helper] · desktop-e · working 4 min on \"Ledger\" · model fake-model",
+        "- Far [id: bot-far] · laptop-c · offline (last seen 2026-01-01T00:00:00Z, 3 h ago)",
+        "incomplete: Home unreachable, bots on offline Devices not shown",
+      ].join("\n"));
     } finally {
       agentsResponse = DEFAULT_AGENTS;
     }
@@ -2755,7 +2758,7 @@ describe("tool bridge", () => {
 
   it("bounds a large result from use_tool as a direct call's is, and keeps a refusal an error", async () => {
     const original = agentsResponse;
-    agentsResponse = { bots: Array.from({ length: 80 }, (_, i) => ({ id: `bot-${i}`, name: `Fixture-${i}`, title: "x".repeat(400) })) };
+    agentsResponse = { bots: Array.from({ length: 80 }, (_, i) => ({ id: `bot-${i}`, name: `Fixture-${i}`, device: "desktop-e", state: "x".repeat(400) })) };
     try {
       const result = await use(chief, "list_bots", {});
       const preview = result.result.content[0].text;

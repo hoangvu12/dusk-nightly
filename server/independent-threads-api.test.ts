@@ -122,7 +122,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     const roster = await internal(token, "GET", "/api/internal/agents");
     expect(roster.status).toBe(200);
     expect(roster.body.bots.find((bot: any) => bot.id === peer.id)).toMatchObject({
-      status: "waiting-on-user", statusText: "waiting on the user", busy: true,
+      status: "waiting-on-user", state: expect.stringMatching(/^waiting on the person/),
     });
     const tooLong = await internal(token, "POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "x".repeat(120_001) });
     expect(tooLong.status).toBe(400);

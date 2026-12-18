@@ -280,8 +280,7 @@ describe("a bot's external runtime", () => {
       expect(names).toEqual(expect.arrayContaining(["list_bots", "coordinate_bots", "assignment_status"]));
       for (const alias of ["delegate_bot", "ask_bot", "send_to_bot", "check_delegation", "wait_delegation"]) expect(names).not.toContain(alias);
       const roster = await client.rpc("tools/call", { name: "list_bots", arguments: {} });
-      expect(roster.content[0].text).toContain("MCP teammate");
-      expect(roster.content[0].text).toContain("coordinate_bots");
+      expect(roster.content[0].text).toMatch(/^- MCP teammate \[id: [\w-]+\] · /m);
       const delegated = await client.rpc("tools/call", { name: "coordinate_bots", arguments: { bot_ids: [peer.id], message: "Bridge acceptance task" } });
       expect(delegated.isError).not.toBe(true);
       const taskId: string | undefined = JSON.parse(delegated.content[0].text).receipts?.[0]?.requestId;

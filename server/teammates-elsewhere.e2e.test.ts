@@ -88,8 +88,8 @@ describe("teammates on another Device", () => {
   it("lists a bot that lives on another Device, named with that Device", async () => {
     script(serverA, planner, { key: "list", match: ["Check the team 1f3a"], steps: [{ tool: "list_bots", arguments: {} }], reply: "Listed." });
     const [listedText] = replies(await say(serverA, planner, "Check the team 1f3a", "list")).map((one) => one.text);
-    expect(listedText).toMatch(new RegExp(`- Archivist \\[id: ${archivist.id}[^\\]]*, on server-b[,\\]]`));
-    expect(listedText).toMatch(new RegExp(`- Narrow \\[id: ${narrow.id}[^\\]]*, on server-a[,\\]]`));
+    expect(listedText).toMatch(new RegExp(`^- Archivist \\[id: ${archivist.id}\\] · server-b · idle`, "m"));
+    expect(listedText).toMatch(new RegExp(`^- Narrow \\[id: ${narrow.id}\\] · server-a · idle`, "m"));
   }, 120_000);
 
   it("hands work to it, runs it there as that bot, and resumes the asking conversation with its result; a follow-up reaches the same thread", async () => {
@@ -249,7 +249,7 @@ describe("teammates on another Device", () => {
     await vi.waitFor(() => { if (!turn(serverA, "chain-back")) throw new Error("the chain's results have not come back to the Planner"); }, { ...POLL, timeout: 90_000 });
   }, 180_000);
 
-  it("with that Device stopped, lists its bots as offline and refuses work for them, naming the Device", async () => {
+  it("with that Device stopped, lists its bots as offline with when it was last seen and refuses work for them, naming the Device", async () => {
     await serverB.stop();
     await vi.waitFor(async () => {
       const view = (await (await fetch(`${serverA.url}/api/devices`)).json()) as DevicesView;
@@ -259,7 +259,7 @@ describe("teammates on another Device", () => {
       { key: "list-offline", match: ["Check the team 9a6e"], steps: [{ tool: "list_bots", arguments: {} }], reply: "Listed." },
       { key: "send-offline", match: ["Hand the index over 4f8b"], steps: [{ arguments: { bot_ids: [archivist.id], message: "Rebuild the index 0c5e." }, expectError: true }], reply: "Refused." });
     const [listedText] = replies(await say(serverA, planner, "Check the team 9a6e", "list-offline")).map((one) => one.text);
-    expect(listedText).toMatch(new RegExp(`- Archivist \\[id: ${archivist.id}[^\\]]*, on server-b, offline: server-b is not reachable now\\]`));
+    expect(listedText).toMatch(new RegExp(`^- Archivist \\[id: ${archivist.id}\\] · server-b · offline \\(last seen \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ, (just now|\\d+ min ago)\\)$`, "m"));
 
     const [refused] = replies(await say(serverA, planner, "Hand the index over 4f8b", "send-offline"));
     expect(refused).toMatchObject({ error: true, text: expect.stringMatching(recentlyOfflineError("server-b", ". Archivist lives there, so nothing was sent.")) });

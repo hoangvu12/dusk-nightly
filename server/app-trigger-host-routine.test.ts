@@ -31,7 +31,7 @@ function setup() {
   });
   const call = async (path: string, context: { guestDriven?: boolean; outside?: boolean } = {}) => {
     let answer: { status: number; body: any } | null = null;
-    await host.internalRoutes({ from: bots.scout, threadId: "t1", ownsThread: () => true, guestDriven: context.guestDriven ?? false, outsideDriven: () => context.outside ?? false, canCommit: () => true })({
+    await host.internalRoutes({ from: bots.scout, threadId: "t1", ownsThread: () => true, guestDriven: context.guestDriven ?? false, outsideDriven: () => context.outside ?? false, canCommit: () => true, triggerTarget: async () => ({}) })({
       res: {} as never, url: new URL(`http://x${path}`), path: path.split("?")[0]!, method: "GET",
       json: ((_res: unknown, status: number, body: unknown) => { answer = { status, body }; }) as never,
     } as never);

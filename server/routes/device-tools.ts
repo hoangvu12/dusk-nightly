@@ -4,8 +4,7 @@ import { RUN_COMMAND_TOOL } from "../../shared/ask-first.ts";
 import type { AskFirstOutcome, AskFirstRequest } from "../ask-first.ts";
 import { runCommandRoute } from "../device-commands.ts";
 import type { WireDevice } from "../../shared/device-link.ts";
-import { lastSeen } from "../../shared/device-link.ts";
-import { onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
+import { offlineState, onlineDevice, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
 import { RUN_COMMAND_DEFAULT_SECONDS, RUN_COMMAND_MAX_SECONDS } from "../drivers/agents-device-tools.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -35,9 +34,7 @@ const PLATFORM_NAMES: Record<string, string> = { darwin: "macOS", win32: "Window
 export function devicesText(devices: readonly WireDevice[], home: string | null): string {
   return devices.map((device) => {
     const marks = [device.platform && (PLATFORM_NAMES[device.platform] ?? device.platform), device.id === home && "Home", device.alwaysOn && "always on"].filter(Boolean);
-    const offline = device.lastSeenAt ? `offline (${lastSeen(device.lastSeenAt)})` : "offline";
-    const state = device.self ? "online, the Device you run on" : device.online ? "online"
-      : device.unreachablePort === undefined ? offline : `unreachable: ${whyNotOnline(device)}`;
+    const state = device.self ? "online, the Device you run on" : device.online ? "online" : offlineState(device);
     return `- ${device.name}${marks.length ? ` (${marks.join(", ")})` : ""}: ${state}`;
   }).join("\n");
 }

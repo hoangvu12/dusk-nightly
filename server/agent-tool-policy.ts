@@ -2,6 +2,7 @@
  * read access; session recall keeps its own-bot scope. */
 export const READ_ONLY_AGENT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "list_bots",
+  "get_bot",
   "list_team_setup",
   "list_rooms",
   "list_threads",
