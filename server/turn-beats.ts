@@ -2,7 +2,7 @@ import { classifyTurn } from "./turn-route.ts";
 import { derivedLabel } from "./harness/derived-status.ts";
 import type { RuntimeEvent } from "./contracts.ts";
 import { redactSecretsInText } from "./redact.ts";
-import { botVoice } from "./character.ts";
+import { DEFAULT_VOICE } from "./character.ts";
 import { CARD_TOOL, ranTool } from "./turn-stop-gates.ts";
 
 export type BeatKind = "ack" | "plan" | "milestone";
@@ -176,7 +176,7 @@ export function looksLikeWork(text: string, attachments: number): boolean {
 function personaLines(bot: { name: string; soul?: string; title?: string; description?: string }): string {
   const soul = (bot.soul ?? "").replace(/\s+/g, " ").trim().slice(0, SOUL_CHARS);
   if (soul) return `About ${bot.name}, in its own setup: ${soul}`;
-  return botVoice(bot) === "work" ? `${bot.name} is a work bot and texts like a sharp colleague: quick, exact, plain words.` : `${bot.name} texts like a smart, funny friend: quick, plain words.`;
+  return `${bot.name}${bot.title ? `, ${bot.title},` : ""} texts in plain words: ${DEFAULT_VOICE}.`;
 }
 
 const SHARED_RULES = (name: string) => [
