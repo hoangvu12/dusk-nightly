@@ -103,6 +103,7 @@ interface Progress {
   openStepByItemId: Map<string, string>;
   status?: string;
   steps: string[];
+  latest?: { step: string; at: number };
   said: string[];
   added: string[];
 }
@@ -301,6 +302,10 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
       return Boolean(deps.writer(botId, threadId) && deps.bot(botId));
     },
 
+    latestStep(threadId: string): { step: string; at: number } | undefined {
+      return progress.get(threadId)?.latest;
+    },
+
     /** Handles one message; a thread's messages are handled in the order they came. Never throws. */
     handle(request: R): Promise<SideOutcome> {
       const before = chains.get(request.threadId) ?? Promise.resolve();
@@ -332,6 +337,7 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
       if (event.type === "item.started" && event.itemType === "tool") {
         const step = derivedLabel(event, "en", undefined, STEP_CHARS)?.label;
         if (step && live.steps.at(-1) !== step) live.steps = [...live.steps, step].slice(-KEPT_STEPS);
+        if (step) live.latest = { step, at: now() };
         if (event.itemId) live.openStepByItemId.set(event.itemId, step ?? event.title ?? "a step");
       } else if (event.type === "item.completed" && event.itemType === "tool" && event.itemId) {
         live.openStepByItemId.delete(event.itemId);

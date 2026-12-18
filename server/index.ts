@@ -15196,12 +15196,14 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
           ...(EXTERNAL && sent ? { rootId: generation } : {}) } };
       };
       type Row = NonNullable<ReturnType<Coordinator["status"]>>["assignment"];
+      const lastStepOf = (a: Row) => { const step = a.status === "running" ? sideReplies.latestStep(a.assignee.destination.threadId) : undefined; return step ? { lastStep: step } : {}; };
       const queuedWaiting = (id: string) => { const node = coordinator.node(id); return node?.status === "queued" ? { waiting: queuedStatus(node) } : {}; };
       const shape = (a: Row) => ({
         id: a.id, botId: a.assignee.botId, botName: store.bot(a.assignee.botId)?.name ?? a.assignee.botId, status: a.status,
         ...(a.outcome !== undefined ? { outcome: a.outcome } : {}), ...(a.outcomeDetail !== undefined ? { outcomeDetail: a.outcomeDetail } : {}),
         result: a.result, ...(a.output !== undefined ? { output: a.output } : {}), ...(a.question !== undefined ? { question: a.question } : {}), ...(a.decide ? { asksYou: true } : {}), mode: a.mode, reply: a.reply, ...queuedWaiting(a.id),
         ...worktreeField(store.taskByThread(a.assignee.botId, a.assignee.destination.threadId)?.cwd, DATA_DIR), createdAt: a.createdAt, ...(a.startedAt !== undefined ? { startedAt: a.startedAt } : {}), ...(a.finishedAt !== undefined ? { finishedAt: a.finishedAt } : {}),
+        ...(a.restarts ? { restarts: a.restarts } : {}), ...lastStepOf(a),
       });
       if (method === "GET" && path === "/api/internal/assignment-status") {
         const id = url.searchParams.get("id")?.trim() ?? "";

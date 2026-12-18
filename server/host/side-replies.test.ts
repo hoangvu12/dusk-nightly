@@ -97,6 +97,18 @@ describe("side reply decisions", () => {
     expect(prompt).not.toContain("Person: are you doing this yourself?");
   });
 
+  it("reports the running turn's newest step and when it began, and nothing once the turn ends", () => {
+    let clock = 1_000;
+    const { replies } = setup({ now: () => clock });
+    replies.onEvent(toolStart("WebSearch", { query: "Delhi to Goa flights next week" }, "tool-1"));
+    expect(replies.latestStep(THREAD)).toEqual({ step: expect.stringContaining("Goa flights"), at: 1_000 });
+    clock = 5_000;
+    replies.onEvent(toolStart("WebSearch", { query: "Mumbai to Goa trains" }, "tool-2"));
+    expect(replies.latestStep(THREAD)).toEqual({ step: expect.stringContaining("Goa trains"), at: 5_000 });
+    replies.onEvent(event({ type: "turn.completed" }));
+    expect(replies.latestStep(THREAD)).toBeUndefined();
+  });
+
   it("tells the responder how long ago the work was last heard from, and which step is still running", async () => {
     let clock = 0;
     const { replies, prompts, send } = setup({ now: () => clock });

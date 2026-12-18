@@ -462,6 +462,17 @@ describe("assignment_status", () => {
     ]);
   });
 
+  it("says when the work was sent and started, a server restart that reran it, and the teammate's latest step with its age", async () => {
+    const now = Date.now(), min = 60_000;
+    const running = { botName: "Scout", status: "running", result: "", createdAt: now - 52 * min, startedAt: now - 46 * min, restarts: 1 };
+    const first = await status({ ...running, lastStep: { step: "Searching for vendor quotes", at: now - 3 * min } });
+    expect(first.text.split("\n")[0]).toBe("Assignment as_7f3k → @Scout: running (sent 52 min ago; started 46 min ago; restarted once after a server restart; last step: Searching for vendor quotes, 3 min ago)");
+    const later = await status({ ...running, lastStep: { step: "Editing quotes.csv", at: now - 20_000 } });
+    expect(later.text.split("\n")[0]).toContain("; last step: Editing quotes.csv, just now)");
+    const ended = await status({ botName: "Scout", status: "failed", result: "", createdAt: now - 3 * 60 * min, startedAt: now - 3 * 60 * min, finishedAt: now - 2 * min });
+    expect(ended.text.split("\n")[0]).toBe("Assignment as_7f3k → @Scout: failed (sent 3 h ago; started 3 h ago; ended 2 min ago)");
+  });
+
   it("shows a question that waits on the person as theirs", async () => {
     const result = await status({ botName: "Scout", status: "needs_input", question: "Which of your accounts?", result: "" });
     expect(result.text).toContain("as_7f3k → @Scout: waiting on the person");

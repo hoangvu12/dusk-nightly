@@ -100,6 +100,22 @@ const STATUS_WORDS: Record<string, string> = {
   cancelled: "cancelled",
 };
 
+function ago(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  return minutes < 1 ? "just now" : minutes < 120 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ago`;
+}
+
+function timing(a: Json): string {
+  const now = Date.now();
+  const at = (label: string, value: unknown) => (typeof value === "number" ? [`${label} ${ago(now - value)}`] : []);
+  const restarts = typeof a.restarts === "number" && a.restarts > 0
+    ? [a.restarts === 1 ? "restarted once after a server restart" : `restarted ${a.restarts} times after server restarts`] : [];
+  const last: Json = jsonRecord(a.lastStep) ? a.lastStep : {};
+  const step = typeof last.step === "string" && typeof last.at === "number" ? [`last step: ${last.step}, ${ago(now - last.at)}`] : [];
+  const parts = [...at("sent", a.createdAt), ...at("started", a.startedAt), ...restarts, ...at("ended", a.finishedAt), ...step];
+  return parts.length ? ` (${parts.join("; ")})` : "";
+}
+
 function assignmentLine(a: Json): string {
   const id = typeof a.id === "string" && a.id ? a.id : "?";
   const who = typeof a.botName === "string" && a.botName ? `@${peerName(a.botName)}`
@@ -109,7 +125,7 @@ function assignmentLine(a: Json): string {
   const detail = typeof a.outcomeDetail === "string" && a.outcomeDetail.trim() ? `: ${a.outcomeDetail.trim()}`
     : typeof a.waiting === "string" && a.waiting ? `: ${a.waiting}` : "";
   const words = status === "needs_input" && a.asksYou === true ? "waiting on your answer to its question" : STATUS_WORDS[status] ?? status;
-  return `${id} → ${who}: ${words}${outcome}${detail}`;
+  return `${id} → ${who}: ${words}${outcome}${detail}${timing(a)}`;
 }
 
 function workState(status: unknown): string {
