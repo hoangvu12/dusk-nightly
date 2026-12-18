@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { STATUS_LABEL_MAX } from "../../shared/turn-progress.ts";
 import type { RuntimeEvent } from "../contracts.ts";
-import { isStatusToolName, sentMessageText, statusCallText, statusLabel, TurnStatus } from "./status-calls.ts";
+import { isStatusToolName, sentMessage, statusCallText, statusLabel, TurnStatus } from "./status-calls.ts";
 
 describe("statusLabel", () => {
   it("reads the bot's words as a status line label", () => {
@@ -60,16 +60,25 @@ describe("send_message calls", () => {
     itemId: "c1", title, input: JSON.stringify(input),
   }) as unknown as RuntimeEvent;
 
-  it("becomes one whole bot message, and the call itself is never a step", () => {
+  it("becomes one whole sent bot message, and the call itself is never a step", () => {
     const status = new TurnStatus();
     for (const [title, input] of [["send_message", { text: "On it, checking fares." }], ["mcp__agents__send_message", { text: "On it, checking fares." }],
       ["mcp__agents__use_tool", { name: "send_message", arguments: { text: "On it, checking fares." } }]] as const) {
       const taken = status.take(started(title, input));
-      expect(taken?.message).toMatchObject({ type: "item.completed", itemType: "assistant_text", text: "On it, checking fares.", turnId: "t1", threadId: "th" });
+      expect(taken?.message).toMatchObject({ type: "item.completed", itemType: "assistant_text", text: "On it, checking fares.", sent: true, turnId: "t1", threadId: "th" });
+      expect(taken?.message).not.toHaveProperty("endTurn");
       expect(status.take({ ...started(title, input), type: "item.completed", ok: true } as unknown as RuntimeEvent)).toEqual({});
     }
-    expect(sentMessageText("send_message", "{}")).toBeUndefined();
-    expect(sentMessageText("Bash", JSON.stringify({ text: "x" }))).toBeNull();
-    expect(status.hides({ type: "turn.progress", threadId: "th", activity: "tool", tool: "mcp__agents__send_message" } as never)).toBe(true);
+    expect(status.take(started("send_message", { text: "Fares are up 4%.", end_turn: true }))?.message).toMatchObject({ text: "Fares are up 4%.", sent: true, endTurn: true });
+    expect(sentMessage("send_message", "{}")).toBeUndefined();
+    expect(sentMessage("Bash", JSON.stringify({ text: "x" }))).toBeNull();
+  });
+
+  it("shows the bot typing while a send is written, and nothing for a status call", () => {
+    const status = new TurnStatus();
+    const frame = (tool: string) => ({ type: "turn.progress", threadId: "th", turnId: "t1", activity: "tool", tool }) as never;
+    expect(status.ownCall(frame("mcp__agents__send_message"))).toMatchObject({ type: "turn.progress", threadId: "th", tool: "send_message" });
+    expect(status.ownCall(frame("mcp__agents__set_status"))).toBeNull();
+    expect(status.ownCall(frame("Bash"))).toBeUndefined();
   });
 });

@@ -50,6 +50,8 @@ export interface TurnProgressFields {
 export const STATUS_LABEL_MAX = 40;
 /** The `tool` of a frame that only sets the label: it names no step of its own. */
 export const STATUS_TOOL = "set_status";
+/** The `tool` of a frame for a message the bot is writing to the person: the chat shows it typing. */
+export const SEND_MESSAGE_TOOL = "send_message";
 
 const KB = 1024;
 const MB = 1024 * KB;

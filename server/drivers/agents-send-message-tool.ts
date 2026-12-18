@@ -1,23 +1,26 @@
-// The agents catalog's send_message tool: one whole chat bubble from the bot, sent while it works. The harness shows the
-// text from the engine's report of the call (server/harness/status-calls.ts), so the call itself only answers.
+import { SEND_MESSAGE_TOOL } from "../../shared/turn-progress.ts";
+import type { HarnessClient } from "./agents-client.ts";
 import type { ToolCallResult } from "./agents-call.ts";
 
-export const SEND_MESSAGE_TOOL = "send_message";
+export { SEND_MESSAGE_TOOL };
 export const SEND_MESSAGE_MAX = 8_000;
+export const SEND_MESSAGE_PATH = "/api/internal/send-message";
 
-export function callSendMessageTool(): ToolCallResult {
-  return { text: "Sent: it is in the chat now. Do not repeat it in your reply." };
+export async function callSendMessageTool(args: Record<string, unknown>, client: Pick<HarnessClient, "apiResponse">): Promise<ToolCallResult> {
+  const { ok, body } = await client.apiResponse(SEND_MESSAGE_PATH, { method: "POST", body: JSON.stringify({ text: args.text, end_turn: args.end_turn === true }) });
+  if (!ok) return { text: String(body.error ?? "Not sent: the chat did not answer."), isError: true };
+  return { text: String(body.text ?? ""), ...(body.isError === true ? { isError: true } : {}) };
 }
 
 export const SEND_MESSAGE_TOOL_DEFINITION = {
   name: SEND_MESSAGE_TOOL,
-  description:
-    "Send the person one chat message now, whole, as its own bubble: a short ack as work starts, what they will get, a milestone, or one part of the result. It shows at once; your final reply still goes as usual, so never repeat in it what you sent. Markdown text only.",
+  description: "Post one chat bubble to the person: the only way your words reach them. Markdown, up to 8,000 characters.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
     properties: {
       text: { type: "string", minLength: 1, maxLength: SEND_MESSAGE_MAX },
+      end_turn: { type: "boolean", description: "true on your last bubble: your turn ends with it. Leave it off an ack or progress line." },
     },
     required: ["text"],
   },

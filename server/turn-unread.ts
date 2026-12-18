@@ -5,10 +5,10 @@ type Row = { role: string; kind: string; at: number; text?: string; attachments?
   peerResume?: unknown; tool?: { name?: string; newSession?: unknown } };
 
 /** Whether a finished turn leaves its chat unread: only when the chat has something new to show. A turn whose rows the
- * chat all hides ("NOTHING NEW", "(pass)", a work digest, a quiet step) or a quiet automation run in its own chat
- * leaves nothing to read. */
-export function turnEndsUnread(turn: { shows: boolean; routineReportThread: string | null; ranInItsChat: boolean; quietInItsChat: boolean; internal: boolean; reviewAnswer: boolean; passedQuietly: boolean }): boolean {
-  if (turn.passedQuietly || !turn.shows) return false;
+ * chat all hides ("NOTHING NEW", a work digest, a quiet step) or a quiet automation run in its own chat leaves nothing
+ * to read. */
+export function turnEndsUnread(turn: { shows: boolean; routineReportThread: string | null; ranInItsChat: boolean; quietInItsChat: boolean; internal: boolean; reviewAnswer: boolean }): boolean {
+  if (!turn.shows) return false;
   if (turn.internal && !turn.reviewAnswer) return false;
   return !turn.routineReportThread || (turn.ranInItsChat && !turn.quietInItsChat);
 }

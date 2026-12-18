@@ -15,6 +15,9 @@ type ChatMessage = { role: string; content?: unknown; tool_call_id?: string };
 type ChatRequest = { messages: ChatMessage[]; tools?: Array<{ function: { name: string } }> };
 
 const frame = (delta: unknown, finish_reason: string | null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+const sendCall = (text: string, endTurn: boolean) =>
+  ({ index: 0, id: `send-${text.length}`, type: "function", function: { name: "agents_send_message", arguments: JSON.stringify({ text, end_turn: endTurn }) } });
+const say = (text: string, endTurn: boolean) => frame({ tool_calls: [sendCall(text, endTurn)] }, "tool_calls") + "data: [DONE]\n\n";
 const lastUser = (request: ChatRequest) => {
   const content = request.messages.filter((message) => message.role === "user").at(-1)?.content;
   return typeof content === "string" ? content : JSON.stringify(content ?? "");
@@ -36,9 +39,13 @@ it("says in words that a turn nobody stopped was cut off, and retries the room r
     requests.push(request);
     const user = lastUser(request);
     res.writeHead(200, { "content-type": "text/event-stream" });
+    if (request.messages.at(-1)?.tool_call_id?.startsWith("send-")) {
+      res.end(frame({ content: "" }, "stop") + "data: [DONE]\n\n");
+      return;
+    }
     // A room prompt can quote the bot's other work, so room lines go first.
     if (user.includes("Say hello first.") && !user.includes("Read the brief.")) {
-      res.end(frame({ content: "Hello." }, "stop") + "data: [DONE]\n\n");
+      res.end(say("Hello.", true));
       return;
     }
     if (user.includes("Read the brief.")) {
@@ -51,10 +58,10 @@ it("says in words that a turn nobody stopped was cut off, and retries the room r
         res.end(`data: ${JSON.stringify({ error: { message: CANCELLED } })}\n\n`);
         return;
       }
-      res.end(frame({ content: PARTIAL, tool_calls: [{ index: 0, id: "look-1", type: "function", function: { name: "agents_use_tool", arguments: JSON.stringify({ name: UNLISTED_HARMLESS_READ }) } }] }, "tool_calls") + "data: [DONE]\n\n");
+      res.end(frame({ tool_calls: [sendCall(PARTIAL, false), { index: 1, id: "look-1", type: "function", function: { name: "agents_use_tool", arguments: JSON.stringify({ name: UNLISTED_HARMLESS_READ }) } }] }, "tool_calls") + "data: [DONE]\n\n");
       return;
     }
-    res.end(frame({ content: "Done." }, "stop") + "data: [DONE]\n\n");
+    res.end(say("Done.", true));
   });
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const address = upstream.address();

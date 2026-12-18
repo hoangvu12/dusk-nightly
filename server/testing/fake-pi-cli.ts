@@ -7,12 +7,16 @@
 //     | session-slow (answers new_session after FAKE_PI_SESSION_DELAY_MS, default 800, and dumps {sessionReplied})
 //   FAKE_PI_MODELS  provider/model pairs (default "ollama-cloud/glm-5.2,openai/gpt-4o")
 //   FAKE_PI_DUMP  path to append {argv, env} JSON to
+//   FAKE_PI_PLAIN_TEXT  "1": text stays plain text; unset, once a prompt says only send_message reaches the person, each
+//     run of text is sent through send_message when the next frame comes
 //   FAKE_PI_SCOPE_READY  confirm the tool selection the way the dusk bot extension does
 //   FAKE_PI_STEER_REFUSE  answer a steer with an explicit success:false
 //   FAKE_PI_STEER_OUT_OF_ORDER  hold the first steer until a second arrives, then refuse the first and accept the second
 
 import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+
+const SEND_ONLY_MARK = "Only send_message reaches the person";
 
 const mode = process.env.FAKE_PI_MODE ?? "happy";
 const modelPairs = (process.env.FAKE_PI_MODELS ?? "ollama-cloud/glm-5.2,openai/gpt-4o")
@@ -67,7 +71,20 @@ if (mode === "exit-early") {
   process.exit(1);
 }
 
-const send = (obj: any) => process.stdout.write(JSON.stringify(obj) + "\n");
+const writeFrame = (obj: any) => process.stdout.write(JSON.stringify(obj) + "\n");
+let speaksBySend = false, unsent = "", sendCount = 0;
+const send = (obj: any) => {
+  const delta = obj?.type === "message_update" && obj.assistantMessageEvent?.type === "text_delta" ? obj.assistantMessageEvent.delta : undefined;
+  if (!speaksBySend || process.env.FAKE_PI_PLAIN_TEXT === "1") return writeFrame(obj);
+  if (typeof delta === "string") { unsent += delta; return; }
+  if (unsent.trim()) {
+    const call = { toolCallId: `send-${++sendCount}`, toolName: "agents_send_message", args: { text: unsent } };
+    writeFrame({ type: "tool_execution_start", ...call });
+    writeFrame({ type: "tool_execution_end", ...call, isError: false, result: { content: [{ type: "text", text: "Sent." }] } });
+  }
+  unsent = "";
+  writeFrame(obj);
+};
 // omp's RPC v2: the runtime announces v1 with a 1 MiB frame cap and stubs bigger responses unless the
 // client negotiated protocol 2; v2 sends them as `rpc_chunk` frames to reassemble.
 const ompChunkMode = mode === "omp-chunk";
@@ -378,6 +395,7 @@ function handle(cmd: any) {
       send({ type: "response", command: "set_thinking_level", success: true });
       return;
     case "prompt":
+      speaksBySend ||= typeof cmd.message === "string" && cmd.message.includes(SEND_ONLY_MARK);
       if (mode === "prompt-reject") {
         // pi rejects a prompt submitted while a compaction runs.
         send({ type: "response", command: "prompt", success: false, error: "fake pi: compaction in progress" });

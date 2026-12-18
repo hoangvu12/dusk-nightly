@@ -25,13 +25,17 @@
     },
     {
       "name": "send_message",
-      "description": "Send the person one chat message now, whole, as its own bubble: a short ack as work starts, what they will get, a milestone, or one part of the result. It shows at once; your final reply still goes as usual, so never repeat in it what you sent. Markdown text only.",
+      "description": "Post one chat bubble to the person: the only way your words reach them. Markdown, up to 8,000 characters.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "text": {
             "type": "string"
+          },
+          "end_turn": {
+            "type": "boolean",
+            "description": "true on your last bubble: your turn ends with it. Leave it off an ack or progress line."
           }
         },
         "required": [
@@ -375,7 +379,7 @@
     },
     {
       "name": "react",
-      "description": "React with one emoji to the person's latest message, as a person would. Sparingly, when it fits (thanks, good news, a joke, a quick ack); it can stand on its own if you then end with (pass), at most once per message; a new emoji replaces yours.",
+      "description": "One emoji on the person's message, as a person would tap one: thanks, good news, a joke. Never in place of a reply, result or confirmation they need, nor beside a message saying the same. One per message.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -392,7 +396,7 @@
           },
           "message_id": {
             "type": "string",
-            "description": "Only for an earlier message of theirs in this chat."
+            "description": "Omit for their latest message; else an id from a session_search hit in this chat. Other ids are refused."
           }
         },
         "required": [

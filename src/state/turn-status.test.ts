@@ -47,6 +47,13 @@ describe("a thread's live turn", () => {
     expect(turnLive("t").status).toBeNull();
   });
 
+  it("shows the bot typing while it writes a message to send, until the message lands", () => {
+    note({ type: "turn.progress", activity: "tool", tool: "send_message", itemId: "s" } as Partial<RuntimeEvent>);
+    expect(turnLive("t").status).toEqual({ activity: "reply" });
+    note({ type: "item.completed", itemType: "assistant_text", text: "Fares are up 4%.", sent: true } as Partial<RuntimeEvent>);
+    expect(turnLive("t").status).toBeNull();
+  });
+
   it("ends with the turn, and a newer turn starts it over", () => {
     note({ type: "turn.progress", activity: "command", itemId: "c" } as Partial<RuntimeEvent>);
     note({ type: "turn.completed", ok: true } as Partial<RuntimeEvent>);

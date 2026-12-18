@@ -67,10 +67,11 @@ beforeAll(async () => {
         FAKE_CLAUDE_REPLIES: JSON.stringify([["Let me check with @Ann later.", "All done here."]]),
         FAKE_CLAUDE_REPLY_STATE: join(home, "narrator-replies.txt"),
       }),
-      // a turn that ends on "(pass)", then the re-ask's answer
       passer: fixture("Passing fixture", {
         FAKE_CLAUDE_MODE: "happy",
-        FAKE_CLAUDE_REPLIES: JSON.stringify(["(pass)", "Result: the title is fixed."]),
+        FAKE_CLAUDE_PLAIN_TEXT: "Checked the title.",
+        FAKE_CLAUDE_TOOL_CALLS: "[]",
+        FAKE_CLAUDE_REPLIES: JSON.stringify(["Checked the title.", "Result: the title is fixed."]),
         FAKE_CLAUDE_REPLY_STATE: join(home, "passer-replies.txt"),
       }),
     },
@@ -253,9 +254,9 @@ describe("a member's room reply is its final message", { timeout: 60_000 }, () =
         return {
           working: current?.working,
           chip: chips(messages, "Pat finished without a summary, asking for a short result").length,
-          final: botTexts(messages, pat.id).at(-1)?.text,
+          said: botTexts(messages, pat.id).map((message) => message.text),
         };
-      }, { timeout: 15_000 }).toEqual({ working: false, chip: 1, final: "Result: the title is fixed." });
+      }, { timeout: 15_000 }).toEqual({ working: false, chip: 1, said: ["Result: the title is fixed."] });
       expect(botTexts((await snapshot(room.id)).messages, ann.id)).toHaveLength(0);
     } finally {
       await cleanup(room?.id, [pat.id, ann.id]);

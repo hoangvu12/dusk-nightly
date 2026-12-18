@@ -1,8 +1,7 @@
 // The bot's own words for its status line, from its set_status tool, however an engine spells or bridges the call. The
 // call itself is never a step: the bus logs it but delivers only the label it sets.
-import { STATUS_LABEL_MAX, STATUS_TOOL } from "../../shared/turn-progress.ts";
+import { SEND_MESSAGE_TOOL, STATUS_LABEL_MAX, STATUS_TOOL } from "../../shared/turn-progress.ts";
 import { SERVER_PREFIXES, USE_TOOL } from "../drivers/agents-bridge.ts";
-import { SEND_MESSAGE_TOOL } from "../drivers/agents-send-message-tool.ts";
 import { newId, type RuntimeEvent } from "../contracts.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { derivedLabel, LABEL_HOLD_MS, MODEL_HOLD_MS } from "./derived-status.ts";
@@ -60,14 +59,17 @@ export function statusCallText(title: string | undefined, input: unknown): strin
   return typeof input === "string" && NAME_FIELD.test(input) ? statusField(undefined, input) : null;
 }
 
-/** A send_message call's text, through the bridge's use_tool too; `null` for any other call, undefined when it names none
- * that can be read whole. */
-export function sentMessageText(title: string | undefined, input: unknown): string | undefined | null {
+export interface SentMessage {
+  text: string;
+  endTurn: boolean;
+}
+
+export function sentMessage(title: string | undefined, input: unknown): SentMessage | undefined | null {
   const name = bareName(title);
   const args = parsed(input);
-  const text = (value: unknown) => (record(value) && typeof value.text === "string" && value.text.trim() ? value.text : undefined);
-  if (name === SEND_MESSAGE_TOOL) return text(args);
-  if (name === USE_TOOL && record(args) && args.name === SEND_MESSAGE_TOOL) return text(args.arguments);
+  const message = (value: unknown) => (record(value) && typeof value.text === "string" && value.text.trim() ? { text: value.text, endTurn: value.end_turn === true } : undefined);
+  if (name === SEND_MESSAGE_TOOL) return message(args);
+  if (name === USE_TOOL && record(args) && args.name === SEND_MESSAGE_TOOL) return message(args.arguments);
   return null;
 }
 
@@ -88,6 +90,13 @@ export function statusLabel(text: string | undefined): string | undefined {
 }
 
 type Started = Extract<RuntimeEvent, { type: "item.started" }>;
+
+export function sentEvent(base: Pick<RuntimeEvent, "provider" | "providerInstanceId" | "threadId" | "createdAt" | "turnId">, sent: SentMessage): RuntimeEvent {
+  return {
+    eventId: newId(), provider: base.provider, providerInstanceId: base.providerInstanceId, threadId: base.threadId, createdAt: base.createdAt,
+    turnId: base.turnId, type: "item.completed", itemType: "assistant_text", text: sent.text, sent: true, ...(sent.endTurn ? { endTurn: true as const } : {}),
+  };
+}
 
 export interface TurnStatusOptions {
   /** Sends a label frame derived later than the call that asked for it. Without it no label is derived. */
@@ -126,15 +135,10 @@ export class TurnStatus {
    * status also sets the turn's label and gives the frame that shows it. */
   take(event: RuntimeEvent): { frame?: ProgressEvent; message?: RuntimeEvent } | null {
     if (event.type === "item.started" && event.itemType === "tool") {
-      const sent = sentMessageText(event.title, event.input);
-      if (typeof sent === "string") {
+      const sent = sentMessage(event.title, event.input);
+      if (sent !== null) {
         this.hold(event);
-        return {
-          message: {
-            eventId: newId(), provider: event.provider, providerInstanceId: event.providerInstanceId, threadId: event.threadId,
-            createdAt: event.createdAt, turnId: event.turnId, type: "item.completed", itemType: "assistant_text", text: sent,
-          } as RuntimeEvent,
-        };
+        return sent ? { message: sentEvent(event, sent) } : {};
       }
       const text = statusCallText(event.title, event.input);
       if (text === null) return null;
@@ -169,9 +173,14 @@ export class TurnStatus {
     calls.add(event.itemId);
   }
 
-  /** An engine's own report of a set_status or send_message call being written: never a step on the status line. */
-  hides(event: ProgressEvent): boolean {
-    return event.label === undefined && (isStatusToolName(event.tool) || bareName(event.tool) === SEND_MESSAGE_TOOL);
+  ownCall(event: ProgressEvent): ProgressEvent | null | undefined {
+    if (event.label !== undefined) return undefined;
+    if (isStatusToolName(event.tool)) return null;
+    if (bareName(event.tool) !== SEND_MESSAGE_TOOL) return undefined;
+    return {
+      eventId: event.eventId, provider: event.provider, providerInstanceId: event.providerInstanceId, threadId: event.threadId,
+      createdAt: event.createdAt, turnId: event.turnId, itemId: event.itemId, type: "turn.progress", activity: "tool", tool: SEND_MESSAGE_TOOL,
+    };
   }
 
   /** A frame of the turn carries the label the bot set last. */

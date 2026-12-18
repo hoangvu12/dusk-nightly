@@ -327,11 +327,11 @@ describe("escapeEnvelope", () => {
 });
 
 describe("composeEnvelope: a notice", () => {
-  it("owes nothing back and may stay silent with (pass)", () => {
+  it("owes nothing back and may send nothing", () => {
     const notice = composeEnvelope(assignment({ reply: "none", mode: "notify" }), names);
-    expect(notice).toContain("It is a notice: take in what it tells you and do what it plainly asks, if anything. If it needs nothing from you, reply exactly (pass) and nothing else.");
-    expect(composeEnvelope(base, names)).not.toContain("(pass)");
-    expect(composeEnvelope(assignment({ reply: "none" }), names)).not.toContain("(pass)");
+    expect(notice).toContain("It is a notice: take in what it tells you and do what it plainly asks, if anything. If it needs nothing from you, send nothing.");
+    expect(composeEnvelope(base, names)).not.toContain("send nothing");
+    expect(composeEnvelope(assignment({ reply: "none" }), names)).not.toContain("send nothing");
   });
 });
 

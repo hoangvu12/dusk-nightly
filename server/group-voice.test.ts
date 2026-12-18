@@ -51,7 +51,7 @@ describe("the room's talk rules", () => {
     expect(closing).toContain("last turn on this request");
     expect(closing).toContain("give Sidd one short wrap-up");
     expect(closing).toContain("won't be woken");
-    expect(closing).toContain("(pass)");
+    expect(closing).toContain("send nothing");
     expect(answeredAboveNote([])).toBe("");
     expect(answeredAboveNote(["Ada", "Ben"])).toContain("Ada and Ben already answered this message");
     for (const note of [handed, closing, answeredAboveNote(["Ada"])]) expect(note).not.toContain(EM);

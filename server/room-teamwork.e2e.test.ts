@@ -153,9 +153,9 @@ describe.skipIf(process.platform === "win32")("a room of three bots works a task
     } finally { await r.close(); }
   }, 180_000);
 
-  it("a closing turn with nothing to add passes quietly: no (pass) line and no re-ask", async () => {
+  it("a closing turn with nothing to add sends nothing: no line and no re-ask", async () => {
     const r = await room((ids) => ({
-      [ids.ada]: { turns: [{ reply: "@Ben can you confirm Monday works for the launch?" }, { reply: "(pass)" }] },
+      [ids.ada]: { turns: [{ reply: "@Ben can you confirm Monday works for the launch?" }, { reply: "" }] },
       [ids.ben]: { turns: [{ reply: "Monday works, the export build is green. @Ada all set." }] },
       [ids.cal]: { reply: "unused" },
     }), { responder: (ids) => ({ kind: "member", botId: ids.ada, leader: true }) });
@@ -164,10 +164,10 @@ describe.skipIf(process.platform === "win32")("a room of three bots works a task
       await r.send("@Ada is Monday still on?");
       await r.idle();
       const shown = (await r.messages()).filter((m) => m.at >= sentAt && m.role === "bot");
-      metric("pass", { turns: r.turns().length, passShown: shown.some((m) => /\(pass\)/.test(m.text ?? "")),
-        reasked: shown.some((m) => m.kind === "activity" && /final message|without/i.test(m.tool?.name ?? "")) });
+      const reasked = shown.some((m) => m.kind === "activity" && /final message|without/i.test(m.tool?.name ?? ""));
+      metric("pass", { turns: r.turns().length, reasked });
       expect(r.turns()).toHaveLength(3);
-      expect(shown.some((m) => /\(pass\)/.test(m.text ?? ""))).toBe(false);
+      expect(reasked).toBe(false);
       expect(shown.filter((m) => m.kind === "text").map((m) => nameOf(r.ids, m.from?.botId))).toEqual(["ada", "ben"]);
     } finally { await r.close(); }
   }, 90_000);

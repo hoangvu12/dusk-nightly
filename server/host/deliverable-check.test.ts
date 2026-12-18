@@ -48,7 +48,7 @@ describe("deliverable check", () => {
     const note = deliverableCheckNote(["Only 5 of 7 bookings."]);
     expect(note).toContain("1) Only 5 of 7 bookings.");
     expect(note).toContain("Never mention this check");
-    expect(note).toContain("reply with just (pass)");
+    expect(note).toContain("When none of them is really missing, send nothing.");
   });
 
   it("skips quietly when the call fails or there is no ask", async () => {

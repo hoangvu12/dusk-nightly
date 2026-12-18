@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { failedTurnTool } from "../shared/failed-turn.ts";
 import { turnEndsUnread, turnShows } from "./turn-unread.ts";
 
-const turn = { shows: true, routineReportThread: null, ranInItsChat: false, quietInItsChat: false, internal: false, reviewAnswer: false, passedQuietly: false };
+const turn = { shows: true, routineReportThread: null, ranInItsChat: false, quietInItsChat: false, internal: false, reviewAnswer: false };
 const ask = { role: "user", kind: "text", at: 1, text: "Watch my inbox" };
 const bot = (text: string, at = 3) => ({ role: "bot", kind: "text", at, text });
 
@@ -39,7 +39,6 @@ describe("turnEndsUnread", () => {
   });
 
   it("keeps the earlier rules: quiet runs, internal turns and runs reported elsewhere", () => {
-    expect(turnEndsUnread({ ...turn, passedQuietly: true })).toBe(false);
     expect(turnEndsUnread({ ...turn, internal: true })).toBe(false);
     expect(turnEndsUnread({ ...turn, internal: true, reviewAnswer: true })).toBe(true);
     expect(turnEndsUnread({ ...turn, routineReportThread: "t1", ranInItsChat: true, quietInItsChat: true })).toBe(false);

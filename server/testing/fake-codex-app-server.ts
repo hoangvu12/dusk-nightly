@@ -46,6 +46,8 @@
 //   FAKE_CODEX_STEER_HANG  accept turn/steer and never answer
 //   FAKE_CODEX_INTERRUPT_SILENT  ignore turn/interrupt
 //   FAKE_CODEX_INTERRUPT_GRACE_MS  driver-side grace before escalating an interrupt
+//   FAKE_CODEX_PLAIN_TEXT  "1": agent messages stay plain text; unset, a turn whose developer instructions say only
+//     send_message reaches the person sends each finished agent message as a send_message dynamic tool call
 //   FAKE_CODEX_ROOM_PLAN  plan path: each turn runs room-handoff-agent.ts against the agents MCP server
 //   FAKE_CODEX_COMPLETE_BEFORE_ACK  with FAKE_CODEX_ROOM_PLAN: stream the whole turn before acknowledging turn/start
 //   FAKE_CODEX_TEXT_ROUTES  `codex exec`: JSON {"marker": "reply"}; the first marker in the prompt picks the reply
@@ -69,6 +71,8 @@
 //     namespace-less function_call for retry_thread and codex's "unsupported call: retry_thread" output to it
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+
+const SEND_ONLY_MARK = "Only send_message reaches the person";
 
 const mode = process.env.FAKE_CODEX_MODE ?? "happy";
 
@@ -207,7 +211,18 @@ const logStartup = (event: string) => {
 let decision: unknown = null;
 let experimentalApi = false;
 
-const out = (obj: unknown) => process.stdout.write(JSON.stringify(obj) + "\n");
+let sendCount = 0;
+const writeLine = (obj: unknown) => process.stdout.write(JSON.stringify(obj) + "\n");
+const out = (obj: any) => {
+  const item = obj?.params?.item;
+  const message = obj?.params?.threadId === nativeThreadId &&
+    (obj.method === "item/agentMessage/delta" || (item?.type === "agentMessage" && item.delivery !== "async" && obj.method.startsWith("item/")));
+  if (!message || process.env.FAKE_CODEX_PLAIN_TEXT === "1" || !developerInstructions.includes(SEND_ONLY_MARK)) return writeLine(obj);
+  if (obj.method !== "item/completed" || typeof item.text !== "string" || !item.text.trim()) return;
+  const call = { id: `send-${++sendCount}`, type: "dynamicToolCall", tool: "send_message", arguments: { text: item.text }, status: "completed" };
+  writeLine({ ...obj, method: "item/started", params: { ...obj.params, item: { ...call, status: "inProgress" } } });
+  writeLine({ ...obj, params: { ...obj.params, item: call } });
+};
 let nativeThreadId = "codex-thread-1";
 let threadModel = "";
 const nativeTurnId = "turn-1";

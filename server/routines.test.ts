@@ -3281,6 +3281,19 @@ describe("RoutineManager", () => {
     });
   });
 
+  it("reports what a run sent, never its private text, where its turn speaks through send_message", async () => {
+    const h = harness();
+    h.options.speaksBySend = () => true;
+    const routine = h.manager.create({ name: "Ship report", prompt: "Write the report", botId: "maus-3", schedule: { type: "once", at: new Date(2026, 7, 17, 8, 1).getTime() } });
+    h.setNow(routine.nextRunAt!);
+    await h.manager.tick();
+    const base = { eventId: "event-1", provider: "fake", threadId: "thread-1", createdAt: new Date(h.manager.listRuns()[0]!.startedAt!).toISOString() };
+    h.manager.handleRuntimeEvent({ ...base, type: "item.completed", itemType: "assistant_text", text: "Report shipped.", sent: true });
+    h.manager.handleRuntimeEvent({ ...base, type: "item.completed", itemType: "assistant_text", text: "Note to self: the Q3 sheet was empty." });
+    h.manager.handleRuntimeEvent({ ...base, type: "turn.completed", ok: true });
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "completed", output: "Report shipped." });
+  });
+
   it("ignores intermediate provider completions until the room goal reports its outcome", async () => {
     const h = harness();
     const routine = h.manager.create({

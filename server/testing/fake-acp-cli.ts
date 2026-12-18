@@ -5,6 +5,8 @@
 //   FAKE_ACP_REJECT_LIVE_LOAD_FILE  while it exists, load/resume of a session live in this process errors
 //     (FAKE_ACP_REJECT_LIVE_LOAD_DSH=1: with dsh 0.2's -32602 "session is already active" instead of -32000)
 //   FAKE_ACP_CACHED_LIVE_LOAD  a live session/load is acknowledged but keeps the old MCP credentials, like Qwen
+//   FAKE_ACP_PLAIN_TEXT=1  message chunks stay plain text; unset, once a prompt says only send_message reaches the person,
+//     each run of chunks is sent through send_message when the next frame comes
 //   FAKE_ACP_TEXT_REPLY  answer every session/prompt with only this text, after FAKE_ACP_TEXT_REPLY_MS when set
 //   FAKE_ACP_MODE  happy (default) | image | empty-reply | reasoning-only | exit-early | fail-after-text | crash-in-prompt
 //     | abort-in-prompt (a sign-in link, then a TCMalloc CHECK line on stderr, then exit 134 as bubblewrap reports SIGABRT) | hang
@@ -27,8 +29,8 @@
 //     | list-peers (list_bots through the agents MCP; keeps the first agents server it is offered, like Hermes)
 //   FAKE_ACP_MCP_TRANSPORTS  remote MCP transports advertised in initialize, e.g. "http,sse"
 //   FAKE_ACP_PERMISSION_OPTIONS  JSON options override in permission mode
-//   FAKE_ACP_DUMP  path for {argv, env}; with FAKE_ACP_MODES or FAKE_ACP_MODELS also <dump>.prompts.jsonl (each prompt's
-//     blocks too with FAKE_ACP_DUMP_PROMPT=1)
+//   FAKE_ACP_DUMP  path for {argv, env}; with FAKE_ACP_MODES, FAKE_ACP_MODELS or FAKE_ACP_DUMP_PROMPT=1 also
+//     <dump>.prompts.jsonl (each prompt's blocks too with FAKE_ACP_DUMP_PROMPT=1)
 //   FAKE_ACP_LAUNCH_COUNT_FILE  process counter incremented at startup
 //   FAKE_ACP_RPC_DUMP  this process's method list, rewritten after every request
 //   FAKE_ACP_RPC_APPEND_FILE  one {"pid","method","cwd"} line appended per request
@@ -87,6 +89,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
+const SEND_ONLY_MARK = "Only send_message reaches the person";
 
 const mode = process.env.FAKE_ACP_MODE ?? "happy";
 
@@ -427,11 +431,27 @@ function dumpMcp(servers: unknown, pretty = false) {
   if (typeof botId === "string" && /^[\w-]{1,64}$/.test(botId)) writeFileSync(`${process.env.FAKE_ACP_DUMP}.mcp.${botId}.json`, text);
 }
 
+let speaksBySend = false, unsent: { sessionId: unknown; text: string } | null = null, sendCount = 0;
+const writeFrame = (obj: any) => process.stdout.write(JSON.stringify(obj) + "\n");
 const out = (obj: any) => {
   if ((obj?.method === "session/update" || obj?.method === "session/request_permission") && obj.params && obj.params.sessionId === undefined) {
     obj = { ...obj, params: { sessionId: answering.getStore() ?? liveSession ?? "fake-acp-session", ...obj.params } };
   }
-  process.stdout.write(JSON.stringify(obj) + "\n");
+  if (!speaksBySend || process.env.FAKE_ACP_PLAIN_TEXT === "1") return writeFrame(obj);
+  const chunk = obj?.method === "session/update" && obj.params.update?.sessionUpdate === "agent_message_chunk" ? obj.params.update.content?.text : undefined;
+  if (typeof chunk === "string") {
+    unsent = { sessionId: obj.params.sessionId, text: (unsent?.text ?? "") + chunk };
+    return;
+  }
+  sendUnsent();
+  writeFrame(obj);
+};
+const sendUnsent = () => {
+  if (unsent?.text.trim()) {
+    writeFrame({ jsonrpc: "2.0", method: "session/update", params: { sessionId: unsent.sessionId, update: {
+      sessionUpdate: "tool_call", toolCallId: `send-${++sendCount}`, title: "send_message", status: "completed", rawInput: { text: unsent.text } } } });
+  }
+  unsent = null;
 };
 const result = (id: unknown, res: unknown) => out({ jsonrpc: "2.0", id, result: res });
 const configUpdates = JSON.parse(process.env.FAKE_ACP_CONFIG_UPDATES ?? "[]") as Array<{
@@ -722,6 +742,7 @@ process.stdin.on("data", (c) => {
       continue;
     }
     const sessionId = msg.params?.sessionId;
+    speaksBySend ||= msg.method === "session/prompt" && JSON.stringify(msg.params?.prompt ?? "").includes(SEND_ONLY_MARK);
     if (typeof sessionId === "string") answering.run(sessionId, () => handle(msg));
     else handle(msg);
   }
@@ -1038,7 +1059,7 @@ function handle(msg: any) {
       break;
     }
     case "session/prompt": {
-      if (process.env.FAKE_ACP_DUMP && (modes.length || models.length)) {
+      if (process.env.FAKE_ACP_DUMP && (modes.length || models.length || process.env.FAKE_ACP_DUMP_PROMPT === "1")) {
         appendFileSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`, JSON.stringify({
           pid: process.pid, sessionId: msg.params?.sessionId, mode: currentMode, model: currentModel,
           ...(process.env.FAKE_ACP_DUMP_PROMPT === "1" ? { prompt: msg.params?.prompt ?? null } : {}),
@@ -1137,6 +1158,7 @@ function handle(msg: any) {
       }
       if (mode === "stall-after-text") {
         out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: "half an answer, then silence" } } } });
+        sendUnsent();
         hangingPromptId = msg.id;
         hangKeepAlive = setInterval(() => {}, 1_000);
         return;

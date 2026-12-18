@@ -16,13 +16,13 @@ export async function callReactTool(args: Record<string, unknown>, context: Tool
 export const REACT_TOOL_DEFINITION = {
   name: REACT_TOOL,
   description:
-    "React with one emoji to the person's latest message, as a person would. Sparingly, when it fits (thanks, good news, a joke, a quick ack); it can stand on its own if you then end with (pass), at most once per message; a new emoji replaces yours.",
+    "One emoji on the person's message, as a person would tap one: thanks, good news, a joke. Never in place of a reply, result or confirmation they need, nor beside a message saying the same. One per message.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
     properties: {
       emoji: { type: "string", enum: [...BOT_REACTIONS] },
-      message_id: { type: "string", description: "Only for an earlier message of theirs in this chat." },
+      message_id: { type: "string", description: "Omit for their latest message; else an id from a session_search hit in this chat. Other ids are refused." },
     },
     required: ["emoji"],
   },

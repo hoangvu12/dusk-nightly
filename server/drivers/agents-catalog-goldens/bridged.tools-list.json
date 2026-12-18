@@ -25,13 +25,17 @@
     },
     {
       "name": "send_message",
-      "description": "Send the person one chat message now, whole, as its own bubble: a short ack as work starts, what they will get, a milestone, or one part of the result. It shows at once; your final reply still goes as usual, so never repeat in it what you sent. Markdown text only.",
+      "description": "Post one chat bubble to the person: the only way your words reach them. Markdown, up to 8,000 characters.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "text": {
             "type": "string"
+          },
+          "end_turn": {
+            "type": "boolean",
+            "description": "true on your last bubble: your turn ends with it. Leave it off an ack or progress line."
           }
         },
         "required": [

@@ -9,17 +9,13 @@ import { failedTurnCause } from "../shared/failed-turn.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { openSse } from "./testing/sse.ts";
 
-it("lets a bot stay quiet with (pass) in a 1:1 chat without flashing (pass), marking unread or notifying, while keeping bare Pass. visible", async () => {
-  const scratch = mkdtempSync(join(tmpdir(), "dusk-silent-reply-"));
+async function chat(env: Record<string, string>) {
+  const scratch = mkdtempSync(join(tmpdir(), "dusk-reply-delivery-"));
   const fixture = await launchVerificationServer({
-    FAKE_CLAUDE_REPLIES: JSON.stringify([
-      "o7. I also took the Z2U check off my list.",
-      "(pass)",
-      "Pass.",
-    ]),
     FAKE_CLAUDE_REPLY_STATE: join(scratch, "reply-state"),
     FAKE_CLAUDE_TOOL_CALLS: "[]",
     FAKE_CLAUDE_STREAM_CADENCE: "2:5",
+    ...env,
   });
   const api = async (method: string, path: string, body?: unknown, expected = 200) => {
     const response = await fetch(fixture.info.url + path, {
@@ -32,136 +28,86 @@ it("lets a bot stay quiet with (pass) in a 1:1 chat without flashing (pass), mar
     return result;
   };
   const stream = await openSse(`${fixture.info.url}/api/events`, { origin: fixture.info.url });
-  try {
-    const { bot } = await api("POST", "/api/bots", { name: "Scout" }, 201);
-    const threadId = bot.threadId as string;
-    const transcript = async (): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages`)).messages;
-    const botRow = async () => (await api("GET", "/api/bots?messages=0")).bots.find((candidate: any) => candidate.id === bot.id);
-    const waitIdle = () => expect.poll(async () => Boolean((await botRow()).busy), { timeout: 20_000 }).toBe(false);
-
-    await api("POST", `/api/bots/${bot.id}/messages`, { threadId, text: "I deleted the Z2U check." }, 202);
-    await expect.poll(async () => (await transcript()).some((m) => m.text === "o7. I also took the Z2U check off my list."), { timeout: 20_000 }).toBe(true);
-    await waitIdle();
-
-    const dump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
-    expect(dump.systemPrompt).toContain("Know when not to reply: in a 1:1 chat");
-    expect(dump.systemPrompt).toContain("gets just (pass) (nothing is sent) or one react and (pass)");
-
-    await api("PATCH", `/api/bots/${bot.id}`, { unread: false });
-    expect((await botRow()).unread).toBe(false);
-
-    const beforeFrames = stream.frames.length;
-    const beforeBotTexts = (await transcript()).filter((m) => m.role === "bot" && m.kind === "text");
-    const target = beforeBotTexts.at(-1);
-
-    const reacted = await api("POST", `/api/threads/${threadId}/messages/${target.id}/reactions`, { emoji: "👍", on: true });
-    expect(reacted).toMatchObject({ delivery: "started" });
-    await stream.until((frame) => stream.frames.indexOf(frame) >= beforeFrames && frame.kind === "runtime" && frame.event?.type === "turn.completed" && frame.event.threadId === threadId, 20_000);
-    await waitIdle();
-
-    const passFrames = stream.frames.slice(beforeFrames);
-    const passTextEvents = passFrames.filter((frame) =>
-      frame.kind === "runtime" &&
-      frame.event?.threadId === threadId &&
-      ((frame.event.type === "content.delta" && frame.event.streamKind === "assistant_text") ||
-        (frame.event.type === "item.completed" && frame.event.itemType === "assistant_text")));
-    expect(passTextEvents).toEqual([]);
-    expect(passFrames.filter((frame) => frame.kind === "notify" && frame.notification?.kind === "done" && frame.notification.threadId === threadId)).toEqual([]);
-
-    const afterPass = await transcript();
-    expect(afterPass.filter((m) => m.role === "bot" && m.kind === "text")).toHaveLength(beforeBotTexts.length);
-    expect(afterPass.filter((m) => m.tool && failedTurnCause(m.tool.name) !== null)).toEqual([]);
-    expect((await botRow()).unread).toBe(false);
-
-    await api("POST", `/api/bots/${bot.id}/messages`, { threadId, text: "Did CI pass or fail? One word." }, 202);
-    await expect.poll(async () => (await transcript()).some((m) => m.role === "bot" && m.text === "Pass."), { timeout: 20_000 }).toBe(true);
-    await waitIdle();
-    expect((await botRow()).unread).toBe(true);
-  } finally {
-    stream.close();
-    await fixture.close();
-    await removeTempDir(scratch);
-  }
-}, 90_000);
-
-it("lets a bot react via the react tool and end quietly with (pass)", async () => {
-  const scratch = mkdtempSync(join(tmpdir(), "dusk-react-pass-"));
-  const fixture = await launchVerificationServer({
-    FAKE_CLAUDE_MCP_TOOLS: JSON.stringify([{ tool: "react", arguments: { emoji: "❤️" } }]),
-    FAKE_CLAUDE_REPLIES: JSON.stringify(["(pass)"]),
-    FAKE_CLAUDE_REPLY_STATE: join(scratch, "reply-state"),
-    FAKE_CLAUDE_TOOL_CALLS: "[]",
-    FAKE_CLAUDE_STREAM_CADENCE: "2:5",
-  });
-  const api = async (method: string, path: string, body?: unknown, expected = 200) => {
-    const response = await fetch(fixture.info.url + path, {
-      method,
-      headers: { "content-type": "application/json", origin: fixture.info.url },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const result = await response.json() as any;
-    expect(response.status, `${method} ${path}: ${JSON.stringify(result)}`).toBe(expected);
-    return result;
-  };
-  const stream = await openSse(`${fixture.info.url}/api/events`, { origin: fixture.info.url });
-  try {
-    const { bot } = await api("POST", "/api/bots", { name: "Scout" }, 201);
-    const threadId = bot.threadId as string;
-    const transcript = async (): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages`)).messages;
-    const botRow = async () => (await api("GET", "/api/bots?messages=0")).bots.find((candidate: any) => candidate.id === bot.id);
-
-    await api("PATCH", `/api/bots/${bot.id}`, { unread: false });
-    const beforeFrames = stream.frames.length;
-    const beforeBotTexts = (await transcript()).filter((m) => m.role === "bot" && m.kind === "text");
-
-    await api("POST", `/api/bots/${bot.id}/messages`, { threadId, text: "thanks!" }, 202);
-    await stream.until((frame) => stream.frames.indexOf(frame) >= beforeFrames && frame.kind === "runtime" && frame.event?.type === "turn.completed" && frame.event.threadId === threadId, 20_000);
+  const { bot } = await api("POST", "/api/bots", { name: "Scout" }, 201);
+  const threadId = bot.threadId as string;
+  const transcript = async (): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages`)).messages;
+  const botRow = async () => (await api("GET", "/api/bots?messages=0")).bots.find((candidate: any) => candidate.id === bot.id);
+  const said = async () => { const rows = await transcript(); return rows.slice(rows.findIndex((m) => m.role === "user") + 1 || rows.length).filter((m) => m.role === "bot" && m.kind === "text").map((m) => m.text); };
+  const turnsRun = () => Number(readFileSync(join(scratch, "reply-state"), "utf8"));
+  const deliveryLog = () => readFileSync(fixture.info.logPath, "utf8").split("\n").filter((line) => line.includes("reply delivery:"));
+  const ask = async (text: string) => {
+    const before = stream.frames.length;
+    await api("POST", `/api/bots/${bot.id}/messages`, { threadId, text }, 202);
+    await stream.until((frame) => stream.frames.indexOf(frame) >= before && frame.kind === "runtime" && frame.event?.type === "turn.completed" && frame.event.threadId === threadId, 20_000);
     await expect.poll(async () => Boolean((await botRow()).busy), { timeout: 20_000 }).toBe(false);
+  };
+  return {
+    bot, threadId, api, stream, transcript, botRow, said, turnsRun, deliveryLog, ask,
+    close: async () => { stream.close(); await fixture.close(); await removeTempDir(scratch); },
+  };
+}
 
-    const rows = await transcript();
-    const thanks = rows.find((m) => m.role === "user" && m.text === "thanks!");
-    expect(thanks?.reactions).toEqual([{ emoji: "❤️", by: botReactor(bot.id), name: "Scout", at: expect.any(Number) }]);
-    expect(rows.filter((m) => m.role === "bot" && m.kind === "text")).toHaveLength(beforeBotTexts.length);
-    expect(rows.filter((m) => m.tool && failedTurnCause(m.tool.name) !== null)).toEqual([]);
-    expect((await botRow()).unread).toBe(false);
+it("shows each send_message call as its own message, and resumes once a turn whose answer stayed in its own text", async () => {
+  const c = await chat({
+    FAKE_CLAUDE_PLAIN_TEXT: "Last week's was 3.9 GB.",
+    FAKE_CLAUDE_REPLIES: JSON.stringify([["Checking the backup.", "It's 4.2 GB."], "Last week's was 3.9 GB.", "Last week's backup was 3.9 GB."]),
+  });
+  try {
+    await c.ask("How big is the backup?");
+    expect(await c.said()).toEqual(["Checking the backup.", "It's 4.2 GB."]);
+    expect(c.deliveryLog()).toEqual([]);
 
-    const frames = stream.frames.slice(beforeFrames);
-    expect(frames.filter((frame) => frame.kind === "notify" && frame.notification?.kind === "done" && frame.notification.threadId === threadId)).toEqual([]);
+    await c.ask("And last week's?");
+    await expect.poll(c.said, { timeout: 20_000 }).toEqual(["Checking the backup.", "It's 4.2 GB.", "Last week's backup was 3.9 GB."]);
+    await expect.poll(c.deliveryLog, { timeout: 20_000 }).toEqual([
+      expect.stringContaining("reply delivery: claudeAgent ended with its reply private; resuming once"),
+      expect.stringContaining("reply delivery: claudeAgent recovered after the resume"),
+    ]);
+    expect((await c.transcript()).filter((m) => m.role === "user").map((m) => m.text)).toEqual(["How big is the backup?", "And last week's?"]);
+    expect(c.turnsRun()).toBe(3);
   } finally {
-    stream.close();
-    await fixture.close();
-    await removeTempDir(scratch);
+    await c.close();
   }
 }, 90_000);
 
-it("gives a bot that passes on a real ask one more turn, so the person still gets an answer", async () => {
-  const scratch = mkdtempSync(join(tmpdir(), "dusk-owed-pass-"));
-  const fixture = await launchVerificationServer({
-    FAKE_CLAUDE_REPLIES: JSON.stringify(["(pass)", "Crumb and Co, Rise Bakery, Golden Loaf."]),
-    FAKE_CLAUDE_REPLY_STATE: join(scratch, "reply-state"),
-    FAKE_CLAUDE_TOOL_CALLS: "[]",
-    FAKE_CLAUDE_STREAM_CADENCE: "2:5",
-  });
-  const api = async (method: string, path: string, body?: unknown, expected = 200) => {
-    const response = await fetch(fixture.info.url + path, {
-      method,
-      headers: { "content-type": "application/json", origin: fixture.info.url },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const result = await response.json() as any;
-    expect(response.status, `${method} ${path}: ${JSON.stringify(result)}`).toBe(expected);
-    return result;
-  };
+it("shows nothing of a bot that never sends, resumes it only once, and leaves the chat read", async () => {
+  const c = await chat({ FAKE_CLAUDE_PLAIN_TEXT: "1", FAKE_CLAUDE_REPLIES: JSON.stringify(["The backup is 4.2 GB.", "It is 4.2 GB.", "Still 4.2 GB."]) });
   try {
-    const { bot } = await api("POST", "/api/bots", { name: "Scout" }, 201);
-    const threadId = bot.threadId as string;
-    const transcript = async (): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages`)).messages;
-
-    await api("POST", `/api/bots/${bot.id}/messages`, { threadId, text: "thanks! now give me three names for a bakery" }, 202);
-    await expect.poll(async () => (await transcript()).some((m) => m.role === "bot" && m.text === "Crumb and Co, Rise Bakery, Golden Loaf."), { timeout: 30_000 }).toBe(true);
-    expect((await transcript()).filter((m) => m.role === "bot" && /\(pass\)/i.test(m.text ?? ""))).toEqual([]);
+    await c.api("PATCH", `/api/bots/${c.bot.id}`, { unread: false });
+    const before = c.stream.frames.length;
+    await c.ask("How big is the backup?");
+    await expect.poll(c.deliveryLog, { timeout: 20_000 }).toEqual([
+      expect.stringContaining("reply delivery: claudeAgent ended with its reply private; resuming once"),
+      expect.stringContaining("reply delivery: claudeAgent undelivered after the resume"),
+    ]);
+    await expect.poll(async () => Boolean((await c.botRow()).busy), { timeout: 20_000 }).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(c.turnsRun()).toBe(2);
+    expect(await c.said()).toEqual([]);
+    expect((await c.transcript()).filter((m) => m.tool && failedTurnCause(m.tool.name) !== null)).toEqual([]);
+    const shownText = c.stream.frames.slice(before).filter((frame) => frame.kind === "runtime" && frame.event?.threadId === c.threadId &&
+      ((frame.event.type === "content.delta" && frame.event.streamKind === "assistant_text") || (frame.event.type === "item.completed" && frame.event.itemType === "assistant_text")));
+    expect(shownText).toEqual([]);
+    expect((await c.botRow()).unread).toBe(false);
   } finally {
-    await fixture.close();
-    await removeTempDir(scratch);
+    await c.close();
+  }
+}, 90_000);
+
+it("lets a bot react to a thanks and send nothing, without a resume, a notification or an unread mark", async () => {
+  const c = await chat({ FAKE_CLAUDE_MCP_TOOLS: JSON.stringify([{ tool: "react", arguments: { emoji: "❤️" } }]), FAKE_CLAUDE_REPLIES: JSON.stringify([""]) });
+  try {
+    await c.api("PATCH", `/api/bots/${c.bot.id}`, { unread: false });
+    const before = c.stream.frames.length;
+    await c.ask("thanks!");
+    const rows = await c.transcript();
+    expect(rows.find((m) => m.role === "user" && m.text === "thanks!")?.reactions).toEqual([{ emoji: "❤️", by: botReactor(c.bot.id), name: "Scout", at: expect.any(Number) }]);
+    expect(await c.said()).toEqual([]);
+    expect(rows.filter((m) => m.tool && failedTurnCause(m.tool.name) !== null)).toEqual([]);
+    expect((await c.botRow()).unread).toBe(false);
+    expect(c.stream.frames.slice(before).filter((frame) => frame.kind === "notify" && frame.notification?.kind === "done" && frame.notification.threadId === c.threadId)).toEqual([]);
+    expect(c.deliveryLog()).toEqual([]);
+  } finally {
+    await c.close();
   }
 }, 90_000);

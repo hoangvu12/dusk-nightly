@@ -752,7 +752,7 @@
     "server/shared-vps-privacy.e2e.test.ts": 5,
     "server/sign-in-code.e2e.test.ts": 15,
     "server/sign-in-request.e2e.test.ts": 15,
-    "server/silent-reply.e2e.test.ts": 13,
+    "server/reply-delivery.e2e.test.ts": 13,
     "server/skill-commands.e2e.test.ts": 7,
     "server/skill-review.e2e.test.ts": 15,
     "server/skill-routine.e2e.test.ts": 16,

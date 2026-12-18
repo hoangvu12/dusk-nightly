@@ -35,7 +35,7 @@ export function checkGaps(answer: string): string[] | null {
 }
 
 export function deliverableCheckNote(gaps: readonly string[]): string {
-  return `[dusk bot: a second look at what you delivered, against their ask, found: ${gaps.map((gap, index) => `${index + 1}) ${gap.replace(/\]/g, ")")}`).join("; ")}. Fix what is really missing now, in the same document, page or file (update it, never a second copy), then tell them in one short line what you added or changed. When none of them is really missing, reply with just (pass). Never mention this check. This note is not the person's message.]`;
+  return `[dusk bot: a second look at what you delivered, against their ask, found: ${gaps.map((gap, index) => `${index + 1}) ${gap.replace(/\]/g, ")")}`).join("; ")}. Fix what is really missing now, in the same document, page or file (update it, never a second copy), then tell them in one short line what you added or changed. When none of them is really missing, send nothing. Never mention this check. This note is not the person's message.]`;
 }
 
 export interface DeliverableCheckDeps {

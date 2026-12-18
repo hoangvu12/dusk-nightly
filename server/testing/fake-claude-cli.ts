@@ -39,6 +39,8 @@
 //   FAKE_CLAUDE_CHECK_LOG  JSON-lines file every connection check is appended to (checks touch no other knob)
 //   FAKE_CLAUDE_CHECK  fail | hang: how the connection check answers (default OK)
 //   FAKE_CLAUDE_REPLIES  JSON array of replies (string, or string[] for several items) used in order
+//   FAKE_CLAUDE_PLAIN_TEXT  1: assistant text stays plain text; any other value: text equal to it stays plain. Otherwise a
+//     turn whose system prompt says only send_message reaches the person sends each text block through it, as a model would
 //   FAKE_CLAUDE_REPLY_STATE  counter file keeping FAKE_CLAUDE_REPLIES in order across processes
 //   FAKE_CLAUDE_TOOL_CALLS  JSON [{name, input?, ok?, hold?}] each turn calls before its reply (unset: one Bash call). A call
 //     with `hold` keeps running until FAKE_CLAUDE_RELEASE exists, sending a tool_progress every FAKE_CLAUDE_TOOL_PROGRESS_MS
@@ -118,6 +120,8 @@ import { createServer as createNetServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ownTurnText, runRoomHandoffAgent } from "./room-handoff-agent.ts";
+
+const SEND_ONLY_MARK = "Only send_message reaches the person";
 
 const mode = process.env.FAKE_CLAUDE_MODE ?? "happy";
 const streamCadence = (() => {
@@ -328,7 +332,19 @@ const argAfter = (flag: string): string | null => {
 };
 
 const answerModel = process.env.FAKE_CLAUDE_ANSWER_MODEL;
-const out = (obj: any) => process.stdout.write(JSON.stringify(answerModel && obj.type === "assistant" && !obj.message?.model ? { ...obj, message: { ...obj.message, model: answerModel } } : obj) + "\n");
+let sendCount = 0;
+const spokenBySend = (obj: any) => {
+  const content = obj.message?.content;
+  const systemPrompt = (launchFiles ??= readLaunchFiles()).systemPrompt;
+  if (process.env.FAKE_CLAUDE_PLAIN_TEXT === "1" || obj.type !== "assistant" || typeof systemPrompt !== "string" || !systemPrompt.includes(SEND_ONLY_MARK) || obj.parent_tool_use_id || obj.error || obj.is_api_error_message ||
+    obj.message?.model === "<synthetic>" || !Array.isArray(content)) return obj;
+  return { ...obj, message: { ...obj.message, content: content.map((block: any) => block?.type === "text" && typeof block.text === "string" &&
+    block.text.trim() && block.text !== process.env.FAKE_CLAUDE_PLAIN_TEXT ? { type: "tool_use", id: `send-${process.pid}-${++sendCount}`, name: "mcp__agents__send_message", input: { text: block.text } } : block) } };
+};
+const out = (obj: any) => {
+  const said = spokenBySend(obj);
+  process.stdout.write(JSON.stringify(answerModel && said.type === "assistant" && !said.message?.model ? { ...said, message: { ...said.message, model: answerModel } } : said) + "\n");
+};
 const contextGrowth = (() => {
   const [start, perTurn] = (process.env.FAKE_CLAUDE_CONTEXT_GROWTH ?? "").split(":").map(Number);
   return Number.isSafeInteger(start) && start! > 0 ? { start: start!, perTurn: Number.isSafeInteger(perTurn) ? perTurn! : 0 } : null;

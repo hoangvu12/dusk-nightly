@@ -22,7 +22,7 @@ export function roomTalkRules(input: { person?: string; dm?: boolean }): string 
     !input.dm && person ? `When you're blocked on ${person} and need them to act, tag them once as @${person}.` : "",
     !input.dm ? `When the answer needs something you don't have (a fact, a date, their part of the work), don't answer with a gap and don't ask the person for it: first @mention the teammate in this chat most likely to know, with the question, and give the full answer once they reply. Ask the person only if no teammate could know.` : "",
     `Speak for your own part. Don't repeat what a teammate already said in the chat or redo work they did or have in hand, and don't list the team's open items unless you were asked to.`,
-    `When a teammate already covered everything you would say, reply with just (pass): it isn't shown.`,
+    `When a teammate already covered everything you would say, send nothing.`,
     `When everyone is asked the same thing and nothing changed for you, one short line in your own words is enough.`,
     `A "[reacted 👍 to …]" line is that person's whole reply to the message it names: 👍 means yes, go ahead, and 👎 means no.`,
   ].filter(Boolean).join(" ");
@@ -44,7 +44,7 @@ export function mentionCueNote(cue: { by: { name: string }; closing: boolean }, 
     return `${by} answered what you handed them, just above. This is your last turn on this request: check their part against what ${who} asked, ` +
       `then give ${who} one short wrap-up of the result and anything still open. Don't hand out new work now; a teammate you @mention won't be woken. ` +
       `If you said you would finish something once they answered, finish it now in that reply. ` +
-      `Only if ${by}'s reply already answers ${who} fully, reply with just (pass).`;
+      `Only if ${by}'s reply already answers ${who} fully, send nothing.`;
   }
   return `${by} @mentioned you just above. Do the part ${by} asked of you, not the whole request again, and don't restate what ${by} or anyone else already said. ` +
     `If ${by} asked you a question or needs your result to finish (to check it, carry on, or give ${who} the full answer), end with @${by} once so they are woken; only when your answer settles everything for ${who} yourself, don't tag anyone.`;
@@ -54,7 +54,7 @@ export function mentionCueNote(cue: { by: { name: string }; closing: boolean }, 
 export function answeredAboveNote(names: readonly string[]): string {
   const others = names.filter(Boolean);
   if (!others.length) return "";
-  return `${nameList(others)} already answered this message just above: add only what's new from your side and don't repeat them. If they covered your part, reply with just (pass).`;
+  return `${nameList(others)} already answered this message just above: add only what's new from your side and don't repeat them. If they covered your part, send nothing.`;
 }
 
 type Edit = { start: number; end: number; text: string };

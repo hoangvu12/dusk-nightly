@@ -291,7 +291,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (DOCUMENT_TOOL_NAMES.has(name)) return callDocumentTool(name, args, context);
   if (ARTIFACT_TOOL_NAMES.has(name)) return callArtifactTool(name, args, context);
   if (name === STATUS_TOOL) return callStatusTool();
-  if (name === SEND_MESSAGE_TOOL) return callSendMessageTool();
+  if (name === SEND_MESSAGE_TOOL) return callSendMessageTool(args, context.client);
   if (name === MESSAGE_THREAD_TOOL) return callMessageThread(args, context);
   if (name === READ_THREAD_TOOL || name === STOP_THREAD_TOOL) return callWorkerThread(name === READ_THREAD_TOOL ? "read" : "stop", args, context);
   if (name === "tool_result_read") {

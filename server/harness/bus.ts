@@ -108,7 +108,8 @@ export class EventBus {
 
   publish(raw: RuntimeEvent) {
     if (raw.type === "turn.progress") {
-      if (!this.status.hides(raw)) this.progress.offer(this.steps.progress(raw));
+      const own = this.status.ownCall(raw);
+      if (own !== null) this.progress.offer(own ?? this.steps.progress(raw));
       return;
     }
     if (raw.type === "item.output") {

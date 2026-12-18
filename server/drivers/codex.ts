@@ -3,7 +3,7 @@ import { codexShellDisabled, GUEST_CONFINED_CODEX_ARGS } from "./codex-guest.ts"
 import { TEAM_TOOLS_FAILED, teamToolsFailed } from "./team-tools.ts";
 import { enabledMcpMounts, mcpStartupTracker, supportsMcpStartup } from "./codex-mcp-startup.ts";
 import { codexMountsOwnMcpOverHttp, codexParallelMcpArgs, type McpApprovalMode, mountMcpServer, OWN_MCP_ENV_FAMILY } from "./codex-mcp-mount.ts";
-import { codexDynamicToolReply, codexStatusThreadParams } from "./codex-status-tool.ts";
+import { codexDynamicToolReply, codexStatusThreadParams } from "./codex-status-tool.ts"; import { harnessClientFromEnv } from "./agents-client.ts";
 import { reportUnsupportedCalls, rolloutMark, type RolloutMark } from "./codex-unsupported-calls.ts";
 // The `codex` CLI headless over its app-server JSON-RPC (NDJSON on stdio): completion is
 // `turn/completed`, approvals arrive as server→client requests, resumeCursor is the codex thread id.
@@ -927,7 +927,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           method === "item/commandExecution/requestApproval" ||
           method === "item/fileChange/requestApproval";
         if (method === "item/tool/call") {
-          send({ jsonrpc: "2.0", id: msg.id, ...codexDynamicToolReply(params) });
+          void codexDynamicToolReply(params, harnessClientFromEnv(turn.integrations?.agents?.env ?? {})).then((reply) => send({ jsonrpc: "2.0", id: msg.id, ...reply }));
           return;
         }
         // An MCP elicitation asks for real input, not permission; unknown server requests fail closed instead of being accepted by Full access.

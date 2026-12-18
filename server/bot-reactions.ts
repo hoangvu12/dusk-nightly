@@ -30,7 +30,7 @@ export function reactAsBot(store: BotReactionStore, input: { botId: string; thre
   const by = botReactor(bot.id);
   if (target.reactions?.some((reaction) => reaction.by === by && reaction.emoji === emoji)) return { ok: true, text: `You had already reacted ${emoji}.` };
   store.setReaction(input.threadId, target.id, by, { emoji, name: bot.name, at: Date.now() });
-  return { ok: true, text: `Reacted ${emoji} to the person's message. Reply in words if it needs a reply, or end with just (pass) if the reaction is enough.` };
+  return { ok: true, text: `Reacted ${emoji} to the person's message.` };
 }
 
 export interface BotReactionContext {
@@ -43,9 +43,9 @@ export interface BotReactionContext {
   readBody: () => Promise<unknown>;
 }
 
-export function createBotReactionRoutes(store: BotReactionStore) {
+export function createBotReactionRoutes(store: BotReactionStore, next: (ctx: BotReactionContext) => Promise<typeof PASS | void>) {
   return async (ctx: BotReactionContext): Promise<typeof PASS | void> => {
-    if (ctx.method !== "POST" || ctx.path !== BOT_REACT_PATH) return PASS;
+    if (ctx.method !== "POST" || ctx.path !== BOT_REACT_PATH) return next(ctx);
     const body = await ctx.readBody().catch(() => null) as Record<string, unknown> | null;
     if (!body || typeof body !== "object") return void ctx.json(ctx.res, 400, { error: "Send a JSON object with an emoji." });
     const outcome = reactAsBot(store, { botId: ctx.botId, threadId: ctx.threadId, emoji: body.emoji, messageId: body.message_id });

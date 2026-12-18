@@ -10,6 +10,7 @@ import { loginLabel, type LoginPlace } from "../shared/logins.ts";
 import { SECRET_RUN_COMMAND } from "./secret-run-command.ts";
 import { isConversational, type ReplyStyle } from "../shared/reply-style.ts";
 import { TALK_HABITS_PROMPT, workHabitsPrompt } from "./reply-habits.ts";
+import { SEND_RULES_PROMPT } from "./send-rules.ts";
 import { characterPrompt, type BotVoice } from "./character.ts";
 import { talkingStylePrompt } from "./talking-style.ts";
 import { generalForPrompt } from "./general-memory.ts";
@@ -95,6 +96,7 @@ export function buildSystemPrompt(
     // ahead of every section that names a tool
     { id: "tool-map", label: "Where facts come from", text: agents ? agentsToolMap(agents.env) : "" },
     { id: "tool-bridge", label: "Tool search", text: agentsToolBridged(agents) ? AGENTS_TOOL_BRIDGE_PROMPT : agents ? AGENTS_TOOL_SEARCH_PROMPT : "" },
+    { id: "send-rules", label: "How replies reach them", text: agents ? SEND_RULES_PROMPT : "" },
     { id: "talking-style", label: "Talking style", text: talkingStylePrompt(opts?.talkingStyle) },
     { id: "reply-style", label: "Reply style", text: replyStylePrompt(opts?.replyStyle) },
     { id: "talk-habits", label: "How to text", text: TALK_HABITS_PROMPT },

@@ -70,7 +70,8 @@ async function main(): Promise<void> {
       signal: controller.signal,
     });
     if (!response.ok) return done();
-    const body = (await response.json().catch(() => null)) as { hookSpecificOutput?: unknown; context?: unknown } | null;
+    const body = (await response.json().catch(() => null)) as { hookSpecificOutput?: unknown; context?: unknown; continue?: unknown } | null;
+    if (body?.continue === false) return done(JSON.stringify({ continue: false }));
     if (body && typeof body === "object" && body.hookSpecificOutput && typeof body.hookSpecificOutput === "object") {
       return done(JSON.stringify({ hookSpecificOutput: body.hookSpecificOutput }));
     }

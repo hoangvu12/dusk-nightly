@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -77,7 +77,7 @@ posixOnly("work digest e2e (every fake engine)", () => {
     };
     instances.echo = {
       driver: "grokAgent",
-      environment: { FAKE_ACP_MODE: "echo-gated" },
+      environment: { FAKE_ACP_MODE: "echo-gated", FAKE_ACP_DUMP: join(home, "echo-dump"), FAKE_ACP_DUMP_PROMPT: "1" },
       config: { cli: fake("fake-acp-cli.ts"), fullAuto: true },
     };
     // the echo fakes repeat the whole prompt, and warm's "You're right" example would read as an
@@ -155,14 +155,11 @@ posixOnly("work digest e2e (every fake engine)", () => {
 
     expect((await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "echo", model: "fake-model" } })).status).toBe(200);
     expect((await api("POST", `/api/bots/${created.id}/messages`, { text: "what did you change?" })).status).toBe(202);
-    await waitFor(async () => {
-      const b = await getBot(created.id);
-      return !b.busy && b.messages.filter((m: Msg) => m.role === "bot" && m.kind === "text" && m.text).length >= 2;
-    }, "the echo engine to reply");
-    const replies: Msg[] = (await getBot(created.id)).messages.filter((m: Msg) => m.role === "bot" && m.kind === "text" && m.text);
-    const echoed = replies.at(-1)!.text!;
-    expect(echoed).toContain("did in an earlier turn");
-    expect(echoed).toContain("retry.ts");
+    const prompts = join(home, "echo-dump.prompts.jsonl");
+    await waitFor(async () => existsSync(prompts) && !(await getBot(created.id)).busy, "the echo engine to take the turn");
+    const replay = JSON.stringify(JSON.parse(readFileSync(prompts, "utf8").trim().split("\n").at(-1)!).prompt);
+    expect(replay).toContain("did in an earlier turn");
+    expect(replay).toContain("retry.ts");
     await removeTempDir(project);
   }, 60_000);
 });

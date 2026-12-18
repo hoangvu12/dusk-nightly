@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from "react";
 
 import type { RuntimeEvent } from "../../shared/runtime-events";
-import { progressKey, STATUS_TOOL, type TurnProgressActivity, type TurnProgressFields } from "../../shared/turn-progress";
+import { progressKey, SEND_MESSAGE_TOOL, STATUS_TOOL, type TurnProgressActivity, type TurnProgressFields } from "../../shared/turn-progress";
 
 export type LiveStatus =
   | ({ activity: TurnProgressActivity } & Omit<TurnProgressFields, "type" | "activity">)
@@ -60,6 +60,7 @@ export function noteTurnEvent(event: RuntimeEvent): void {
       const { activity, tool, file, bytes, itemId, target, detail, quiet, tail, artifact } = event;
       const label = event.label || live.label;
       if (tool === STATUS_TOOL) return put(threadId, { turnId, ended: false, status: live.status, ...(label ? { label } : {}) });
+      if (tool === SEND_MESSAGE_TOOL) return put(threadId, { turnId, ended: false, ...(label ? { label } : {}), status: { activity: "reply" } });
       return put(threadId, { turnId, ended: false, ...(label ? { label } : {}), status: {
         activity, ...(tool ? { tool } : {}), ...(file ? { file } : {}), ...(bytes !== undefined ? { bytes } : {}), ...(itemId ? { itemId } : {}),
         ...(target ? { target } : {}), ...(detail ? { detail } : {}), ...(quiet ? { quiet } : {}), ...(tail?.length ? { tail } : {}),

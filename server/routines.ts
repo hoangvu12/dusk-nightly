@@ -206,7 +206,7 @@ export interface RoutineManagerOptions {
   createTask: (botId: string, title: string, run?: RoutineRun) => { threadId: string } | null;
   /** The chat a run works in instead of a conversation of its own; its reports are its turns there. */
   joinConversation?: (run: RoutineRun) => string | null; /** A turn runs, settles or is queued in this chat. */ chatBusy?: (botId: string, threadId: string) => boolean; /** A chat's transcript for the run context of `routine`, or null where its runs may not read it. */ routineChat?: (routine: Routine, threadId: string) => readonly Message[] | null;
-  createGoalTask?: (groupId: string, title: string) => { threadId: string } | null;
+  createGoalTask?: (groupId: string, title: string) => { threadId: string } | null; speaksBySend?: (event: Pick<RuntimeEvent, "threadId" | "providerInstanceId">) => boolean;
   isResultsThread?: (botId: string, threadId: string) => boolean;
   resolveResultsThread?: (routine: Routine, forceNew: boolean) => { threadId: string; main?: true } | undefined;
   /** The open room a routine made in a room reports to, so it reads that way from the moment it is made. */
@@ -1249,7 +1249,7 @@ export class RoutineManager {
         return cloneRun(run);
       }
       this.waitOrRun(run);
-    } else if (event.type === "item.completed" && event.itemType === "assistant_text") {
+    } else if (event.type === "item.completed" && event.itemType === "assistant_text" && (event.sent || !this.options.speaksBySend?.(event))) {
       run.output = redactSecretsInText(event.text).trim().slice(0, 2_000);
     } else if (event.type === "runtime.error") {
       run.error = redactSecretsInText(withoutEchoedPrompt(event.message)).slice(0, 500);

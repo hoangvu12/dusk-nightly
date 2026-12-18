@@ -102,7 +102,7 @@ function replyLine(a: Assignment, requester: string, parent?: Assignment): strin
   }
   if (a.reply === "poll") return `${requester} reads your reply from its inbox when it asks${close}.`;
   if (a.mode === "notify") {
-    const silent = " It is a notice: take in what it tells you and do what it plainly asks, if anything. If it needs nothing from you, reply exactly (pass) and nothing else.";
+    const silent = " It is a notice: take in what it tells you and do what it plainly asks, if anything. If it needs nothing from you, send nothing.";
     return `${ownership(a, requester, parent)}${silent}`;
   }
   return ownership(a, requester, parent);
