@@ -98,10 +98,13 @@ jobs:
           pnpm lint
           pnpm typecheck
           pnpm check:electron
+          pnpm --filter @duskbot/mobile typecheck
+          pnpm mobile:build
 
   # Upstream's Linux lane (scripts/ci-scope.mjs), every file 4 at a time, in
-  # 16 shards instead of 8: with the 4 other jobs that is the free plan's 20
-  # concurrent jobs, and a shard takes about 5 minutes instead of 10.
+  # 16 shards instead of 8: with the 5 other jobs that is one over the free
+  # plan's 20 concurrent jobs (the last to start waits about 2 minutes for
+  # linux-server's runner), and a shard takes about 5 minutes instead of 10.
   vitest:
     needs: assemble
     if: needs.assemble.outputs.build == 'true'
@@ -254,8 +257,93 @@ jobs:
           path: src/release/duskbot-${{ needs.assemble.outputs.version }}.tgz
           if-no-files-found: error
 
+  # Upstream's release.yml "Android APK builds", signed with our key when the run
+  # publishes and with a throwaway key and a stand-in Firebase file otherwise.
+  # versionCode is the nightly stamp in minutes since 2026-01-01T00:00Z (UTC):
+  # it goes up with every nightly and stays under Android's 2,100,000,000.
+  android:
+    needs: assemble
+    if: needs.assemble.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      code: ${{ steps.build.outputs.code }}
+    env:
+      VERSION: ${{ needs.assemble.outputs.version }}
+      RELEASE: ${{ github.ref == 'refs/heads/main' && inputs.publish != false }}
+      APP_ID: bot.dusk.mobile.nightly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+      - uses: ./tools/.github/actions/assembled-tree
+        with:
+          upstream: ${{ needs.assemble.outputs.upstream }}
+          head: ${{ needs.assemble.outputs.head }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            src/apps/mobile/android/**/*.gradle*
+            src/apps/mobile/android/gradle/wrapper/gradle-wrapper.properties
+      - name: build and sign the APK
+        id: build
+        working-directory: src
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
+        run: |
+          stamp=${VERSION##*.}
+          code=$(( ($(date -u -d "${stamp:0:4}-${stamp:4:2}-${stamp:6:2}T${stamp:8:2}:${stamp:10:2}:00Z" +%s) - $(date -u -d 2026-01-01T00:00:00Z +%s)) / 60 ))
+          export DUSK_ANDROID_VERSION_NAME="$VERSION" DUSK_ANDROID_VERSION_CODE="$code"
+          export DUSK_ANDROID_KEYSTORE="$RUNNER_TEMP/android.keystore" DUSK_ANDROID_GOOGLE_SERVICES="$RUNNER_TEMP/google-services.json"
+          export DUSK_ANDROID_APK_OUT="$RUNNER_TEMP/apk"
+          if [ "$RELEASE" = true ]; then
+            for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD ANDROID_GOOGLE_SERVICES_JSON; do
+              [ -n "${!name}" ] || { echo "::error::the $name secret is not set; a published APK must carry our key and Firebase project"; exit 1; }
+            done
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$DUSK_ANDROID_KEYSTORE"
+            printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON" > "$DUSK_ANDROID_GOOGLE_SERVICES"
+            export DUSK_ANDROID_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" DUSK_ANDROID_KEY_ALIAS="$ANDROID_KEY_ALIAS" DUSK_ANDROID_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
+          else
+            export DUSK_ANDROID_KEYSTORE_PASSWORD="check-$GITHUB_RUN_ID" DUSK_ANDROID_KEY_PASSWORD="check-$GITHUB_RUN_ID" DUSK_ANDROID_KEY_ALIAS=check
+            keytool -genkeypair -keystore "$DUSK_ANDROID_KEYSTORE" -alias check -keyalg RSA -keysize 2048 -validity 2 \
+              -storepass "$DUSK_ANDROID_KEYSTORE_PASSWORD" -keypass "$DUSK_ANDROID_KEY_PASSWORD" -dname "CN=dusk nightly check" > /dev/null
+            cat > "$DUSK_ANDROID_GOOGLE_SERVICES" <<JSON
+          {"project_info":{"project_number":"000000000000","project_id":"dusk-nightly-check","storage_bucket":"dusk-nightly-check.appspot.com"},
+           "client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000000","android_client_info":{"package_name": "$APP_ID"}},
+           "oauth_client":[],"api_key":[{"current_key":"nightly-check"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],
+           "configuration_version":"1"}
+          JSON
+          fi
+          apps/mobile/scripts/build-android-apk.sh || {
+            echo "::warning::the APK build failed once (Maven Central answers runners with 429 now and then); retrying in 60 s"
+            sleep 60
+            apps/mobile/scripts/build-android-apk.sh; }
+          rm -f "$DUSK_ANDROID_KEYSTORE"
+          apk="$DUSK_ANDROID_APK_OUT/DuskBot-Nightly-$VERSION.apk"
+          mv "$DUSK_ANDROID_APK_OUT/dusk-bot-$VERSION.apk" "$apk"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "${tools}aapt2" dump badging "$apk" | grep -q "package: name='$APP_ID' versionCode='$code' versionName='$VERSION'" || {
+            echo "::error::the APK is not $APP_ID $VERSION (code $code)"; exit 1; }
+          for abi in arm64-v8a armeabi-v7a; do
+            unzip -l "$apk" | grep -q "lib/$abi/" || { echo "::error::the APK has no $abi libraries"; exit 1; }
+          done
+          (cd "$DUSK_ANDROID_APK_OUT" && sha256sum "${apk##*/}" > "${apk##*/}.sha256")
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android
+          path: ${{ runner.temp }}/apk/DuskBot-Nightly-*
+          if-no-files-found: error
+
   publish:
-    needs: [assemble, static, vitest, node-tests, windows, linux-server]
+    needs: [assemble, static, vitest, node-tests, windows, linux-server, android]
     if: github.ref == 'refs/heads/main' && inputs.publish != false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -279,13 +367,16 @@ jobs:
       - name: release
         env:
           DUSK_RELEASE_SIGNING_KEY: ${{ secrets.DUSK_RELEASE_SIGNING_KEY }}
+          ANDROID_CODE: ${{ needs.android.outputs.code }}
         run: |
           cp src/LICENSE dist/LICENSE
-          (cd dist && sha256sum DuskBot-* duskbot-* > SHA256SUMS)
+          (cd dist && sha256sum $(ls DuskBot-* duskbot-* | grep -v '[.]sha256$') > SHA256SUMS)
           node --input-type=module -e '
             import { readFileSync, writeFileSync } from "node:fs";
             import { releaseManifest } from "./src/scripts/release-manifest.ts";
-            const manifest = releaseManifest(readFileSync("dist/SHA256SUMS", "utf8"), process.env.VERSION, process.env.DUSK_RELEASE_SIGNING_KEY);
+            const { VERSION, ANDROID_CODE, GITHUB_REPOSITORY } = process.env;
+            const android = { version: VERSION, code: Number(ANDROID_CODE), url: `https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/DuskBot-Nightly-${VERSION}.apk` };
+            const manifest = releaseManifest(readFileSync("dist/SHA256SUMS", "utf8"), VERSION, process.env.DUSK_RELEASE_SIGNING_KEY, Date.now(), { android });
             writeFileSync("dist/latest.json", `${JSON.stringify(manifest, null, 2)}\n`);'
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "dusk nightly $VERSION" --notes-file source/report.md --prerelease --latest=false \
