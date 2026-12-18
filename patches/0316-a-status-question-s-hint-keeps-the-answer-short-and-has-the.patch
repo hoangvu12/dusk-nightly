@@ -1,0 +1,54 @@
+From 0108a3c76dc874a6706d4df7fde537ee029aad08 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 13:07:27 +0000
+Subject: [PATCH] A status question's hint keeps the answer short and has the
+ bot check with one tool call anything that can have changed since, instead of
+ answering from the chat without tools
+
+---
+ docs/verification/openai-tools.md | 4 ++--
+ server/habit-reminder.test.ts     | 2 ++
+ server/habit-reminder.ts          | 2 +-
+ 3 files changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/docs/verification/openai-tools.md b/docs/verification/openai-tools.md
+index 93dc58dc2d2a14ba86c25c605cbd8d2506baff48..a44751176e57a541a23202af241907d2aaf9b096 100644
+--- a/docs/verification/openai-tools.md
++++ b/docs/verification/openai-tools.md
+@@ -250,8 +250,8 @@ request small and its start unchanged for the provider's prefix cache:
+   turns (`withoutTurnHints`).
+ - **Status questions** (`asksAboutChat` in `server/habit-reminder.ts`): a short
+   yes/no or status question with no request in it ("ur done with the orders
+-  right") gets a hint to answer from the chat when it already holds the answer,
+-  and its reply may recap earlier turns' work without the claim checks sending
++  right") gets a hint to answer in a line or two, checking first with one tool
++  call anything that can have changed since, and its reply may recap earlier turns' work without the claim checks sending
+   the model back to redo it.
+ 
+ ```sh
+diff --git a/server/habit-reminder.test.ts b/server/habit-reminder.test.ts
+index a599e0f0a8f236ec763288b845839f7e957543c3..e000e26139163f7b56c8de8a07403a7ad4d65831 100644
+--- a/server/habit-reminder.test.ts
++++ b/server/habit-reminder.test.ts
+@@ -49,6 +49,8 @@ describe("habit reminder", () => {
+       expect(asksAboutChat(text), text).toBe(false);
+     }
+     expect(habitReminder(3, "did you post it?")).toBe(` ${QUICK_QUESTION_HINT}`);
++    expect(habitReminder(3, "is it done?")).not.toMatch(/without tools/);
++    expect(habitReminder(3, "is it done?")).toContain("can have changed since (a job, a teammate, a send, a routine), check that with one tool call first");
+     expect(habitReminder(25, "post it")).toBe(` ${HABIT_REMINDER}`);
+     expect(QUICK_QUESTION_HINT).not.toMatch(/\n|\u2014/);
+   });
+diff --git a/server/habit-reminder.ts b/server/habit-reminder.ts
+index 28e5d1f9aed428925ad982fc08b26a9317673b01..c83f73789e2de2a01ca6a5bcc6498603dec168a7 100644
+--- a/server/habit-reminder.ts
++++ b/server/habit-reminder.ts
+@@ -22,7 +22,7 @@ export function venting(text: string): boolean {
+   return line.length > 0 && line.length <= 400 && FEELING.test(line) && !ASKS.test(line);
+ }
+ 
+-export const QUICK_QUESTION_HINT = "This is a quick question about this chat: when the chat above already holds the answer, answer it in a line or two without tools; use a tool only to check what the chat does not show.";
++export const QUICK_QUESTION_HINT = "This is a quick question about this chat: keep the answer to a line or two. When it depends on something that can have changed since (a job, a teammate, a send, a routine), check that with one tool call first.";
+ 
+ const REQUEST = /\b(?:can|could|would|will|wanna|want to) (?:you|u|ya)\b|\b(?:please|pls|plz)\b|^(?:go|do|make|send|post|write|check|look|find|search|run|start|stop|fix|set|add|remove|delete|cancel|book|buy|draft|create|update|show|tell|give|get|open|read|pull|schedule|remind|redo|retry|continue|keep)\b/i;
+ const FILLER = "(?:(?:yeah|yes|yep|ok(?:ay)?|so|and|but|wait|hey|like|um+|hmm+|oh|btw|also)[\\s,]+)*";

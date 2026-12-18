@@ -1,0 +1,188 @@
+From 6fe502b47a9e993a359baa380f6065babb71e372 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 13:18:38 +0000
+Subject: [PATCH] New bot defaults set on one device reach every device on the
+ same Home, so bots made there in the app or by a bot start on them too: Home
+ shares them like the person's connectors, each device keeping its own default
+ model, working folder and browser profile, and config.set-new-bot-defaults
+ tells the bot what its change covers
+
+---
+ server/action-catalog/action.ts |  3 +++
+ server/action-catalog/keys.ts   |  3 ++-
+ server/home.e2e.test.ts         |  9 +++++++++
+ server/home/docs.ts             | 16 +++++++++++++++-
+ server/host/dusk-actions.ts     |  2 +-
+ server/index.ts                 |  2 +-
+ server/new-bot-defaults.ts      | 15 +++++++++++++++
+ 7 files changed, 46 insertions(+), 4 deletions(-)
+
+diff --git a/server/action-catalog/action.ts b/server/action-catalog/action.ts
+index e87deec4655d152e548f64736ecf0ab141bc83f5..a093c36c992d3fe980aa375a65545a5bc108feb7 100644
+--- a/server/action-catalog/action.ts
++++ b/server/action-catalog/action.ts
+@@ -18,6 +18,7 @@ export interface Action {
+   asksFirst(input: Record<string, unknown>): boolean;
+   personOnly: { doneIn: string } | null;
+   otherDevice: boolean;
++  done: string | null;
+ }
+ 
+ interface Options {
+@@ -27,6 +28,7 @@ interface Options {
+   query?: readonly string[];
+   body?: "base64-field";
+   asksOnlyWhen?: (input: Record<string, unknown>) => boolean;
++  done?: string;
+ }
+ 
+ const KEY_TYPED_BY_PERSON = "A key is typed by the person, in Settings, never sent by a bot.";
+@@ -52,6 +54,7 @@ export function action(id: string, route: `${Method} /api/${string}`, title: str
+     asksFirst: (input) => risk === "approval" && (options.asksOnlyWhen?.(input) ?? true),
+     personOnly: options.personOnly ? { doneIn: options.personOnly } : null,
+     otherDevice: options.otherDevice ?? false,
++    done: options.done ?? null,
+   };
+ }
+ 
+diff --git a/server/action-catalog/keys.ts b/server/action-catalog/keys.ts
+index 07de5d2acd41699c52191ab23de8bcd7d49eff6c..d880e31cab89cf1b9779bf483959f8f946a5fa07 100644
+--- a/server/action-catalog/keys.ts
++++ b/server/action-catalog/keys.ts
+@@ -34,7 +34,8 @@ export const KEYS: readonly Action[] = [
+   action("provider.connect-key", "POST /api/model-providers/connect", "Connect a provider with an API key", { provider: z.string(), key: z.string(), fields: z.unknown().optional(), models: z.unknown().optional(), displayName: z.string().optional() }, { risk: "approval", personOnly: "Settings → Models → Connect" }),
+   action("provider.connect", "POST /api/model-providers/connect", "Connect a local or keyless provider", { provider: z.string(), fields: z.unknown().optional(), models: z.unknown().optional(), displayName: z.string().optional() }, { risk: "everyday" }),
+   action("engine.add-openai-compat", "POST /api/instances/openai-compat", "Add an OpenAI-compatible server", { displayName: z.string(), url: z.string(), key: z.string(), models: z.unknown().optional() }, { risk: "approval", personOnly: "Settings → Models → OpenAI-compatible servers" }),
+-  action("config.set-new-bot-defaults", "PATCH /api/config", "Set the default model for new bots", { defaultModelSelection: z.unknown().optional(), newBotDefaults: z.unknown().optional() }, { risk: "everyday" }),
++  action("config.set-new-bot-defaults", "PATCH /api/config", "Set what new bots start with (model, computer and the rest of New bot)", { defaultModelSelection: z.unknown().optional(), newBotDefaults: z.unknown().optional() }, { risk: "everyday",
++    done: "A bot made from now on in the app starts with all of these; one a bot makes takes only the model, the computer and whether auto may start its cloud computer. Every other device on the same Home takes them within seconds and keeps its own model, working folder and browser profile. Bots that already exist keep their own settings: change those bot by bot." }),
+   action("config.set-automatic-recovery", "PATCH /api/config", "Set the automatic recovery backup engine", { automaticRecovery: z.unknown() }, { risk: "everyday" }),
+   action("config.get", "GET /api/config", "See settings and which keys are set", {}, { risk: "everyday" }),
+   action("config.set-key", "PATCH /api/config", "Save or replace a key", SECRET_KEYS, { risk: "approval", personOnly: "Settings → Models → API keys" }),
+diff --git a/server/home.e2e.test.ts b/server/home.e2e.test.ts
+index 94cdf9486d4e1843867990d7cf85445479672da2..95bc63591ec491ae347bfc629c9f5c3ca2b0526b 100644
+--- a/server/home.e2e.test.ts
++++ b/server/home.e2e.test.ts
+@@ -51,6 +51,7 @@ const sidebarOrder = (server: LinkedServer) => api<{ prefs: Record<string, { val
+ const appLabels = (server: LinkedServer) => api<{ accounts: Array<{ label: string }> }>(server, "/api/app-tokens").then((answer) => answer.body.accounts.map((account) => account.label));
+ const composioMode =(server: LinkedServer) => api(server, "/api/config").then((answer) => answer.body.composio?.mode);
+ const threadLimit =(server: LinkedServer) => api(server, "/api/config").then((answer) => answer.body.threads?.maxConcurrentPerBot);
++const newBotComputer = (server: LinkedServer) => api(server, "/api/bot-defaults").then((answer) => answer.body.defaults?.profile?.computer);
+ const addLogin = (server: LinkedServer, username: string, password: string) =>
+   api(server, "/api/logins", { method: "POST", body: { site: "example.com", username, password, bots: "all" } });
+ async function deleteLogin(server: LinkedServer, username: string): Promise<number> {
+@@ -127,6 +128,14 @@ describe("Home and shared settings", () => {
+     expect(await loginNames(serverA)).toEqual(["owner"]);
+   }, 60_000);
+ 
++  it("starts a new bot on another Device on the New bot defaults set on one", async () => {
++    expect((await api(desktopD, "/api/config", { method: "PATCH", body: { newBotDefaults: { profile: { computer: "off" }, memory: {}, skills: [], routines: [] } } })).status).toBe(200);
++    expect(await within(() => newBotComputer(laptopC), (computer) => computer === "off")).toBe("off");
++    const made = await api<{ bot: { computer?: string } }>(laptopC, "/api/bots", { method: "POST", body: { name: "Porter" } });
++    expect(made.status).toBe(201);
++    expect(made.body.bot.computer).toBe("off");
++  }, 60_000);
++
+   it("uses a Composio key saved on one Device on every other, never in plain text there, and drops it everywhere when cleared", async () => {
+     await desktopD.stop();
+     const file = join(desktopD.dataDir, "config.json");
+diff --git a/server/home/docs.ts b/server/home/docs.ts
+index 0105f947755420f1136753eeeba647d0ac5ce129..f529e713122c9b49181bbb5ea06968fdd95a363a 100644
+--- a/server/home/docs.ts
++++ b/server/home/docs.ts
+@@ -5,8 +5,10 @@ import { z } from "zod";
+ 
+ import type { TokenApps } from "../app-tokens/service.ts";
+ import type { TokenAccount } from "../app-tokens/store.ts";
++import type { AppConfig } from "../config.ts";
+ import type { ConnectorSync } from "../connector-sync.ts";
+ import { LOGINS_FILE, type LoginStore } from "../login-store.ts";
++import { newBotDefaultsSchema, sharedNewBotDefaults, withSharedNewBotDefaults, type NewBotDefaults } from "../new-bot-defaults.ts";
+ import { SAVED_SECRETS_FILE, type SavedSecretStore } from "../saved-secrets.ts";
+ 
+ export type AgreedVersions = Record<string, string>;
+@@ -82,6 +84,7 @@ export interface SharedDocsDeps {
+   logins: Pick<LoginStore, "exportAll" | "importAll" | "clearHere">;
+   connectors: Pick<ConnectorSync, "list" | "definition" | "put" | "remove">;
+   tokenApps: Pick<TokenApps, "store" | "keep" | "remove">;
++  newBotDefaults: { here(): Pick<AppConfig, "newBotDefaults" | "defaultModelSelection">; save(value: NewBotDefaults): void };
+   now?(): number;
+ }
+ 
+@@ -153,5 +156,16 @@ export function sharedDocs(deps: SharedDocsDeps): SharedDoc[] {
+     ...keyed(tokenAccounts.parse, (file) => file.accounts.map((account) => [account.id, account] as [string, typeof account]), (_, kept) => ({ accounts: kept.map(([, account]) => account) }), byConnect),
+   };
+ 
+-  return [vault, logins, connectors, appTokens];
++  const sharedDefaults = (value: unknown) => (value === null ? null : newBotDefaultsSchema.parse(value));
++  const newBotDefaults = plain({
++    name: "newBotDefaults",
++    read: () => sharedNewBotDefaults(deps.newBotDefaults.here().newBotDefaults),
++    write(value) {
++      if (same(newBotDefaults.read(), value)) return;
++      deps.newBotDefaults.save(withSharedNewBotDefaults(sharedDefaults(value), deps.newBotDefaults.here()));
++    },
++    ...keyed(sharedDefaults, (value) => (value ? [["newBotDefaults", value] as [string, NewBotDefaults]] : []), (_, kept) => kept[0]?.[1] ?? null, byValue),
++  });
++
++  return [vault, logins, connectors, appTokens, newBotDefaults];
+ }
+diff --git a/server/host/dusk-actions.ts b/server/host/dusk-actions.ts
+index dfb13810124d0333f27418199720bab1279d8bdd..a52564276dc6a9f86cb1ec4c46f5626c46b86f91 100644
+--- a/server/host/dusk-actions.ts
++++ b/server/host/dusk-actions.ts
+@@ -92,7 +92,7 @@ export function createDuskActions(deps: DuskActionsDeps) {
+       const answer = await deps.answer(acting.auth, routeCall(action, input.data, device?.id));
+       if (answer.status < 200 || answer.status >= 300) return ctx.json(ctx.res, answer.status, { error: `${action.title}: ${errorOf(answer)}` });
+       if (writes) deps.decided({ threadId: ctx.threadId, botId: ctx.bot.id, botName: ctx.bot.name, tool: "dusk_action", summary: `${action.title}: ${change.replace(/\n/g, "; ")}`, asked });
+-      return ctx.json(ctx.res, 200, { text: `${action.title}: done.\n${answerText(answer)}` });
++      return ctx.json(ctx.res, 200, { text: `${action.title}: done.${action.done ? ` ${action.done}` : ""}\n${answerText(answer)}` });
+     },
+   };
+ }
+diff --git a/server/index.ts b/server/index.ts
+index 34c95151be6eb79f1f73328d797d784db916e43c..018e9f46d3d06821d4c13078f3d2a3d892763995 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -13648,7 +13648,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+   place: { id: ENVIRONMENT_ID, label: (process.env.DUSK_ENVIRONMENT_LABEL?.trim() || hostname()).slice(0, 120).trim() || "dusk bot" },
+   // the desktop brings the person's other places level at once
+   changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });
+-settingsSyncRef = settingsSync; const computers = startComputers({ dataDir: DATA_DIR, homeStore: savedSecrets, home: homeVaults, store, language: appLanguage, botChanged: (bot) => broadcast({ kind: "bot", bot: wireBot(bot) }) }); home = startHome({ dataDir: DATA_DIR, link: deviceLink, tookOver: (previous) => homeSettings.takeOver(previous), docs: [...sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, connectors: connectorSync, tokenApps }), computers.doc] }); homeVaults.serve(deviceLink, home.state); const homeSettings = startAppSettings({ dataDir: DATA_DIR, link: deviceLink, home: home.home }); void homeSettings.read().then((view) => { if (view.available) pinMcpListsOnce(DATA_DIR, () => mcpListsToPin(store.bots, cfg.mcpServers, claudeCodePool(), runsClaudeCode), (botId, mcpServers) => store.patchBot(botId, { mcpServers })); }); const sidebarOnHome = startSidebarOnHome({ link: deviceLink, home: homeVaults, state: home.state, store, teamComputers, settings: settingsSync, indexedSections: () => deviceBots.index.lastRead()?.sections ?? null }); ROUTES.push(computers.routes, home.routes, homeSettings.routes, createSidebarSectionRoutes({ store, teamComputers, onHome: sidebarOnHome, maxBots: MAX_WORKSPACE_BOTS, assertTeamComputerChangeIdle: prepareTeamComputerChange, wireBot })); serveIndexOnHome({ dataDir: DATA_DIR, link: deviceLink, isHome: () => indexHome(deviceLink, home!.home()) === deviceLink.id, homeChosenAt: () => home!.chosenAt(), store }); shareComposioKey({ vault, cfg, dataDir: DATA_DIR, forgetHere: () => postDesktopPrivateMessage({ type: "duskbot:composio-key-cleared" }) });
++settingsSyncRef = settingsSync; const computers = startComputers({ dataDir: DATA_DIR, homeStore: savedSecrets, home: homeVaults, store, language: appLanguage, botChanged: (bot) => broadcast({ kind: "bot", bot: wireBot(bot) }) }); home = startHome({ dataDir: DATA_DIR, link: deviceLink, tookOver: (previous) => homeSettings.takeOver(previous), docs: [...sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, connectors: connectorSync, tokenApps, newBotDefaults: { here: () => cfg, save: (value) => { saveConfig({ newBotDefaults: value }); Object.assign(cfg, loadConfig()); } } }), computers.doc] }); homeVaults.serve(deviceLink, home.state); const homeSettings = startAppSettings({ dataDir: DATA_DIR, link: deviceLink, home: home.home }); void homeSettings.read().then((view) => { if (view.available) pinMcpListsOnce(DATA_DIR, () => mcpListsToPin(store.bots, cfg.mcpServers, claudeCodePool(), runsClaudeCode), (botId, mcpServers) => store.patchBot(botId, { mcpServers })); }); const sidebarOnHome = startSidebarOnHome({ link: deviceLink, home: homeVaults, state: home.state, store, teamComputers, settings: settingsSync, indexedSections: () => deviceBots.index.lastRead()?.sections ?? null }); ROUTES.push(computers.routes, home.routes, homeSettings.routes, createSidebarSectionRoutes({ store, teamComputers, onHome: sidebarOnHome, maxBots: MAX_WORKSPACE_BOTS, assertTeamComputerChangeIdle: prepareTeamComputerChange, wireBot })); serveIndexOnHome({ dataDir: DATA_DIR, link: deviceLink, isHome: () => indexHome(deviceLink, home!.home()) === deviceLink.id, homeChosenAt: () => home!.chosenAt(), store }); shareComposioKey({ vault, cfg, dataDir: DATA_DIR, forgetHere: () => postDesktopPrivateMessage({ type: "duskbot:composio-key-cleared" }) });
+ const appSettings = createAppSettings({ sync: () => (CLOUD_TEAM ? null : settingsSync), changed: () => broadcast({ kind: "ui-prefs" }),
+   refusal: ownerControl }); const answerAs = createAnswerAs(PORT); const duskManage = createDuskManage({ bot: (id) => store.bot(id) ?? undefined, bots: () => store.bots, botsElsewhere: () => deviceBots.botsElsewhere(), readAsOwner: (path) => answerAs.answer(OWNER, { method: "GET", path }), config: () => cfg as unknown as Record<string, unknown>,
+     engines: async () => selectableInstances(await registry.describe()) });
+diff --git a/server/new-bot-defaults.ts b/server/new-bot-defaults.ts
+index f49c8185985ec9006e04c71a1b272c0bd5ef0d44..dfca60907009d64d30efa9ce55316a9d7ea05a03 100644
+--- a/server/new-bot-defaults.ts
++++ b/server/new-bot-defaults.ts
+@@ -5,6 +5,7 @@ import { isModelVariant } from "./contracts.ts";
+ import { normalizeCronSchedule } from "../shared/routine-schedule.ts";
+ import { parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
+ import type { TeamSetupFields } from "../shared/team-setup.ts";
++import type { AppConfig } from "./config.ts";
+ 
+ const strings = (max: number, length: number) => z.array(z.string().max(length)).max(max);
+ const clock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+@@ -111,6 +112,20 @@ export const newBotDefaultsSchema = z.object({
+ 
+ export type NewBotDefaults = z.infer<typeof newBotDefaultsSchema>;
+ 
++const ONE_COMPUTER_FIELDS: readonly string[] = ["modelSelection", "cwd", "browserProfile"];
++const profileFields = (profile: NewBotDefaults["profile"] | undefined, oneComputer: boolean) =>
++  Object.fromEntries(Object.entries(profile ?? {}).filter(([key]) => ONE_COMPUTER_FIELDS.includes(key) === oneComputer));
++
++export function sharedNewBotDefaults(saved: NewBotDefaults | undefined): NewBotDefaults | null {
++  const shared = newBotDefaultsSchema.parse({ ...saved, profile: profileFields(saved?.profile, false) });
++  return JSON.stringify(shared) === JSON.stringify(newBotDefaultsSchema.parse({})) ? null : shared;
++}
++
++export function withSharedNewBotDefaults(shared: NewBotDefaults | null, here: Pick<AppConfig, "newBotDefaults" | "defaultModelSelection">): NewBotDefaults {
++  const own = { ...(here.defaultModelSelection ? { modelSelection: here.defaultModelSelection } : {}), ...profileFields(here.newBotDefaults?.profile, true) };
++  return newBotDefaultsSchema.parse({ ...shared, profile: { ...shared?.profile, ...own } });
++}
++
+ export function botMadeDefaults(saved: NewBotDefaults | undefined): Pick<TeamSetupFields, "computer" | "autoStartVps"> {
+   const { computer, autoStartVps } = saved?.profile ?? {};
+   return { ...(computer ? { computer } : {}), ...(autoStartVps === undefined ? {} : { autoStartVps }) };

@@ -1,0 +1,49 @@
+From cd7f1629feb98aa823433e3b0b1f629504836d0e Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 11:31:55 +0000
+Subject: [PATCH] A failed reply's row keeps keys and tokens in the engine's
+ words redacted, so phones and every app showing the stored cause never see
+ them
+
+---
+ server/failed-turn-row.test.ts | 5 +++++
+ shared/failed-turn.ts          | 3 ++-
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/server/failed-turn-row.test.ts b/server/failed-turn-row.test.ts
+index 3952370ae6c0bdc811fdff8bfc29b0f27c3a106b..7f26085bce504d51f5ea27c996cc44ced42c3b8d 100644
+--- a/server/failed-turn-row.test.ts
++++ b/server/failed-turn-row.test.ts
+@@ -35,6 +35,11 @@ describe("a failed reply's row", () => {
+     expect(lines[0]).toContain("[email]");
+   });
+ 
++  it("keeps a key the provider's words carry out of the row every app reads", () => {
++    const tool = failedTurnRow("401 Unauthorized: invalid x-api-key sk-ant-api03-abcdefghijklmnopqrstuvwx (Authorization: Bearer abcdef123456ghijkl)", {}, () => {});
++    expect(failedTurnCause(tool.name)).toBe("401 Unauthorized: invalid x-api-key «redacted 37 chars» (Authorization: Bearer «redacted 18 chars»)");
++  });
++
+   it("carries Google's verify page in its own field, and never logs a link's query", () => {
+     const lines: string[] = [];
+     const cause = `Please verify your account: https://accounts.google.com/signin/continue?sarp=1&authuser=ada%40example.test ${"x".repeat(700)}`;
+diff --git a/shared/failed-turn.ts b/shared/failed-turn.ts
+index 1efb86d12a43e5ecb65c5cfa161be48a781f0fa2..8755f71d1f682d04192e5605cdd3d1efec09c4d2 100644
+--- a/shared/failed-turn.ts
++++ b/shared/failed-turn.ts
+@@ -5,6 +5,7 @@
+ import { plainComputerFailure } from "./computer-unreachable.ts";
+ import type { PlaceRow } from "./place-view.ts";
+ import { shortenHomePaths } from "./raw-detail.ts";
++import { redactSecretsInText } from "./redact.ts";
+ 
+ const MARKER = "error:";
+ 
+@@ -98,7 +99,7 @@ export function failedTurnTool(
+   cause: string,
+   flags: { setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; place?: PlaceRow; limitResetsAt?: number; partial?: boolean; owned?: boolean; reason?: FailedReplyReason; blocker?: BrowserBlocker; errorRef?: string; verifyUrl?: string } = {},
+ ): FailedTurnTool {
+-  const clean = shortenHomePaths(plainComputerFailure(withoutEchoedPrompt(cause)));
++  const clean = shortenHomePaths(plainComputerFailure(redactSecretsInText(withoutEchoedPrompt(cause))));
+   const words = clean.length > FAILED_TURN_MAX_CHARS ? `${clean.slice(0, FAILED_TURN_MAX_CHARS - 1)}…` : clean;
+   return {
+     name: `${MARKER} ${words}`,

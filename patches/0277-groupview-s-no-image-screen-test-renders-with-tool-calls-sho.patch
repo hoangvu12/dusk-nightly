@@ -1,0 +1,23 @@
+From ee911068759e5ab05faf57f26085923bf8621a9f Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:29:40 +0000
+Subject: [PATCH] GroupView's no-image screen test renders with tool calls
+ shown, so it fails when a screen message without an image is drawn
+
+---
+ src/components/GroupView.screen-and-place.test.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/components/GroupView.screen-and-place.test.ts b/src/components/GroupView.screen-and-place.test.ts
+index ef9c82a5fa516189eed6516ece1565c5a572d55e..0585e6b69a7eb5989c5f67785c832e19ec0975e4 100644
+--- a/src/components/GroupView.screen-and-place.test.ts
++++ b/src/components/GroupView.screen-and-place.test.ts
+@@ -74,7 +74,7 @@ describe("GroupView: computer/browser session visibility", () => {
+   it("drops a screen message with no image, same as ChatView", () => {
+     const markup = render([bot()], group({
+       messages: [{ id: "shot", role: "bot", kind: "screen", at: 1, from: { botId: "aleta", name: "Aleta", color: "green" } }] as Message[],
+-    }));
++    }), TOOL_CALLS_SHOWN);
+     expect(markup).not.toContain("/messages/shot/image");
+   });
+ 

@@ -1,0 +1,38 @@
+From 018af5cfd0b5639ea485c7af87ebbc4f0c0979bf Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 13:05:36 +0000
+Subject: [PATCH] A turn that failed after writing some text sends no
+ "finished" push; its failure is reported on its own
+
+---
+ server/done-notice.test.ts | 4 ++++
+ server/done-notice.ts      | 1 +
+ 2 files changed, 5 insertions(+)
+
+diff --git a/server/done-notice.test.ts b/server/done-notice.test.ts
+index e84abfe77b68b166f1209917fc0e5a94dc53c59a..7cb8afdcac152a2107599fdcaf8ab290dd6aa678 100644
+--- a/server/done-notice.test.ts
++++ b/server/done-notice.test.ts
+@@ -45,6 +45,10 @@ describe("when a turn's end is news", () => {
+     expect(done.owes("t")).toBe(false);
+   });
+ 
++  it("sends no done for a turn that failed after writing some text: its failure is reported on its own", () => {
++    expect(notice().atTurnEnd(turn({ ok: false }))).toBe("quiet");
++  });
++
+   it("holds the done of a turn the person's queued message continues", () => {
+     expect(notice({ queued: new Set(["t"]) }).atTurnEnd(turn())).toBe("hold");
+   });
+diff --git a/server/done-notice.ts b/server/done-notice.ts
+index 7c8e4fdeb735b95048554ae894c1525dd0b9b320..f40d62a03aff5ff4fe791cc137c2fd86b008f3ef 100644
+--- a/server/done-notice.ts
++++ b/server/done-notice.ts
+@@ -25,6 +25,7 @@ export function createDoneNotice(deps: DoneNoticeDeps) {
+         return "hold";
+       }
+       if (turn.review) return owed.delete(turn.threadId) && turn.ok ? "notify" : "quiet";
++      if (!turn.ok) return "quiet";
+       return deps.queuedFollowUp(turn.botId, turn.threadId) ? "hold" : "notify";
+     },
+     /** A new person turn replaces whatever the last job owed: a hand-off that was stopped never pings later. */

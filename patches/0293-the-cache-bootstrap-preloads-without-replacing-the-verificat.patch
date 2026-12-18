@@ -1,0 +1,43 @@
+From 3a444fe56aa2210316224332f1d4ec0770d3e873 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 11:25:05 +0000
+Subject: [PATCH] The cache bootstrap preloads without replacing the
+ verification server entry point
+
+---
+ scripts/control-dusk.ts          | 3 ++-
+ scripts/desktop-server-entry.mjs | 7 +------
+ 2 files changed, 3 insertions(+), 7 deletions(-)
+
+diff --git a/scripts/control-dusk.ts b/scripts/control-dusk.ts
+index 8d4fb90d57b5151eb78fc7f0186e056ca3e12c41..b96911ba3548b774bb681c2b2104af667bcd4bee 100644
+--- a/scripts/control-dusk.ts
++++ b/scripts/control-dusk.ts
+@@ -299,7 +299,8 @@ export function verificationServerArgs(childEnv: NodeJS.ProcessEnv): string[] {
+     ...(childEnv.DUSK_TEST_VPS_IDLE_CLOCK === "1" ? hook("vps-idle-clock-hooks.mjs") : []),
+     ...(childEnv.DUSK_TEST_LOCAL_BROWSER_GUARD === "1" ? hook("local-browser-guard.mjs") : []),
+     ...(childEnv.DUSK_E2B_API_URL ? hook("e2b-endpoint-hooks.mjs") : []),
+-    ...(childEnv.DUSK_SERVER_COMPILE_CACHE ? [join(ROOT, "scripts", "desktop-server-entry.mjs"), "--test-server"] : [join(ROOT, "server", "index.ts")]),
++    ...(childEnv.DUSK_SERVER_COMPILE_CACHE ? ["--import", new URL("./desktop-server-entry.mjs?preload", import.meta.url).href] : []),
++    join(ROOT, "server", "index.ts"),
+   ];
+ }
+ 
+diff --git a/scripts/desktop-server-entry.mjs b/scripts/desktop-server-entry.mjs
+index e56ddb8102e1e5f5ff8e659389b37996cc15f81b..2c89f9f96d6a700830c6964acab380d35c49f282 100644
+--- a/scripts/desktop-server-entry.mjs
++++ b/scripts/desktop-server-entry.mjs
+@@ -20,12 +20,7 @@ if (cacheRoot) {
+   }
+ }
+ 
+-if (process.argv[2] === "--test-server") {
+-  await import("../server/index.ts");
+-  if (enabled) module.flushCompileCache();
+-} else {
+-  await import("./index.js");
+-}
++if (!import.meta.url.endsWith("?preload")) await import("./index.js");
+ 
+ // Node writes new entries when the process exits normally; a crash or a
+ // Windows kill skips that, so write them once the server is up. Then drop

@@ -1,0 +1,175 @@
+From 76bb3fd513f25c1f06778e839bb5287b3e61eb85 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 13:16:15 +0000
+Subject: [PATCH] A reply's "Not confirmed" mark reads a turn's calls as the
+ in-turn claim check does: saving to memory, an automation, a room post, a
+ message or a hand-off backs what the reply says, a read or a todo list backs
+ nothing, and a created automation is read as scheduling, not a saved file
+
+---
+ server/claim-check.ts               |  2 +-
+ server/host/action-receipts.test.ts | 40 ++++++++++++++++++++++++-----
+ server/host/action-receipts.ts      | 39 ++++++++++++++++------------
+ 3 files changed, 58 insertions(+), 23 deletions(-)
+
+diff --git a/server/claim-check.ts b/server/claim-check.ts
+index 7e9c43f82240bc3205b24d74b3b7560aab85de12..f08e2c218787280de160ec746df7761a1408579f 100644
+--- a/server/claim-check.ts
++++ b/server/claim-check.ts
+@@ -35,7 +35,7 @@ const NOT_A_CLAIM = /\b(?:not|never|no|nothing|haven['’]?t|hasn['’]?t|didn['
+ /** "Sent you the summary above" is this chat's own reply, not an outside send. */
+ const TO_THIS_CHAT = /\b(?:sent|messaged|shared|posted|replied)\s+(?:to\s+)?you\b|\b(?:above|below|here)\b/i;
+ /** "Created a reminder" is scheduling, not saving. */
+-const LATER_WORK = /\b(?:reminders?|routines?|automations?|triggers?|watch(?:er)?|alerts?|check-?ins?|schedules?)\b/i;
++export const LATER_WORK = /\b(?:reminders?|routines?|automations?|triggers?|watch(?:er)?|alerts?|check-?ins?|schedules?)\b/i;
+ /** "the time when this message was sent" says when, not that the bot did it; the clause goes, the rest still counts. */
+ const WHEN_CLAUSE = /\bwhen\s+(?:[\w'’-]+\s+){0,3}(?:was|were)\s+(?:just\s+|already\s+)?[\w-]+/gi;
+ const QUOTED = /```[\s\S]*?```|`[^`\n]*`|"[^"\n]*"|“[^”\n]*”|^>.*$/gm;
+diff --git a/server/host/action-receipts.test.ts b/server/host/action-receipts.test.ts
+index fec263d78292335cad59eb616b81a4f411184612..4685b237b3a6360528162003653e8655bc0b62ec 100644
+--- a/server/host/action-receipts.test.ts
++++ b/server/host/action-receipts.test.ts
+@@ -45,12 +45,12 @@ describe("claimedActions", () => {
+ 
+ describe("evidence", () => {
+   it("reads what a tool call did from its title and command", () => {
+-    expect(toolEvidence("agent_browser_click", undefined)).toBe("browser");
+-    expect(toolEvidence("Bash", "curl -L -o report.pdf https://example.com/r.pdf")).toBe("download");
+-    expect(toolEvidence("Bash", "echo hi > notes.txt")).toBe("file");
+-    expect(toolEvidence("Bash", "ls -la")).toBe("shell");
+-    expect(toolEvidence("Write", undefined)).toBe("file");
+-    expect(toolEvidence("Read", undefined)).toBeNull();
++    expect(toolEvidence("agent_browser_click", undefined)).toEqual(["browser"]);
++    expect(toolEvidence("Bash", "curl -L -o report.pdf https://example.com/r.pdf")).toEqual(["download"]);
++    expect(toolEvidence("Bash", "echo hi > notes.txt")).toEqual(["file"]);
++    expect(toolEvidence("Bash", "ls -la")).toEqual(["shell"]);
++    expect(toolEvidence("Write", undefined)).toEqual(["file"]);
++    expect(toolEvidence("Read", undefined)).toEqual([]);
+     expect(connectorActionKind("GMAIL_SEND_EMAIL")).toBe("send");
+     expect(connectorActionKind("GOOGLECALENDAR_CREATE_EVENT")).toBe("book");
+     expect(connectorActionKind("GOOGLEDRIVE_UPLOAD_FILE")).toBe("file");
+@@ -89,6 +89,34 @@ describe("action receipts", () => {
+     expect(JSON.parse(readFileSync(join(h.dataDir, "receipts", file), "utf8").trim())).toMatchObject({ botId: "bot-1", threadId: "t1", kind: "send", what: "GMAIL_SEND_EMAIL" });
+   });
+ 
++  it.each([
++    ["mcp__agents__memory_update", '{"action":"add"}', "I've saved that to memory."],
++    ["mcp__agents__trigger", '{"action":"create"}', "I've created the automation and scheduled it for 9:00."],
++    ["mcp__agents__post_to_room", "{}", "I posted it in #team."],
++    ["mcp__agents__send_message", "{}", "I messaged Priya."],
++    ["mcp__agents__coordinate_bots", "{}", "I've sent it to Ana."],
++  ])("leaves a true reply unmarked when its turn ran dusk bot's own %s", (title, input, reply) => {
++    const h = harness();
++    h.send({ type: "turn.started" });
++    h.send({ type: "item.started", itemType: "tool", itemId: "c1", title, input });
++    h.send({ type: "item.completed", itemType: "tool", itemId: "c1", ok: true });
++    h.send({ type: "item.completed", itemType: "assistant_text", text: reply });
++    h.send({ type: "turn.completed", ok: true });
++    expect(h.marks).toEqual([]);
++  });
++
++  it("still marks a send claim whose turn only read mail or kept its todo list", () => {
++    const h = harness();
++    h.send({ type: "turn.started" });
++    for (const [index, title] of ["mcp__composio__GMAIL_FETCH_EMAILS", "TodoWrite"].entries()) {
++      h.send({ type: "item.started", itemType: "tool", itemId: `c${index}`, title });
++      h.send({ type: "item.completed", itemType: "tool", itemId: `c${index}`, ok: true });
++    }
++    h.send({ type: "item.completed", itemType: "assistant_text", text: "I sent the email to Priya. I saved the notes." });
++    h.send({ type: "turn.completed", ok: true });
++    expect(h.marks.map((mark) => mark.kinds.sort())).toEqual([["file", "send"]]);
++  });
++
+   it("gives no receipt for a relayed call the app refused, and counts a browser step as a send's proof", () => {
+     const h = harness();
+     h.send({ type: "turn.started" });
+diff --git a/server/host/action-receipts.ts b/server/host/action-receipts.ts
+index d09214bd7a324be675100dd46823225af01c22d9..02b175ca2306b333f370a52fdf3ad41e19a1a6fe 100644
+--- a/server/host/action-receipts.ts
++++ b/server/host/action-receipts.ts
+@@ -5,9 +5,12 @@
+ import { appendFile, mkdir } from "node:fs/promises";
+ import { join } from "node:path";
+ 
++import { isReadOnlyTool } from "../../shared/outbound.ts";
+ import type { ActionKind } from "../../shared/wire.ts";
++import { callEvidence, LATER_WORK } from "../claim-check.ts";
+ import type { RuntimeEvent } from "../contracts.ts";
+ import { pruneMonthFiles } from "../decision-log.ts";
++import { effectfulCall } from "../drivers/openai-chat-habits.ts";
+ 
+ export type { ActionKind };
+ type Evidence = ActionKind | "browser" | "shell";
+@@ -40,7 +43,7 @@ export function claimedActions(text: string): ActionKind[] {
+   for (const sentence of sentences) {
+     if (!sentence.trim() || NOT_A_CLAIM.test(sentence)) continue;
+     for (const [kind, verbs] of Object.entries(CLAIM_VERBS) as Array<[ActionKind, string]>) {
+-      if (new RegExp(`${SUBJECT}(?:done[,:]?\\s+)?(?:${verbs})\\b|${PASSIVE}(?:${verbs})\\b`, "i").test(sentence.trim())) found.add(kind);
++      if (new RegExp(`${SUBJECT}(?:done[,:]?\\s+)?(?:${verbs})\\b|${PASSIVE}(?:${verbs})\\b`, "i").test(sentence.trim())) found.add(kind === "file" && LATER_WORK.test(sentence) ? "book" : kind);
+     }
+   }
+   return [...found];
+@@ -56,18 +59,22 @@ export function connectorActionKind(slug: string): ActionKind {
+ 
+ const FILE_TOOL = /^(?:write|edit|multiedit|notebookedit|apply_patch|write_file|edit_file|create_file|str_replace\w*|save_file)\b|\b(?:wrote|created|edited|writing|editing)\s+\S/i;
+ const BROWSER_ACTION = /agent_browser_(?:click|fill|type|press|select|check|upload|batch|drag)\b/;
+-const SEND_TOOL = /\b(?:send|reply|forward|post)_?(?:email|message|mail|reply|chat)?\b/i;
++const NOT_AN_ACTION = /todo|draft/i;
++const RECEIPT_OF: Partial<Record<ReturnType<typeof callEvidence>[number], Evidence>> = { send: "send", schedule: "book", save: "file" };
+ 
+-/** The evidence one finished tool call gives, read from its title and the command it ran. */
+-export function toolEvidence(title: string | undefined, summary: string | undefined): Evidence | null {
++function asClaimCheckJudges(name: string, input: string | undefined): Evidence[] {
++  if (!name || NOT_AN_ACTION.test(name) || isReadOnlyTool(name) || !effectfulCall(name.toLowerCase(), input ?? "{}")) return [];
++  return callEvidence(name, input).flatMap((proof) => RECEIPT_OF[proof] ?? []);
++}
++
++export function toolEvidence(title: string | undefined, summary: string | undefined, input?: string): Evidence[] {
+   const name = (title ?? "").trim();
+   const command = (summary ?? "").trim();
+-  if (BROWSER_ACTION.test(name)) return "browser";
+-  if (/\b(?:curl|wget)\b[^|;]*(?:\s-o\b|\s-O\b|--output\b)|\bwget\s/.test(command)) return "download";
+-  if (command) return /(?:^|[\s;&|])(?:cp|mv|tee|touch|mkdir)\s|>{1,2}\s*\S/.test(command) ? "file" : "shell";
+-  if (FILE_TOOL.test(name)) return "file";
+-  if (SEND_TOOL.test(name) && !/draft/i.test(name)) return "send";
+-  return null;
++  if (BROWSER_ACTION.test(name)) return ["browser"];
++  if (/\b(?:curl|wget)\b[^|;]*(?:\s-o\b|\s-O\b|--output\b)|\bwget\s/.test(command)) return ["download"];
++  if (command) return [/(?:^|[\s;&|])(?:cp|mv|tee|touch|mkdir)\s|>{1,2}\s*\S/.test(command) ? "file" : "shell"];
++  if (FILE_TOOL.test(name)) return ["file"];
++  return asClaimCheckJudges(name, input);
+ }
+ 
+ export function unbackedClaims(claims: readonly ActionKind[], evidence: ReadonlySet<Evidence>): ActionKind[] {
+@@ -83,7 +90,7 @@ export interface ActionReceiptDeps {
+   now?: () => number;
+ }
+ 
+-interface Turn { turnId?: string; text: string; evidence: Set<Evidence>; pending: Map<string, { title?: string; summary?: string }> }
++interface Turn { turnId?: string; text: string; evidence: Set<Evidence>; pending: Map<string, { title?: string; summary?: string; input?: string }> }
+ 
+ const MAX_PENDING = 256;
+ export const RECEIPT_RETENTION_DAYS = 30;
+@@ -149,17 +156,17 @@ export function createActionReceipts(deps: ActionReceiptDeps) {
+       if (event.type === "item.started" && event.itemType === "tool" && event.itemId) {
+         const current = turn(threadId);
+         if (current.pending.size >= MAX_PENDING) current.pending.delete(current.pending.keys().next().value!);
+-        current.pending.set(event.itemId, { title: event.title, summary: event.summary });
++        current.pending.set(event.itemId, { title: event.title, summary: event.summary, input: event.input });
+         return;
+       }
+       if (event.type === "item.completed" && event.itemType === "tool" && event.itemId) {
+         const current = turn(threadId);
+         const started = current.pending.get(event.itemId);
+         current.pending.delete(event.itemId);
+-        const evidence = started && event.ok ? toolEvidence(started.title, started.summary) : null;
+-        if (!evidence) return;
+-        current.evidence.add(evidence);
+-        if (evidence !== "shell") write(threadId, evidence, started?.title ?? "tool");
++        for (const evidence of started && event.ok ? toolEvidence(started.title, started.summary, started.input) : []) {
++          current.evidence.add(evidence);
++          if (evidence !== "shell") write(threadId, evidence, started?.title ?? "tool");
++        }
+         return;
+       }
+       if (event.type === "item.completed" && event.itemType === "assistant_text") {

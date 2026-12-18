@@ -1,0 +1,97 @@
+From 703c4c36bb889892bdbbabf6a41936c92843dfe1 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 13:13:13 +0000
+Subject: [PATCH] A backup AI taking over a limited turn that already acted is
+ told each step that turn ran and whether it worked, so "do not redo anything
+ already done" rests on what it can see
+
+---
+ server/quota-switch.test.ts | 14 ++++++++++++++
+ server/quota-switch.ts      | 19 +++++++++++++++----
+ 2 files changed, 29 insertions(+), 4 deletions(-)
+
+diff --git a/server/quota-switch.test.ts b/server/quota-switch.test.ts
+index faefb47cba55ea0a0169009f6017f3d1d8dc2df4..a8ca0b7d15c6d96c8a83f2badc3ee3d6062ea428 100644
+--- a/server/quota-switch.test.ts
++++ b/server/quota-switch.test.ts
+@@ -238,6 +238,20 @@ describe("quota switch", () => {
+       expect(notices()).toContainEqual({ name: expect.stringMatching(/^notice: Claude hit its limit(?: until [^,]+)?, Codex is answering\.$/), ok: true });
+     });
+ 
++    it("tells the backup which steps the cut-off turn ran and how each ended, since its own history does not have them", async () => {
++      const carryOn = vi.fn<NonNullable<QuotaSwitchDeps["carryOn"]>>(async () => undefined);
++      deps.turnStops = { failureCause: () => cause, read: () => ({ acted: true, flags: { limit: "engine" } }) };
++      quota = createQuotaSwitch({ ...deps, carryOn });
++      store.appendMessage(bot.threadId, { role: "bot", kind: "activity", tool: { name: "gmail_send", itemId: "old", summary: "Emailed the old draft", ok: true } });
++      const messageId = said("email the invoice to Rosa and file it");
++      store.appendMessage(bot.threadId, { role: "bot", kind: "activity", tool: { name: "gmail_send", itemId: "i1", summary: "Emailed the invoice to Rosa", ok: true } });
++      store.appendMessage(bot.threadId, { role: "bot", kind: "activity", tool: { name: "drive_upload", itemId: "i2", summary: "Filed the invoice", ok: false } });
++      await limited({ messageId });
++      const note = carryOn.mock.calls[0]![2];
++      expect(note).toContain("The steps it ran before it was cut off:\n[ran: gmail_send: Emailed the invoice to Rosa (ok)]\n[ran: drive_upload: Filed the invoice (failed)]");
++      expect(note).not.toContain("old draft");
++    });
++
+     it("sends the request again as it was when the limited turn had done nothing yet", async () => {
+       const carryOn = vi.fn<NonNullable<QuotaSwitchDeps["carryOn"]>>(async () => undefined);
+       deps.turnStops = { failureCause: () => cause, read: () => ({ acted: false, flags: { limit: "engine" } }) };
+diff --git a/server/quota-switch.ts b/server/quota-switch.ts
+index e1440b63b4c56d187096d25501b5cef5ad61fd8e..f34288b2a9e956a197853556c1a98b73baec55c7 100644
+--- a/server/quota-switch.ts
++++ b/server/quota-switch.ts
+@@ -23,6 +23,7 @@ import { signedOutStop, type LimitTakeover, type TakeoverScope } from "./host/li
+ import { aiProductName } from "./limit-resets.ts";
+ import { failoverLine } from "./limit-failover.ts";
+ import { resumeNote } from "./host/limit-hold.ts";
++import { toolReplayLine } from "./context-rebuild.ts";
+ import { TAKEOVER_CAUSE } from "./limit-resume.ts";
+ import { serverLine } from "./server-lines.ts";
+ 
+@@ -112,6 +113,16 @@ export function quotaSwitchEnabled(env: NodeJS.ProcessEnv = process.env): boolea
+ 
+ const nameOf = (engine: QuotaSwitchEngine): string => engine.displayName || engine.driverKind;
+ 
++const STEPS_SHOWN = 30;
++
++function stepsRan(store: Store, threadId: string, messageId: string | undefined): string {
++  const path = store.activePath(threadId);
++  const from = messageId ? path.findIndex((message) => message.id === messageId) : -1;
++  if (from < 0) return "";
++  const lines = path.slice(from + 1).flatMap((message) => message.kind === "activity" && message.tool?.itemId ? [toolReplayLine(message.tool)] : []).slice(-STEPS_SHOWN);
++  return lines.length ? `\nThe steps it ran before it was cut off:\n${lines.join("\n")}` : "";
++}
++
+ /** A line a bot delivered (peerAsk) is never resent in the person's name. */
+ function resendable(store: Store, threadId: string, messageId: string | undefined): Message | undefined {
+   if (!messageId) return undefined;
+@@ -188,10 +199,10 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
+     .sort((a, b) => a.createdAt - b.createdAt).at(-1)?.id;
+ 
+   /** The backup picks the limited turn up where it was cut off: the conversation and the steps it ran stay its context. */
+-  const carryOnWith = async (botId: string, threadId: string, limited: QuotaSwitchEngine, name: string, line: string, asked: string | undefined): Promise<void> => {
++  const carryOnWith = async (botId: string, threadId: string, limited: QuotaSwitchEngine, name: string, line: string, asked: string | undefined, messageId: string | undefined): Promise<void> => {
+     notice(threadId, line, true);
+     try {
+-      await deps.carryOn!(botId, threadId, resumeNote({ engineName: aiProductName(limited, limited.instanceId), ...(asked ? { request: asked } : {}) }, null, TAKEOVER_CAUSE), asked);
++      await deps.carryOn!(botId, threadId, resumeNote({ engineName: aiProductName(limited, limited.instanceId), ...(asked ? { request: asked } : {}) }, null, TAKEOVER_CAUSE) + stepsRan(store, threadId, messageId), asked);
+     } catch (error) {
+       if (store.taskByThread(botId, threadId)) notice(threadId, `could not continue on ${name}: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`, false);
+     }
+@@ -225,7 +236,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
+     const held = heldBy(botId, threadId, rootOf(threadId, request));
+     const original = held ? undefined : resendable(store, threadId, request.messageId);
+     if (!held && acted && LIMITS.has(scope) && deps.carryOn) {
+-      await carryOnWith(botId, threadId, current, name, line, request.origin?.kind === "user" ? request.origin.request : original?.text);
++      await carryOnWith(botId, threadId, current, name, line, request.origin?.kind === "user" ? request.origin.request : original?.text, request.messageId);
+     } else if (held === "card") notice(threadId, `switched to ${name}. Your request waits on a card above and continues on ${name} once you act on it.`, true);
+     else if (held === "runtime") notice(threadId, `switched to ${name}. Your request is still under way here and continues on ${name}.`, true);
+     else if (held === "busy") notice(threadId, `switched to ${name}. This conversation is working, so your message was not sent again.`, true);
+@@ -459,7 +470,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
+       notice(threadId, `${now}. A teammate's question is waiting for your answer in this conversation, so your message was not sent again: answer it, then send your message again.`, false);
+     } else if (card.quotaSwitch!.wait && deps.carryOn) {
+       const origin = deps.request(threadId)?.origin;
+-      await carryOnWith(botId, threadId, current, chosen.name, failoverLine(nameOf(current), chosen.name, card.quotaSwitch!.wait.resetsAt, deps.language?.(threadId)), original?.text ?? (origin?.kind === "user" ? origin.request : undefined));
++      await carryOnWith(botId, threadId, current, chosen.name, failoverLine(nameOf(current), chosen.name, card.quotaSwitch!.wait.resetsAt, deps.language?.(threadId)), original?.text ?? (origin?.kind === "user" ? origin.request : undefined), card.quotaSwitch!.messageId);
+     } else if (!original) {
+       notice(threadId, `${now}, but the message that hit quota could not be found to resend: send it again.`, false);
+     } else {

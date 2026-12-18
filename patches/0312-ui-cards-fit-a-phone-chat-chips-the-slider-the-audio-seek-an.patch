@@ -1,0 +1,109 @@
+From 027253db2e6eed41b9b52959214e0d78c913e32c Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 13:39:59 +0000
+Subject: [PATCH] UI cards fit a phone chat: chips, the slider, the audio seek
+ and the number stepper take a 44px touch, a card's code starts below its copy
+ key, and a tapback on a file or picture row stays inside the column instead
+ of being cut off at the screen's edge
+
+---
+ src/components/ChatView.tsx              | 4 ++--
+ src/components/ui-card/UiCardDisplay.tsx | 2 +-
+ src/components/ui-card/UiCardInputs.tsx  | 6 +++---
+ src/mobile/mobile.css                    | 9 +++++----
+ 4 files changed, 11 insertions(+), 10 deletions(-)
+
+diff --git a/src/components/ChatView.tsx b/src/components/ChatView.tsx
+index 71631ac7cb9ce71737bdadc43305c43fd6248ea3..4bda2778c4773c60b3cf1a4031f780085ace72ff 100644
+--- a/src/components/ChatView.tsx
++++ b/src/components/ChatView.tsx
+@@ -593,7 +593,7 @@ const Bubble = memo(function Bubble({
+                 </div>
+               )}
+               {!group && (mediaChips && (generatedPaths.length + linkedFiles.length > 0)
+-                ? <div className="relative">{mediaChips}<AttachmentGallery media={message.media} images={attached.pictures} files={linkedFiles} message={{ threadId, messageId: message.id }} eager={eagerAttachments} /></div>
++                ? <div data-media-reactions="" className="relative max-w-full">{mediaChips}<AttachmentGallery media={message.media} images={attached.pictures} files={linkedFiles} message={{ threadId, messageId: message.id }} eager={eagerAttachments} /></div>
+                 : <AttachmentGallery media={message.media} images={attached.pictures} files={linkedFiles} message={{ threadId, messageId: message.id }} eager={eagerAttachments} />)}
+               {split ? (
+                 <ConversationalReply join={join} segments={reply.segments} firstNew={reply.firstNew}
+@@ -608,7 +608,7 @@ const Bubble = memo(function Bubble({
+                 <ChatMarkdown text={text} mentionPeers={mentionPeers} mentionPerson={mentionPerson} message={{ threadId, messageId: message.id }} delivered={group?.delivered} />
+               ) : null}
+               {group && (mediaChips
+-                ? <div className="relative mt-[26px]">{mediaChips}<AttachmentGallery media={message.media} images={group.pictures} files={group.files} message={{ threadId, messageId: message.id }} eager={eagerAttachments} /></div>
++                ? <div data-media-reactions="" className="relative mt-[26px] max-w-full">{mediaChips}<AttachmentGallery media={message.media} images={group.pictures} files={group.files} message={{ threadId, messageId: message.id }} eager={eagerAttachments} /></div>
+                 : <AttachmentGallery media={message.media} images={group.pictures} files={group.files} message={{ threadId, messageId: message.id }} eager={eagerAttachments} />)}
+             </MessageBoundary>
+           )}
+diff --git a/src/components/ui-card/UiCardDisplay.tsx b/src/components/ui-card/UiCardDisplay.tsx
+index 92e86daea84c2dd96d10a2fdc1825123406e2982..8b26bada4f247ccf22f8b07ef9a48c51c40f092e 100644
+--- a/src/components/ui-card/UiCardDisplay.tsx
++++ b/src/components/ui-card/UiCardDisplay.tsx
+@@ -225,7 +225,7 @@ export function UiAudioPlayer({ component, style }: { component: UiComponent; st
+             onChange={(event) => {
+               if (media.ref.current) media.ref.current.currentTime = Number(event.currentTarget.value);
+             }}
+-            className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
++            className="absolute inset-0 h-full w-full cursor-pointer opacity-0 pointer-coarse:-inset-y-1.5 pointer-coarse:h-auto disabled:cursor-default"
+           />
+         </span>
+       )}
+diff --git a/src/components/ui-card/UiCardInputs.tsx b/src/components/ui-card/UiCardInputs.tsx
+index 3f796aad7820f94e3a41a3755e711c24ec567b56..26a7008405ed484f196f33446d9803600fa3375c 100644
+--- a/src/components/ui-card/UiCardInputs.tsx
++++ b/src/components/ui-card/UiCardInputs.tsx
+@@ -58,7 +58,7 @@ function NumberStepper({ id, label, value, min, max, step, disabled, set }: {
+     if (fits(next)) set(next);
+   };
+   return (
+-    <div role="group" aria-label={label} className={cn("inline-flex h-10 shrink-0 items-center gap-0.5 self-start rounded-[10px] bg-ink/[0.04] px-1.5 transition-[background-color] duration-150", disabled ? "opacity-60" : "hover:bg-ink/[0.06]")}>
++    <div role="group" aria-label={label} className={cn("inline-flex h-10 shrink-0 items-center gap-0.5 self-start pointer-coarse:h-11 rounded-[10px] bg-ink/[0.04] px-1.5 transition-[background-color] duration-150", disabled ? "opacity-60" : "hover:bg-ink/[0.06]")}>
+       <button type="button" aria-label={t("uiCard.fewer")} disabled={disabled || !fits(value - step)} onClick={() => by(-step)} className={cn(WIDGET_FIELD_ACTION, "disabled:cursor-not-allowed disabled:opacity-40")}>
+         <Minus aria-hidden="true" size={14} />
+       </button>
+@@ -80,7 +80,7 @@ function NumberStepper({ id, label, value, min, max, step, disabled, set }: {
+           event.preventDefault();
+           by(event.key === "ArrowUp" ? step : -step);
+         }}
+-        className="h-7 w-9 rounded-md bg-transparent text-center text-[14px] font-medium tabular-nums text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed"
++        className="h-7 w-9 rounded-md bg-transparent pointer-coarse:h-11 pointer-coarse:w-11 text-center text-[14px] font-medium tabular-nums text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed"
+       />
+       <button type="button" aria-label={t("uiCard.more")} disabled={disabled || !fits(value + step)} onClick={() => by(step)} className={cn(WIDGET_FIELD_ACTION, "disabled:cursor-not-allowed disabled:opacity-40")}>
+         <Plus aria-hidden="true" size={14} />
+@@ -200,7 +200,7 @@ export function UiCardInput({ component, scope, at, style }: { component: UiComp
+             value={value}
+             disabled={locked}
+             onChange={(event) => enter(Number(event.target.value))}
+-            className="h-5 w-full cursor-pointer rounded-full pointer-coarse:h-6 accent-(--color-ink) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-45"
++            className="h-5 w-full cursor-pointer rounded-full pointer-coarse:h-11 accent-(--color-ink) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-45"
+           />
+         </>,
+         "flex min-w-0 flex-col gap-1",
+diff --git a/src/mobile/mobile.css b/src/mobile/mobile.css
+index f2dc91cd2750f6b6978523ca7426b4be084afc39..e20a6fd3018f8d071e2f68e6a4ae9eca0b85a414 100644
+--- a/src/mobile/mobile.css
++++ b/src/mobile/mobile.css
+@@ -142,8 +142,8 @@ html[data-mobile-app] [data-selectable] :is(button, [role="button"]) { -webkit-u
+    their centre without changing how they look; in the base layer, so a control placed with a position utility keeps it */
+ @layer base {
+   @media (pointer: coarse) {
+-    .dusk-mobile :where(button, a[href], [role="button"], [role="switch"]):not([class*="after:"]) { position: relative; }
+-    .dusk-mobile :where(button, a[href], [role="button"], [role="switch"]):not([class*="after:"])::after {
++    .dusk-mobile :where(button, a[href], [role="button"], [role="switch"], [data-ui-card] input.sr-only + label):not([class*="after:"]) { position: relative; }
++    .dusk-mobile :where(button, a[href], [role="button"], [role="switch"], [data-ui-card] input.sr-only + label):not([class*="after:"])::after {
+       content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
+     }
+   }
+@@ -555,9 +555,10 @@ html[data-native-glass-composer] .dusk-mobile [data-mobile-chat] [data-tour="com
+ 
+ /* a touch screen always shows a code block's copy key (top right), so the code starts below it instead of under it;
+    inline code that wraps keeps its padding and corners on every line */
+-.dusk-mobile [data-mobile-chat] [data-chat-bubble] .chat-code-block[data-lang] pre { padding-top: 36px; }
+-.dusk-mobile [data-mobile-chat] [data-chat-bubble] .chat-code-block:not([data-lang]) pre { padding-top: 44px; }
++.dusk-mobile [data-mobile-chat] :is([data-chat-bubble], [data-ui-card]) .chat-code-block[data-lang] pre { padding-top: 36px; }
++.dusk-mobile [data-mobile-chat] :is([data-chat-bubble], [data-ui-card]) .chat-code-block:not([data-lang]) pre { padding-top: 44px; }
+ .dusk-mobile [data-mobile-chat] [data-chat-bubble] .chat-md code.ui-code-chip { -webkit-box-decoration-break: clone; box-decoration-break: clone; }
++.dusk-mobile [data-mobile-chat] [data-media-reactions] > [role="group"] { inset-inline-end: 0; }
+ 
+ /* the shared desktop switch (a bot's own colour, 32 by 20) takes the phone's one switch: 51 by 31, ink when on */
+ .dusk-mobile [data-ui-toggle] { width: 51px; height: 31px; }

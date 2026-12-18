@@ -5,7 +5,7 @@
 [upstream]
 repo = "DuskBotAI/duskbot"
 branch = "main"
-# pin = "<full commit sha>"  # build on this upstream commit instead of main
+pin = "65991cadd3d2e743da91a736d700cb431bf0095a"
 
 [nightly]
 repo = "hoangvu12/dusk-nightly"
@@ -1023,3 +1023,275 @@ file = "patches/0252-templates-import-takes-one-link-github-as-before-or-a-grok-
 [[patch]]
 name = "a-grok-bot-marketplace-import-gives-the-bot-its-recipe-descr"
 file = "patches/0253-a-grok-bot-marketplace-import-gives-the-bot-its-recipe-descr.patch"
+
+[[patch]]
+name = "an-engine-that-sends-tool-heartbeats-and-then-goes-silent-fo"
+file = "patches/0254-an-engine-that-sends-tool-heartbeats-and-then-goes-silent-fo.patch"
+
+[[patch]]
+name = "the-first-bot-leaves-an-ai-whose-test-message-failed-once-an"
+file = "patches/0255-the-first-bot-leaves-an-ai-whose-test-message-failed-once-an.patch"
+
+[[patch]]
+name = "a-failed-reply-s-card-says-why-the-engine-refused-it-in-the"
+file = "patches/0256-a-failed-reply-s-card-says-why-the-engine-refused-it-in-the.patch"
+
+[[patch]]
+name = "a-bot-moved-to-another-device-keeps-its-computer-setting-the"
+file = "patches/0257-a-bot-moved-to-another-device-keeps-its-computer-setting-the.patch"
+
+[[patch]]
+name = "a-teammate-s-work-thread-on-another-device-closes-once-its-r"
+file = "patches/0258-a-teammate-s-work-thread-on-another-device-closes-once-its-r.patch"
+
+[[patch]]
+name = "a-bot-moved-to-another-device-shows-in-the-app-of-the-device"
+file = "patches/0259-a-bot-moved-to-another-device-shows-in-the-app-of-the-device.patch"
+
+[[patch]]
+name = "a-bot-s-first-desktop-on-an-ssh-box-is-finished-even-when-th"
+file = "patches/0260-a-bot-s-first-desktop-on-an-ssh-box-is-finished-even-when-th.patch"
+
+[[patch]]
+name = "the-auto-computer-choices-the-per-thread-computer-choices-an"
+file = "patches/0261-the-auto-computer-choices-the-per-thread-computer-choices-an.patch"
+
+[[patch]]
+name = "test-computer-on-first-call-waits-with-expect-poll-instead-o"
+file = "patches/0262-test-computer-on-first-call-waits-with-expect-poll-instead-o.patch"
+
+[[patch]]
+name = "startdevicebots-returns-its-routes-and-the-server-puts-them"
+file = "patches/0263-startdevicebots-returns-its-routes-and-the-server-puts-them.patch"
+
+[[patch]]
+name = "vpssshconfigtext-takes-named-options-so-its-callers-no-longe"
+file = "patches/0264-vpssshconfigtext-takes-named-options-so-its-callers-no-longe.patch"
+
+[[patch]]
+name = "the-server-no-longer-reads-dusk-e2b-api-url-a-fixture-given"
+file = "patches/0265-the-server-no-longer-reads-dusk-e2b-api-url-a-fixture-given.patch"
+
+[[patch]]
+name = "test-the-offline-sidebar-row-test-reads-the-preview-text-the"
+file = "patches/0266-test-the-offline-sidebar-row-test-reads-the-preview-text-the.patch"
+
+[[patch]]
+name = "a-composio-key-cleared-on-another-device-stays-cleared-on-a"
+file = "patches/0267-a-composio-key-cleared-on-another-device-stays-cleared-on-a.patch"
+
+[[patch]]
+name = "a-lead-whose-last-reply-repeats-its-previous-one-word-for-wo"
+file = "patches/0268-a-lead-whose-last-reply-repeats-its-previous-one-word-for-wo.patch"
+
+[[patch]]
+name = "on-a-cloud-home-a-bot-that-moves-away-gives-up-its-telegram"
+file = "patches/0269-on-a-cloud-home-a-bot-that-moves-away-gives-up-its-telegram.patch"
+
+[[patch]]
+name = "on-a-cloud-home-a-bot-that-moves-away-leaves-the-list-of-bot"
+file = "patches/0270-on-a-cloud-home-a-bot-that-moves-away-leaves-the-list-of-bot.patch"
+
+[[patch]]
+name = "a-helper-cancelled-with-no-reason-shows-only-the-translated"
+file = "patches/0271-a-helper-cancelled-with-no-reason-shows-only-the-translated.patch"
+
+[[patch]]
+name = "assignment-read-max-bytes-names-the-claude-code-version-its"
+file = "patches/0272-assignment-read-max-bytes-names-the-claude-code-version-its.patch"
+
+[[patch]]
+name = "coordinator-report-is-takereport-reading-a-finished-helper-s"
+file = "patches/0273-coordinator-report-is-takereport-reading-a-finished-helper-s.patch"
+
+[[patch]]
+name = "coordinator-delivered-is-deliveredinturn-the-results-a-coord"
+file = "patches/0274-coordinator-delivered-is-deliveredinturn-the-results-a-coord.patch"
+
+[[patch]]
+name = "a-live-assignment-turn-names-its-purpose-answers-question-or"
+file = "patches/0275-a-live-assignment-turn-names-its-purpose-answers-question-or.patch"
+
+[[patch]]
+name = "answerssender-goes-its-one-caller-answersto-reads-what-it-ch"
+file = "patches/0276-answerssender-goes-its-one-caller-answersto-reads-what-it-ch.patch"
+
+[[patch]]
+name = "groupview-s-no-image-screen-test-renders-with-tool-calls-sho"
+file = "patches/0277-groupview-s-no-image-screen-test-renders-with-tool-calls-sho.patch"
+
+[[patch]]
+name = "the-enginessettings-signed-in-test-reads-the-account-s-own-l"
+file = "patches/0278-the-enginessettings-signed-in-test-reads-the-account-s-own-l.patch"
+
+[[patch]]
+name = "the-sidebar-density-tests-mount-real-react-components-and-re"
+file = "patches/0279-the-sidebar-density-tests-mount-real-react-components-and-re.patch"
+
+[[patch]]
+name = "the-sidebar-archive-and-restore-tests-click-the-real-menu-di"
+file = "patches/0280-the-sidebar-archive-and-restore-tests-click-the-real-menu-di.patch"
+
+[[patch]]
+name = "a-ratchet-fails-a-test-file-that-gains-a-markup-or-class-nam"
+file = "patches/0281-a-ratchet-fails-a-test-file-that-gains-a-markup-or-class-nam.patch"
+
+[[patch]]
+name = "a-bot-s-turn-lists-every-skill-switched-on-for-it-cutting-th"
+file = "patches/0282-a-bot-s-turn-lists-every-skill-switched-on-for-it-cutting-th.patch"
+
+[[patch]]
+name = "the-failed-reply-engine-reason-test-renders-the-card-with-th"
+file = "patches/0283-the-failed-reply-engine-reason-test-renders-the-card-with-th.patch"
+
+[[patch]]
+name = "a-bot-s-wake-link-works-from-the-person-s-other-devices-the"
+file = "patches/0284-a-bot-s-wake-link-works-from-the-person-s-other-devices-the.patch"
+
+[[patch]]
+name = "the-trigger-tool-tells-a-bot-it-can-set-up-automations-for-a"
+file = "patches/0285-the-trigger-tool-tells-a-bot-it-can-set-up-automations-for-a.patch"
+
+[[patch]]
+name = "a-failed-reply-s-row-keeps-keys-and-tokens-in-the-engine-s-w"
+file = "patches/0286-a-failed-reply-s-row-keeps-keys-and-tokens-in-the-engine-s-w.patch"
+
+[[patch]]
+name = "the-phone-app-built-from-the-fork-installs-beside-upstream-s"
+file = "patches/0287-the-phone-app-built-from-the-fork-installs-beside-upstream-s.patch"
+
+[[patch]]
+name = "the-phone-app-hears-of-newer-nightly-apks-from-our-own-feed"
+file = "patches/0288-the-phone-app-hears-of-newer-nightly-apks-from-our-own-feed.patch"
+
+[[patch]]
+name = "the-desktop-s-pairing-qr-is-a-duskbot-pair-link-so-the-camer"
+file = "patches/0289-the-desktop-s-pairing-qr-is-a-duskbot-pair-link-so-the-camer.patch"
+
+[[patch]]
+name = "verification-servers-reuse-the-desktop-compile-cache-in-a-se"
+file = "patches/0290-verification-servers-reuse-the-desktop-compile-cache-in-a-se.patch"
+
+[[patch]]
+name = "the-delta-context-and-direct-coordination-cases-can-run-on-s"
+file = "patches/0291-the-delta-context-and-direct-coordination-cases-can-run-on-s.patch"
+
+[[patch]]
+name = "linux-shards-use-the-file-durations-measured-with-the-server"
+file = "patches/0292-linux-shards-use-the-file-durations-measured-with-the-server.patch"
+
+[[patch]]
+name = "the-cache-bootstrap-preloads-without-replacing-the-verificat"
+file = "patches/0293-the-cache-bootstrap-preloads-without-replacing-the-verificat.patch"
+
+[[patch]]
+name = "the-restore-memory-bound-counts-retained-buffers-rather-than"
+file = "patches/0294-the-restore-memory-bound-counts-retained-buffers-rather-than.patch"
+
+[[patch]]
+name = "the-notification-check-waits-for-the-unavailable-engine-to-f"
+file = "patches/0295-the-notification-check-waits-for-the-unavailable-engine-to-f.patch"
+
+[[patch]]
+name = "isolated-http-server-cases-and-three-groups-of-limit-reset-c"
+file = "patches/0296-isolated-http-server-cases-and-three-groups-of-limit-reset-c.patch"
+
+[[patch]]
+name = "a-moved-bot-can-wake-its-sandbox-before-the-destination-refr"
+file = "patches/0297-a-moved-bot-can-wake-its-sandbox-before-the-destination-refr.patch"
+
+[[patch]]
+name = "duskbot-pair-s-phone-block-is-checked-to-print-the-same-dusk"
+file = "patches/0298-duskbot-pair-s-phone-block-is-checked-to-print-the-same-dusk.patch"
+
+[[patch]]
+name = "duskbot-serve-pair-and-the-push-pairing-e2e-expect-the-duskb"
+file = "patches/0299-duskbot-serve-pair-and-the-push-pairing-e2e-expect-the-duskb.patch"
+
+[[patch]]
+name = "the-native-compiler-sees-the-common-selectable-instance-type"
+file = "patches/0300-the-native-compiler-sees-the-common-selectable-instance-type.patch"
+
+[[patch]]
+name = "the-fast-typecheck-runs-a-pinned-native-compiler-without-cha"
+file = "patches/0301-the-fast-typecheck-runs-a-pinned-native-compiler-without-cha.patch"
+
+[[patch]]
+name = "the-restart-check-counts-each-teammate-result-once-whether-t"
+file = "patches/0302-the-restart-check-counts-each-teammate-result-once-whether-t.patch"
+
+[[patch]]
+name = "an-import-that-fails-after-making-a-bot-removes-that-bot-aga"
+file = "patches/0303-an-import-that-fails-after-making-a-bot-removes-that-bot-aga.patch"
+
+[[patch]]
+name = "a-bot-s-mcp-servers-are-its-own-list-the-update-writes-down"
+file = "patches/0304-a-bot-s-mcp-servers-are-its-own-list-the-update-writes-down.patch"
+
+[[patch]]
+name = "the-phone-s-home-list-marks-a-bot-on-an-offline-device-as-th"
+file = "patches/0305-the-phone-s-home-list-marks-a-bot-on-an-offline-device-as-th.patch"
+
+[[patch]]
+name = "a-hand-off-receipt-says-whether-the-teammate-started-the-wor"
+file = "patches/0306-a-hand-off-receipt-says-whether-the-teammate-started-the-wor.patch"
+
+[[patch]]
+name = "assignment-status-says-when-the-work-was-sent-and-started-a"
+file = "patches/0307-assignment-status-says-when-the-work-was-sent-and-started-a.patch"
+
+[[patch]]
+name = "a-bot-moved-to-another-device-stays-in-list-bots-on-the-devi"
+file = "patches/0308-a-bot-moved-to-another-device-stays-in-list-bots-on-the-devi.patch"
+
+[[patch]]
+name = "bots-a-bot-makes-start-on-the-person-s-new-bot-defaults-for"
+file = "patches/0309-bots-a-bot-makes-start-on-the-person-s-new-bot-defaults-for.patch"
+
+[[patch]]
+name = "new-bot-defaults-set-on-one-device-reach-every-device-on-the"
+file = "patches/0310-new-bot-defaults-set-on-one-device-reach-every-device-on-the.patch"
+
+[[patch]]
+name = "a-phone-paired-with-home-gets-pushes-for-bots-on-every-devic"
+file = "patches/0311-a-phone-paired-with-home-gets-pushes-for-bots-on-every-devic.patch"
+
+[[patch]]
+name = "ui-cards-fit-a-phone-chat-chips-the-slider-the-audio-seek-an"
+file = "patches/0312-ui-cards-fit-a-phone-chat-chips-the-slider-the-audio-seek-an.patch"
+
+[[patch]]
+name = "pnpm-test-phone-cards-draws-every-ui-card-in-a-phone-chat-at"
+file = "patches/0313-pnpm-test-phone-cards-draws-every-ui-card-in-a-phone-chat-at.patch"
+
+[[patch]]
+name = "a-turn-that-failed-after-writing-some-text-sends-no-finished"
+file = "patches/0314-a-turn-that-failed-after-writing-some-text-sends-no-finished.patch"
+
+[[patch]]
+name = "a-reply-claiming-a-send-save-or-change-this-turn-made-no-cal"
+file = "patches/0315-a-reply-claiming-a-send-save-or-change-this-turn-made-no-cal.patch"
+
+[[patch]]
+name = "a-status-question-s-hint-keeps-the-answer-short-and-has-the"
+file = "patches/0316-a-status-question-s-hint-keeps-the-answer-short-and-has-the.patch"
+
+[[patch]]
+name = "the-first-ack-is-never-a-question-its-writer-sees-only-the-l"
+file = "patches/0317-the-first-ack-is-never-a-question-its-writer-sees-only-the-l.patch"
+
+[[patch]]
+name = "open-items-are-named-as-asks-that-may-still-be-open-to-check"
+file = "patches/0318-open-items-are-named-as-asks-that-may-still-be-open-to-check.patch"
+
+[[patch]]
+name = "a-bot-is-told-an-app-is-not-connected-only-from-a-read-made"
+file = "patches/0319-a-bot-is-told-an-app-is-not-connected-only-from-a-read-made.patch"
+
+[[patch]]
+name = "a-backup-ai-taking-over-a-limited-turn-that-already-acted-is"
+file = "patches/0320-a-backup-ai-taking-over-a-limited-turn-that-already-acted-is.patch"
+
+[[patch]]
+name = "a-reply-s-not-confirmed-mark-reads-a-turn-s-calls-as-the-in"
+file = "patches/0321-a-reply-s-not-confirmed-mark-reads-a-turn-s-calls-as-the-in.patch"

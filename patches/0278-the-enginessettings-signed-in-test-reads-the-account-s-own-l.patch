@@ -1,0 +1,36 @@
+From 32d66b4ae839478682778086ff094eb218f644bb Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:29:40 +0000
+Subject: [PATCH] The EnginesSettings signed-in test reads the account's own
+ line, so it fails when that line drops the email
+
+---
+ src/components/EnginesSettings.test.ts | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/src/components/EnginesSettings.test.ts b/src/components/EnginesSettings.test.ts
+index f275e9c3eb59a93ad2a46403fda7ecc79af862f0..c17b59b1a5bb1f40ec2a28a5d358680f22d5935b 100644
+--- a/src/components/EnginesSettings.test.ts
++++ b/src/components/EnginesSettings.test.ts
+@@ -30,6 +30,9 @@ function render(authenticated: boolean, options: { email?: string; signOut?: boo
+   return renderToStaticMarkup(createElement(EnginesSettings));
+ }
+ 
++const accountLine = (html: string, instanceId: string) =>
++  html.match(new RegExp(`data-account="${instanceId}"[\\s\\S]*?data-row-hint=""[^>]*>([^<]*)<`))?.[1];
++
+ describe("Settings → Models → ChatGPT accounts", () => {
+   it("lists a signed-out account with one Sign in button", () => {
+     const html = render(false);
+@@ -43,9 +46,9 @@ describe("Settings → Models → ChatGPT accounts", () => {
+   it("shows a signed-in account by its email and offers nothing to replace it", () => {
+     const html = render(true, { email: "ada@example.test", signOut: true });
+     expect(html).toContain('data-account-state="signedIn"');
+-    expect(html).toContain("ada@example.test");
++    expect(accountLine(html, "codex")).toBe("ada@example.test");
+     expect(html).not.toMatch(/<button[^>]*>Sign in<\/button>/);
+-    expect(render(true)).toContain(">Signed in<");
++    expect(accountLine(render(true), "codex")).toBe("Signed in");
+   });
+ 
+   it("offers sign-out only for a signed-in account the server can sign out, and removal only for added accounts", () => {

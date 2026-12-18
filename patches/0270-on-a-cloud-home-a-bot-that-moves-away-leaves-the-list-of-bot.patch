@@ -1,0 +1,92 @@
+From bfb986d0ab1e1cf602b0fa0a5b2c4fbe7c040709 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:17:29 +0000
+Subject: [PATCH] On a Cloud home, a bot that moves away leaves the list of
+ bots handed to the Slack wake edge at once, so the edge stops waking this
+ home with its events
+
+---
+ server/slack/host.test.ts | 38 +++++++++++++++++++++++++++++++++++---
+ server/slack/host.ts      |  3 ++-
+ 2 files changed, 37 insertions(+), 4 deletions(-)
+
+diff --git a/server/slack/host.test.ts b/server/slack/host.test.ts
+index 54ea8b7f892f2dccc90d6b861dbdca29e027d7de..f91062deea34fe9aba6b8c45ec8410565d91cfd2 100644
+--- a/server/slack/host.test.ts
++++ b/server/slack/host.test.ts
+@@ -1,4 +1,7 @@
+-import { mkdtempSync, rmSync } from "node:fs";
++import { generateKeyPairSync } from "node:crypto";
++import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { createServer } from "node:http";
++import type { AddressInfo } from "node:net";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { afterEach, beforeEach, describe, expect, it } from "vitest";
+@@ -46,9 +49,9 @@ afterEach(async () => {
+   rmSync(dataDir, { recursive: true, force: true });
+ });
+ 
+-function start(): void {
++function start(env: NodeJS.ProcessEnv = {}): void {
+   host = createSlackHost({
+-    dataDir, key, env: { DUSK_SLACK_API_URL: fake.url }, log: () => {},
++    dataDir, key, env: { DUSK_SLACK_API_URL: fake.url, ...env }, log: () => {},
+     bot: (id) => (id === "bot-nova" ? { id, name: "Nova", moved } : id === "bot-orion" ? { id, name: "Orion" } : null),
+     messages: () => [],
+     onStoreChange: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+@@ -74,4 +77,33 @@ describe("Slack host for a bot that moved away", () => {
+     expect(fake.callsTo("apps.connections.open").map((call) => call.token)).not.toContain(appToken);
+     expect(fake.socket.connections(appId)).toBe(0);
+   });
++
++  it("on a Cloud home, drops the bot from the bots it gives the Slack wake edge as soon as it moves", async () => {
++    const listed: string[][] = [];
++    const dashboard = createServer((req, res) => {
++      let body = "";
++      req.on("data", (chunk) => { body += chunk; });
++      req.on("end", () => {
++        const sent = JSON.parse(body) as { bots?: Array<{ botId: string }> };
++        if (sent.bots) listed.push(sent.bots.map((bot) => bot.botId).sort());
++        res.writeHead(200, { "content-type": "application/json" });
++        res.end(JSON.stringify({ enabled: true, events: [], needTokens: [] }));
++      });
++    });
++    await new Promise<void>((resolve) => dashboard.listen(0, "127.0.0.1", resolve));
++    try {
++      const privateKey = generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "der" }).toString("base64");
++      writeFileSync(join(dataDir, "dashboard-link.json"), JSON.stringify({ url: `http://127.0.0.1:${(dashboard.address() as AddressInfo).port}`, workspaceId: "ws_1", privateKey }));
++      start({ DUSK_CLOUD_ROLE: "home" });
++      await expect.poll(() => listed.at(-1)).toEqual(["bot-nova", "bot-orion"]);
++      moved = true;
++      for (const listener of listeners) listener({ type: "bot", botId: "bot-nova" });
++      await expect.poll(() => listed.at(-1)).toEqual(["bot-orion"]);
++    } finally {
++      host?.stop();
++      host = null;
++      dashboard.closeAllConnections();
++      await new Promise<void>((resolve) => dashboard.close(() => resolve()));
++    }
++  });
+ });
+diff --git a/server/slack/host.ts b/server/slack/host.ts
+index 64e69034bd954f22b0367c7ecdf1c0e82eee9201..9b21212017ccf4ae819bb7fa6705ba71c639c15c 100644
+--- a/server/slack/host.ts
++++ b/server/slack/host.ts
+@@ -62,7 +62,7 @@ export function createSlackHost(deps: SlackHostDeps) {
+   const tools = createSlackToolRoutes({ api, link, markOutside: deps.markOutside, log });
+   // a sleeping cloud desktop's hosted wake edge hands back what came in while it slept (opt-in, see handover.ts)
+   const handover = createSlackHandover({ dataDir: deps.dataDir, env: deps.env ?? process.env, log,
+-    bots: () => (store.ready() ? store.bots() : []).flatMap((one) => one.botToken && one.appToken && one.botUserId ? [{ botId: one.botId, appId: one.appId, botUserId: one.botUserId, appToken: one.appToken }] : []),
++    bots: () => (store.ready() ? store.bots() : []).flatMap((one) => one.botToken && one.appToken && one.botUserId && !deps.bot(one.botId)?.moved ? [{ botId: one.botId, appId: one.appId, botUserId: one.botUserId, appToken: one.appToken }] : []),
+     deliver: (botId, payload) => bridge.handleEvent(botId, payload) });
+ 
+   function botStatus(botId: string): SlackBotStatus {
+@@ -154,6 +154,7 @@ export function createSlackHost(deps: SlackHostDeps) {
+     if (deps.bot(botId)?.moved) {
+       sockets.stop(botId);
+       socketStates.delete(botId);
++      void handover.sync();
+     }
+     clearTimeout(updates.get(botId));
+     updates.set(botId, setTimeout(() => {

@@ -1,0 +1,146 @@
+From 3f2f1cdb70501b92b2ca4fa5f375f3478486df95 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 13:25:37 +0000
+Subject: [PATCH] assignment_status says when the work was sent and started, a
+ server restart that reran it, when it ended, and the teammate's latest step
+ with how long ago it was
+
+---
+ server/drivers/agents-call.test.ts | 11 +++++++++++
+ server/drivers/agents-call.ts      | 18 +++++++++++++++++-
+ server/host/side-replies.test.ts   | 12 ++++++++++++
+ server/host/side-replies.ts        |  6 ++++++
+ server/index.ts                    |  2 ++
+ 5 files changed, 48 insertions(+), 1 deletion(-)
+
+diff --git a/server/drivers/agents-call.test.ts b/server/drivers/agents-call.test.ts
+index 6f95c0c610ca6e29bd643d320ba59082643fe3be..d65881c661b1d3689d97b4a5e6c3cbd8a3b0fac3 100644
+--- a/server/drivers/agents-call.test.ts
++++ b/server/drivers/agents-call.test.ts
+@@ -462,6 +462,17 @@ describe("assignment_status", () => {
+     ]);
+   });
+ 
++  it("says when the work was sent and started, a server restart that reran it, and the teammate's latest step with its age", async () => {
++    const now = Date.now(), min = 60_000;
++    const running = { botName: "Scout", status: "running", result: "", createdAt: now - 52 * min, startedAt: now - 46 * min, restarts: 1 };
++    const first = await status({ ...running, lastStep: { step: "Searching for vendor quotes", at: now - 3 * min } });
++    expect(first.text.split("\n")[0]).toBe("Assignment as_7f3k → @Scout: running (sent 52 min ago; started 46 min ago; restarted once after a server restart; last step: Searching for vendor quotes, 3 min ago)");
++    const later = await status({ ...running, lastStep: { step: "Editing quotes.csv", at: now - 20_000 } });
++    expect(later.text.split("\n")[0]).toContain("; last step: Editing quotes.csv, just now)");
++    const ended = await status({ botName: "Scout", status: "failed", result: "", createdAt: now - 3 * 60 * min, startedAt: now - 3 * 60 * min, finishedAt: now - 2 * min });
++    expect(ended.text.split("\n")[0]).toBe("Assignment as_7f3k → @Scout: failed (sent 3 h ago; started 3 h ago; ended 2 min ago)");
++  });
++
+   it("shows a question that waits on the person as theirs", async () => {
+     const result = await status({ botName: "Scout", status: "needs_input", question: "Which of your accounts?", result: "" });
+     expect(result.text).toContain("as_7f3k → @Scout: waiting on the person");
+diff --git a/server/drivers/agents-call.ts b/server/drivers/agents-call.ts
+index 50e4b02cd5eb36ec3f726ad41b524fba4de5d9c1..5c0c9a05b4d8f38560ef397316492d9126c94a0e 100644
+--- a/server/drivers/agents-call.ts
++++ b/server/drivers/agents-call.ts
+@@ -100,6 +100,22 @@ const STATUS_WORDS: Record<string, string> = {
+   cancelled: "cancelled",
+ };
+ 
++function ago(ms: number): string {
++  const minutes = Math.floor(ms / 60_000);
++  return minutes < 1 ? "just now" : minutes < 120 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ago`;
++}
++
++function timing(a: Json): string {
++  const now = Date.now();
++  const at = (label: string, value: unknown) => (typeof value === "number" ? [`${label} ${ago(now - value)}`] : []);
++  const restarts = typeof a.restarts === "number" && a.restarts > 0
++    ? [a.restarts === 1 ? "restarted once after a server restart" : `restarted ${a.restarts} times after server restarts`] : [];
++  const last: Json = jsonRecord(a.lastStep) ? a.lastStep : {};
++  const step = typeof last.step === "string" && typeof last.at === "number" ? [`last step: ${last.step}, ${ago(now - last.at)}`] : [];
++  const parts = [...at("sent", a.createdAt), ...at("started", a.startedAt), ...restarts, ...at("ended", a.finishedAt), ...step];
++  return parts.length ? ` (${parts.join("; ")})` : "";
++}
++
+ function assignmentLine(a: Json): string {
+   const id = typeof a.id === "string" && a.id ? a.id : "?";
+   const who = typeof a.botName === "string" && a.botName ? `@${peerName(a.botName)}`
+@@ -109,7 +125,7 @@ function assignmentLine(a: Json): string {
+   const detail = typeof a.outcomeDetail === "string" && a.outcomeDetail.trim() ? `: ${a.outcomeDetail.trim()}`
+     : typeof a.waiting === "string" && a.waiting ? `: ${a.waiting}` : "";
+   const words = status === "needs_input" && a.asksYou === true ? "waiting on your answer to its question" : STATUS_WORDS[status] ?? status;
+-  return `${id} → ${who}: ${words}${outcome}${detail}`;
++  return `${id} → ${who}: ${words}${outcome}${detail}${timing(a)}`;
+ }
+ 
+ function workState(status: unknown): string {
+diff --git a/server/host/side-replies.test.ts b/server/host/side-replies.test.ts
+index 4c456474833a4f6ea416d4d97d52e2b7ff42ee13..6a6def51a97185bfa062faa6e03b517a8ebbbbdb 100644
+--- a/server/host/side-replies.test.ts
++++ b/server/host/side-replies.test.ts
+@@ -97,6 +97,18 @@ describe("side reply decisions", () => {
+     expect(prompt).not.toContain("Person: are you doing this yourself?");
+   });
+ 
++  it("reports the running turn's newest step and when it began, and nothing once the turn ends", () => {
++    let clock = 1_000;
++    const { replies } = setup({ now: () => clock });
++    replies.onEvent(toolStart("WebSearch", { query: "Delhi to Goa flights next week" }, "tool-1"));
++    expect(replies.latestStep(THREAD)).toEqual({ step: expect.stringContaining("Goa flights"), at: 1_000 });
++    clock = 5_000;
++    replies.onEvent(toolStart("WebSearch", { query: "Mumbai to Goa trains" }, "tool-2"));
++    expect(replies.latestStep(THREAD)).toEqual({ step: expect.stringContaining("Goa trains"), at: 5_000 });
++    replies.onEvent(event({ type: "turn.completed" }));
++    expect(replies.latestStep(THREAD)).toBeUndefined();
++  });
++
+   it("tells the responder how long ago the work was last heard from, and which step is still running", async () => {
+     let clock = 0;
+     const { replies, prompts, send } = setup({ now: () => clock });
+diff --git a/server/host/side-replies.ts b/server/host/side-replies.ts
+index d417bc3c5beb5a409b4176f8928ccd10eec59856..dd7a193e0c6c2febed9fb9556a199cc0f1547d17 100644
+--- a/server/host/side-replies.ts
++++ b/server/host/side-replies.ts
+@@ -103,6 +103,7 @@ interface Progress {
+   openStepByItemId: Map<string, string>;
+   status?: string;
+   steps: string[];
++  latest?: { step: string; at: number };
+   said: string[];
+   added: string[];
+ }
+@@ -301,6 +302,10 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
+       return Boolean(deps.writer(botId, threadId) && deps.bot(botId));
+     },
+ 
++    latestStep(threadId: string): { step: string; at: number } | undefined {
++      return progress.get(threadId)?.latest;
++    },
++
+     /** Handles one message; a thread's messages are handled in the order they came. Never throws. */
+     handle(request: R): Promise<SideOutcome> {
+       const before = chains.get(request.threadId) ?? Promise.resolve();
+@@ -332,6 +337,7 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
+       if (event.type === "item.started" && event.itemType === "tool") {
+         const step = derivedLabel(event, "en", undefined, STEP_CHARS)?.label;
+         if (step && live.steps.at(-1) !== step) live.steps = [...live.steps, step].slice(-KEPT_STEPS);
++        if (step) live.latest = { step, at: now() };
+         if (event.itemId) live.openStepByItemId.set(event.itemId, step ?? event.title ?? "a step");
+       } else if (event.type === "item.completed" && event.itemType === "tool" && event.itemId) {
+         live.openStepByItemId.delete(event.itemId);
+diff --git a/server/index.ts b/server/index.ts
+index fd6249d668b4485b9ba50f29fdb6369aaccc5e31..284f99fb9a21036825ceadfc3e13d27a0ec2ffdf 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -15194,12 +15194,14 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+           ...(EXTERNAL && sent ? { rootId: generation } : {}) } };
+       };
+       type Row = NonNullable<ReturnType<Coordinator["status"]>>["assignment"];
++      const lastStepOf = (a: Row) => { const step = a.status === "running" ? sideReplies.latestStep(a.assignee.destination.threadId) : undefined; return step ? { lastStep: step } : {}; };
+       const queuedWaiting = (id: string) => { const node = coordinator.node(id); return node?.status === "queued" ? { waiting: queuedStatus(node) } : {}; };
+       const shape = (a: Row) => ({
+         id: a.id, botId: a.assignee.botId, botName: store.bot(a.assignee.botId)?.name ?? a.assignee.botId, status: a.status,
+         ...(a.outcome !== undefined ? { outcome: a.outcome } : {}), ...(a.outcomeDetail !== undefined ? { outcomeDetail: a.outcomeDetail } : {}),
+         result: a.result, ...(a.output !== undefined ? { output: a.output } : {}), ...(a.question !== undefined ? { question: a.question } : {}), ...(a.decide ? { asksYou: true } : {}), mode: a.mode, reply: a.reply, ...queuedWaiting(a.id),
+         ...worktreeField(store.taskByThread(a.assignee.botId, a.assignee.destination.threadId)?.cwd, DATA_DIR), createdAt: a.createdAt, ...(a.startedAt !== undefined ? { startedAt: a.startedAt } : {}), ...(a.finishedAt !== undefined ? { finishedAt: a.finishedAt } : {}),
++        ...(a.restarts ? { restarts: a.restarts } : {}), ...lastStepOf(a),
+       });
+       if (method === "GET" && path === "/api/internal/assignment-status") {
+         const id = url.searchParams.get("id")?.trim() ?? "";

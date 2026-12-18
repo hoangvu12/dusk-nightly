@@ -1,0 +1,57 @@
+From a8bd932a1a1d5f191937c59362d82dd996b4fa9e Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:19:05 +0000
+Subject: [PATCH] answersSender goes: its one caller, answersTo, reads what it
+ checked directly (the assignment was handed with reply none outside a room);
+ the ancestor refusal it was the exception to is gone
+
+---
+ server/runtime-coordinator.ts | 4 ++--
+ server/runtime/tree.ts        | 6 +-----
+ 2 files changed, 3 insertions(+), 7 deletions(-)
+
+diff --git a/server/runtime-coordinator.ts b/server/runtime-coordinator.ts
+index 8714ff29264407a963d70761a01455f4801f08c1..1a32f8e55fb6db16333c02d8d067d4c6e4ab0c5d 100644
+--- a/server/runtime-coordinator.ts
++++ b/server/runtime-coordinator.ts
+@@ -10,7 +10,7 @@ import { NOT_ASKED_FOR_OUTPUT, OUTPUT_CORRECTIONS, OWED_OUTPUT_NOTE } from "./ru
+ import { openRuntimeStore, type RuntimeStore } from "./runtime/store.ts";
+ import { personOnly, requesterDecides } from "./runtime/questions.ts";
+ import { isStatusOnly, mayBeStatusOnly, statusReplyPrompt } from "./runtime/status-reply.ts";
+-import { answersSender, childrenSince, isTerminal, path } from "./runtime/tree.ts";
++import { childrenSince, isTerminal, path } from "./runtime/tree.ts";
+ import type { Answerer, Assignment, EndResult, Origin, Owner, Reply, Requester, RunInput, RunResult, StatusView, TurnRunner } from "./runtime/types.ts";
+ import { sameRequest } from "./same-request.ts";
+ 
+@@ -174,7 +174,7 @@ export class RuntimeCoordinator implements Coordinator {
+     this.ready();
+     const a = this.store.get(id);
+     const { botId, threadId } = a?.requester ?? {};
+-    return a && botId && threadId && answersSender(a, "notify", { botId, threadId }) ? { botId, threadId } : undefined;
++    return a?.reply === "none" && a.assignee.destination.groupId === undefined && botId && threadId ? { botId, threadId } : undefined;
+   }
+ 
+   has(id: string): boolean {
+diff --git a/server/runtime/tree.ts b/server/runtime/tree.ts
+index 8ac71f778f4c965fd56aea80e2c4f0f58cbb1a1a..84893776e66a2d8a6cc478a8ee7494bbd99043ed 100644
+--- a/server/runtime/tree.ts
++++ b/server/runtime/tree.ts
+@@ -1,6 +1,6 @@
+ // "Since this turn began" is read from event ids (one global order), never timestamps: a clock can step back.
+ import type { RuntimeStore } from "./store.ts";
+-import { terminal, type Assignment, type Mode, type Owner } from "./types.ts";
++import { terminal, type Assignment, type Owner } from "./types.ts";
+ 
+ export const CUT_TWICE = "Interrupted by another dusk bot restart after resuming once; not resumed again. Some of its steps may already have taken effect.";
+ 
+@@ -46,10 +46,6 @@ export const owed = (children: readonly Assignment[]): Assignment[] => awaited(c
+  * the rest of the work moves on while the person acts on it. Another card park waits on its card. */
+ export const asking = (a: Assignment): boolean => a.status === "needs_input" && (!(a.cards && a.cards.length > 0) || a.level === "full");
+ 
+-export const answersSender = (parent: Assignment | undefined, mode: Mode, target: { botId: string; threadId: string; groupId?: string | undefined }): boolean =>
+-  mode === "notify" && parent?.reply === "none" && parent.requester.botId === target.botId && parent.requester.threadId === target.threadId
+-  && parent.assignee.destination.groupId === undefined && target.groupId === undefined;
+-
+ export function path(store: RuntimeStore, n: Assignment): Assignment[] {
+   const out: Assignment[] = [];
+   const seen = new Set<string>();

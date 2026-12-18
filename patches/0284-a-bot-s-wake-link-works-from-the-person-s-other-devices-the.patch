@@ -1,0 +1,298 @@
+From 0126b1581eeef2909dac17eadf1ccb9266682769 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 10:35:36 +0000
+Subject: [PATCH] A bot's wake link works from the person's other Devices: the
+ webhook receiver also listens on this machine's tailnet address, serving only
+ its hook doors, and links start with that address when no public or desktop
+ address is set
+
+---
+ server/device-link.e2e.test.ts         | 13 ++++++++++
+ server/device-link/link.ts             | 31 +++++------------------
+ server/device-link/tailnet-listener.ts | 35 ++++++++++++++++++++++++++
+ server/index.ts                        |  4 +--
+ server/routes/webhooks.ts              |  4 +--
+ server/webhook-address.test.ts         |  1 +
+ server/webhook-address.ts              |  7 ++++--
+ server/webhook-ingress.ts              | 22 ++++++++++------
+ 8 files changed, 78 insertions(+), 39 deletions(-)
+ create mode 100644 server/device-link/tailnet-listener.ts
+
+diff --git a/server/device-link.e2e.test.ts b/server/device-link.e2e.test.ts
+index 9c8514c541d46165b82130e2056fa868b27615bc..dca3607c8f0d4f6bd8e2089b12b6a7e2fafe5f7a 100644
+--- a/server/device-link.e2e.test.ts
++++ b/server/device-link.e2e.test.ts
+@@ -77,6 +77,19 @@ describe("device link", () => {
+     expect((await patch(desktopD, desktopDId, { name: "  " })).status).toBe(400);
+   });
+ 
++  it("gives wake links on the tailnet address, which take hooks there and on loopback but serve no app API", async () => {
++    const hooksPort = new URL(serverA.hooksUrl).port, tailnetHooks = `http://${serverA.address}:${hooksPort}`;
++    const post = async (path: string, body: unknown) => (await fetch(`${serverA.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json() as Promise<any>;
++    const bot = (await post("/api/bots", { name: "Hook probe" })).bot;
++    const created = await post("/api/webhooks", { name: "From another Device", prompt: "Note the event", botId: bot.id });
++    expect(created.credential.url).toMatch(new RegExp(`^${tailnetHooks.replaceAll(".", "\\.")}/hooks/wh_`));
++    const deliver = (url: string, key: string) => fetch(url, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": key }, body: "{}" });
++    expect((await deliver(created.credential.url, "over-tailnet")).status).toBe(202);
++    expect((await deliver(created.credential.url.replace(tailnetHooks, serverA.hooksUrl), "over-loopback")).status).toBe(202);
++    expect((await fetch(`${tailnetHooks}/api/bots`)).status).toBe(404);
++    expect((await fetch(`${tailnetHooks}/api/health`)).status).toBe(404);
++  });
++
+   it(`shows a stopped Device offline within ${OFFLINE_WITHIN_MS / 1000} s, keeping its name, and online again when it returns`, async () => {
+     await serverA.stop();
+     const gone = await within(OFFLINE_WITHIN_MS, () => other(desktopD), (device) => device?.online === false);
+diff --git a/server/device-link/link.ts b/server/device-link/link.ts
+index 48de338cbf54a1dab9018d3498438a166e641bcb..faf23abee13e50a1a3067682a56410fb95ef3b9e 100644
+--- a/server/device-link/link.ts
++++ b/server/device-link/link.ts
+@@ -1,4 +1,4 @@
+-import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders, type Server, type ServerResponse } from "node:http";
++import { request, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
+ import { pipeline, type Readable } from "node:stream";
+ import { hostname } from "node:os";
+ import { join } from "node:path";
+@@ -10,6 +10,7 @@ import { json, readBody } from "../harness/http.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+ import { DeviceLinkError, deviceIdentity, deviceSettings, linkRoute, type LinkCaller, type LinkRoute } from "./route.ts";
+ import { readTailnet, tailnetUserOf, tailscaleCli, type Tailnet, type TailnetNode } from "./tailnet.ts";
++import { tailnetListener } from "./tailnet-listener.ts";
+ 
+ const DEFAULT_LINK_PORT = 8797;
+ const REFRESH_MS = 3_000;
+@@ -71,7 +72,7 @@ function errorText(body: unknown): string | null {
+   return typeof error === "string" ? error : null;
+ }
+ 
+-export function startDeviceLink(deps: { dataDir: string; id: string; headless: boolean }): DeviceLink {
++export function startDeviceLink(deps: { dataDir: string; id: string; headless: boolean; onTailnetAddress: (address: string) => void }): DeviceLink {
+   const { id } = deps;
+   const cli = tailscaleCli(deps.dataDir);
+   const port = linkPort();
+@@ -83,10 +84,8 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
+   let tailnet: Tailnet | null = null;
+   let online = new Set<string>();
+   let unreachable = new Set<string>();
+-  let listener: Server | null = null;
+-  let boundAddress: string | null = null;
+-  let lastBindError = "";
+ 
++  const listener = tailnetListener("device link", port, (req, res) => void serve(req, res));
+   const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);
+   const selfIdentity = () => ({ id, name: saved.self.name ?? tailnet?.self.hostName ?? hostname(), alwaysOn: saved.self.alwaysOn ?? deps.headless, platform: process.platform });
+   const applySelf = (change: DeviceSettings) => {
+@@ -132,25 +131,6 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
+     }
+   }
+ 
+-  function bind(address: string): void {
+-    if (boundAddress === address) return;
+-    listener?.close();
+-    boundAddress = address;
+-    const next = createServer((req, res) => void serve(req, res));
+-    listener = next;
+-    next.on("error", (error) => {
+-      if (listener !== next) return;
+-      listener = null;
+-      boundAddress = null;
+-      if (error.message !== lastBindError) console.warn(`device link: cannot listen on ${address}:${port}: ${error.message}`);
+-      lastBindError = error.message;
+-    });
+-    next.listen(port, address, () => {
+-      lastBindError = "";
+-      console.log(`device link on http://${address}:${port}`);
+-    });
+-  }
+-
+   function send(address: string, name: string, input: unknown, timeoutMs: number): Promise<{ status: number; body: unknown }> {
+     const data = JSON.stringify(input);
+     return new Promise((resolve, reject) => {
+@@ -227,7 +207,8 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
+       unreachable = new Set();
+       return;
+     }
+-    bind(next.self.address);
++    listener.follow(next.self.address);
++    deps.onTailnetAddress(next.self.address);
+     const mine = next.peers.filter((peer) => peer.userId === next.self.userId && peer.online);
+     const probed = await Promise.all(mine.map(probe));
+     online = new Set(probed.flatMap((one) => (one && "answered" in one ? [one.answered] : [])));
+diff --git a/server/device-link/tailnet-listener.ts b/server/device-link/tailnet-listener.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5440e1afd5b8e82f5cf7a7c4a746db59de9fb17c
+--- /dev/null
++++ b/server/device-link/tailnet-listener.ts
+@@ -0,0 +1,35 @@
++import { createServer, type RequestListener, type Server, type ServerOptions } from "node:http";
++
++export interface TailnetListener {
++  follow(address: string): void;
++  url(): string | null;
++  close(): void;
++}
++
++export function tailnetListener(label: string, port: number, serve: RequestListener, options: ServerOptions = {}): TailnetListener {
++  let listener: Server | null = null;
++  let boundAddress: string | null = null;
++  let lastBindError = "";
++  return {
++    follow(address) {
++      if (boundAddress === address) return;
++      listener?.close();
++      boundAddress = address;
++      const next = createServer(options, serve);
++      listener = next;
++      next.on("error", (error) => {
++        if (listener !== next) return;
++        listener = null;
++        boundAddress = null;
++        if (error.message !== lastBindError) console.warn(`${label}: cannot listen on ${address}:${port}: ${error.message}`);
++        lastBindError = error.message;
++      });
++      next.listen(port, address, () => {
++        lastBindError = "";
++        console.log(`${label} on http://${address}:${port}`);
++      });
++    },
++    url: () => (listener?.listening ? `http://${boundAddress}:${port}` : null),
++    close: () => listener?.close(),
++  };
++}
+diff --git a/server/index.ts b/server/index.ts
+index be84aae56eeecc2b61b4c1d2c279f4d571cf4172..8b4ac0c37289582e295ea0ba7e5f5343dbe5a317 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -13290,7 +13290,7 @@ ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => update
+ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
+ const workerThreadHost = createWorkerThreadHost({ store, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), busy: threadBusy, openAsk: (threadId, requestId) => askMessageByRequest.has(`${threadId}:${requestId}`), answerAsk: async (botId, threadId, requestId, text) => await answerRequest(threadId, botForThread(botId, threadId)?.modelSelection.instanceId ?? "", requestId, "answer", text) === "answered", canSteer: canSteerThread, steer: steerThread, startQueuedTurns: drainQueuedSends, stop: (botId, threadId) => stopThreadForPerson(botId, threadId), workerStopped: (threadId) => workerBatches.stopped(threadId), remoteWorkerLive: (threadId) => remoteThreads.workerLive(threadId) });
+-const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR, autoChoice: (id) => computers.autoChoice(id), keepAutoChoice: (id, choice) => computers.keepAutoChoice(id, choice) }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const deviceBots = startDeviceBots({ link: deviceLink, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, chosenHome: () => home?.home() ?? null,
++const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED, onTailnetAddress: (address) => webhookIngress?.tailnet.follow(address) }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR, autoChoice: (id) => computers.autoChoice(id), keepAutoChoice: (id, choice) => computers.keepAutoChoice(id, choice) }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const deviceBots = startDeviceBots({ link: deviceLink, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, chosenHome: () => home?.home() ?? null,
+   hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), threads: () => remoteThreads.hostedBots().flatMap((bot) => (wireBot(bot).tasks ?? []).filter((task) => remoteThreads.hostedFor(task.threadId)).map((task) => ({ botId: bot.id, task }))) }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; } }); ROUTES.unshift(deviceBots.routes); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadDepth: (threadId) => threadDepthHere(threadId), engines: deviceEngines, engineContext: selectionContext, threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends, workers: workerThreadHost.workers, results: { deliver: (threadId, ok, queue) => workerBatches.deliver(threadId, ok, queue) } }); ROUTES.push(remoteThreads.routes, deviceEngineRoutes({ engines: deviceEngines, context: selectionContext }));
+ const threadDepthHere = (threadId: string) => threadDepth(threadId, (id) => { const owner = store.botByThread(id); const task = owner && store.taskByThread(owner.id, id); return task?.parent?.threadId ?? task?.openedBy?.threadId; }, remoteThreads.hostedDepth);
+ const threadResults = createThreadResults({ store, busy: threadBusy, awaitsAnswerOrHandOff: (threadId) => coordinator.awaitingAnswer(threadId) || coordinator.outstandingDirect(threadId).length > 0, deliver: (bot, task, parentThreadId, { ok, result }, origin) => {
+@@ -16906,7 +16906,7 @@ const gracefulShutdown = createGracefulShutdown({
+       importDistill.stop();
+       cacheKeepWarm.dispose(); warmSummaries.dispose(); idleCompaction.dispose();
+       skillReview.stop();
+-      webhookIngress?.server.close(); void messengerHost.stop();
++      webhookIngress?.server.close(); webhookIngress?.tailnet.close(); void messengerHost.stop();
+       tunnelListener?.close(); stopCloudHomeConnectedApps();
+     },
+     async () => { await vpsLifecycle.close(); },
+diff --git a/server/routes/webhooks.ts b/server/routes/webhooks.ts
+index e8b77f9f8a0d2294c25b0beac1907ac30f474b11..29145846af8a8239810071b839ea74101ac0d75c 100644
+--- a/server/routes/webhooks.ts
++++ b/server/routes/webhooks.ts
+@@ -1,5 +1,5 @@
+-// The person's side of webhook automations. Deliveries land on a separate webhook-only loopback listener, so a relay never
+-// exposes the rest of the control surface. Only the list is a client route; the rest, the address included, needs admin.
++// The person's side of webhook automations. Deliveries land on a separate webhook-only listener (loopback and the tailnet
++// address), so neither a relay nor the tailnet exposes the rest of the control surface. Only the list is a client route; the rest, the address included, needs admin.
+ import { webhookVisible } from "../bot-visibility.ts";
+ import type { RequestAuth } from "../request-auth.ts";
+ import { webhookCredential } from "../webhook-ingress.ts";
+diff --git a/server/webhook-address.test.ts b/server/webhook-address.test.ts
+index ea61a24d53bd096d675f6861d8fccab8488bc9e2..fd383cdefbe56c993bd5385a04abaed09d5d9c93 100644
+--- a/server/webhook-address.test.ts
++++ b/server/webhook-address.test.ts
+@@ -38,6 +38,7 @@ describe("the address", () => {
+     expect(address).toMatchObject({ note: expect.stringContaining("never repeat it in chat, notes, files or messages to other bots") });
+     expect(JSON.stringify(address)).not.toContain("only apps running on it");
+     expect(JSON.stringify(webhookAddress(kept, "hook-1", "http://127.0.0.1:8800"))).toContain("turning on Settings > Remote access gives it an internet address");
++    expect(webhookAddress(kept, "hook-1", "http://100.101.102.103:8800")).toMatchObject({ note: expect.stringContaining("other Devices on their tailnet only, so an app on the internet") });
+     expect(webhookAddress(kept, "missing", "http://127.0.0.1:8800")).toBeNull();
+   });
+ 
+diff --git a/server/webhook-address.ts b/server/webhook-address.ts
+index ea0d1175459d8dec083c7f19b607ed1e0593315b..7a2cba46eb37c8d1de67ed445f5a60204b7bbda1 100644
+--- a/server/webhook-address.ts
++++ b/server/webhook-address.ts
+@@ -17,6 +17,7 @@ export interface AddressAsk {
+ export type WebhookAddress = { url: string; endpoint: string; bearer: string; note: string } | { unavailable: string };
+ 
+ const LOOPBACK = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\//u;
++const TAILNET = /^http:\/\/100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}(?::\d+)?\//u;
+ 
+ export function addressRefusal(ask: AddressAsk): string | null {
+   if (ask.guestDriven) return "Only the Cloud's owner gets an automation's address. Tell the person to ask from their own conversation.";
+@@ -33,8 +34,10 @@ export function webhookAddress(webhooks: Pick<WebhookManager, "currentSecret">,
+     return { unavailable: "This automation's address was made before dusk bot kept addresses, and an app already sends to it, so it can't be shown again. Ask the person to use Copy address on the automation's card, or Replace address there for a new one." };
+   }
+   const credential = webhookCredential(baseUrl, current.webhook.endpointId, current.secret);
+-  const local = LOOPBACK.test(credential.endpointUrl)
+-    ? " This address is on this computer, so an app on the internet (a form, a store) can't reach it yet. In the desktop app, turning on Settings > Remote access gives it an internet address: ask for the address again after. Until then, still test the steps with trigger run_now and a sample payload, and tell the person this one step plainly."
++  const reach = LOOPBACK.test(credential.endpointUrl) ? "is on this computer"
++    : TAILNET.test(credential.endpointUrl) ? "works from this computer and the person's other Devices on their tailnet only" : null;
++  const local = reach
++    ? ` This address ${reach}, so an app on the internet (a form, a store) can't reach it yet. In the desktop app, turning on Settings > Remote access gives it an internet address: ask for the address again after. Until then, still test the steps with trigger run_now and a sample payload, and tell the person this one step plainly.`
+     : "";
+   return {
+     url: credential.url,
+diff --git a/server/webhook-ingress.ts b/server/webhook-ingress.ts
+index 0433b2f3adba94a5088f7eaec05f4fbb54d2c1c5..b057a0c35a87f718f8313b84b2e70833c5d6a4b6 100644
+--- a/server/webhook-ingress.ts
++++ b/server/webhook-ingress.ts
+@@ -1,9 +1,10 @@
+-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
++import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from "node:http";
+ import { z } from "zod";
+ 
+ import { parseJson, type JsonValue } from "./schema.ts";
+ import type { WebhookManager } from "./webhooks.ts";
+ import { IDLE_HTTP_SERVER } from "./due-timer.ts";
++import { tailnetListener, type TailnetListener } from "./device-link/tailnet-listener.ts";
+ 
+ export const MAX_WEBHOOK_BODY_BYTES = 256 * 1024;
+ const statusErrorSchema = z.object({ status: z.number().int().optional() });
+@@ -13,7 +14,8 @@ export interface WebhookIngress {
+   server: Server;
+   host: string;
+   port: number;
+-  baseUrl: string;
++  readonly baseUrl: string;
++  tailnet: TailnetListener;
+ }
+ 
+ export function json(res: ServerResponse, status: number, body: JsonValue): void {
+@@ -194,18 +196,19 @@ export function advertisedWebhookBase(raw: string): string {
+ 
+ export async function listenWebhookIngress(
+   manager: WebhookManager,
+-  options: { host?: string; port: number; publicBaseUrl?: string; claimRequest?: () => () => void; door?: IngressDoor },
++  options: { port: number; publicBaseUrl?: string; claimRequest?: () => () => void; door?: IngressDoor },
+ ): Promise<WebhookIngress> {
+-  const host = options.host ?? "127.0.0.1";
++  const host = "127.0.0.1";
+   const advertised = options.publicBaseUrl === undefined ? undefined : advertisedWebhookBase(options.publicBaseUrl);
+   const handle = createWebhookIngressHandler(manager, options.claimRequest, options.door);
+-  const server = createServer(IDLE_HTTP_SERVER, (req, res) => {
++  const serve: RequestListener = (req, res) => {
+     handle(req, res).catch((error: unknown) => {
+       console.error("webhooks: receiver failed", error);
+       if (res.headersSent) res.destroy();
+       else json(res, 500, { error: "Webhook receiver failed" });
+     });
+-  });
++  };
++  const server = createServer(IDLE_HTTP_SERVER, serve);
+   await new Promise<void>((resolve, reject) => {
+     const onError = (error: Error) => reject(error);
+     server.once("error", onError);
+@@ -219,11 +222,14 @@ export async function listenWebhookIngress(
+     server.close();
+     throw new Error("Webhook receiver did not get a TCP address");
+   }
++  const { port } = address.data;
++  const tailnet = tailnetListener("duskbot webhook receiver", port, serve, IDLE_HTTP_SERVER);
+   return {
+     server,
+     host,
+-    port: address.data.port,
+-    baseUrl: advertised ?? `http://${host}:${address.data.port}`,
++    port,
++    get baseUrl() { return advertised ?? tailnet.url() ?? `http://${host}:${port}`; },
++    tailnet,
+   };
+ }
+ 

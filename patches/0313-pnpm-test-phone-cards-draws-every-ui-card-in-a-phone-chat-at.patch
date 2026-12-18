@@ -1,0 +1,804 @@
+From 5aa5202bca78e6691b6b8bfa9137f559612903ee Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 13:39:59 +0000
+Subject: [PATCH] pnpm test:phone-cards draws every UI card in a phone chat at
+ 390 and 360 wide, light and dark, and checks each fits, answers a thumb and
+ never zooms, and a file's tapback stays on screen; the phone chat shows no
+ composer in an engine subagent's thread, a remote bot's phone profile reads
+ its owner's settings, and a client session may answer a card
+
+---
+ apps/mobile/store/cards-check.ts              | 103 ++++++++++
+ apps/mobile/store/cards-team.ts               |  77 +++++++
+ apps/mobile/store/layout-check.ts             |  12 +-
+ apps/mobile/store/stage.ts                    |  10 +
+ package.json                                  |   1 +
+ scripts/testing/chat-gallery/fixtures.ts      | 191 +----------------
+ .../testing/chat-gallery/ui-card-samples.ts   | 194 ++++++++++++++++++
+ server/request-auth.test.ts                   |   2 +-
+ src/mobile/read-only-thread.test.ts           |  44 ++++
+ src/mobile/remote-bot-profile.dom.test.ts     |  37 ++++
+ 10 files changed, 472 insertions(+), 199 deletions(-)
+ create mode 100644 apps/mobile/store/cards-check.ts
+ create mode 100644 apps/mobile/store/cards-team.ts
+ create mode 100644 scripts/testing/chat-gallery/ui-card-samples.ts
+ create mode 100644 src/mobile/read-only-thread.test.ts
+ create mode 100644 src/mobile/remote-bot-profile.dom.test.ts
+
+diff --git a/apps/mobile/store/cards-check.ts b/apps/mobile/store/cards-check.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..96297dbe0e9a0a66b196e79b8704bb398121f9bd
+--- /dev/null
++++ b/apps/mobile/store/cards-check.ts
+@@ -0,0 +1,103 @@
++import { mkdirSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { setTimeout as delay } from "node:timers/promises";
++
++process.env.DUSK_STAGE_TEAM ??= "./cards-team.ts";
++process.env.DUSK_STAGE_PLATFORM ??= "android";
++const { overflow, startStage } = await import("./stage.ts");
++const { CARD_BOTS } = await import("./cards-team.ts");
++
++const out = process.argv[2] ?? join(tmpdir(), "dusk-phone-cards");
++const SCREENS = [{ width: 390, height: 844 }, { width: 360, height: 780 }];
++const THUMB = 44;
++const NAV_ROOM = 110;
++const DROP_IPHONE_GLASS = `new MutationObserver(() => { const root = document.documentElement; if (root && "mobileGlass" in root.dataset) delete root.dataset.mobileGlass; }).observe(document, { attributes: true, subtree: true, attributeFilter: ["data-mobile-glass"] });`;
++
++const failures: string[] = [];
++function check(where: string, what: string, ok: boolean, seen: unknown) {
++  console.log(`${ok ? "ok  " : "FAIL"} ${where}: ${what}${ok ? "" : ` (saw ${JSON.stringify(seen)})`}`);
++  if (!ok) failures.push(`${where}: ${what}`);
++}
++
++const CARD_FIT = `[...document.querySelectorAll("[data-mobile-chat] [data-ui-card]")].map((card) => {
++  const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(el).visibility !== "hidden" && !el.closest(".sr-only"); };
++  const name = (el) => (el.getAttribute("aria-label") || el.textContent || el.tagName).trim().slice(0, 30);
++  const box = card.getBoundingClientRect();
++  const controls = [...card.querySelectorAll("button, select, input:not(.sr-only), textarea, [role=tab], input.sr-only + label, input.sr-only ~ label")].filter(visible);
++  const reach = (el) => {
++    const r = el.getBoundingClientRect(), after = getComputedStyle(el, "::after");
++    const pad = after.content !== "none" && after.position === "absolute" ? [parseFloat(after.width) || 0, parseFloat(after.height) || 0] : [0, 0];
++    return { name: name(el), w: Math.round(Math.max(r.width, pad[0])), h: Math.round(Math.max(r.height, pad[1])) };
++  };
++  const small = controls.map(reach).filter((c) => Math.min(c.w, c.h) < ${THUMB});
++  const typed = [...card.querySelectorAll("input:not([type=checkbox], [type=radio], [type=range]), textarea, select")]
++    .map((el) => ({ name: name(el), size: parseFloat(getComputedStyle(el).fontSize) })).filter((f) => f.size < 16);
++  return { id: card.dataset.uiCard, left: box.left, right: box.right, height: box.height, small, typed };
++})`;
++
++const TAPBACK_AND_CLIP_EDGE = `(() => {
++  const pill = document.querySelector("[data-mobile-chat] [data-media-reactions] .chat-reaction-pill");
++  if (!pill) return null;
++  let clip = pill.parentElement;
++  while (clip && getComputedStyle(clip).overflowX === "visible") clip = clip.parentElement;
++  return { right: pill.getBoundingClientRect().right, edge: Math.min(innerWidth, clip ? clip.getBoundingClientRect().right : innerWidth) };
++})()`;
++
++const scrollTo = (index: number, edge: "top" | "bottom") => `(async () => {
++  const card = document.querySelectorAll("[data-mobile-chat] [data-ui-card]")[${index}];
++  let scroller = card.parentElement;
++  while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
++  const r = card.getBoundingClientRect();
++  scroller.scrollTop += ${edge === "top" ? `r.top - ${NAV_ROOM}` : `r.bottom - (innerHeight - ${NAV_ROOM * 1.6})`};
++  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
++})()`;
++
++mkdirSync(out, { recursive: true });
++const started = Date.now();
++const stage = await startStage();
++await stage.page.send("Page.addScriptToEvaluateOnNewDocument", { source: DROP_IPHONE_GLASS });
++try {
++  for (const screen of SCREENS) {
++    await stage.page.send("Emulation.setDeviceMetricsOverride", { ...screen, deviceScaleFactor: 3, mobile: true });
++    for (const scheme of ["light", "dark"] as const) {
++      for (const { name } of CARD_BOTS) {
++        const where = `${name} ${screen.width} ${scheme}`;
++        try {
++          await stage.home(scheme);
++          await stage.chat(name);
++          await stage.page.evaluate(`document.activeElement?.blur?.()`);
++          if (name === "Nova") {
++            const pill = await stage.page.evaluate(TAPBACK_AND_CLIP_EDGE);
++            check(where, "a file's tapback sits inside the chat column", pill && pill.right <= pill.edge + 0.5, pill);
++            writeFileSync(join(out, `nova-tapback-${screen.width}-${scheme}.png`), await stage.page.capture());
++          }
++          const cards = await stage.page.evaluate(CARD_FIT) as Array<{ id: string; left: number; right: number; height: number; small: unknown[]; typed: unknown[] }>;
++          check(where, "shows its cards", cards.length > 0, cards.length);
++          if (!cards.length) writeFileSync(join(out, `${name.toLowerCase()}-no-cards-${screen.width}-${scheme}.png`), await stage.page.capture());
++          for (const [index, card] of cards.entries()) {
++            const label = `${where} card ${index + 1}`;
++            check(label, "fits the screen's width", card.left >= 0 && card.right <= screen.width + 0.5, [card.left, card.right]);
++            check(label, `every control answers a ${THUMB}px touch`, card.small.length === 0, card.small);
++            check(label, "no typing field is under 16px", card.typed.length === 0, card.typed);
++            const edges = card.height > screen.height - NAV_ROOM * 2.6 ? ["top", "bottom"] as const : ["top"] as const;
++            for (const edge of edges) {
++              await stage.page.evaluate(scrollTo(index, edge));
++              await delay(400);
++              const file = join(out, `${name.toLowerCase()}-card${index + 1}${edges.length > 1 ? `-${edge}` : ""}-${screen.width}-${scheme}.png`);
++              writeFileSync(file, await stage.page.capture());
++              console.log(file);
++            }
++          }
++          check(where, "nothing runs off the side", (await stage.page.evaluate(overflow)).length === 0, await stage.page.evaluate(overflow));
++        } catch (error) {
++          check(where, "draws", false, (error as Error).message.split("\n")[0]);
++        }
++      }
++    }
++  }
++} finally {
++  await stage.stop();
++}
++console.log(`\n${failures.length ? `${failures.length} failed` : "all held"} in ${Math.round((Date.now() - started) / 1000)}s`);
++process.exit(failures.length ? 1 : 0);
+diff --git a/apps/mobile/store/cards-team.ts b/apps/mobile/store/cards-team.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..cfe6c79de49d299704158c338b500e3b1f29126e
+--- /dev/null
++++ b/apps/mobile/store/cards-team.ts
+@@ -0,0 +1,77 @@
++import {
++  BOOKED, BOOKING_AT_EIGHT, BOOKING_FORM, BOOKING_PICKED, BOOKING_SENT, FROM_THE_RESTAURANT, MENU_BY_EMAIL, PLACE, PLACE_DATA, PREFERENCES,
++  RUNS_BY_ENGINE, RUNS_THIS_WEEK, uiCardRow,
++} from "../../../scripts/testing/chat-gallery/ui-card-samples.ts";
++import { UI_DUSK_CATALOG } from "../../../shared/ui-card-functions.ts";
++
++const card = (...args: Parameters<typeof uiCardRow>) => ({ kind: "ui", ...uiCardRow(...args) });
++const dusk = { catalogId: UI_DUSK_CATALOG };
++
++export const CARD_BOTS = [
++  {
++    name: "Nova", color: "purple", body: "kit", chief: true, pinned: true,
++    chat: [
++      ["me", "Can you book us a table at Osteria Lume on Friday? Two of us, around half seven.", 30],
++      ["Nova", "19:30 was gone, so I moved it to 20:00. Tap Book table if that works.", 29],
++      ["Nova", "", 29, card(BOOKING_AT_EIGHT, { version: 2 })],
++      ["me", "Book table", 20],
++      ["Nova", "Booked. Osteria Lume has you down for Friday at 20:00.", 19],
++      ["Nova", "", 19, card(BOOKING_AT_EIGHT.map((one) => (one.id === "title" ? { ...one, text: "#### Booked: table for 2 at Osteria Lume" } : one)), { version: 3, done: true })],
++      ["me", "Send me the menu as a file.", 6],
++      ["Nova", "Here it is, with the wine list at the end.", 5, {
++        attachments: [{ kind: "file", path: "notes/osteria-lume-menu.md", mime: "text/markdown", name: "osteria-lume-menu.md" }],
++        reactions: [{ emoji: "❤️", by: "user", at: 1 }],
++      }],
++    ],
++  },
++  {
++    name: "Pip", color: "blue", body: "pip", pinned: true,
++    chat: [
++      ["me", "Can you book us a table at Osteria Lume on Friday? Two of us, around half seven.", 40],
++      ["Pip", "Sure. I picked 19:30, change anything you like and tap Book table.", 39],
++      ["Pip", "", 39, card(BOOKING_FORM, { version: 1 }, { ...dusk, dataModel: BOOKING_PICKED })],
++      ["me", "Also remember how we like to eat out.", 30],
++      ["Pip", "Tell me here and I will keep it for next time.", 29],
++      ["Pip", "", 29, card(PREFERENCES, { version: 1 }, { dataModel: { likes: { seating: ["out"], budget: 45, extras: ["cake"], course: ["soup"] } } })],
++      ["Pip", "Booked. Osteria Lume has you down for Friday at 19:30.", 10],
++      ["Pip", "", 10, card(BOOKED, { version: 2, done: true }, { ...dusk, dataModel: BOOKING_SENT })],
++    ],
++  },
++  {
++    name: "Echo", color: "pink", body: "mochi", pinned: true,
++    chat: [
++      ["me", "Tell me about Osteria Lume before I book.", 50],
++      ["Echo", "Here it is. The menu is in its own tab, and you can flip through the rooms.", 49],
++      ["Echo", "", 49, card(PLACE, { version: 1 }, { ...dusk, dataModel: PLACE_DATA })],
++      ["me", "Did everyone confirm for Friday?", 20],
++      ["Echo", "Three of four so far. The restaurant also sent a voice note and a short room tour.", 19],
++      ["Echo", "", 19, card(FROM_THE_RESTAURANT, { version: 1 }, dusk)],
++    ],
++  },
++  {
++    name: "Quill", color: "orange", body: "loaf", pinned: true,
++    chat: [
++      ["me", "How much have my bots used this month?", 60],
++      ["Quill", "Here is the week so far and where you stand on the monthly limit. Tap an engine to narrow it down.", 59],
++      ["Quill", "", 59, card(RUNS_BY_ENGINE, { version: 1 }, { ...dusk, dataModel: RUNS_THIS_WEEK })],
++      ["me", "Can Osteria Lume send me their menu?", 20],
++      ["Quill", "They can email it. Put in your address and tap Send the menu.", 19],
++      ["Quill", "", 19, card(MENU_BY_EMAIL, { version: 1 }, { dataModel: { email: "ana@example" } })],
++    ],
++  },
++];
++
++const LAST_MADE = {
++  name: "Tally", color: "yellow", body: "cheep",
++  chat: [["me", "how much did we spend on food this month?", 90], ["Tally", "$612 so far, about $90 under last month.", 89]],
++};
++
++export const TEAM = [...CARD_BOTS, LAST_MADE];
++
++export const ROOM = {
++  name: "Dinner plans",
++  members: ["Nova", "Pip"],
++  chat: [["me", "who is coming on Friday?", 22], ["Nova", "Pip and I have it covered.", 21]],
++};
++
++export const ROUTINES: Array<{ name: string; prompt: string; bot: string; schedule: unknown }> = [];
+diff --git a/apps/mobile/store/layout-check.ts b/apps/mobile/store/layout-check.ts
+index a7b755e9c4f1c244b53d50e436b3d7eb70e763db..6e44a77a4a10e7f32e5d96ef16c79c88622e433f 100644
+--- a/apps/mobile/store/layout-check.ts
++++ b/apps/mobile/store/layout-check.ts
+@@ -4,7 +4,7 @@
+ //
+ //   pnpm test:phone-layout
+ import { setTimeout as delay } from "node:timers/promises";
+-import { click, js, startStage, type Scheme, type Stage } from "./stage.ts";
++import { click, js, overflow, startStage, type Scheme, type Stage } from "./stage.ts";
+ 
+ const failures: string[] = [];
+ function check(where: string, what: string, ok: boolean, seen: unknown) {
+@@ -15,16 +15,6 @@ function check(where: string, what: string, ok: boolean, seen: unknown) {
+ const VISIBLE = `(el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 1 && r.height > 1 && s.visibility !== "hidden" && Number(s.opacity) > 0.05 && !el.closest("[aria-hidden=true], [inert]"); }`;
+ const NAME = `(el) => (el.getAttribute("aria-label") || el.textContent || "").trim().toLowerCase()`;
+ 
+-/** wider than the screen: the page, and any scroller inside it that scrolls sideways */
+-const overflow = `(() => {
+-  const wide = [document.documentElement, document.body, ...document.querySelectorAll("*")].filter((el) => {
+-    const s = getComputedStyle(el);
+-    const scrolls = el === document.documentElement || el === document.body || /auto|scroll/.test(s.overflowX);
+-    return scrolls && el.scrollWidth > el.clientWidth + 1 && !el.closest("pre, table, [data-reply-table], [data-allow-scroll-x]") && el.clientWidth > 0;
+-  });
+-  return wide.slice(0, 3).map((el) => el.tagName + "." + String(el.className).slice(0, 60) + " " + el.scrollWidth + ">" + el.clientWidth);
+-})()`;
+-
+ /** each message's bubble: whose, how long, its width as a share of the column, and how many lines it wraps to */
+ const BUBBLES = `[...document.querySelectorAll("[data-mobile-chat] [data-message-row]")].map((row) => {
+   const bubble = row.querySelector("[data-chat-bubble]");
+diff --git a/apps/mobile/store/stage.ts b/apps/mobile/store/stage.ts
+index 03ad55e81ade49cfe056a4465cd1dccfc05c422b..ab2c32b3c84fb40caa22df70b9af97cf8f0d3064 100644
+--- a/apps/mobile/store/stage.ts
++++ b/apps/mobile/store/stage.ts
+@@ -255,6 +255,16 @@ export const click = async (page: HeadlessPage, expression: string) => {
+   if (!(await page.evaluate(`(() => { const el = ${expression}; if (!el) return false; el.click(); return true; })()`))) throw new Error(`nothing to click: ${expression.slice(0, 120)}`);
+ };
+ 
++/** wider than the screen: the page, and any scroller inside it that scrolls sideways */
++export const overflow = `(() => {
++  const wide = [document.documentElement, document.body, ...document.querySelectorAll("*")].filter((el) => {
++    const s = getComputedStyle(el);
++    const scrolls = el === document.documentElement || el === document.body || /auto|scroll/.test(s.overflowX);
++    return scrolls && el.scrollWidth > el.clientWidth + 1 && !el.querySelector(":scope > table") && !el.closest("pre, table, .chat-code-block, [data-carousel-track], [data-reply-table], [data-allow-scroll-x]") && el.clientWidth > 0;
++  });
++  return wide.slice(0, 3).map((el) => el.tagName + "." + String(el.className).slice(0, 60) + " " + el.scrollWidth + ">" + el.clientWidth);
++})()`;
++
+ export type Scheme = "light" | "dark";
+ export type Stage = Awaited<ReturnType<typeof startStage>>;
+ 
+diff --git a/package.json b/package.json
+index 18c8e42cf21f0e4b93f5167ac8fe783d82b98e2d..51f8ebbb713d13ce42915ef1335349a1fb8633bd 100644
+--- a/package.json
++++ b/package.json
+@@ -30,6 +30,7 @@
+     "mobile:preview": "node apps/mobile/scripts/phone-preview.mjs",
+     "store:shots": "node --experimental-strip-types apps/mobile/store/capture.ts && node --experimental-strip-types apps/mobile/store/compose.ts",
+     "test:phone-layout": "node --experimental-strip-types apps/mobile/store/layout-check.ts",
++    "test:phone-cards": "node --experimental-strip-types apps/mobile/store/cards-check.ts",
+     "mobile:build": "pnpm --filter @duskbot/mobile build",
+     "mobile:gate": "node apps/mobile/scripts/release-gate.mjs",
+     "mobile:release": "pnpm --filter @duskbot/mobile build && node apps/mobile/scripts/release-gate.mjs && pnpm --filter @duskbot/mobile exec cap sync",
+diff --git a/scripts/testing/chat-gallery/fixtures.ts b/scripts/testing/chat-gallery/fixtures.ts
+index 63b26e9f190d185b942f4c97b37a9bab9a6fb924..8967263947b8688dbb168fd0fee62669f3abdfb5 100644
+--- a/scripts/testing/chat-gallery/fixtures.ts
++++ b/scripts/testing/chat-gallery/fixtures.ts
+@@ -4,9 +4,10 @@ import type { Message } from "../../../src/state/store";
+ import { CUSTOM_SECRET_TARGET } from "../../../shared/credential-request";
+ import { WIDGET_SAMPLES } from "../../../shared/widget-samples";
+ import { parseWidgetInput, widgetToText, type WidgetPayload } from "../../../shared/widget";
+-import { parseShowUi, uiCardAction, uiCardFallbackText, type UiCardPayload } from "../../../shared/ui-card";
+-import { UI_BASIC_CATALOG, UI_DUSK_CATALOG } from "../../../shared/ui-card-functions";
++import { uiCardAction, type UiCardPayload } from "../../../shared/ui-card";
++import { UI_DUSK_CATALOG } from "../../../shared/ui-card-functions";
+ import { ADVANCED_SCENARIOS } from "./advanced-fixtures";
++import { BOOKED, BOOKING_AT_EIGHT, BOOKING_FORM, BOOKING_PICKED, BOOKING_SENT, FROM_THE_RESTAURANT, MENU_BY_EMAIL, PLACE, PLACE_DATA, PREFERENCES, RUNS_BY_ENGINE, RUNS_THIS_WEEK, uiCardRow } from "./ui-card-samples";
+ import type { ChatArtifactCard } from "../../../shared/artifacts";
+ 
+ export const GALLERY_IMAGE = "gallery-photo.png";
+@@ -60,197 +61,13 @@ function widget(name: string, settled?: WidgetPayload["settled"]): Message {
+   return row("widget", { text: widgetToText(parsed.value), widget: { v: 1, root: parsed.value, ...(settled ? { settled } : {}) } });
+ }
+ 
+-const BOOKING_CARD = [
+-  { id: "root", component: "Card", child: "body" },
+-  { id: "body", component: "Column", children: ["title", "where", "slot", "actions"] },
+-  { id: "title", component: "Text", text: "#### Table for 2 at Osteria Lume" },
+-  { id: "where", component: "Text", text: "14 Calle Nueva. Tables free Friday from 18:00 to 21:30.", variant: "caption" },
+-  { id: "slot", component: "Card", child: "slot_text" },
+-  { id: "slot_text", component: "Column", children: ["when", "party"] },
+-  { id: "when", component: "Text", text: "Friday 18 December at 19:30" },
+-  { id: "party", component: "Text", text: "Party of 2, window table if free", variant: "caption" },
+-  { id: "actions", component: "Row", justify: "end", children: ["skip", "book"] },
+-  { id: "skip_label", component: "Text", text: "Not now" },
+-  { id: "skip", component: "Button", child: "skip_label", variant: "borderless", action: { event: { name: "skip" } } },
+-  { id: "book_label", component: "Text", text: "Book table" },
+-  { id: "book", component: "Button", child: "book_label", variant: "primary", action: { event: { name: "book_table" } } },
+-];
+-
+-const BOOKING_AT_EIGHT = BOOKING_CARD.map((one) => (one.id === "when" ? { ...one, text: "Friday 18 December at 20:00" } : one));
+-
+-function uiCard(components: unknown[], state: Pick<UiCardPayload, "version" | "done" | "deleted">, surface: Record<string, unknown> = {}): Message {
+-  const parsed = parseShowUi([
+-    { version: "1.0", createSurface: { surfaceId: "booking", catalogId: UI_BASIC_CATALOG, ...surface } },
+-    { version: "1.0", updateComponents: { surfaceId: "booking", components } },
+-  ]);
+-  if (!parsed.ok) throw new Error(parsed.error);
+-  return row("ui", { text: state.deleted ? "" : uiCardFallbackText(parsed.value), ui: { v: 1, ...parsed.value, ...state, ...(state.deleted ? { components: [] } : {}) } });
+-}
+-
+-const BOOKING_FORM = [
+-  { id: "root", component: "Card", child: "body" },
+-  { id: "body", component: "Column", children: ["head", "slot", "party", "note", "texts", "actions"] },
+-  { id: "head", component: "Row", align: "start", children: ["head_text", "holds"] },
+-  { id: "head_text", component: "Column", children: ["title", "where"], weight: 1 },
+-  { id: "title", component: "Text", text: "#### Table for 2 at Osteria Lume" },
+-  { id: "where", component: "Text", text: "14 Calle Nueva. Tables free Friday from 18:00 to 21:30.", variant: "caption" },
+-  { id: "holds", component: "Text", text: "Holds 10 min", variant: "caption" },
+-  { id: "slot", component: "Row", children: ["date", "time"] },
+-  { id: "date", component: "DateTimeInput", label: "Date", enableDate: true, min: "2026-12-17", value: { "@path": "/booking/date" }, weight: 1 },
+-  { id: "time", component: "DateTimeInput", label: "Time", enableTime: true, min: "18:00", max: "21:30", value: { "@path": "/booking/time" }, weight: 1 },
+-  { id: "party", component: "NumberStepper", label: "Party size", min: 1, max: 10, value: { "@path": "/booking/party" } },
+-  { id: "note", component: "TextField", label: "Note for the restaurant", placeholder: "Allergies, a birthday, a high chair", variant: "longText", value: { "@path": "/booking/note" } },
+-  { id: "texts", component: "CheckBox", label: "Text me if an earlier table opens", value: { "@path": "/booking/texts" } },
+-  { id: "actions", component: "Row", justify: "end", children: ["skip", "book"] },
+-  { id: "skip_label", component: "Text", text: "Not now" },
+-  { id: "skip", component: "Button", child: "skip_label", variant: "borderless", action: { event: { name: "skip" } } },
+-  { id: "book_label", component: "Text", text: "Book table" },
+-  { id: "book", component: "Button", child: "book_label", variant: "primary", action: { event: { name: "book_table" } } },
+-];
+-const BOOKING_PICKED = { booking: { date: "2026-12-18", time: "19:30", party: 2 } };
+-const BOOKING_SENT = { booking: { ...BOOKING_PICKED.booking, note: "Window seat if possible. One of us is vegetarian.", texts: true } };
++const uiCard = (...card: Parameters<typeof uiCardRow>): Message => row("ui", uiCardRow(...card));
+ 
+ function tapped(card: Message, componentId: string, dataModel: UiCardPayload["dataModel"]): Message {
+   const sent = uiCardAction({ ...card.ui!, dataModel }, { cardId: card.id, componentId }, new Date(base));
+   if (!sent) throw new Error(`no button ${componentId} on ${card.id}`);
+   return user(sent.text);
+ }
+-const replaced = (list: Array<{ id: string }>, gone: string[], changes: Array<{ id: string }>) =>
+-  [...list.filter((one) => !gone.includes(one.id) && !changes.some((change) => change.id === one.id)), ...changes];
+-const BOOKED = replaced(BOOKING_FORM, ["holds", "skip", "skip_label"], [
+-  { id: "head", component: "Row", align: "start", children: ["head_text", "booked"] },
+-  { id: "head_text", component: "Column", children: ["confirmation", "title", "where"], weight: 1 },
+-  { id: "confirmation", component: "Text", text: "Confirmation LUME-4821", variant: "caption" },
+-  { id: "booked", component: "Badge", text: "Booked", color: "success" },
+-  { id: "actions", component: "Row", justify: "end", children: ["change", "book"] },
+-  { id: "change_label", component: "Text", text: "Change" },
+-  { id: "change", component: "Button", child: "change_label", variant: "borderless", action: { event: { name: "change" } } },
+-  { id: "book_label", component: "Text", text: "Booked" },
+-]);
+-
+-const PREFERENCES = [
+-  { id: "root", component: "Card", child: "body" },
+-  { id: "body", component: "Column", children: ["title", "seating", "budget", "extras", "course", "send"] },
+-  { id: "title", component: "Text", text: "#### How you like to eat out" },
+-  { id: "seating", component: "ChoicePicker", label: "Seating", displayStyle: "chips", options: [{ label: "Inside", value: "in" }, { label: "Terrace", value: "out" }, { label: "Bar", value: "bar" }], value: { "@path": "/likes/seating" } },
+-  { id: "budget", component: "Slider", label: "Budget per person, in euro", min: 20, max: 120, steps: 20, value: { "@path": "/likes/budget" } },
+-  { id: "extras", component: "ChoicePicker", label: "Extras", variant: "multipleSelection", options: [{ label: "High chair", value: "chair" }, { label: "Birthday cake", value: "cake" }], value: { "@path": "/likes/extras" } },
+-  { id: "course", component: "ChoicePicker", label: "Usual first course", options: [{ label: "Antipasti", value: "antipasti" }, { label: "Soup", value: "soup" }, { label: "Salad", value: "salad" }], value: { "@path": "/likes/course" } },
+-  { id: "send_label", component: "Text", text: "Save" },
+-  { id: "send", component: "Button", child: "send_label", variant: "primary", action: { event: { name: "save" } } },
+-];
+-
+-const RUNS_BY_ENGINE = [
+-  { id: "root", component: "Card", child: "body" },
+-  { id: "body", component: "Column", children: ["head", "engine", "per_day", "runs", "split", "limit_row", "limit_bar"] },
+-  { id: "head", component: "Row", align: "start", children: ["head_text", "sample", "updated"] },
+-  { id: "head_text", component: "Column", children: ["title", "about"], weight: 1 },
+-  { id: "title", component: "Text", text: "#### Usage this month" },
+-  { id: "about", component: "Text", variant: "caption", text: "Made-up sample runs. All engines share one limit." },
+-  { id: "sample", component: "Badge", text: "Sample data", color: "info", size: "sm" },
+-  { id: "updated", component: "Text", variant: "caption", text: "Updated 09:40" },
+-  { id: "engine", component: "ChoicePicker", label: "Engine", variant: "multipleSelection", displayStyle: "chips",
+-    options: [{ label: "Claude", value: "Claude" }, { label: "Codex", value: "Codex" }, { label: "Pi", value: "Pi" }], value: { "@path": "/engine" } },
+-  { id: "per_day", component: "Chart", type: "bar", title: "Cost per day, Dec 11 to 14", data: { "@path": "/days" }, xField: "day",
+-    series: [{ field: "Claude", label: "Claude" }, { field: "Codex", label: "Codex" }, { field: "Pi", label: "Pi" }] },
+-  { id: "runs", component: "Table", "@accessibility": { label: "Runs this week" },
+-    columns: [{ header: "Day", field: "day" }, { header: "Engine", field: "engine" }, { header: "Task", field: "task" }, { header: "Tokens", field: "tokens", align: "end" }, { header: "Cost", field: "cost", align: "end" }],
+-    rows: { "@call": "filter", args: { array: { "@path": "/runs" }, field: "engine", operator: "equals", value: { "@path": "/engine" } } } },
+-  { id: "split", component: "Divider" },
+-  { id: "limit_row", component: "Row", justify: "spaceBetween", children: ["limit_name", "limit"] },
+-  { id: "limit_name", component: "Text", text: "Monthly limit" },
+-  { id: "limit", component: "Text", variant: "caption", text: { "@call": "formatString", args: {
+-    value: "${formatCurrency(value: ${/used}, currency: 'USD')} of ${formatCurrency(value: ${/limit}, currency: 'USD', decimals: 0)}",
+-  } } },
+-  { id: "limit_bar", component: "Progress", value: 0.62, label: "Resets Jan 1" },
+-];
+-const RUNS_THIS_WEEK = {
+-  used: 186.4, limit: 300, engine: [],
+-  days: [
+-    { day: "Dec 11", Claude: 2.1, Codex: 0, Pi: 0.18 },
+-    { day: "Dec 12", Claude: 7.4, Codex: 3.2, Pi: 0 },
+-    { day: "Dec 13", Claude: 0, Codex: 4.15, Pi: 0 },
+-    { day: "Dec 14", Claude: 5.59, Codex: 0, Pi: 0.05 },
+-  ],
+-  runs: [
+-    { day: "Dec 11", engine: "Claude", task: "Inbox digest", tokens: "182k", cost: "$2.10" },
+-    { day: "Dec 11", engine: "Pi", task: "Price watch: headphones", tokens: "40k", cost: "$0.18" },
+-    { day: "Dec 12", engine: "Claude", task: "Refactor billing module", tokens: "640k", cost: "$7.40" },
+-    { day: "Dec 12", engine: "Codex", task: "Fix flaky test suite", tokens: "410k", cost: "$3.20" },
+-    { day: "Dec 13", engine: "Codex", task: "Move config to env", tokens: "520k", cost: "$4.15" },
+-    { day: "Dec 14", engine: "Claude", task: "Weekly report", tokens: "210k", cost: "$5.59" },
+-    { day: "Dec 14", engine: "Pi", task: "Garden watering reminder", tokens: "12k", cost: "$0.05" },
+-  ],
+-};
+-
+-const PLACE = [
+-  { id: "root", component: "Card", child: "body" },
+-  { id: "body", component: "Column", children: ["photo", "head", "facts", "split", "tabs", "rooms", "actions"] },
+-  { id: "photo", component: "Image", url: "https://images.example.com/osteria-lume/dining-room.jpg", description: "The dining room at Osteria Lume", variant: "header" },
+-  { id: "head", component: "Row", align: "start", children: ["head_text", "rating"] },
+-  { id: "head_text", component: "Column", children: ["title", "where"], weight: 1 },
+-  { id: "title", component: "Text", text: "#### Osteria Lume" },
+-  { id: "where", component: "Text", text: "Wood-fired Italian, 14 Calle Nueva", variant: "caption" },
+-  { id: "rating", component: "Badge", text: "4.6 stars", color: "success" },
+-  { id: "facts", component: "List", children: ["fact_open", "fact_phone"] },
+-  { id: "fact_open", component: "Row", align: "center", children: ["open_icon", "open_text"] },
+-  { id: "open_icon", component: "Icon", name: "clock" },
+-  { id: "open_text", component: "Text", text: "Open 18:00 to 23:00, closed Mondays" },
+-  { id: "fact_phone", component: "Row", align: "center", children: ["phone_icon", "phone_text"] },
+-  { id: "phone_icon", component: "Icon", name: "phone" },
+-  { id: "phone_text", component: "Text", text: "+34 912 555 014" },
+-  { id: "split", component: "Divider" },
+-  { id: "tabs", component: "Tabs", tabs: [{ title: "Before you go", child: "before" }, { title: "Menu", child: "menu" }] },
+-  { id: "before", component: "Markdown", text: "The table is held for **15 minutes**.\n\n- Deposit: 10 euro, refunded at the table\n- Booking reference `LUME-4821`" },
+-  { id: "menu", component: "List", children: { componentId: "dish", path: "/menu" } },
+-  { id: "dish", component: "Text", text: { "@path": "name" } },
+-  { id: "rooms", component: "Carousel", "@accessibility": { label: "Rooms" }, children: { componentId: "room", path: "/rooms" } },
+-  { id: "room", component: "Card", child: "room_text" },
+-  { id: "room_text", component: "Column", children: ["room_name", "room_seats"] },
+-  { id: "room_name", component: "Text", text: { "@path": "name" } },
+-  { id: "room_seats", component: "Text", text: { "@path": "seats" }, variant: "caption" },
+-  { id: "actions", component: "Row", justify: "end", children: ["cancel", "book"] },
+-  { id: "cancel", component: "Modal", trigger: "cancel_open", content: "cancel_sheet" },
+-  { id: "cancel_open_label", component: "Text", text: "Cancel booking" },
+-  { id: "cancel_open", component: "Button", child: "cancel_open_label", variant: "borderless", action: { event: { name: "cancel_open" } } },
+-  { id: "cancel_sheet", component: "Column", children: ["cancel_why", "cancel_it"] },
+-  { id: "cancel_why", component: "Text", text: "You get the 10 euro deposit back." },
+-  { id: "cancel_it_label", component: "Text", text: "Cancel it" },
+-  { id: "cancel_it", component: "Button", child: "cancel_it_label", action: { event: { name: "cancel_booking" } } },
+-  { id: "book_label", component: "Text", text: "Book table" },
+-  { id: "book", component: "Button", child: "book_label", variant: "primary", action: { event: { name: "book_table" } } },
+-];
+-const PLACE_DATA = {
+-  menu: [{ name: "Burrata, blood orange" }, { name: "Tagliatelle al ragù" }, { name: "Wood-oven sea bass" }],
+-  rooms: [{ name: "Window room", seats: "Tables for 2 and 4" }, { name: "Main room", seats: "Up to 10 at one table" }, { name: "Terrace", seats: "Heated, tables for 2" }],
+-};
+-
+-const FROM_THE_RESTAURANT = [
+-  { id: "root", component: "Card", child: "body" },
+-  { id: "body", component: "Column", children: ["title", "status", "guests", "voice", "tour", "request"] },
+-  { id: "title", component: "Text", text: "#### Friday at Osteria Lume" },
+-  { id: "status", component: "Row", children: ["paid", "waiting", "live"] },
+-  { id: "paid", component: "Badge", text: "Deposit paid", color: "success" },
+-  { id: "waiting", component: "Badge", text: "Table not set", color: "warning", variant: "outline" },
+-  { id: "live", component: "Badge", text: "Live", color: "info", variant: "dot" },
+-  { id: "guests", component: "Progress", value: 0.75, label: "3 of 4 guests confirmed" },
+-  { id: "voice", component: "AudioPlayer", url: "https://media.example.com/osteria-lume/voice-note.m4a", description: "Voice note from Osteria Lume" },
+-  { id: "tour", component: "Video", url: "https://media.example.com/osteria-lume/room-tour.mp4" },
+-  { id: "request", component: "CodeBlock", language: "bash", code: "curl -X POST https://api.example.com/v1/bookings \\\n  -d '{\"party\": 2, \"time\": \"2026-12-18T19:30\"}'" },
+-];
+-
+-const MENU_BY_EMAIL = [
+-  { id: "root", component: "Card", child: "body" },
+-  { id: "body", component: "Column", children: ["title", "email", "actions"] },
+-  { id: "title", component: "Text", text: "#### Get the Osteria Lume menu" },
+-  { id: "email", component: "TextField", label: "Email", placeholder: "you@example.com", value: { "@path": "/email" } },
+-  { id: "actions", component: "Row", justify: "end", children: ["send"] },
+-  { id: "send_label", component: "Text", text: "Send the menu" },
+-  { id: "send", component: "Button", child: "send_label", variant: "primary", action: { event: { name: "send_menu" } }, "@checks": [
+-    { condition: { "@call": "required", args: { value: { "@path": "/email" } } }, message: "Enter the email to send it to." },
+-    { condition: { "@call": "email", args: { value: { "@path": "/email" } } }, message: "That email does not look complete. Check the part after the @." },
+-  ] },
+-];
+ 
+ const secret = (overrides: Partial<NonNullable<Message["secret"]>> = {}): NonNullable<Message["secret"]> => ({
+   target: CUSTOM_SECRET_TARGET, label: "Stripe API key", description: "Used to read this month's payouts.", placeholder: "sk_live_...",
+diff --git a/scripts/testing/chat-gallery/ui-card-samples.ts b/scripts/testing/chat-gallery/ui-card-samples.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..49f7787060e312b390a5d390f8603710e1c325f2
+--- /dev/null
++++ b/scripts/testing/chat-gallery/ui-card-samples.ts
+@@ -0,0 +1,194 @@
++import { parseShowUi, uiCardFallbackText, type UiCardPayload } from "../../../shared/ui-card.ts";
++import { UI_BASIC_CATALOG } from "../../../shared/ui-card-functions.ts";
++
++export function uiCardRow(components: unknown[], state: Pick<UiCardPayload, "version" | "done" | "deleted">, surface: Record<string, unknown> = {}) {
++  const parsed = parseShowUi([
++    { version: "1.0", createSurface: { surfaceId: "booking", catalogId: UI_BASIC_CATALOG, ...surface } },
++    { version: "1.0", updateComponents: { surfaceId: "booking", components } },
++  ]);
++  if (!parsed.ok) throw new Error(parsed.error);
++  return { text: state.deleted ? "" : uiCardFallbackText(parsed.value), ui: { v: 1 as const, ...parsed.value, ...state, ...(state.deleted ? { components: [] } : {}) } };
++}
++
++const BOOKING_CARD = [
++  { id: "root", component: "Card", child: "body" },
++  { id: "body", component: "Column", children: ["title", "where", "slot", "actions"] },
++  { id: "title", component: "Text", text: "#### Table for 2 at Osteria Lume" },
++  { id: "where", component: "Text", text: "14 Calle Nueva. Tables free Friday from 18:00 to 21:30.", variant: "caption" },
++  { id: "slot", component: "Card", child: "slot_text" },
++  { id: "slot_text", component: "Column", children: ["when", "party"] },
++  { id: "when", component: "Text", text: "Friday 18 December at 19:30" },
++  { id: "party", component: "Text", text: "Party of 2, window table if free", variant: "caption" },
++  { id: "actions", component: "Row", justify: "end", children: ["skip", "book"] },
++  { id: "skip_label", component: "Text", text: "Not now" },
++  { id: "skip", component: "Button", child: "skip_label", variant: "borderless", action: { event: { name: "skip" } } },
++  { id: "book_label", component: "Text", text: "Book table" },
++  { id: "book", component: "Button", child: "book_label", variant: "primary", action: { event: { name: "book_table" } } },
++];
++
++export const BOOKING_AT_EIGHT = BOOKING_CARD.map((one) => (one.id === "when" ? { ...one, text: "Friday 18 December at 20:00" } : one));
++
++export const BOOKING_FORM = [
++  { id: "root", component: "Card", child: "body" },
++  { id: "body", component: "Column", children: ["head", "slot", "party", "note", "texts", "actions"] },
++  { id: "head", component: "Row", align: "start", children: ["head_text", "holds"] },
++  { id: "head_text", component: "Column", children: ["title", "where"], weight: 1 },
++  { id: "title", component: "Text", text: "#### Table for 2 at Osteria Lume" },
++  { id: "where", component: "Text", text: "14 Calle Nueva. Tables free Friday from 18:00 to 21:30.", variant: "caption" },
++  { id: "holds", component: "Text", text: "Holds 10 min", variant: "caption" },
++  { id: "slot", component: "Row", children: ["date", "time"] },
++  { id: "date", component: "DateTimeInput", label: "Date", enableDate: true, min: "2026-12-17", value: { "@path": "/booking/date" }, weight: 1 },
++  { id: "time", component: "DateTimeInput", label: "Time", enableTime: true, min: "18:00", max: "21:30", value: { "@path": "/booking/time" }, weight: 1 },
++  { id: "party", component: "NumberStepper", label: "Party size", min: 1, max: 10, value: { "@path": "/booking/party" } },
++  { id: "note", component: "TextField", label: "Note for the restaurant", placeholder: "Allergies, a birthday, a high chair", variant: "longText", value: { "@path": "/booking/note" } },
++  { id: "texts", component: "CheckBox", label: "Text me if an earlier table opens", value: { "@path": "/booking/texts" } },
++  { id: "actions", component: "Row", justify: "end", children: ["skip", "book"] },
++  { id: "skip_label", component: "Text", text: "Not now" },
++  { id: "skip", component: "Button", child: "skip_label", variant: "borderless", action: { event: { name: "skip" } } },
++  { id: "book_label", component: "Text", text: "Book table" },
++  { id: "book", component: "Button", child: "book_label", variant: "primary", action: { event: { name: "book_table" } } },
++];
++
++export const BOOKING_PICKED = { booking: { date: "2026-12-18", time: "19:30", party: 2 } };
++
++export const BOOKING_SENT = { booking: { ...BOOKING_PICKED.booking, note: "Window seat if possible. One of us is vegetarian.", texts: true } };
++
++const replaced = (list: Array<{ id: string }>, gone: string[], changes: Array<{ id: string }>) =>
++  [...list.filter((one) => !gone.includes(one.id) && !changes.some((change) => change.id === one.id)), ...changes];
++
++export const BOOKED = replaced(BOOKING_FORM, ["holds", "skip", "skip_label"], [
++  { id: "head", component: "Row", align: "start", children: ["head_text", "booked"] },
++  { id: "head_text", component: "Column", children: ["confirmation", "title", "where"], weight: 1 },
++  { id: "confirmation", component: "Text", text: "Confirmation LUME-4821", variant: "caption" },
++  { id: "booked", component: "Badge", text: "Booked", color: "success" },
++  { id: "actions", component: "Row", justify: "end", children: ["change", "book"] },
++  { id: "change_label", component: "Text", text: "Change" },
++  { id: "change", component: "Button", child: "change_label", variant: "borderless", action: { event: { name: "change" } } },
++  { id: "book_label", component: "Text", text: "Booked" },
++]);
++
++export const PREFERENCES = [
++  { id: "root", component: "Card", child: "body" },
++  { id: "body", component: "Column", children: ["title", "seating", "budget", "extras", "course", "send"] },
++  { id: "title", component: "Text", text: "#### How you like to eat out" },
++  { id: "seating", component: "ChoicePicker", label: "Seating", displayStyle: "chips", options: [{ label: "Inside", value: "in" }, { label: "Terrace", value: "out" }, { label: "Bar", value: "bar" }], value: { "@path": "/likes/seating" } },
++  { id: "budget", component: "Slider", label: "Budget per person, in euro", min: 20, max: 120, steps: 20, value: { "@path": "/likes/budget" } },
++  { id: "extras", component: "ChoicePicker", label: "Extras", variant: "multipleSelection", options: [{ label: "High chair", value: "chair" }, { label: "Birthday cake", value: "cake" }], value: { "@path": "/likes/extras" } },
++  { id: "course", component: "ChoicePicker", label: "Usual first course", options: [{ label: "Antipasti", value: "antipasti" }, { label: "Soup", value: "soup" }, { label: "Salad", value: "salad" }], value: { "@path": "/likes/course" } },
++  { id: "send_label", component: "Text", text: "Save" },
++  { id: "send", component: "Button", child: "send_label", variant: "primary", action: { event: { name: "save" } } },
++];
++
++export const RUNS_BY_ENGINE = [
++  { id: "root", component: "Card", child: "body" },
++  { id: "body", component: "Column", children: ["head", "engine", "per_day", "runs", "split", "limit_row", "limit_bar"] },
++  { id: "head", component: "Row", align: "start", children: ["head_text", "sample", "updated"] },
++  { id: "head_text", component: "Column", children: ["title", "about"], weight: 1 },
++  { id: "title", component: "Text", text: "#### Usage this month" },
++  { id: "about", component: "Text", variant: "caption", text: "Made-up sample runs. All engines share one limit." },
++  { id: "sample", component: "Badge", text: "Sample data", color: "info", size: "sm" },
++  { id: "updated", component: "Text", variant: "caption", text: "Updated 09:40" },
++  { id: "engine", component: "ChoicePicker", label: "Engine", variant: "multipleSelection", displayStyle: "chips",
++    options: [{ label: "Claude", value: "Claude" }, { label: "Codex", value: "Codex" }, { label: "Pi", value: "Pi" }], value: { "@path": "/engine" } },
++  { id: "per_day", component: "Chart", type: "bar", title: "Cost per day, Dec 11 to 14", data: { "@path": "/days" }, xField: "day",
++    series: [{ field: "Claude", label: "Claude" }, { field: "Codex", label: "Codex" }, { field: "Pi", label: "Pi" }] },
++  { id: "runs", component: "Table", "@accessibility": { label: "Runs this week" },
++    columns: [{ header: "Day", field: "day" }, { header: "Engine", field: "engine" }, { header: "Task", field: "task" }, { header: "Tokens", field: "tokens", align: "end" }, { header: "Cost", field: "cost", align: "end" }],
++    rows: { "@call": "filter", args: { array: { "@path": "/runs" }, field: "engine", operator: "equals", value: { "@path": "/engine" } } } },
++  { id: "split", component: "Divider" },
++  { id: "limit_row", component: "Row", justify: "spaceBetween", children: ["limit_name", "limit"] },
++  { id: "limit_name", component: "Text", text: "Monthly limit" },
++  { id: "limit", component: "Text", variant: "caption", text: { "@call": "formatString", args: {
++    value: "${formatCurrency(value: ${/used}, currency: 'USD')} of ${formatCurrency(value: ${/limit}, currency: 'USD', decimals: 0)}",
++  } } },
++  { id: "limit_bar", component: "Progress", value: 0.62, label: "Resets Jan 1" },
++];
++
++export const RUNS_THIS_WEEK = {
++  used: 186.4, limit: 300, engine: [],
++  days: [
++    { day: "Dec 11", Claude: 2.1, Codex: 0, Pi: 0.18 },
++    { day: "Dec 12", Claude: 7.4, Codex: 3.2, Pi: 0 },
++    { day: "Dec 13", Claude: 0, Codex: 4.15, Pi: 0 },
++    { day: "Dec 14", Claude: 5.59, Codex: 0, Pi: 0.05 },
++  ],
++  runs: [
++    { day: "Dec 11", engine: "Claude", task: "Inbox digest", tokens: "182k", cost: "$2.10" },
++    { day: "Dec 11", engine: "Pi", task: "Price watch: headphones", tokens: "40k", cost: "$0.18" },
++    { day: "Dec 12", engine: "Claude", task: "Refactor billing module", tokens: "640k", cost: "$7.40" },
++    { day: "Dec 12", engine: "Codex", task: "Fix flaky test suite", tokens: "410k", cost: "$3.20" },
++    { day: "Dec 13", engine: "Codex", task: "Move config to env", tokens: "520k", cost: "$4.15" },
++    { day: "Dec 14", engine: "Claude", task: "Weekly report", tokens: "210k", cost: "$5.59" },
++    { day: "Dec 14", engine: "Pi", task: "Garden watering reminder", tokens: "12k", cost: "$0.05" },
++  ],
++};
++
++export const PLACE = [
++  { id: "root", component: "Card", child: "body" },
++  { id: "body", component: "Column", children: ["photo", "head", "facts", "split", "tabs", "rooms", "actions"] },
++  { id: "photo", component: "Image", url: "https://images.example.com/osteria-lume/dining-room.jpg", description: "The dining room at Osteria Lume", variant: "header" },
++  { id: "head", component: "Row", align: "start", children: ["head_text", "rating"] },
++  { id: "head_text", component: "Column", children: ["title", "where"], weight: 1 },
++  { id: "title", component: "Text", text: "#### Osteria Lume" },
++  { id: "where", component: "Text", text: "Wood-fired Italian, 14 Calle Nueva", variant: "caption" },
++  { id: "rating", component: "Badge", text: "4.6 stars", color: "success" },
++  { id: "facts", component: "List", children: ["fact_open", "fact_phone"] },
++  { id: "fact_open", component: "Row", align: "center", children: ["open_icon", "open_text"] },
++  { id: "open_icon", component: "Icon", name: "clock" },
++  { id: "open_text", component: "Text", text: "Open 18:00 to 23:00, closed Mondays" },
++  { id: "fact_phone", component: "Row", align: "center", children: ["phone_icon", "phone_text"] },
++  { id: "phone_icon", component: "Icon", name: "phone" },
++  { id: "phone_text", component: "Text", text: "+34 912 555 014" },
++  { id: "split", component: "Divider" },
++  { id: "tabs", component: "Tabs", tabs: [{ title: "Before you go", child: "before" }, { title: "Menu", child: "menu" }] },
++  { id: "before", component: "Markdown", text: "The table is held for **15 minutes**.\n\n- Deposit: 10 euro, refunded at the table\n- Booking reference `LUME-4821`" },
++  { id: "menu", component: "List", children: { componentId: "dish", path: "/menu" } },
++  { id: "dish", component: "Text", text: { "@path": "name" } },
++  { id: "rooms", component: "Carousel", "@accessibility": { label: "Rooms" }, children: { componentId: "room", path: "/rooms" } },
++  { id: "room", component: "Card", child: "room_text" },
++  { id: "room_text", component: "Column", children: ["room_name", "room_seats"] },
++  { id: "room_name", component: "Text", text: { "@path": "name" } },
++  { id: "room_seats", component: "Text", text: { "@path": "seats" }, variant: "caption" },
++  { id: "actions", component: "Row", justify: "end", children: ["cancel", "book"] },
++  { id: "cancel", component: "Modal", trigger: "cancel_open", content: "cancel_sheet" },
++  { id: "cancel_open_label", component: "Text", text: "Cancel booking" },
++  { id: "cancel_open", component: "Button", child: "cancel_open_label", variant: "borderless", action: { event: { name: "cancel_open" } } },
++  { id: "cancel_sheet", component: "Column", children: ["cancel_why", "cancel_it"] },
++  { id: "cancel_why", component: "Text", text: "You get the 10 euro deposit back." },
++  { id: "cancel_it_label", component: "Text", text: "Cancel it" },
++  { id: "cancel_it", component: "Button", child: "cancel_it_label", action: { event: { name: "cancel_booking" } } },
++  { id: "book_label", component: "Text", text: "Book table" },
++  { id: "book", component: "Button", child: "book_label", variant: "primary", action: { event: { name: "book_table" } } },
++];
++
++export const PLACE_DATA = {
++  menu: [{ name: "Burrata, blood orange" }, { name: "Tagliatelle al ragù" }, { name: "Wood-oven sea bass" }],
++  rooms: [{ name: "Window room", seats: "Tables for 2 and 4" }, { name: "Main room", seats: "Up to 10 at one table" }, { name: "Terrace", seats: "Heated, tables for 2" }],
++};
++
++export const FROM_THE_RESTAURANT = [
++  { id: "root", component: "Card", child: "body" },
++  { id: "body", component: "Column", children: ["title", "status", "guests", "voice", "tour", "request"] },
++  { id: "title", component: "Text", text: "#### Friday at Osteria Lume" },
++  { id: "status", component: "Row", children: ["paid", "waiting", "live"] },
++  { id: "paid", component: "Badge", text: "Deposit paid", color: "success" },
++  { id: "waiting", component: "Badge", text: "Table not set", color: "warning", variant: "outline" },
++  { id: "live", component: "Badge", text: "Live", color: "info", variant: "dot" },
++  { id: "guests", component: "Progress", value: 0.75, label: "3 of 4 guests confirmed" },
++  { id: "voice", component: "AudioPlayer", url: "https://media.example.com/osteria-lume/voice-note.m4a", description: "Voice note from Osteria Lume" },
++  { id: "tour", component: "Video", url: "https://media.example.com/osteria-lume/room-tour.mp4" },
++  { id: "request", component: "CodeBlock", language: "bash", code: "curl -X POST https://api.example.com/v1/bookings \\\n  -d '{\"party\": 2, \"time\": \"2026-12-18T19:30\"}'" },
++];
++
++export const MENU_BY_EMAIL = [
++  { id: "root", component: "Card", child: "body" },
++  { id: "body", component: "Column", children: ["title", "email", "actions"] },
++  { id: "title", component: "Text", text: "#### Get the Osteria Lume menu" },
++  { id: "email", component: "TextField", label: "Email", placeholder: "you@example.com", value: { "@path": "/email" } },
++  { id: "actions", component: "Row", justify: "end", children: ["send"] },
++  { id: "send_label", component: "Text", text: "Send the menu" },
++  { id: "send", component: "Button", child: "send_label", variant: "primary", action: { event: { name: "send_menu" } }, "@checks": [
++    { condition: { "@call": "required", args: { value: { "@path": "/email" } } }, message: "Enter the email to send it to." },
++    { condition: { "@call": "email", args: { value: { "@path": "/email" } } }, message: "That email does not look complete. Check the part after the @." },
++  ] },
++];
+diff --git a/server/request-auth.test.ts b/server/request-auth.test.ts
+index 6199d378d9e28331d46b1c939d8e174ab1619298..85cdc730e80ba51246602f65a9a36db6a015debb 100644
+--- a/server/request-auth.test.ts
++++ b/server/request-auth.test.ts
+@@ -171,7 +171,7 @@ describe("scopes", () => {
+   });
+   it("is default deny: chat, approvals, rooms, attachments, routines and own session are client; everything else admin", () => {
+     for (const [method, path] of [
+-      ["POST", "/api/bots/x/messages"], ["POST", "/api/bots/x/respond"], ["POST", "/api/threads/t/respond"],
++      ["POST", "/api/bots/x/messages"], ["POST", "/api/bots/x/ui-input"], ["POST", "/api/bots/x/respond"], ["POST", "/api/threads/t/respond"],
+       ["POST", "/api/threads/t/undo"], ["POST", "/api/bots/x/compact"], ["POST", "/api/bots/x/tasks/t/title"],
+       ["PATCH", "/api/bots/x/cards/m"], ["POST", "/api/groups/g/messages"], ["PATCH", "/api/groups/g"],
+       ["PATCH", "/api/bots/x"], ["PATCH", "/api/bots/x/profile"], ["POST", "/api/attachments"], ["PUT", "/api/bots/order"],
+diff --git a/src/mobile/read-only-thread.test.ts b/src/mobile/read-only-thread.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..563bbfccd40163f95d9f72d127b69e987423f084
+--- /dev/null
++++ b/src/mobile/read-only-thread.test.ts
+@@ -0,0 +1,44 @@
++import { createElement } from "react";
++import { renderToStaticMarkup } from "react-dom/server";
++import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
++import { initialState, StoreProvider, type Bot, type InstanceInfo } from "@/state/store";
++import { PlatformContext, type MobilePlatform } from "./platform";
++
++vi.hoisted(() => {
++  vi.stubGlobal("window", {});
++  vi.stubGlobal("document", { documentElement: { dataset: { mobileApp: "android" } } });
++  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
++});
++
++const { ChatScreen } = await import("./ChatScreen");
++afterAll(() => vi.unstubAllGlobals());
++afterEach(() => { initialState.instances = []; });
++
++const android = { kind: "android", native: false, glass: false, haptic() {} } as unknown as MobilePlatform;
++const engine = { instanceId: "test", driverKind: "codex", displayName: "Test", snapshot: { state: "available" }, models: { default: "m", options: [{ id: "m", label: "Model" }] } } as unknown as InstanceInfo;
++const main = { threadId: "main", title: "Our chat", createdAt: 1, busy: false, activity: "idle" as const };
++const bot = (subagent?: { status: "running" | "done" }): Bot => ({
++  id: "nova", threadId: subagent ? "sub" : "main", name: "Nova", title: "", description: "", color: "green",
++  notifications: true, unread: false, busy: false, messages: [], modelSelection: { instanceId: "test", model: "m" },
++  tasks: subagent ? [main, { ...main, threadId: "sub", title: "Look into the logs", parent: { botId: "nova", threadId: "main" }, subagent }] : [main],
++});
++const phoneChat = (of: Bot) => {
++  initialState.instances = [engine];
++  return renderToStaticMarkup(createElement(PlatformContext, { value: android },
++    createElement(StoreProvider, null, createElement(ChatScreen, { bot: of, members: [], onBack() {}, onProfile() {}, onComputer() {} }))));
++};
++
++describe("the phone chat", () => {
++  it("has the message box in the bot's own chat", () => {
++    expect(phoneChat(bot())).toContain("<textarea");
++  });
++
++  it("has no message box in an engine subagent's thread, and says in one line why", () => {
++    const running = phoneChat(bot({ status: "running" }));
++    expect(running).not.toContain("<textarea");
++    expect(running).toContain("The subagent is working. You can watch but not write here.");
++    const done = phoneChat(bot({ status: "done" }));
++    expect(done).not.toContain("<textarea");
++    expect(done).toContain("The subagent is done. You can read its work but not write here.");
++  });
++});
+diff --git a/src/mobile/remote-bot-profile.dom.test.ts b/src/mobile/remote-bot-profile.dom.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6158051bb5cbd47652cec7acd86ca9cb86d15a0b
+--- /dev/null
++++ b/src/mobile/remote-bot-profile.dom.test.ts
+@@ -0,0 +1,37 @@
++// @vitest-environment happy-dom
++import { act, createElement } from "react";
++import { createRoot } from "react-dom/client";
++import { afterEach, expect, it, vi } from "vitest";
++import { initialState, StoreProvider, useStore, type AppState, type Bot, type BotAnnouncement } from "@/state/store";
++import { SheetHost } from "./SheetHost";
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++
++const listed = {
++  id: "scout", threadId: "main", name: "Scout", title: "", unread: false, color: "green", deviceOffline: false, fromIndex: true,
++  modelSelection: { instanceId: "fake", model: "m" }, tasks: [{ threadId: "main", title: "Main", createdAt: 1 }],
++} as unknown as BotAnnouncement;
++const ownerRecord = { ...listed, fromIndex: undefined, description: "Keeps the ledger", notifications: true, approvalMode: "edits", computer: "vm" } as unknown as Bot;
++
++afterEach(() => { initialState.bots = []; vi.unstubAllGlobals(); document.body.innerHTML = ""; });
++
++it("reads a bot on another Device from its Owner when its phone profile opens, so the profile shows that bot's settings", async () => {
++  initialState.bots = [{ ...listed, messages: [] }];
++  const asked: string[] = [];
++  vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (path) => {
++    if (path !== "/api/bots/scout") return new Response("{}");
++    asked.push(String(path));
++    return new Response(JSON.stringify({ bot: ownerRecord }));
++  }));
++  const seen: { state?: AppState } = {};
++  function Probe() { seen.state = useStore().state; return null; }
++  const root = createRoot(document.body.appendChild(document.createElement("div")));
++  const sheet = createElement(SheetHost, { sheet: { kind: "profile", id: "scout" }, open: true, onClose() {}, onOpenSheet() {}, onOpenChat() {} });
++  await act(async () => root.render(createElement(StoreProvider, null, sheet, createElement(Probe))));
++  await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
++
++  expect(asked).toEqual(["/api/bots/scout"]);
++  expect(seen.state!.bots[0]).toMatchObject({ description: "Keeps the ledger", approvalMode: "edits", computer: "vm" });
++  expect(document.body.textContent).not.toContain("Loading…");
++  act(() => root.unmount());
++});

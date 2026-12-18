@@ -1,0 +1,68 @@
+From 8284be6cd7de9d779d61a4d1e7f4ee088f03a214 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:17:59 +0000
+Subject: [PATCH] vpsSshConfigText takes named options, so its callers no
+ longer pass undefined to reach the computers block
+
+---
+ server/vps-ssh.test.ts | 6 +++---
+ server/vps-ssh.ts      | 8 +++++---
+ 2 files changed, 8 insertions(+), 6 deletions(-)
+
+diff --git a/server/vps-ssh.test.ts b/server/vps-ssh.test.ts
+index 5e2795a0cf1be6e6775fee86f38eb1519b839793..099aa126ff00f4f969b9dbc168a7894d76e06eb6 100644
+--- a/server/vps-ssh.test.ts
++++ b/server/vps-ssh.test.ts
+@@ -53,7 +53,7 @@ describe.skipIf(process.platform === "win32")("VPS SSH connection sharing on POS
+   it("writes a config that includes the person's own file first and fills in sharing and timeouts", () => {
+     const home = scratch();
+     const userConfig = join(home, "config"); writeFileSync(userConfig, "Host my-vps\n  ControlMaster no\n");
+-    const text = vpsSshConfigText("/data/ssh", userConfig, join(home, "missing-system-config"));
++    const text = vpsSshConfigText({ controlDir: "/data/ssh", userConfig, systemConfig: join(home, "missing-system-config") });
+     const lines = text.split("\n");
+     expect(lines.findIndex((line) => line === `Include ${JSON.stringify(userConfig)}`)).toBeLessThan(lines.indexOf("Host *"));
+     expect(text).toContain("  ControlMaster auto");
+@@ -62,7 +62,7 @@ describe.skipIf(process.platform === "win32")("VPS SSH connection sharing on POS
+     expect(text).toContain("  ServerAliveInterval 15");
+     expect(text).toContain("  ConnectTimeout 10");
+     expect(text).not.toContain("missing-system-config");
+-    expect(vpsSshConfigText("/data/ssh", join(home, "absent"), join(home, "absent2"))).not.toContain("Include");
++    expect(vpsSshConfigText({ controlDir: "/data/ssh", userConfig: join(home, "absent"), systemConfig: join(home, "absent2") })).not.toContain("Include");
+   });
+ 
+   it("writes that config with private modes and returns its path", () => {
+@@ -78,7 +78,7 @@ describe.skipIf(process.platform === "win32")("VPS SSH connection sharing on POS
+     const home = scratch();
+     const userConfig = join(home, "my config");
+     writeFileSync(userConfig, "Host fixture-vps\n  HostName 192.0.2.1\n");
+-    const config = vpsSshConfigText("/isolated/space path/100%", userConfig, join(home, "absent"));
++    const config = vpsSshConfigText({ controlDir: "/isolated/space path/100%", userConfig, systemConfig: join(home, "absent") });
+     // A real file, not /dev/stdin: spawnSync feeds stdin through a socketpair, which Linux refuses to reopen (ENXIO).
+     const generatedConfig = join(home, "generated config");
+     writeFileSync(generatedConfig, config);
+diff --git a/server/vps-ssh.ts b/server/vps-ssh.ts
+index 424ecb85f93f9f4f08d3bba8267fb7d0fb341734..31b373cc23a5e3924b25e93601aa9cbe1c9a8f1e 100644
+--- a/server/vps-ssh.ts
++++ b/server/vps-ssh.ts
+@@ -38,7 +38,9 @@ function writeIfChanged(path: string, content: string, mode: number): void {
+ 
+ /** ssh keeps the first value it sees, so the computers added in Settings go first, then the person's file; -F skips the
+  * system file, so it goes last. Windows OpenSSH has no ControlMaster, so there `controlDir` is null. */
+-export function vpsSshConfigText(controlDir: string | null, userConfig = join(homedir(), ".ssh", "config"), systemConfig = "/etc/ssh/ssh_config", computers = ""): string {
++export function vpsSshConfigText({ controlDir, computers = "", userConfig = join(homedir(), ".ssh", "config"), systemConfig = "/etc/ssh/ssh_config" }: {
++  controlDir: string | null; computers?: string; userConfig?: string; systemConfig?: string;
++}): string {
+   return [
+     "# Written by dusk bot for its VPS computer connections. Do not edit;",
+     "# it is regenerated. Your own ~/.ssh/config is included after the computers added in Settings.",
+@@ -60,8 +62,8 @@ export function vpsSshConfigText(controlDir: string | null, userConfig = join(ho
+ 
+ function configText(sshDir: string, computers: string, platform: NodeJS.Platform): string {
+   return platform === "win32"
+-    ? vpsSshConfigText(null, undefined, join(process.env.PROGRAMDATA ?? "C:\\ProgramData", "ssh", "ssh_config"), computers)
+-    : vpsSshConfigText(controlDirectory(sshDir), undefined, undefined, computers);
++    ? vpsSshConfigText({ controlDir: null, computers, systemConfig: join(process.env.PROGRAMDATA ?? "C:\\ProgramData", "ssh", "ssh_config") })
++    : vpsSshConfigText({ controlDir: controlDirectory(sshDir), computers });
+ }
+ 
+ function privateSshDir(dataDir: string, platform: NodeJS.Platform): string {
