@@ -21,6 +21,8 @@ export interface SideTaskState {
   /** The request the running task works on. */
   ask: string;
   minutes: number;
+  minutesSinceHeard: number;
+  openStep?: string;
   /** The status line's words for what it does right now. */
   status?: string;
   /** What it has done so far, in plain words, newest last. */
@@ -52,6 +54,7 @@ const MESSAGE_CHARS = 1_500;
 const STEPS = 8;
 const RECENT = 8;
 export const REPLY_CHARS = 900;
+const SILENT_MINUTES = 3;
 
 const clip = (text: string, max: number) => {
   const flat = text.replace(/\s+/g, " ").trim();
@@ -75,6 +78,7 @@ export function sideReplyPrompt(input: SidePromptInput): string {
     ">>>",
     ...(task.added?.length ? ["Also asked during this task, being done alongside it:", ...task.added.slice(-STEPS).map((ask) => `- ${clip(ask, 160)}`)] : []),
     `Working on it for about ${Math.max(1, Math.round(task.minutes))} min.${task.status ? ` Right now: ${clip(task.status, 80)}.` : ""}`,
+    `Last heard from the work ${task.minutesSinceHeard < 1 ? "under a minute" : `${Math.round(task.minutesSinceHeard)} min`} ago${task.openStep ? `, with this step still running: ${clip(task.openStep, 100)}` : ""}.`,
     "Steps so far, newest last:",
     steps,
     ...(list ? [`Checklist${list.title ? ` "${clip(list.title, 80)}"` : ""}: ${list.done} of ${list.total} done${list.next ? `, next: ${clip(list.next, 100)}` : ""}.`] : []),
@@ -103,6 +107,7 @@ export function sideReplyPrompt(input: SidePromptInput): string {
     "Rules for the reply:",
     `- Write as ${name}, in the first person, in the language of the new message. To the person you are the one doing the work: never mention another process, a helper, a model, tools or the app.`,
     "- Short and plain: one to three sentences, at most 60 words. No greeting, no emoji.",
+    `- When the work has not been heard from for ${SILENT_MINUTES} min or more, never say it is fine, going well or not stuck: say plainly how long it has been silent.`,
     "- You can look anything up as a task, so never say you cannot check or see something. Never state results, numbers, prices or facts that are not given above, and never promise a time. If you do not know yet, say the task is still running. Never say a new request is done.",
     "",
     'Answer with exactly one line of JSON and nothing else: {"kind": "answer" | "steer" | "task" | "stop" | "redirect", "reply": "..."}',

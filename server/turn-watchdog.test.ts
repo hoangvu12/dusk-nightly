@@ -8,29 +8,33 @@ import { EngineMemory } from "./engine-memory.ts";
 import type { Message } from "./store.ts";
 import { stoppedTurnRow } from "./person-stops.ts";
 import { TurnStops, stoppedTurnOutcome } from "./turn-outcome.ts";
-import { TOOL_LIFE_CEILING, stallLimitMs, TurnWatchdog, type WatchedTurn } from "./turn-watchdog.ts";
+import { HEARTBEAT_SILENCE_MS, TOOL_HEARTBEAT_MS, TOOL_LIFE_CEILING, stallLimitMs, TurnWatchdog, type WatchedTurn } from "./turn-watchdog.ts";
 
 const STALL = 10_000;
 const TOOL_STALL = 50_000;
 const base = { eventId: "e1", provider: "claudeAgent", threadId: "t1", createdAt: "2026-01-01T00:00:00.000Z" };
 const text: RuntimeEvent = { ...base, type: "content.delta", streamKind: "assistant_text", delta: "working" };
-const toolStarted = (itemId: string): RuntimeEvent => ({ ...base, type: "item.started", itemType: "tool", itemId });
+const toolStarted = (itemId: string, title?: string): RuntimeEvent => ({ ...base, type: "item.started", itemType: "tool", itemId, ...(title ? { title } : {}) });
+const heartbeat: RuntimeEvent = { ...base, type: "item.updated", itemType: "tool" };
+const HOURS_2 = 2 * 60 * 60_000;
 const toolEnded = (itemId: string): RuntimeEvent => ({ ...base, type: "item.completed", itemType: "tool", itemId, ok: true });
 
-function rig(toolQuietMs?: (threadId: string) => number | null) {
+function rig(toolQuietMs?: (threadId: string) => number | null, toolStallMs = TOOL_STALL, restarts = false) {
   let now = 0;
   const stalls: WatchedTurn[] = [];
+  const restarted: Array<{ turn: WatchedTurn; silentMs: number }> = [];
   const limits: number[] = [];
   const dog = new TurnWatchdog({
     stallMs: STALL,
-    toolStallMs: TOOL_STALL,
+    toolStallMs,
     checkMs: 60_000,
     onStall: (turn, silentMs, reason) => { stalls.push(turn); limits.push(silentMs); reasons.push(reason); },
     ...(toolQuietMs ? { toolQuietMs } : {}),
+    restartSilentEngine: (turn, silentMs) => { restarted.push({ turn, silentMs }); return restarts; },
     now: () => now,
   });
   const reasons: string[] = [];
-  return { dog, stalls, limits, reasons, tick: (ms: number) => (now += ms) };
+  return { dog, stalls, limits, reasons, restarted, tick: (ms: number) => (now += ms) };
 }
 
 describe("TurnWatchdog", () => {
@@ -302,6 +306,61 @@ describe("TurnWatchdog", () => {
     dog.sweep();
     expect(stalls).toHaveLength(1);
     expect(limits).toEqual([STALL]);
+  });
+
+  it("restarts a tool's turn once its engine, which sends heartbeats, has sent nothing for HEARTBEAT_SILENCE_MS", () => {
+    const { dog, stalls, restarted, tick } = rig(undefined, HOURS_2, true);
+    dog.watch("t1", "bot1");
+    dog.observe(toolStarted("tool-1", "Agent"));
+    dog.observe(heartbeat);
+    tick(HEARTBEAT_SILENCE_MS - 1);
+    dog.sweep();
+    expect(restarted).toHaveLength(0);
+    tick(1);
+    dog.sweep();
+    expect(restarted.map(({ turn, silentMs }) => [[...turn.runningToolTitles.values()], silentMs])).toEqual([[["Agent"], HEARTBEAT_SILENCE_MS]]);
+    expect(stalls).toHaveLength(0);
+    dog.sweep();
+    expect(restarted).toHaveLength(1);
+  });
+
+  it("stops a turn whose engine stopped beating when it cannot be restarted, at the heartbeat limit", () => {
+    const { dog, restarted, limits, reasons, tick } = rig(undefined, HOURS_2);
+    dog.watch("t1", "bot1");
+    dog.observe(toolStarted("tool-1"));
+    dog.observe(heartbeat);
+    tick(HEARTBEAT_SILENCE_MS);
+    dog.sweep();
+    expect(restarted).toHaveLength(1);
+    expect(reasons).toEqual(["silent"]);
+    expect(limits).toEqual([HEARTBEAT_SILENCE_MS]);
+  });
+
+  it("keeps a tool running for as long as its engine's heartbeats keep coming", () => {
+    const { dog, stalls, restarted, tick } = rig(undefined, HOURS_2);
+    dog.watch("t1", "bot1");
+    dog.observe(toolStarted("tool-1"));
+    for (let at = 0; at < HOURS_2 / 2; at += TOOL_HEARTBEAT_MS) {
+      tick(TOOL_HEARTBEAT_MS);
+      dog.observe(heartbeat);
+      dog.sweep();
+    }
+    expect(stalls).toHaveLength(0);
+    expect(restarted).toHaveLength(0);
+  });
+
+  it("gives an engine that sends no heartbeat the whole tool limit, as before", () => {
+    const { dog, stalls, restarted, limits, reasons, tick } = rig(undefined, HOURS_2, true);
+    dog.watch("t1", "bot1");
+    dog.observe(toolStarted("tool-1"));
+    tick(HOURS_2 - 1);
+    dog.sweep();
+    expect(stalls).toHaveLength(0);
+    tick(1);
+    dog.sweep();
+    expect(restarted).toHaveLength(0);
+    expect(reasons).toEqual(["silent"]);
+    expect(limits).toEqual([HOURS_2]);
   });
 
   it("says a bot is answering while one of its turns runs unparked, and not once it waits or ends", () => {

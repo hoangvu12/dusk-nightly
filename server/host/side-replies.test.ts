@@ -97,8 +97,22 @@ describe("side reply decisions", () => {
     expect(prompt).not.toContain("Person: are you doing this yourself?");
   });
 
+  it("tells the responder how long ago the work was last heard from, and which step is still running", async () => {
+    let clock = 0;
+    const { replies, prompts, send } = setup({ now: () => clock });
+    replies.onEvent(toolStart("WebSearch", { query: "Delhi to Goa flights next week" }, "tool-1"));
+    replies.onEvent(event({ type: "item.updated", itemType: "tool" }));
+    clock += 20 * 60_000;
+    await send("are you stuck?");
+    replies.onEvent(event({ type: "item.updated", itemType: "tool" }));
+    replies.onEvent(event({ type: "item.completed", itemType: "tool", itemId: "tool-1", ok: true }));
+    await send("and now?");
+    expect(prompts[0]).toMatch(/Last heard from the work 20 min ago, with this step still running: [^\n]*Goa flights/);
+    expect(prompts[1]).toContain("Last heard from the work under a minute ago.\n");
+  });
+
   it("tells the responder a note waits for the current step when the engine cannot take one now", () => {
-    const prompt = sideReplyPrompt({ name: "Pepper", task: { ask: "x", minutes: 2, steps: [], said: [] }, recent: [], message: "only direct flights", notesNow: false });
+    const prompt = sideReplyPrompt({ name: "Pepper", task: { ask: "x", minutes: 2, minutesSinceHeard: 0, steps: [], said: [] }, recent: [], message: "only direct flights", notesNow: false });
     expect(prompt).toContain("as soon as the current step finishes");
   });
 
@@ -214,7 +228,7 @@ describe("side reply routing", () => {
   });
 
   it("never lets a new request read as a question, nor as a redirect unless the task is dropped", () => {
-    const prompt = sideReplyPrompt({ name: "Pepper", task: { ask: "x", minutes: 2, steps: [], said: [] }, recent: [], message: "what's the weather in Goa?", notesNow: true });
+    const prompt = sideReplyPrompt({ name: "Pepper", task: { ask: "x", minutes: 2, minutesSinceHeard: 0, steps: [], said: [] }, recent: [], message: "what's the weather in Goa?", notesNow: true });
     expect(prompt).toContain("Never pick answer for a request to find, make, check or do something, or for a question about something outside this task that needs looking up");
     expect(prompt).toContain("A new request that does not drop the task is task, not redirect.");
     expect(parseSideDecision('{"kind":"task","reply":"Sure, on it alongside."}')).toEqual({ kind: "task", reply: "Sure, on it alongside." });

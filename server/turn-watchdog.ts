@@ -4,6 +4,10 @@ import type { RuntimeEvent } from "./contracts.ts";
 // Drivers report a tool only when it starts and when it ends, so a turn with a tool running may stay silent for toolStallMs.
 /** how many tool limits a running tool's signs of life may keep one turn going */
 export const TOOL_LIFE_CEILING = 3;
+/** How often an engine that beats sends its heartbeat while a tool runs (Claude Code's tool_progress). */
+export const TOOL_HEARTBEAT_MS = 30_000;
+const MISSED_HEARTBEATS = 10;
+export const HEARTBEAT_SILENCE_MS = MISSED_HEARTBEATS * TOOL_HEARTBEAT_MS;
 
 export interface WatchedTurn {
   threadId: string;
@@ -12,7 +16,8 @@ export interface WatchedTurn {
   lastEventAt: number;
   waitingOnHuman: boolean;
   waitingOnComputer: boolean;
-  runningTools: Set<string>;
+  runningToolTitles: Map<string, string>;
+  sentToolHeartbeat: boolean;
   /** Stop was pressed: past this the turn is over, whatever its engine still says or waits on. */
   stopAt?: number;
   /** that Stop was the person's own, not the app's (a bot removed, every turn stopped at once) */
@@ -36,6 +41,7 @@ export interface TurnWatchdogOptions {
   checkMs: number;
   /** silentMs: the silence that stopped the turn, stallMs or toolStallMs. */
   onStall: (turn: WatchedTurn, silentMs: number, reason: StallReason) => void;
+  restartSilentEngine?: (turn: WatchedTurn, silentMs: number) => boolean;
   /** How long since a running tool of the thread last printed or used the CPU; null when it never has. */
   toolQuietMs?: (threadId: string) => number | null;
   now?: () => number;
@@ -72,16 +78,17 @@ export class TurnWatchdog {
   watch(threadId: string, botId: string): void {
     const at = this.now();
     this.turns.set(threadId, { threadId, botId, startedAt: at, lastEventAt: at, waitingOnHuman: false, waitingOnComputer: false,
-      runningTools: new Set() });
+      runningToolTitles: new Map(), sentToolHeartbeat: false });
   }
 
   observe(event: RuntimeEvent): void {
     const turn = this.turns.get(event.threadId);
     if (!turn) return;
     turn.lastEventAt = this.now();
+    if (event.type === "item.updated" && event.itemType === "tool") turn.sentToolHeartbeat = true;
     if ((event.type !== "item.started" && event.type !== "item.completed") || event.itemType !== "tool" || !event.itemId) return;
-    if (event.type === "item.completed") turn.runningTools.delete(event.itemId);
-    else turn.runningTools.add(event.itemId);
+    if (event.type === "item.completed") turn.runningToolTitles.delete(event.itemId);
+    else turn.runningToolTitles.set(event.itemId, event.title ?? "tool");
   }
 
   setWaitingOnHuman(threadId: string, waiting: boolean): void {
@@ -152,9 +159,18 @@ export class TurnWatchdog {
         continue;
       }
       if (parked(turn)) continue;
-      const silentMs = turn.runningTools.size > 0 ? Math.max(this.opts.stallMs, this.opts.toolStallMs) : this.opts.stallMs;
+      const toolRuns = turn.runningToolTitles.size > 0;
+      const toolLimitMs = Math.max(this.opts.stallMs, this.opts.toolStallMs);
+      if (toolRuns && turn.sentToolHeartbeat) {
+        const heartbeatLimitMs = Math.min(HEARTBEAT_SILENCE_MS, toolLimitMs);
+        if (at - turn.lastEventAt < heartbeatLimitMs) continue;
+        this.turns.delete(turn.threadId);
+        if (!this.opts.restartSilentEngine?.(turn, at - turn.lastEventAt)) this.opts.onStall(turn, heartbeatLimitMs, "silent");
+        continue;
+      }
+      const silentMs = toolRuns ? toolLimitMs : this.opts.stallMs;
       if (at - turn.lastEventAt < silentMs) continue;
-      const quiet = turn.runningTools.size > 0 ? this.opts.toolQuietMs?.(turn.threadId) ?? null : null;
+      const quiet = toolRuns ? this.opts.toolQuietMs?.(turn.threadId) ?? null : null;
       // signs of life stretch a turn, never past TOOL_LIFE_CEILING tool limits from its start: a tool that prints forever ends too
       if (quiet !== null && quiet < silentMs && at - turn.startedAt < TOOL_LIFE_CEILING * this.opts.toolStallMs) {
         turn.lastEventAt = at - quiet;

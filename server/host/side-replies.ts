@@ -99,6 +99,8 @@ export interface SideRepliesDeps<R extends SideRequest> {
 interface Progress {
   turnId?: string;
   startedAt: number;
+  heardAt: number;
+  openStepByItemId: Map<string, string>;
   status?: string;
   steps: string[];
   said: string[];
@@ -151,6 +153,8 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
       task: {
         ask: runningAsk(rows, request.messageId),
         minutes: live ? (now() - live.startedAt) / 60_000 : 1,
+        minutesSinceHeard: live ? (now() - live.heardAt) / 60_000 : 0,
+        ...(live?.openStepByItemId.size ? { openStep: [...live.openStepByItemId.values()].at(-1) } : {}),
         ...(live?.status ? { status: live.status } : {}),
         steps: live?.steps ?? [],
         checklist: checklistState(deps.checklist(request.botId, request.threadId)),
@@ -312,7 +316,7 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
     onEvent(event: RuntimeEvent): void {
       const { threadId } = event;
       if (event.type === "turn.started") {
-        progress.set(threadId, { turnId: event.turnId, startedAt: now(), steps: [], said: [], added: waiting.get(threadId) ?? [] });
+        progress.set(threadId, { turnId: event.turnId, startedAt: now(), heardAt: now(), openStepByItemId: new Map(), steps: [], said: [], added: waiting.get(threadId) ?? [] });
         waiting.delete(threadId);
         for (const done of launches.get(threadId) ?? []) done(true);
         return;
@@ -324,9 +328,13 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
       }
       const live = progress.get(threadId);
       if (!live || (event.turnId && live.turnId && event.turnId !== live.turnId)) return;
+      live.heardAt = now();
       if (event.type === "item.started" && event.itemType === "tool") {
         const step = derivedLabel(event, "en", undefined, STEP_CHARS)?.label;
         if (step && live.steps.at(-1) !== step) live.steps = [...live.steps, step].slice(-KEPT_STEPS);
+        if (event.itemId) live.openStepByItemId.set(event.itemId, step ?? event.title ?? "a step");
+      } else if (event.type === "item.completed" && event.itemType === "tool" && event.itemId) {
+        live.openStepByItemId.delete(event.itemId);
       } else if (event.type === "turn.progress" && event.label) {
         live.status = event.label;
       } else if (event.type === "item.completed" && event.itemType === "assistant_text" && event.text.trim()) {
