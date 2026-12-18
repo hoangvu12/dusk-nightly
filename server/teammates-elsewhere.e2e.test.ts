@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { DevicesView } from "../shared/device-link.ts";
 import { runControlDusk } from "../scripts/control-dusk.ts";
-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
 
 const POLL = { timeout: 30_000, interval: 250 };
@@ -262,6 +262,6 @@ describe("teammates on another Device", () => {
     expect(listedText).toMatch(new RegExp(`- Archivist \\[id: ${archivist.id}[^\\]]*, on server-b, offline: server-b is not reachable now\\]`));
 
     const [refused] = replies(await say(serverA, planner, "Hand the index over 4f8b", "send-offline"));
-    expect(refused).toMatchObject({ error: true, text: expect.stringContaining("server-b is offline. Archivist lives there, so nothing was sent.") });
+    expect(refused).toMatchObject({ error: true, text: expect.stringMatching(recentlyOfflineError("server-b", ". Archivist lives there, so nothing was sent.")) });
   }, 180_000);
 });

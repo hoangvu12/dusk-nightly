@@ -27,7 +27,7 @@ export const DEVICE_TOOL_DEFINITIONS = [
   {
     name: LIST_DEVICES_TOOL,
     description:
-      "List the person's Devices (their computers running dusk bot): each one's name, platform, and whether it is online, unreachable (with why) or offline, marking the one you run on. A read: it changes nothing.",
+      "List the person's Devices (their computers running dusk bot): each one's name, platform, and whether it is online, unreachable (with why) or offline (with when last seen), marking the one you run on. A read: it changes nothing.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
   },
   {

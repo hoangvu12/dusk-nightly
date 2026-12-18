@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { ON_DEVICE_PARAM, type WireDevice } from "../shared/device-link.ts";
 import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 
 const POLL = { timeout: 30_000, interval: 250 };
 
@@ -81,10 +81,10 @@ describe("choosing the Device for a new bot or thread", () => {
     await expect.poll(async () => (await api(laptopC, "GET", "/api/devices")).devices.find((device: WireDevice) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
 
     const refused = await create("Nowhere", serverA.id);
-    expect(refused).toMatchObject({ status: 503, error: "server-a is offline, so nothing was changed." });
+    expect(refused).toMatchObject({ status: 503, error: expect.stringMatching(recentlyOfflineError("server-a", ", so nothing was changed.")) });
     expect(await named(laptopC, "Nowhere")).toBeUndefined();
     expect(await api(laptopC, "POST", `/api/bots/${stays.id}/device-threads`, { device: serverA.id, threadId: stays.threadId, message: "Go" }))
-      .toMatchObject({ status: 503, error: "server-a is offline. Online now: laptop-c (this device)." });
+      .toMatchObject({ status: 503, error: expect.stringMatching(recentlyOfflineError("server-a", ". Online now: laptop-c (this device).")) });
 
     await serverA.start();
     await expect.poll(async () => (await named(serverA, "Nowhere")), { timeout: 5_000 }).toBeUndefined();

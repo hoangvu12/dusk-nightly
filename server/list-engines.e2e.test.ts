@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { DevicesView } from "../shared/device-link.ts";
 import { runControlDusk } from "../scripts/control-dusk.ts";
-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 
 const TESTING = join(dirname(fileURLToPath(import.meta.url)), "testing");
 const FAKE_CLAUDE = join(TESTING, "fake-claude-cli.ts");
@@ -123,6 +123,6 @@ describe("bots list engines and models, here or on another Device", () => {
 
     await laptopB.stop();
     const [offline] = await duskBotTurn("T52-OFFLINE", [{ tool: "list_models", arguments: { engine: "pi", device: "laptop-b" }, expectError: true }]);
-    expect(offline).toEqual({ isError: true, text: "laptop-b is offline. Online now: server-a (this device)." });
+    expect(offline).toEqual({ isError: true, text: expect.stringMatching(recentlyOfflineError("laptop-b", ". Online now: server-a (this device).")) });
   }, 240_000);
 });

@@ -17,6 +17,7 @@ const REFRESH_MS = 3_000;
 const PROBE_MS = 2_000;
 export const OFFLINE_WITHIN_MS = REFRESH_MS + PROBE_MS;
 const OWNER_CHECK_MS = 60_000;
+const SEEN_SAVE_MS = 60_000;
 const CALLER_HEADER = "x-dusk-device";
 
 const identity = linkRoute("identity", z.object({}), deviceIdentity);
@@ -24,7 +25,7 @@ const settings = linkRoute("device-settings", deviceSettings, deviceIdentity);
 
 const savedSchema = z.object({
   self: z.object({ name: z.string().optional(), alwaysOn: z.boolean().optional() }).default({}),
-  peers: z.record(z.string(), z.object({ name: z.string(), alwaysOn: z.boolean(), address: z.string(), platform: z.string().optional() })).default({}),
+  peers: z.record(z.string(), z.object({ name: z.string(), alwaysOn: z.boolean(), address: z.string(), platform: z.string().optional(), lastSeenAt: z.string().optional() })).default({}),
 });
 
 type Handler = (input: unknown, caller: LinkCaller) => Promise<unknown>;
@@ -55,8 +56,19 @@ export function onlineDevice(link: Pick<DeviceLink, "devices">, wanted: string) 
   return device;
 }
 
-export function whyNotOnline(device: Pick<WireDevice, "name" | "unreachablePort">): string {
-  return device.unreachablePort === undefined ? `${device.name} is offline.`
+function ago(seconds: number): string {
+  if (seconds < 60) return "just now";
+  if (seconds < 3_600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 86_400) return `${Math.floor(seconds / 3_600)} h ago`;
+  return seconds < 172_800 ? "1 day ago" : `${Math.floor(seconds / 86_400)} days ago`;
+}
+
+export function lastSeen(lastSeenAt: string, now = Date.now()): string {
+  return `last seen ${lastSeenAt}, ${ago(Math.max(0, Math.floor((now - Date.parse(lastSeenAt)) / 1_000)))}`;
+}
+
+export function whyNotOnline(device: Pick<WireDevice, "name" | "unreachablePort" | "lastSeenAt">): string {
+  return device.unreachablePort === undefined ? `${device.name} is offline${device.lastSeenAt ? ` (${lastSeen(device.lastSeenAt)})` : ""}.`
     : `${device.name} is on, but dusk there can't be reached on port ${device.unreachablePort}; its firewall may be blocking it.`;
 }
 
@@ -84,6 +96,8 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
   let tailnet: Tailnet | null = null;
   let online = new Set<string>();
   let unreachable = new Set<string>();
+  const seenAt = new Map<string, string>();
+  const seenNow = (peerId: string) => seenAt.set(peerId, new Date().toISOString().replace(/\.\d+Z$/, "Z"));
 
   const listener = tailnetListener("device link", port, (req, res) => void serve(req, res));
   const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);
@@ -99,6 +113,7 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
     ...Object.entries(saved.peers)
       .map(([peerId, peer]) => ({
         id: peerId, name: peer.name, alwaysOn: peer.alwaysOn, ...(peer.platform ? { platform: peer.platform } : {}), online: online.has(peerId),
+        lastSeenAt: seenAt.get(peerId) ?? peer.lastSeenAt,
         ...(unreachable.has(peerId) ? { unreachablePort: port } : {}), self: false,
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),
@@ -177,7 +192,8 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
     try {
       answer = await send(address, route.name, input, options.timeoutMs ?? 30_000);
     } catch {
-      throw new DeviceLinkError(504, unreachable.has(deviceId) ? whyNotOnline({ name, unreachablePort: port }) : `${name} did not answer.`);
+      const device = devices().find((one) => one.id === deviceId);
+      throw new DeviceLinkError(504, device && !device.online ? whyNotOnline(device) : `${name} did not answer.`);
     }
     if (answer.status !== 200) throw new DeviceLinkError(answer.status, errorText(answer.body) ?? `${name} answered ${answer.status}.`);
     const output = route.output.safeParse(answer.body);
@@ -195,7 +211,9 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
     const them = deviceIdentity.safeParse(answer.body);
     if (answer.status !== 200 || !them.success || them.data.id === id) return null;
     const { name, alwaysOn, platform } = them.data;
-    saved.peers[them.data.id] = { name, alwaysOn, address: peer.address, ...(platform ? { platform } : {}) };
+    const { lastSeenAt } = saved.peers[them.data.id] ?? {};
+    saved.peers[them.data.id] = { name, alwaysOn, address: peer.address, ...(platform ? { platform } : {}), ...(lastSeenAt ? { lastSeenAt } : {}) };
+    seenNow(them.data.id);
     return { answered: them.data.id };
   }
 
@@ -213,6 +231,10 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
     const probed = await Promise.all(mine.map(probe));
     online = new Set(probed.flatMap((one) => (one && "answered" in one ? [one.answered] : [])));
     unreachable = new Set(probed.flatMap((one) => (one && "unreachable" in one ? one.unreachable : [])));
+    for (const [peerId, at] of seenAt) {
+      const peer = saved.peers[peerId];
+      if (peer && (!online.has(peerId) || !peer.lastSeenAt || Date.parse(at) - Date.parse(peer.lastSeenAt) >= SEEN_SAVE_MS)) peer.lastSeenAt = at;
+    }
     save();
   }
 
@@ -245,6 +267,7 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
           const them = await call(deviceId, settings, change.data);
           saved.peers[deviceId] = { ...saved.peers[deviceId]!, name: them.name, alwaysOn: them.alwaysOn };
           online.add(deviceId);
+          seenNow(deviceId);
           unreachable.delete(deviceId);
           save();
         } catch (error) {

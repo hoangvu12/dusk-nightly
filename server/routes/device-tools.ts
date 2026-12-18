@@ -4,7 +4,7 @@ import { RUN_COMMAND_TOOL } from "../../shared/ask-first.ts";
 import type { AskFirstOutcome, AskFirstRequest } from "../ask-first.ts";
 import { runCommandRoute } from "../device-commands.ts";
 import type { WireDevice } from "../../shared/device-link.ts";
-import { onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
+import { lastSeen, onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
 import { RUN_COMMAND_DEFAULT_SECONDS, RUN_COMMAND_MAX_SECONDS } from "../drivers/agents-device-tools.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -31,21 +31,23 @@ function resultText(device: string, seconds: number, ran: Ran): { text: string; 
 
 const PLATFORM_NAMES: Record<string, string> = { darwin: "macOS", win32: "Windows", linux: "Linux" };
 
-export function devicesText(devices: readonly WireDevice[]): string {
+export function devicesText(devices: readonly WireDevice[], home: string | null): string {
   return devices.map((device) => {
-    const platform = device.platform ? ` (${PLATFORM_NAMES[device.platform] ?? device.platform})` : "";
+    const marks = [device.platform && (PLATFORM_NAMES[device.platform] ?? device.platform), device.id === home && "Home", device.alwaysOn && "always on"].filter(Boolean);
+    const offline = device.lastSeenAt ? `offline (${lastSeen(device.lastSeenAt)})` : "offline";
     const state = device.self ? "online, the Device you run on" : device.online ? "online"
-      : device.unreachablePort === undefined ? "offline" : `unreachable: ${whyNotOnline(device)}`;
-    return `- ${device.name}${platform}: ${state}`;
+      : device.unreachablePort === undefined ? offline : `unreachable: ${whyNotOnline(device)}`;
+    return `- ${device.name}${marks.length ? ` (${marks.join(", ")})` : ""}: ${state}`;
   }).join("\n");
 }
 
 export function createDeviceToolRoutes(deps: {
   link: Pick<DeviceLink, "devices" | "call">;
+  home(): string | null;
   ask(request: AskFirstRequest): Promise<AskFirstOutcome>;
 }): RouteHandler {
   return async ({ req, res, path, method, json, readBody }) => {
-    if (method === "GET" && path === "/api/internal/devices") return json(res, 200, { text: devicesText(deps.link.devices()) });
+    if (method === "GET" && path === "/api/internal/devices") return json(res, 200, { text: devicesText(deps.link.devices(), deps.home()) });
     if (method !== "POST" || path !== "/api/internal/run-command") return PASS;
     const parsed = body.safeParse(await readBody(req));
     if (!parsed.success) return json(res, 400, { error: z.prettifyError(parsed.error) });

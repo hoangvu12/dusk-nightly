@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DevicesView } from "../shared/device-link.ts";
 import { OWN_ONLY_HEADER } from "./device-bots/serve.ts";
 import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 import { openSse } from "./testing/sse.ts";
 
 const turns = mkdtempSync(join(tmpdir(), "dusk-device-move-"));
@@ -195,7 +195,7 @@ describe("moving a bot to another device", () => {
     await desktopF.stop();
     await until(OFFLINE_WITHIN_MS * 2, () => api(laptopC, "GET", "/api/devices"), (view) => (view.body as DevicesView).devices.some((device) => device.id === desktopF.id && !device.online));
     const refused = await api(laptopC, "POST", `/api/device-moves/${bot.id}`, { deviceId: desktopF.id });
-    expect(refused).toEqual({ status: 409, body: { error: "desktopF is offline. A bot moves only to a device dusk can reach." } });
+    expect(refused).toEqual({ status: 409, body: { error: expect.stringMatching(recentlyOfflineError("desktop-f", ". A bot moves only to a device dusk can reach.")) } });
     expect((await botOn(laptopC, bot.id)).movedTo).toBeUndefined();
     expect(await move(bot.id)).toBeNull();
     await desktopF.start();

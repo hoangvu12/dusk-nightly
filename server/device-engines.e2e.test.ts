@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { DevicesView } from "../shared/device-link.ts";
 import { runControlDusk } from "../scripts/control-dusk.ts";
-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-claude-cli.ts");
 const ONLY_ON_B = "Work Claude only on laptop-b";
@@ -135,10 +135,10 @@ describe("engines on a Device, asked live", () => {
   it("says laptop-b is offline when it is", async () => {
     await laptopB.stop();
     const asked = await api(serverA, "GET", `/api/engines?onDevice=${laptopB.id}`);
-    expect(asked).toMatchObject({ status: 503, body: { error: "laptop-b is offline." } });
+    expect(asked).toMatchObject({ status: 503, body: { error: expect.stringMatching(recentlyOfflineError("laptop-b", ".")) } });
     const [offline] = await duskBotTurn("T48-OFFLINE", [
       { tool: "dusk_action", arguments: { action: "device.engines", input: {}, device: "laptop-b" }, expectError: true },
     ]);
-    expect(offline).toContain("laptop-b is offline.");
+    expect(offline).toMatch(recentlyOfflineError("laptop-b", "."));
   }, 240_000);
 });

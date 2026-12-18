@@ -66,9 +66,9 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
   hostedHere: HostedHere; localBot(id: string): object | null }):
   { routes: RouteHandler; index: HomeIndex; botsElsewhere(): BotRow[]; shapeFrame(payload: Record<string, unknown>): Record<string, unknown> | null } {
   const { link, broadcast, here, store, hostedHere } = deps;
-  const online = new Set<string>();
-  const heard = new Set<string>();
-  const isOnline = (deviceId: string) => heard.has(deviceId) ? online.has(deviceId) : link.devices().some((device) => device.id === deviceId && device.online);
+  const onlineOthers = () => new Set(link.devices().filter((device) => !device.self && device.online).map((device) => device.id));
+  const isOnline = (deviceId: string) => onlineOthers().has(deviceId);
+  let shownOnline = new Set<string>();
   const following = new Set<string>();
   const owners = { bots: new Map<string, string>(), groups: new Map<string, string>(), threads: new Map<string, string>() };
   const threadBots = new Map<string, string>();
@@ -173,13 +173,6 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     for (const row of remoteBots(index.lastRead()).filter((one) => one.owner === deviceId)) broadcast({ kind: "bot", bot: shown(row), [RELAYED_FIELD]: deviceId });
     for (const row of remoteGroups(index.lastRead()).filter((one) => one.owner === deviceId)) broadcast({ kind: "group", group: shown(row), [RELAYED_FIELD]: deviceId });
   };
-  const heardFrom = (deviceId: string, answered: boolean) => {
-    const was = isOnline(deviceId);
-    heard.add(deviceId);
-    if (answered) online.add(deviceId);
-    else online.delete(deviceId);
-    if (was !== answered) announce(deviceId);
-  };
 
   async function ask(deviceId: string, method: string, path: string, timeoutMs = 30_000) {
     const answer = await link.call(deviceId, appRequest, { method, path }, { timeoutMs });
@@ -234,11 +227,9 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
           await link.call(deviceId, appEvents, { stream, after, waitMs: POLL_WAIT_MS }, { timeoutMs: POLL_WAIT_MS + 5_000 });
         stream = answer.stream;
         after = answer.last;
-        heardFrom(deviceId, true);
         for (const frame of answer.frames) relay(deviceId, frame.payload);
       } catch {
         stream = null;
-        heardFrom(deviceId, false);
         await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
       }
     }
@@ -253,6 +244,9 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
       following.add(deviceId);
       void follow(deviceId);
     }
+    const nowOnline = onlineOthers();
+    for (const deviceId of new Set([...nowOnline, ...shownOnline])) if (nowOnline.has(deviceId) !== shownOnline.has(deviceId)) announce(deviceId);
+    shownOnline = nowOnline;
     const gap = listGap();
     if (gap === shownGap) return;
     const view = index.lastRead();
@@ -311,7 +305,6 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
       if (res.headersSent) throw error;
       if (req.destroyed && !req.complete) return void res.destroy();
       const status = Number(Reflect.get(Object(error), "status")) || 502;
-      if (status >= 502) heardFrom(deviceId, false);
       const why = whyNotOnline(link.devices().find((device) => device.id === deviceId) ?? { name: "That device" });
       const offline = status >= 502;
       const offlineReason = method === "GET" || method === "HEAD" ? why : `${why.slice(0, -1)}, so nothing was changed.`;
@@ -321,7 +314,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
   }
 
   async function fromOthers<T>(path: string): Promise<Map<string, T>> {
-    const read = await Promise.all([...online].map(async (deviceId) => [deviceId, await askJson<T>(deviceId, path).catch(() => null)] as const));
+    const read = await Promise.all([...onlineOthers()].map(async (deviceId) => [deviceId, await askJson<T>(deviceId, path).catch(() => null)] as const));
     return new Map(read.filter((entry): entry is readonly [string, Awaited<T>] => entry[1] !== null));
   }
 
@@ -388,7 +381,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
   }
 
   async function readAllElsewhere(path: string): Promise<typeof PASS> {
-    await Promise.all([...online].map((deviceId) => ask(deviceId, "POST", path).catch(() => null)));
+    await Promise.all([...onlineOthers()].map((deviceId) => ask(deviceId, "POST", path).catch(() => null)));
     return PASS;
   }
 
@@ -429,7 +422,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
 
   async function fromHolder(name: string, { req, res, method, path }: RouteContext): Promise<typeof PASS | void> {
     const known = holders.get(name);
-    const others = link.devices().filter((device) => !device.self && isOnline(device.id)).map((device) => device.id);
+    const others = [...onlineOthers()];
     const answers = await Promise.all((known ? [known] : others).map((deviceId) =>
       sendStream(deviceId, method, path, req.headers).then((answer) => ({ deviceId, answer }), () => null)));
     const found = answers.find((entry) => entry && entry.answer.statusCode !== 404);

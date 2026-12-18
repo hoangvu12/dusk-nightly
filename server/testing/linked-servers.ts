@@ -20,6 +20,11 @@ export const OFF_TAILNET_ADDRESS = "127.0.0.251";
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fake-tailscale.ts");
 const ENV_KEYS = ["DUSK_TAILSCALE_CLI", "DUSK_LINK_PORT"] as const;
 
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export const recentlyOfflineError = (name: string, after: string) =>
+  new RegExp(`${escaped(name)} is offline \\(last seen \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ, (just now|\\d+ min ago)\\)${escaped(after)}`);
+
 export interface LinkedServer extends RestartableServer {
   /** The Tailscale host name, which is also the Device's name until renamed. */
   host: string;

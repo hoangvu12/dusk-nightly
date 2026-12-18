@@ -6,6 +6,9 @@ export interface WireDevice {
   name: string;
   /** False for a Device seen before that does not answer the device link now. */
   online: boolean;
+  /** When this Device last answered the device link, as ISO 8601 UTC to the second; absent for one never heard since this was
+   * recorded. */
+  lastSeenAt?: string;
   /** Set while Tailscale reports the Device on but its dusk does not answer the device link on this port: unreachable,
    * not offline. */
   unreachablePort?: number;

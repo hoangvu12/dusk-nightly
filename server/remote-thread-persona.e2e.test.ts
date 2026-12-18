@@ -9,7 +9,7 @@ import { runControlDusk } from "../scripts/control-dusk.ts";
 import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
 import { startFakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
 import { agentsEnv, type McpMount } from "./testing/mounted-mcp.ts";
-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-claude-cli.ts");
 const FAKE_MCP = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-mcp-server.ts");
@@ -329,7 +329,7 @@ describe("a bot's thread on another device", () => {
     await desktopD.stop();
     await otherOffline(serverA);
     writeFileSync(files().release, "");
-    expect(await serverAResult(WHILE_AWAY)).toContain("Not saved: desktop-d, where your memory lives, is offline. Put this in your result instead.");
+    expect(await serverAResult(WHILE_AWAY)).toMatch(recentlyOfflineError("Not saved: your memory lives on desktop-d, and desktop-d", ". Put this in your result instead."));
     await desktopD.start();
     const main = (await bots(desktopD)).find((bot) => bot.id === nova)!.threadId;
     await expect.poll(async () => (await messages(desktopD, nova, main)).some((message) => message.role === "user" && message.text?.includes("#Tidy the shed on server-a finished")), { timeout: 60_000 }).toBe(true);
@@ -344,7 +344,7 @@ describe("a bot's thread on another device", () => {
     await otherOffline(serverA);
     const refused = await followUp(persona!, "Now the roses.");
     expect(refused.status).toBe(409);
-    expect(await refused.text()).toContain("the bot's instructions and memory can't be read: desktop-d is offline");
+    expect(await refused.text()).toMatch(recentlyOfflineError("the bot's instructions and memory can't be read: desktop-d", ""));
     expect((await followUp(plain!, "Now the steps.")).status).toBe(202);
     await dumpWith("Now the steps.");
   }, 240_000);

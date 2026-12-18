@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { botMoveRefusal } from "../bot-moves.ts";
 import type { McpServerSpec, RemoteMcpSpec } from "../contracts.ts";
-import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
+import { onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
 import { botMemoryUpdate, type WriteTrust } from "../memory-forget.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
@@ -49,6 +49,7 @@ const statusOf = (result: Record<string, unknown>) => result.ok === true ? 200 :
 
 export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hosted: (threadId: string) => { bot?: HostedBot; plain?: boolean } | undefined) {
   const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
+  const away = (id: string) => whyNotOnline(link.devices().find((device) => device.id === id) ?? { name: id }).replace(/\.$/, "");
   const thisTurn = new Map<string, TurnPersona>();
 
   function ownBot(botId: string): BotRecord {
@@ -93,8 +94,8 @@ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hoste
     };
   }
 
-  const unreadable = (owner: string, error: DeviceLinkError) => {
-    const why = error.status === 504 || error.status === 503 ? `${owner} is offline` : `${owner} refused it: ${error.message.replace(/\.$/, "")}`;
+  const unreadable = (ownerId: string, error: DeviceLinkError) => {
+    const why = error.status === 504 || error.status === 503 ? away(ownerId) : `${deviceName(ownerId)} refused it: ${error.message.replace(/\.$/, "")}`;
     return Object.assign(new Error(`the bot's instructions and memory can't be read: ${why}`), { status: 409 });
   };
 
@@ -102,7 +103,7 @@ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hoste
     const record = hosted(threadId);
     if (!record?.bot || record.plain) return;
     const device = onlineDevice(link, record.bot.ownerDeviceId);
-    if (device instanceof DeviceLinkError) throw unreadable(deviceName(record.bot.ownerDeviceId), device);
+    if (device instanceof DeviceLinkError) throw unreadable(record.bot.ownerDeviceId, device);
   }
 
   async function read(threadId: string): Promise<void> {
@@ -114,7 +115,7 @@ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hoste
       thisTurn.set(threadId, shown(owner, await link.call(bot.ownerDeviceId, readPersona, { botId: bot.botId })));
     } catch (error) {
       if (!(error instanceof DeviceLinkError)) throw error;
-      throw unreadable(owner, error);
+      throw unreadable(bot.ownerDeviceId, error);
     }
   }
 
@@ -137,7 +138,7 @@ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hoste
         return json(res, statusOf(result), result);
       } catch (error) {
         if (!(error instanceof DeviceLinkError)) throw error;
-        const why = error.status === 504 || error.status === 503 ? `${owner}, where your memory lives, is offline` : `${owner} refused it: ${error.message}`;
+        const why = error.status === 504 || error.status === 503 ? `your memory lives on ${owner}, and ${away(record.bot.ownerDeviceId)}` : `${owner} refused it: ${error.message}`;
         return json(res, 502, { error: `Not saved: ${why.replace(/\.$/, "")}. Put this in your result instead.` });
       }
     };

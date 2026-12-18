@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { runControlDusk } from "../scripts/control-dusk.ts";
 import { APP_STREAM, appStreamRequest } from "./device-bots/serve.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 import type { RestartableServer } from "./testing/restartable-server.ts";
 import { openSse, type SseRecorder } from "./testing/sse.ts";
 
@@ -173,7 +173,7 @@ describe("one bot list across Devices", () => {
     }
     expect(await bot(desktopD, scout.id)).toMatchObject({ name: "Scout", section: "Team", deviceOffline: true });
     expect(await group(desktopD, scouts)).toMatchObject({ name: "Scouts", deviceOffline: true });
-    expect(await api(desktopD, "GET", `/api/threads/${scout.threadId}/messages`)).toMatchObject({ status: 503, error: "server-a is offline." });
+    expect(await api(desktopD, "GET", `/api/threads/${scout.threadId}/messages`)).toMatchObject({ status: 503, error: expect.stringMatching(recentlyOfflineError("server-a", ".")) });
 
     await desktopD.stop();
     await desktopD.start();

@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 import { openSse } from "./testing/sse.ts";
 
 const POLL = { timeout: 20_000, interval: 100 };
@@ -108,11 +108,11 @@ describe("every edit goes to its Owner", () => {
     try {
       const fromApp = await api(desktopD, "PATCH", `/api/bots/${scout.id}`, { name: "Lost" });
       expect(fromApp.status).toBe(503);
-      expect(fromApp.body.error).toBe("laptop-c is offline, so nothing was changed.");
+      expect(fromApp.body.error).toMatch(recentlyOfflineError("laptop-c", ", so nothing was changed."));
       const [fromDuskBot] = await duskBotTurn("T24-OFFLINE", [
         { tool: "dusk_action", arguments: { action: "bot.set-name", input: { id: scout.id, name: "Lost" } }, expectError: true },
       ]);
-      expect(fromDuskBot).toContain("laptop-c is offline, so nothing was changed.");
+      expect(fromDuskBot).toMatch(recentlyOfflineError("laptop-c", ", so nothing was changed."));
       expect(await indexedName(scout.id)).toBe(before);
     } finally {
       await laptopC.start();

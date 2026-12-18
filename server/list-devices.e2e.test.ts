@@ -57,25 +57,32 @@ afterAll(async () => {
 }, 60_000);
 
 describe("list_devices", () => {
-  it("lists every Device with its platform and state, marks the bot's own, and says why one can't be reached", async () => {
+  it("lists every Device with its platform, Home, always-on and state, marks the bot's own, says why one can't be reached and when one was last seen, across a restart", async () => {
     const bot = (await api<{ bot: { id: string; threadId: string } }>(desktopD, "POST", "/api/bots", { name: "Scout", settings: { approvalMode: "full" } })).bot;
+    await api(desktopD, "PUT", "/api/home", { home: serverA.id });
     expect(await callTool(bot, "list_devices", {})).toEqual({ ok: true, text: [
-      `- desktop-d (${PLATFORM}): online, the Device you run on`,
-      `- laptop-c (${PLATFORM}): online`,
-      `- server-a (${PLATFORM}): online`,
+      `- desktop-d (${PLATFORM}, always on): online, the Device you run on`,
+      `- laptop-c (${PLATFORM}, always on): online`,
+      `- server-a (${PLATFORM}, Home, always on): online`,
     ].join("\n") });
 
     await Promise.all([laptopC.stop(), serverA.stopKeepingTailscaleOnline()]);
-    await expect.poll(async () => (await api<DevicesView>(desktopD, "GET", "/api/devices")).devices.filter((device) => !device.online).length,
-      { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(2);
+    const listed = async () => (await api<DevicesView>(desktopD, "GET", "/api/devices")).devices;
+    await expect.poll(async () => (await listed()).filter((device) => !device.online).length, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(2);
+    const seen = (await listed()).find((device) => device.id === laptopC.id)!.lastSeenAt!;
+    expect(Date.now() - Date.parse(seen)).toBeLessThan(60_000);
     const why = `server-a is on, but dusk there can't be reached on port ${linked.linkPort}; its firewall may be blocking it.`;
     expect(await callTool(bot, "list_devices", {})).toEqual({ ok: true, text: [
-      `- desktop-d (${PLATFORM}): online, the Device you run on`,
-      `- laptop-c (${PLATFORM}): offline`,
-      `- server-a (${PLATFORM}): unreachable: ${why}`,
+      `- desktop-d (${PLATFORM}, always on): online, the Device you run on`,
+      `- laptop-c (${PLATFORM}, always on): offline (last seen ${seen}, just now)`,
+      `- server-a (${PLATFORM}, Home, always on): unreachable: ${why}`,
     ].join("\n") });
     const onlineNow = "Online now: desktop-d (this device).";
     expect(await callTool(bot, "run_command", { device: "server-a", command: "hostname" })).toEqual({ ok: false, text: `${why} ${onlineNow}` });
-    expect(await callTool(bot, "run_command", { device: "laptop-c", command: "hostname" })).toEqual({ ok: false, text: `laptop-c is offline. ${onlineNow}` });
+    expect(await callTool(bot, "run_command", { device: "laptop-c", command: "hostname" })).toEqual({ ok: false, text: `laptop-c is offline (last seen ${seen}, just now). ${onlineNow}` });
+
+    await desktopD.stop();
+    await desktopD.start();
+    expect((await listed()).find((device) => device.id === laptopC.id)).toMatchObject({ online: false, lastSeenAt: seen });
   }, 240_000);
 });
