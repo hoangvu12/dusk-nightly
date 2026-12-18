@@ -204,7 +204,7 @@ export function grokMarketplacePackage(
         key: agentKey,
         name,
         ...(title ? { title } : {}),
-        ...(description ? { description: clip(description, 4_000) } : {}),
+        ...(description ? { description: clip(description, 4_000), soul: clip(description, 4_000) } : {}),
         appearance: { color },
         ...(skills.length ? { skills: skills.map((skill) => skill.name) } : {}),
         ...(Object.keys(seed).length ? { seed: { memory: seed } } : {}),

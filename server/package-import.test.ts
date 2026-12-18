@@ -228,6 +228,7 @@ describe("importing a whole team", () => {
     if (result.alreadyAdded) throw new Error("unexpected");
     const bot = app.store.bot(result.bots[0]!.id)!;
     expect(bot).toMatchObject({ name: "bot builder", title: "bot designer", color: "pink" });
+    expect(bot.soul?.trim()).toBe(source.profile.description);
     expect(app.skills.listSkills(bot.id).map((skill) => skill.name).sort()).toEqual(["design-a-bot", "quick-setup", "routine-check"]);
     expect(app.workspace.readMemoryRaw(bot.id)).toContain(source.memory[0]!.content);
     expect(app.workspace.readMemoryTopic(bot.id, "grok-bot-log.md")).toContain(source.memory[3]!.content);
