@@ -1,106 +1,87 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { renderToString } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-const hook = vi.hoisted(() => ({
-  subscribe: undefined as undefined | ((listener: () => void) => () => void),
-  snapshot: undefined as undefined | (() => string),
-  serverSnapshot: undefined as undefined | (() => string),
-}));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-vi.mock("react", () => ({
-  useSyncExternalStore: (
-    subscribe: (listener: () => void) => () => void,
-    snapshot: () => string,
-    serverSnapshot: () => string,
-  ) => {
-    Object.assign(hook, { subscribe, snapshot, serverSnapshot });
-    return snapshot();
-  },
-}));
+type Preferences = typeof import("./sidebar-preferences");
 
-function memoryStorage() {
-  const values = new Map<string, string>();
-  return {
-    getItem: vi.fn((key: string) => values.get(key) ?? null),
-    setItem: vi.fn((key: string, value: string) => values.set(key, value)),
-    removeItem: (key: string) => values.delete(key),
-    clear: () => values.clear(),
-  };
-}
+const roots: Root[] = [];
 
-let local: ReturnType<typeof memoryStorage>;
-let browser: EventTarget;
-
-function storageEvent(key: string | null, storageArea: unknown = local) {
-  browser.dispatchEvent(Object.assign(new Event("storage"), { key, storageArea }));
-}
-
-beforeEach(() => {
+async function load(): Promise<Preferences> {
   vi.resetModules();
-  local = memoryStorage();
-  browser = new EventTarget();
-  vi.stubGlobal("localStorage", local);
-  vi.stubGlobal("window", browser);
-});
+  return import("./sidebar-preferences");
+}
 
-afterEach(() => {
-  vi.unstubAllGlobals();
+const densityOf = (preferences: Preferences) => () => preferences.useSidebarDensity();
+
+async function mount(preferences: Preferences): Promise<HTMLElement> {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  await act(async () => root.render(createElement(densityOf(preferences))));
+  return host;
+}
+
+async function otherWindowWrites(key: string, storageArea: Storage = localStorage) {
+  await act(async () => { window.dispatchEvent(new StorageEvent("storage", { key, storageArea })); });
+}
+
+afterEach(async () => {
+  await act(async () => { for (const root of roots.splice(0)) root.unmount(); });
+  document.body.replaceChildren();
+  localStorage.clear();
+  sessionStorage.clear();
+  vi.restoreAllMocks();
 });
 
 describe("shared sidebar density store", () => {
   it("defaults to comfortable and reads a density saved before the first render", async () => {
-    const preference = await import("./sidebar-preferences");
-    expect(preference.useSidebarDensity()).toBe("comfortable");
-    expect(hook.serverSnapshot!()).toBe("comfortable");
-    preference.saveSidebarDensity("icons");
-    expect(preference.useSidebarDensity()).toBe("icons");
+    const fresh = await load();
+    expect((await mount(fresh)).textContent).toBe("comfortable");
+
+    localStorage.setItem(fresh.SIDEBAR_DENSITY_KEY, "avatars");
+    const saved = await load();
+    expect((await mount(saved)).textContent).toBe("icons");
+    expect(renderToString(createElement(densityOf(saved)))).toBe("comfortable");
   });
 
-  it("persists a choice and notifies every mounted consumer", async () => {
-    const preference = await import("./sidebar-preferences");
-    preference.useSidebarDensity();
-    const sidebar = vi.fn();
-    const settings = vi.fn();
-    const unsubscribeSidebar = hook.subscribe!(sidebar);
-    const unsubscribeSettings = hook.subscribe!(settings);
+  it("persists a choice and redraws every mounted consumer", async () => {
+    const preferences = await load();
+    const sidebar = await mount(preferences);
+    const settings = await mount(preferences);
 
-    preference.setSidebarDensity("icons");
-    expect(local.getItem(preference.SIDEBAR_DENSITY_KEY)).toBe("avatars");
-    expect(sidebar).toHaveBeenCalledOnce();
-    expect(settings).toHaveBeenCalledOnce();
-    expect(hook.snapshot!()).toBe("icons");
+    await act(async () => preferences.setSidebarDensity("icons"));
+    expect(localStorage.getItem(preferences.SIDEBAR_DENSITY_KEY)).toBe("avatars");
+    expect([sidebar.textContent, settings.textContent]).toEqual(["icons", "icons"]);
 
-    unsubscribeSidebar();
-    preference.setSidebarDensity("comfortable");
-    expect(sidebar).toHaveBeenCalledOnce();
-    expect(settings).toHaveBeenCalledTimes(2);
-    unsubscribeSettings();
-
-    vi.resetModules();
-    const reloaded = await import("./sidebar-preferences");
-    expect(reloaded.useSidebarDensity()).toBe("comfortable");
+    await act(async () => preferences.setSidebarDensity("comfortable"));
+    expect([sidebar.textContent, settings.textContent]).toEqual(["comfortable", "comfortable"]);
+    expect((await mount(await load())).textContent).toBe("comfortable");
   });
 
-  it("follows another window's change, ignoring unrelated storage", async () => {
-    const preference = await import("./sidebar-preferences");
-    preference.setSidebarDensity("comfortable");
-    const listener = vi.fn();
-    const unsubscribe = hook.subscribe!(listener);
+  it("follows another window's change over this window's choice, ignoring unrelated storage", async () => {
+    const preferences = await load();
+    const sidebar = await mount(preferences);
+    await act(async () => preferences.setSidebarDensity("comfortable"));
 
-    local.setItem(preference.SIDEBAR_DENSITY_KEY, "avatars");
-    storageEvent(preference.SIDEBAR_DENSITY_KEY);
-    expect(listener).toHaveBeenCalledOnce();
-    expect(hook.snapshot!()).toBe("icons");
+    localStorage.setItem(preferences.SIDEBAR_DENSITY_KEY, "avatars");
+    await otherWindowWrites(preferences.SIDEBAR_DENSITY_KEY);
+    expect(sidebar.textContent).toBe("icons");
 
-    storageEvent("other-key");
-    storageEvent(preference.SIDEBAR_DENSITY_KEY, memoryStorage());
-    expect(listener).toHaveBeenCalledOnce();
-    unsubscribe();
+    localStorage.setItem(preferences.SIDEBAR_DENSITY_KEY, "comfortable");
+    await otherWindowWrites("other-key");
+    await otherWindowWrites(preferences.SIDEBAR_DENSITY_KEY, sessionStorage);
+    expect(sidebar.textContent).toBe("icons");
   });
 
   it("keeps the choice for this session when storage rejects writes", async () => {
-    local.setItem.mockImplementation(() => { throw new Error("blocked"); });
-    const preference = await import("./sidebar-preferences");
-    preference.setSidebarDensity("icons");
-    expect(preference.useSidebarDensity()).toBe("icons");
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+    const preferences = await load();
+    const sidebar = await mount(preferences);
+    await act(async () => preferences.setSidebarDensity("icons"));
+    expect(sidebar.textContent).toBe("icons");
   });
 });
