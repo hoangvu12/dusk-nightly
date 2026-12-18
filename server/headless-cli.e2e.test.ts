@@ -119,15 +119,17 @@ rooms:
     expect(room).toMatchObject({ section: "Launch Room", bulletin: "Talk over what each visitor saw.", defaultResponder: { kind: "member", botId: lead.id } });
     expect(new Set(room.memberIds)).toEqual(new Set([lead.id, priya.id, marcus.id]));
 
-    // Scripted: the Chief hands the site to both visitors and writes the report once both reported; each saves a screenshot.
+    const priyaRead = join(dir, "priya-read");
     writeFileSync(join(session.info.dataDir, "room-plan.json"), JSON.stringify({
-      [lead.id]: { turns: [
-        { steps: [{ arguments: { bot_ids: [priya.id, marcus.id], message: "Visit https://example.com as yourself and report what stopped you." } }], reply: "Briefed both visitors." },
-        { writeFiles: { "report.md": "# Launch report\n\n- Priya could not find pricing.\n- Marcus left after the hero.\n" },
+      [lead.id]: { script: [
+        { key: "brief", match: ["Rehearse the launch"], steps: [{ arguments: { bot_ids: [priya.id, marcus.id], message: "Visit https://example.com as yourself and report what stopped you." } }], reply: "Briefed both visitors." },
+        { key: "priya", match: ["@Priya finished"], readyFile: priyaRead, reply: "Priya is in; waiting on Marcus." },
+        { key: "report", match: ["@Marcus finished"],
+          writeFiles: { "report.md": "# Launch report\n\n- Priya could not find pricing.\n- Marcus left after the hero.\n" },
           reply: "Launch report: [report](report.md)" },
       ] },
       [priya.id]: { turns: [{ writeFiles: { "priya-1.png": "fake png bytes" }, reply: "Pricing was hard to find.\n\n![step 1](priya-1.png)" }] },
-      [marcus.id]: { turns: [{ writeFiles: { "marcus-1.png": "fake png bytes" }, reply: "The hero did not say what it does.\n\n![step 1](marcus-1.png)" }] },
+      [marcus.id]: { turns: [{ gateFile: priyaRead, writeFiles: { "marcus-1.png": "fake png bytes" }, reply: "The hero did not say what it does.\n\n![step 1](marcus-1.png)" }] },
     }));
 
     const out = join(dir, "export");
@@ -215,11 +217,9 @@ rooms:
   it("stops a job whose teammate hangs when its time runs out, the teammate included", async () => {
     const never = join(dir, "never-opened");
     writeFileSync(join(session.info.dataDir, "room-plan.json"), JSON.stringify({
-      [lead.id]: { turns: [{}, {}, { steps: [{ arguments: { bot_ids: [priya.id], message: "Hold the line until told." } }], reply: "Asked Priya to hold." }] },
+      [lead.id]: { script: [{ key: "hold", match: ["Hold the line."], steps: [{ arguments: { bot_ids: [priya.id], message: "Hold the line until told." } }], reply: "Asked Priya to hold." }] },
       [priya.id]: { turns: [{}, { readyFile: join(dir, "priya-holding"), gateFile: never, reply: "Released." }] },
     }));
-    // the lead's three turns and Priya's hand-off must all happen before the clock runs out; 4 s left no room for a
-    // loaded runner, which hit it while Priya was still starting and never wrote her ready file
     const run = await cli(["run", "Room Lead", "Hold the line.", "--timeout", "15s", "--on-timeout", "stop", "--json"]);
     expect(run.code, `${run.stderr}\n${run.stdout}`).toBe(4);
     const result = json(run);

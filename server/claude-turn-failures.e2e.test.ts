@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { rebuiltSessionNotice } from "./resume-recovery.ts";
+import { readHandoffs } from "./testing/handoff-rows.ts";
 import { connectMcp, type McpConnection } from "./testing/mounted-mcp.ts";
 
 /** Pesto's account, as the CLI's rate_limit_event reported it on Oct 9. */
@@ -93,7 +94,7 @@ async function launch() {
     await Promise.all(connections.map((connection) => connection.close()));
     await fixture.close();
   };
-  return { api, control, messages, play, told, handOff, close };
+  return { api, control, messages, play, told, handOff, close, dataDir };
 }
 
 it("reports an account's weekly limit with its reset to the person, never as setup or an update", async () => {
@@ -119,13 +120,16 @@ it("reports an account's weekly limit with its reset to the person, never as set
 }, 120_000);
 
 it("tells a Chief whose teammate is past its weekly limit which limit it is and when it resets", async () => {
-  const { control, handOff, close } = await launch();
+  const { control, handOff, close, dataDir } = await launch();
   try {
     const chief = (await control(["new-bot", "--name", "Tango", "--section", "Ops"])).bot;
     const pesto = (await control(["new-bot", "--name", "Pesto", "--section", "Ops"])).bot;
     const resumed = await handOff(chief.activeTaskId, chief, pesto, () => control(["send", "--bot", chief.id, "--text", "Have Pesto draft the launch note."]));
-    expect(resumed).toMatch(LIMIT_WITH_RESET);
-    expect(resumed).not.toMatch(/\bquota\b|stop_sequence|update_required/);
+    const work = readHandoffs(dataDir).find((node) => node.botId === pesto.id)!;
+    expect(resumed).toContain(`@Pesto failed assignment ${work.id}. Read it with assignment_status`);
+    const report = `${work.outcomeDetail ?? ""}\n${work.result}`;
+    expect(report).toMatch(LIMIT_WITH_RESET);
+    expect(report).not.toMatch(/\bquota\b|stop_sequence|update_required/);
   } finally {
     await close();
   }

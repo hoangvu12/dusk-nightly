@@ -141,7 +141,7 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
   const plan: any = entry ?? (basePlan.turns ? basePlan.turns[turnIndex] : basePlan);
   if (!plan) throw new Error(`Unexpected extra fixture turn ${turnIndex} for ${botId}`);
   for (const expected of plan.expectSystemIncludes ?? []) if (!system.includes(expected)) throw new Error(`Missing discussion context: ${expected}`);
-  for (const expected of plan.expectContextIncludes ?? []) if (!turnContext.includes(expected)) throw new Error(`Missing conversation context: ${expected}`);
+  for (const expected of plan.expectContextIncludes ?? []) if (![turnContext, ...reads].some((text) => text.includes(expected))) throw new Error(`Missing conversation context: ${expected}`);
   const indexed = Boolean(entry || basePlan.turns);
   const steps = indexed ? plan.steps ?? [] : resumed ? plan.resumeSteps ?? [] : plan.steps ?? [];
   const http = integration.url ? connectMcp(integration) : null;
