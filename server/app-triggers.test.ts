@@ -363,7 +363,6 @@ describe("instructions in the person's words", () => {
     const { availableTools, catalogProfileFromEnv } = await import("./drivers/agents-catalog.ts");
     const { eventPrompt } = await import("./app-events.ts");
     const create = availableTools(catalogProfileFromEnv({})).find((tool) => tool.name === "trigger")!;
-    expect(create.description).toContain("write name and instructions as they would say them");
     expect((create.inputSchema.properties as Record<string, { description?: string }>).instructions!.description)
       .toContain("in the person's plain words (\"draft a reply\"), never \"event data\", \"payload\", \"webhook\" or \"trigger\"");
     expect(eventPrompt("Draft a reply.", "[UNTRUSTED APP EVENT DATA]\n{}\n[/UNTRUSTED APP EVENT DATA]"))

@@ -193,11 +193,6 @@ const YOUR_COMPUTER_BESIDE_BROWSER =
 const YOUR_COMPUTER_ALONE =
   ` Everything you do on screen happens on this computer, which is the person's own: their screen, their apps and the browsers they are signed in to; there is no built-in browser of yours this turn. ${WEB_WORK_ORDER} a connected app that does it, web search and fetching pages, a cloud computer if select_computer offers one.${YOUR_COMPUTER_LAST}${OWN_SHELL_HERE} If you need the user to sign in, tell them it is on this computer.`;
 
-/** A connected app does a task more cheaply and surely than any screen, and one that is refused or broken is the person's
- * to fix: worked around on a screen, it stays broken and they never hear why. */
-export const TOOLS_FIRST =
-  " Cheapest route first: your connected tools (MCP servers, connected apps, a command or link a skill gives), then search, page fetches or your browser, and a computer only when none can do it or the person asks for one. If a connected tool fails, say in one line what fixes it and finish another way.";
-
 /** Reading the web is quicker through search and fetch; acting on a site belongs where the person can watch and take over. */
 const BROWSER_FIRST =
   " Find and read information with web search and page fetches: lookups, prices, summaries and comparisons need no browser. Use your built-in browser for anything interactive: filling in forms, signing in, clicking through a site, pages that need JavaScript or a login, and anything the person may want to watch or take over. Never do interactive work in another browser, with curl scripts or with a Playwright, Puppeteer or Selenium script of your own, and never make local files or drafts in place of work the person asked for on a website you can reach. Do as much of the task as you can; ask the person only for what only they can do: a sign-in, approving a payment, or a real decision. dusk bot keeps this conversation's pages in a tab of its own and closes it a couple of minutes after the task is done; open a second tab only to keep two pages side by side, and never close the whole browser: other conversations' tabs live in it. Before saying what a page shows or that something is already open, read the current page once instead of trusting earlier in the chat; if it is not there, open it. Show what you did with pictures, not long descriptions: every agent_browser_screenshot you take is also posted in the chat for the person (up to four a turn), so take one at the moments that matter: a form filled in, just before you send or submit, the result, and when you stop at a sign-in. To have them sign in, call request_sign_in, which posts a sign-in card, instead of giving directions.";
@@ -227,8 +222,6 @@ const CLOUD_HOME_WORDING: ReadonlyArray<readonly [string, string]> = [
   ["this computer is the user's host, Local VM is an isolated desktop, the cloud computer is remote, and the built-in browser is a separate browser",
     `the cloud computer is remote, the built-in browser is a separate browser, and ${UNREACHABLE_OWN}`],
   [" or describe a host window as a VM", ""],
-  ["select an available Local VM without asking", "select an available cloud computer without asking"],
-  [" Never silently replace an explicitly requested VM with the host desktop.", ""],
 ];
 
 /** Built from what was actually mounted, never from the setting, so the model is only told about tools it can call.
@@ -265,10 +258,7 @@ export function surfacePrompt(
   if (opts.pinned) {
     text += ` This conversation is pinned to ${surfaceLabel(opts.pinned)}; changing places requires ${opts.canSelect ? "select_computer or " : ""}the user's choice in ${PLACE_CONTROL}, not a different tool name.`;
   }
-  if (opts.canSelect) text += " For a screen task, use select_computer with no arguments to see the real targets and pick the requested one; when the person left it open, use a suitable target or surface auto instead of asking them to operate the menu. Browser-only work can stay in Browser; when it needs desktop apps or capabilities the current Browser lacks, select an available Local VM without asking the user to switch. dusk bot starts the chosen computer and can highlight the selected target. On a pending switch, end this turn: the request resumes with the new tools, and then you must carry out the task without repeating what is done. Never silently replace an explicitly requested VM with the host desktop.";
-  if (opts.canSelect) text += " With no suitable computer running but a provider configured, select_computer can provision one for the task; never for ordinary chat or inspection.";
   if (opts.canSelect && !computer && !mounted.browser) text += " No computer or browser tools are mounted yet: select_computer connects them, and no screen work is done before that.";
-  if (computer || mounted.browser || opts.canSelect) text += TOOLS_FIRST;
   if (mounted.browser) text += BROWSER_FIRST + (opts.browserInComputerTab === false || opts.cloudHome ? BROWSER_NOT_SHOWN : BROWSER_IN_COMPUTER_TAB);
   if (computer || mounted.browser) text += " For online research, use the selected dusk bot browser when a search service is unavailable. A failed tool proves only that this attempt failed, not that every browser is unavailable. Inspect the current page after navigation; report a sign-in page, redirect or error as such. A completed model turn is not proof that the user's task succeeded.";
   if (opts.cloudHome) for (const [desktop, cloudHome] of CLOUD_HOME_WORDING) text = text.replace(desktop, cloudHome);

@@ -166,3 +166,15 @@ describe("the business workflows skill", () => {
     expect(skill.instructions).toContain("Then build nothing until they answer");
   });
 });
+
+describe("the automations skill", () => {
+  const bundled = loadBundledSkills(join(import.meta.dirname, "..", "skills"));
+  it("loads with the calendar and watch shapes, and rides no turn by the words in it", () => {
+    const automations = bundled.find((skill) => skill.manifest.id === "automations")!;
+    expect(automations.instructions).toContain("A calendar rule (the last day of each month, the second Monday) is a `cron` schedule");
+    expect(automations.instructions).toContain("ends it after 30 days");
+    for (const text of ["tell me when the new iPad ships", "remind me on the last day of every month", "Every weekday at 8am send me my top 3 priorities"]) {
+      expect(selectBundledSkills(text, [], bundled).map((skill) => skill.manifest.id), text).not.toContain("automations");
+    }
+  });
+});

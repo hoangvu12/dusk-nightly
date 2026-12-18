@@ -44,10 +44,10 @@ describe("the widget tools in the catalog", () => {
     });
     expect(show.description).toMatch(/^Show an interactive widget in this chat: one question answered with a tap instead of typing/);
     expect(show.description).toContain("Ask only what you cannot find or sensibly default, one question per widget;");
-    expect(show.description).toContain("if they type something else instead, that is their answer");
+    expect(show.description).toContain("A typed reply that clearly picks an option is their answer; for a consequential choice (sending, spending, deleting, booking), an unclear one gets one short question, never a guess.");
     expect(show.description).not.toMatch(/without being asked/);
     expect(show.description).toMatch(/Never ask for passwords here\. Not available in rooms\.$/);
-    expect(show.description).toContain("To replace a widget in place (a progress bar moving, a status changing), call this again with the widget_id it returned (was update_widget); one the person already answered cannot be replaced, so show a new one.");
+    expect(show.description).toContain("To replace a widget in place (a progress bar moving, a status changing), call this again with the widget_id it returned; one the person already answered cannot be replaced, so show a new one.");
     for (const name of ["attach_file", "show_widget"]) expect(tools.get(name), name).not.toHaveProperty("annotations");
   });
 });
@@ -63,7 +63,7 @@ describe("show_widget", () => {
     });
     expect(api).not.toHaveBeenCalled();
     expect(result).toEqual({
-      text: 'Shown as widget m42. Its answer arrives as the person\'s next message, even while you are still working; if they type something else instead, that is their answer. Do what does not depend on it, then end your turn without asking again in text. To change it later, call show_widget again with widget_id "m42".',
+      text: 'Shown as widget m42. Its answer arrives as the person\'s next message, even while you are still working; a typed reply that clearly picks is their answer, and an unclear one on a consequential choice gets one short question. Do what does not depend on it, then end your turn without asking again in text. To change it later, call show_widget again with widget_id "m42".',
     });
   });
 
@@ -156,7 +156,7 @@ describe("the chat-app tools", () => {
     expect(tools.get("show_html")!.description).toMatch(/^Show a small self-contained web page in this chat, where the person watches it appear and can point at a part to change: /);
     expect(tools.get("show_html")!.description).toContain("or `jsx`, one React component file with a default export");
     // Its last sentence points a dashboard at the bundled data-dashboards skill.
-    expect(tools.get("show_html")!.description).toMatch(/At most 256 KB\. To replace a page you showed, in place, call this again with the app_id it returned and new html, jsx or path \(was update_html\); it reloads, so anything the person did in it is lost\. Never put secrets in it\. Not available in rooms\. For a data dashboard, follow the data-dashboards skill\.$/);
+    expect(tools.get("show_html")!.description).toMatch(/At most 256 KB\. To replace a page you showed, in place, call this again with the app_id it returned and new html, jsx or path; it reloads, so anything the person did in it is lost\. Never put secrets in it\. Not available in rooms\. For a data dashboard, follow the data-dashboards skill\.$/);
     expect(tools.get("show_html")!.inputSchema).not.toHaveProperty("required");
     expect(Object.keys((tools.get("show_html")!.inputSchema as unknown as { properties: object }).properties)).toEqual(expect.arrayContaining(["html", "jsx", "path", "title", "app_id"]));
     expect(Buffer.byteLength(JSON.stringify(tools.get("show_html")))).toBeLessThan(12 * 1024);

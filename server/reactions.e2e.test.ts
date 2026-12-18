@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { launchVerificationServer } from "../scripts/control-dusk.ts";
-import { WIDGET_TOOL_DEFINITIONS } from "./drivers/agents-widget-tools.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 it("answers a bot's yes-or-no question with a 👍, and the bot goes on by itself", async () => {
@@ -62,9 +61,6 @@ it("answers a bot's yes-or-no question with a 👍, and the bot goes on by itsel
       ["bot", "Okay, going ahead with the email to Sam."],
     ]);
     expect(prompts()).toHaveLength(2);
-    // the yes-or-no rule lives with show_widget, which every turn is sent
-    expect(WIDGET_TOOL_DEFINITIONS.find((tool) => tool.name === "show_widget")!.description).toContain(
-      "A plain yes or no needs none: ask it in your message, and a word or a 👍 or 👎 answers it.");
     const reactionPrompt = prompts()[1]!;
     evidence.push({ reactionPrompt });
     expect(reactionPrompt).toContain("The current message is the person's reaction: they reacted 👍 to your earlier message instead of typing a reply.");

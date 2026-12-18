@@ -538,19 +538,8 @@ describe("agents-proxy MCP surface", () => {
     const list = await rpc("tools/list");
     for (const tool of new Set(proposalCases.map(entry => entry.tool))) {
       const description = list.result.tools.find((entry: { name: string }) => entry.name === tool).description;
-      // Routines keep their own rule until Triggers v2; everything else applies at every level.
-      if (tool === "propose_routine" || tool === "propose_routine_action") {
-        expect(description).toContain("a change to your own routines, skills, profile or model applies immediately");
-        expect(description).toContain("a change for another bot may wait for the person's confirmation");
-        expect(description).toContain("If applied, continue the requested work without another confirmation");
-        expect(description).toContain("Only a pending result requires ending the turn");
-      } else {
-        expect(description).toContain("it applies immediately at every access level, and the person sees it with an Undo where possible");
-        expect(description).toContain("If applied, continue the work without another confirmation");
-        expect(description).toContain("Only a pending result (a Cloud conversation its owner did not drive)");
-      }
-      expect(description).toContain("Never claim success without an applied result");
-      expect(description).toContain("does not elevate another bot's execution permissions");
+      expect(description).toContain("Its result says whether the change applied, waits on the person's card (end your turn), or failed.");
+      expect(description).toContain("It never raises another bot's execution permissions.");
     }
     const credential = list.result.tools.find((entry: { name: string }) => entry.name === "request_credential");
     expect(credential.description).toContain("you resume when they save or decline");
@@ -767,9 +756,9 @@ describe("agents-proxy MCP surface", () => {
       expect(tool(name).description, name).not.toMatch(/\b(delegate_bot|ask_bot)\b/);
     }
     const credential = tool("request_credential");
-    expect(credential.description).toContain("on a secure card in the app or a QR-paired phone, never in chat");
-    expect(credential.description).toContain("onePasswordToken: a 1Password service account token");
-    expect(credential.description).toContain("You never see the value");
+    expect(credential.description).toContain("on a secure card in the app or their QR-paired phone, so the value never passes through chat or through you");
+    expect(credential.description).toContain("onePasswordToken for a 1Password service account token");
+    expect(credential.description).toContain("Gmail and Outlook come through connected apps, never this card");
     expect(Object.keys(credential.inputSchema.properties)).toEqual(["credential_id", "address", "site", "label", "reason", "placeholder", "delivery", "failed", "pasted_as"]);
     expect(credential.inputSchema.properties.address.description).toMatch(/^credential_id email only/);
     expect(credential.inputSchema.required).toBeUndefined();
@@ -786,9 +775,8 @@ describe("agents-proxy MCP surface", () => {
     expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false,
       properties: { surface: { type: "string", enum: ["auto", "cloud", "local"] } } });
     expect(tool.inputSchema.required ?? []).not.toContain("surface");
-    expect(tool.description).toContain("end this turn immediately");
-    expect(tool.description).toContain("with a configured provider it can start or provision one when needed");
-    expect(tool.description).toContain("Do not provision for ordinary chat or just to inspect availability");
+    expect(tool.description).toContain("A pending result means end this turn at once");
+    expect(tool.description).toContain("with a configured provider it can start or provision one for the task, never for ordinary chat or just to inspect availability");
     expect(tool.annotations?.readOnlyHint).not.toBe(true);
   });
 
@@ -861,7 +849,7 @@ describe("agents-proxy MCP surface", () => {
     expect(schedule.properties.expression.description).toContain("0 9 L * *");
     expect(schedule.properties.expression.description).toContain("MON#2");
     expect(schedule.properties.timeZone.description).toContain("IANA");
-    expect(create.description).toContain("never ask first");
+    expect(create.description).toContain("without asking first");
     expect(fullInputSchema("trigger")).toMatchObject({ properties: { timeout_minutes: { minimum: 5, maximum: 240 }, schedule: { properties: { every_minutes: { minimum: 5, maximum: 1_440 } } } } });
     expect(schedule.properties.weekdays.items.enum).toEqual([
       "monday",
@@ -1052,7 +1040,6 @@ describe("agents-proxy MCP surface", () => {
     const start = (await roomRpc("tools/list")).result.tools.find((tool: { name: string }) => tool.name === "start_thread");
     expect(start.description).toContain("Open a thread of your own under this conversation");
     expect(start.description).toContain("For a teammate, use coordinate_bots.");
-    expect(start.description).toContain("do not retry it");
     expect(start.description).not.toMatch(/\b(delegate_bot|ask_bot)\b/);
   });
 

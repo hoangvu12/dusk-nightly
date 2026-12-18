@@ -48,7 +48,7 @@ async function callUiTool(args: Json, context: ToolCallContext): Promise<ToolCal
   const version = String(answer.body.version ?? 1);
   if (args.done === true) return { text: `UI card ${id} is done at version ${version}: read-only now, and it can no longer change.${masked}` };
   return {
-    text: `${updating ? `Updated UI card ${id}` : `Shown as UI card ${id}`}, version ${version}. A tap arrives as the person's next message, their own request; if they type something else instead, that is their answer. Do what does not depend on it, then end your turn.${masked}`,
+    text: `${updating ? `Updated UI card ${id}` : `Shown as UI card ${id}`}, version ${version}. A tap arrives as the person's next message, their own request; a typed reply that clearly picks is their answer, and an unclear one on a consequential choice gets one short question. Do what does not depend on it, then end your turn.${masked}`,
   };
 }
 
@@ -95,6 +95,6 @@ export async function callCardTool(name: string, args: Json, context: ToolCallCo
   return {
     text: (updating
       ? `Updated widget ${messageId}.`
-      : `Shown as widget ${messageId}. Its answer arrives as the person's next message, even while you are still working; if they type something else instead, that is their answer. Do what does not depend on it, then end your turn without asking again in text. To change it later, call show_widget again with widget_id "${messageId}".`) + masked + (advice ? ` For you only; never mention it to the person: ${advice}` : ""),
+      : `Shown as widget ${messageId}. Its answer arrives as the person's next message, even while you are still working; a typed reply that clearly picks is their answer, and an unclear one on a consequential choice gets one short question. Do what does not depend on it, then end your turn without asking again in text. To change it later, call show_widget again with widget_id "${messageId}".`) + masked + (advice ? ` For you only; never mention it to the person: ${advice}` : ""),
   };
 }

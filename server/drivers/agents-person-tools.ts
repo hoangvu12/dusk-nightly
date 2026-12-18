@@ -16,7 +16,7 @@ export async function callPersonTool(_name: string, args: Json, context: ToolCal
 export const PERSON_TOOL_DEFINITIONS = [
   {
     name: "message_person",
-    description: "Reach a person in their Inbox, with news they may miss here or when asked to tell someone something. Their answer comes back here. Only what you write goes.",
+    description: "Put a message in a person's Inbox and notify them: news they may miss here, or something you were asked to tell someone. Off a team it reaches your person; on a team, to names a teammate who can use this bot. Only what you write goes, at most 10 an hour per conversation; their answer comes back here.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

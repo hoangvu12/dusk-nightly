@@ -14,7 +14,7 @@ import {
 import { bm25Ranker } from "../mcp-directory.ts";
 import { nativeSkillListing, nativeSkills, readNativeSkillFile } from "../native-skills.ts";
 import { redactSecretsInText } from "../redact.ts";
-import { librarySkillDirectory, skillsLibraryRoot, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, skillsLibraryEnabled } from "../skill-library.ts";
+import { librarySkillDirectory, skillsLibraryRoot, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, skillsLibraryEnabled, type BundledSkill } from "../skill-library.ts";
 import {
   conversationAssignedSkills,
   prepareShareNote,
@@ -62,6 +62,7 @@ export interface SkillsLibraryHostDeps {
   engineConfig?(instanceId: string): { config?: unknown; environment?: Record<string, string> } | undefined;
   /** The engine instance a bot's new turns run on, for listings made outside a turn. */
   instanceOf?(instanceId: string): TurnInstance | undefined;
+  bundled?(): readonly BundledSkill[];
 }
 
 /** The engine instance a turn runs on. */
@@ -216,7 +217,9 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       return approved.has(skill.name) ? [{ ...entry, folder: librarySkillDirectory(skillsLibraryRoot(), skill.name), text: () => readLibrarySkillFile(skill.name) }] : [];
     };
     const claudeCode = deps.claudeUserSkills() ? nativeSkills({ driverKind: "claudeAgent" }, { claudeUserSkills: true, cwd: null }) : [];
-    return [...listed.flatMap(fromListing), ...[...approved.values()].filter((skill) => !listedNames.has(skill.name))
+    const bundled = (deps.bundled?.() ?? []).filter(({ manifest }) => manifest.defaultEnabled && !listedNames.has(manifest.id) && !approved.has(manifest.id))
+      .map(({ manifest, instructions, directory }) => ({ name: manifest.id, description: manifest.description, on: true, native: false, folder: directory, text: () => instructions }));
+    return [...listed.flatMap(fromListing), ...bundled, ...[...approved.values()].filter((skill) => !listedNames.has(skill.name))
       .flatMap((skill) => fromListing({ ...skill, enabled: false })),
     ...claudeCode.filter((skill) => !listedNames.has(skill.name) && !approved.has(skill.name))
       .map((skill) => ({ name: skill.name, description: skill.description, on: false, native: false, folder: skill.folder, text: () => readNativeSkillFile(skill) }))];

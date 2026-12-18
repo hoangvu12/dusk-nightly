@@ -44,7 +44,7 @@ export const PURCHASE_TOOL_DEFINITIONS = [
   {
     name: "show_products",
     description:
-      "Show shopping results as cards in the chat: photo, name, price, link. Real products from pages you read, https links and image addresses. Then say in a sentence which you would pick.",
+      "Show shopping results as cards in the chat: photo, name, price, link. Real products from pages you read, https links and image addresses.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

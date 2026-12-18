@@ -89,7 +89,7 @@ it("lets Scout, in Bob's private chat, ask Bolt in another sidebar section and b
   await expect.poll(settled, { timeout: 20_000 }).toBe(true);
 
   const asked = turns().find((turn) => turn.botId === scout.id && turn.turnIndex === 0)!;
-  expect(asked.system).toContain("You can reach every other bot on this team");
+  expect(asked.system).toContain("Bring one in with coordinate_bots");
   expect(asked.system).not.toMatch(/allowed peer|team membership/i);
   expect(`${asked.system}\n${JSON.stringify(asked.prompt)}`).toContain(`The user named these existing teammates: Bolt (${bolt.id})`);
   const handoff = asked.evidence.find((entry) => entry.step)!.response!.result!;

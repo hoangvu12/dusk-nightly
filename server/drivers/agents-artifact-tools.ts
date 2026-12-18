@@ -16,7 +16,7 @@ export async function callArtifactTool(name: string, args: Json, context: ToolCa
 
 /** Put first in the tools a big piece would otherwise land in, only when the artifact tools are mounted. */
 export const ARTIFACT_POINTERS: Readonly<Record<string, string>> = {
-  create_document: "With artifacts on, a plan, itinerary, report or other writing to keep goes in create_artifact (kind doc). ",
+  create_document: "With artifacts on, a plan, itinerary, report or other writing to keep goes in create_artifact (kind doc); this tool is then for a sheet, an html file or standing rules (manual). ",
   show_html: "With artifacts on, a page, game, tool or dashboard to keep goes in create_artifact. ",
 };
 export function withArtifactPointers<T extends { name: string; description: string }>(tools: T[]): T[] {

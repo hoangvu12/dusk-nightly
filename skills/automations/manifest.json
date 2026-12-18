@@ -1,0 +1,9 @@
+{
+  "id": "automations",
+  "name": "Automations",
+  "version": "1.0.0",
+  "description": "Shape automations that are a series of runs, a nag, a watch or a calendar rule.",
+  "defaultEnabled": true,
+  "triggerTerms": [],
+  "requiredCapabilities": []
+}

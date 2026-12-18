@@ -15,7 +15,6 @@ import {
   screenAccessMissingNote,
   surfaceOfComputerKind,
   surfacePrompt,
-  TOOLS_FIRST,
 } from "./surface.ts";
 
 describe("browserIsThePlace", () => {
@@ -267,13 +266,9 @@ describe("surfacePrompt", () => {
     expect(text).toContain("Do not substitute the provider's own desktop");
   });
 
-  it("chooses and starts configured targets through chat instead of requiring menu nudges", () => {
+  it("has a bot with nothing mounted pick its computer through chat instead of requiring menu nudges", () => {
     const text = surfacePrompt({ computer: null, browser: false }, { canSelect: true });
-    expect(text).toContain("use select_computer with no arguments");
-    expect(text).toContain("surface auto instead of asking them to operate the menu");
-    expect(text).toContain("highlight the selected target");
-    expect(text).toContain("when it needs desktop apps or capabilities the current Browser lacks, select an available Local VM");
-    expect(text).toContain("then you must carry out the task");
+    expect(text).toContain("select_computer connects them");
     expect(text).not.toContain("ask the user to choose and connect a computer");
   });
 
@@ -281,7 +276,6 @@ describe("surfacePrompt", () => {
     const text = surfacePrompt({ computer: "local", browser: false }, { pinned: "local", canSelect: true });
     expect(text).toContain("select the requested available place");
     expect(text).toContain("changing places requires select_computer");
-    expect(text).toContain("Never silently replace an explicitly requested VM with the host desktop");
     expect(text).not.toContain("ask the user to change where this conversation works");
   });
 
@@ -317,7 +311,6 @@ describe("surfacePrompt", () => {
         expect(text).toContain("the cloud computer is remote, the built-in browser is a separate browser, and the user's own computer cannot be reached from here");
         expect(text).toContain("never act on a different computer.");
       }
-      if (opts.canSelect) expect(text).toContain("select an available cloud computer without asking");
     }
   });
 
@@ -445,20 +438,6 @@ describe("placeUnavailable", () => {
     const long = `${"x".repeat(400)}.`;
     expect(placeUnavailable("vm", { state: "place-failed", params: { bot: "Scout", cause: long }, source: "works-on" }).message)
       .toBe(`${long} Check it in the Screen panel.`);
-  });
-});
-
-describe("connected tools before any screen or computer", () => {
-  const RULE = TOOLS_FIRST.trim();
-  it("is said wherever a browser or a screen is mounted, a Cloud home's too", () => {
-    for (const mounted of [{ computer: "local" as const, browser: true }, { computer: "local" as const, browser: false }, { computer: "cloud" as const, browser: true }, { computer: null, browser: true }]) {
-      expect(surfacePrompt(mounted), JSON.stringify(mounted)).toContain(RULE);
-      expect(surfacePrompt(mounted, { cloudHome: true }), JSON.stringify(mounted)).toContain(RULE);
-    }
-  });
-  it("is said where a computer can be picked, and not where nothing on a screen can be done", () => {
-    expect(surfacePrompt({ computer: null, browser: false }, { canSelect: true })).toContain(RULE);
-    expect(surfacePrompt({ computer: null, browser: false })).not.toContain(RULE);
   });
 });
 

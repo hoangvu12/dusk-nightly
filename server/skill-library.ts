@@ -49,7 +49,7 @@ export function parseSkillManifest(value: unknown, directory: string): SkillMani
   if (typeof raw.version !== "string" || !/^\d+\.\d+\.\d+$/.test(raw.version)) throw new Error(`${directory}/manifest.json has an invalid version`);
   if (typeof raw.description !== "string" || !raw.description.trim()) throw new Error(`${directory}/manifest.json has no description`);
   if (typeof raw.defaultEnabled !== "boolean") throw new Error(`${directory}/manifest.json has no defaultEnabled flag`);
-  if (!triggerTerms?.length) throw new Error(`${directory}/manifest.json has no trigger terms`);
+  if (!triggerTerms) throw new Error(`${directory}/manifest.json has invalid trigger terms`);
   if (!requiredCapabilities) throw new Error(`${directory}/manifest.json has invalid capabilities`);
   return {
     id,

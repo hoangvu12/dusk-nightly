@@ -81,7 +81,7 @@ describe("the Chief of Staff", () => {
     const clive = { id: "chief", name: "Clive", section: "Personal", chiefOfStaff: true };
     expect(canReach(self, clive)).toBe(true);
     expect(resolveTeammate([...fleet, clive], self, "Clive")).toEqual({ id: "chief", byName: true });
-    expect(peerRosterSystemPrompt()).toContain("go to a Chief of Staff as a self-contained request through coordinate_bots");
+    expect(peerRosterSystemPrompt()).toContain("Team setup and changes to other bots go to a Chief of Staff through coordinate_bots");
   });
   it("oversees every bot: sidebar sections grant and withhold nothing", () => {
     expect(reachablePeers(fleet, chief).map(bot => bot.id)).toEqual(["writer", "coder", "elsewhere"]);
@@ -233,16 +233,12 @@ describe("peerRosterSystemPrompt", () => {
     const prompt = peerRosterSystemPrompt(self);
 
     expect(prompt).not.toMatch(/department/i);
-    expect(prompt).toContain("You can reach every other bot on this team");
-    expect(prompt).toContain("use coordinate_bots yourself, without waiting to be told");
+    expect(prompt).toContain("Bring one in with coordinate_bots when the person asked you to");
+    expect(prompt).toContain("check your own tools, shared rooms and hand-off results");
     expect(prompt).not.toMatch(/allowed peer|team membership|under Permissions/i);
-    expect(prompt).toContain("coordinate_bots takes a teammate's bot id");
-    expect(prompt).toContain("consult: true");
-    expect(prompt).toContain("without asking permission to consult them");
-    expect(prompt).toContain("honoring any approval the tool requires");
-    expect(prompt).toContain('reply: "none"');
+    expect(prompt).toContain("Never message a teammate just to inform, thank or acknowledge");
     expect(prompt).not.toMatch(/\b(delegate_bot|ask_bot|send_to_bot|check_delegation|wait_delegation)\b/);
-    expect(prompt).toContain("peers, not staff");
+    expect(prompt).toContain("Teammates are peers with their own permissions");
     expect(prompt).not.toContain("create_bot");
     expect(prompt).not.toContain("Chief of Staff for the");
   });

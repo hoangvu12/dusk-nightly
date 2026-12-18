@@ -10,7 +10,7 @@ export function callStatusTool(): ToolCallResult {
 export const STATUS_TOOL_DEFINITION = {
   name: STATUS_TOOL,
   description:
-    "Your status line while you work: what you are doing now, 2 to 6 words, a gerund phrase about this task (\"comparing keyboard reviews\"), no ellipsis. Call it when work with tools starts and at each phase change, in the same step as that phase's first real tool call; never alone when you could batch. Never mention it to the person.",
+    "Your status line while you work: what you are doing now, 2 to 6 words, a gerund phrase about this task (\"comparing keyboard reviews\"), no ellipsis. Call it when work with tools starts and at each phase change, in the same step as that phase's first real tool call; never alone when you could batch.",
   inputSchema: {
     type: "object",
     additionalProperties: false,

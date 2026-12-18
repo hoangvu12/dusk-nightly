@@ -7,7 +7,7 @@ export const THREAD_TOOL_DEFINITIONS = [
   {
     name: "start_thread",
     description:
-      "Open a thread of your own under this conversation and hand it work: its own history and run, on this engine or another (model_selection). Use it for separate or parallel jobs, one thread each. Its result comes back here and resumes you: after starting threads, end your turn. Give it a short, specific title (write it as #Title to the person) and complete instructions: the thread will not see this conversation. Threads can open threads, 3 levels deep. For a teammate, use coordinate_bots. If a call is refused, do not retry it: say what you still wanted started.",
+      "Open a thread of your own under this conversation and hand it work: its own history and run, on this engine or another (model_selection). Use it for separate or parallel jobs, one thread each. Its result comes back here and resumes you: after starting threads, end your turn. Give it a short, specific title and complete instructions: the thread will not see this conversation. Threads can open threads, 3 levels deep. For a teammate, use coordinate_bots.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

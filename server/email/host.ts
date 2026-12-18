@@ -14,7 +14,7 @@ import { harnessMcpTokenEnv } from "../harness-mcp-token.ts";
 import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "../proxy-paths.ts";
 import { emailAttachments } from "./attachments.ts";
 import { EmailError, LIST_MAX, listMailboxes, listMessages, readMessage, searchMessages, sendMessage } from "./client.ts";
-import { EMAIL_INSTRUCTIONS, EMAIL_NOT_CONNECTED_TEXT, EMAIL_PROMPT, EMAIL_TO_CONNECT_PROMPT } from "./instructions.ts";
+import { EMAIL_INSTRUCTIONS, EMAIL_NOT_CONNECTED_TEXT, EMAIL_PROMPT } from "./instructions.ts";
 import type { EmailService } from "./service.ts";
 import type { EmailAccount } from "./store.ts";
 import { EMAIL_TOOLS, emailError, emailText, emailToolCallProblem, isEmailRead, isEmailToolName, type EmailTool, type EmailToolResult } from "./tools.ts";
@@ -128,8 +128,7 @@ export function createEmailHost(deps: EmailHostDeps) {
       return { command: process.execPath, args: [SPAWNED_PROXIES.harnessMcp, EMAIL_MCP_SERVER], env: { ...AGENTS_NODE_FLAG, [harnessMcpTokenEnv("email")]: mint(), DUSK_HARNESS_URL: harnessUrl } };
     },
     prompt(bot: EmailBot): string {
-      if (!allowedHere() || service.status().state === "unavailable" || !emailAllowedFor(bot)) return "";
-      if (!service.mounted()) return EMAIL_TO_CONNECT_PROMPT;
+      if (!allowedHere() || service.status().state === "unavailable" || !emailAllowedFor(bot) || !service.mounted()) return "";
       const scopes = bot.connectorScopes ? { apps: { [EMAIL_SLUG]: bot.connectorScopes.apps[EMAIL_SLUG]! } } : undefined;
       const grant = bot.connectorTools?.[EMAIL_SLUG];
       const granted = grant && grant.tools !== "*" ? ` Of the email tools, this bot was granted only: ${grant.tools.join(", ")}.` : "";

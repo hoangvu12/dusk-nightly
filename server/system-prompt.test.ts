@@ -41,11 +41,11 @@ import {
 import { loginPlace } from "../shared/logins.ts";
 import { REPLY_HABITS_PROMPT, TALK_HABITS_PROMPT, workHabitsPrompt } from "./reply-habits.ts";
 import { talkingStylePrompt } from "./talking-style.ts";
-import { CHARACTER_PROMPT, DEFAULT_SOUL_PROMPT } from "./character.ts";
+import { characterPrompt, DEFAULT_VOICE } from "./character.ts";
 
 /** what every prompt opens with when no talking style was chosen: who the bot is, the warm guide, then the habits */
 const head = (persona: string, soul = "") =>
-  `${persona}${soul}${soul ? "" : DEFAULT_SOUL_PROMPT}${CHARACTER_PROMPT}\n\n# How you talk\n${talkingStylePrompt(undefined).trimStart()}${TALK_HABITS_PROMPT}\n\n# How you work\n${workHabitsPrompt(false).trimStart()}`;
+  `${persona}${soul}${characterPrompt(soul)}\n\n# How you talk\n${talkingStylePrompt(undefined).trimStart()}${TALK_HABITS_PROMPT}\n\n# How you work\n${workHabitsPrompt(false).trimStart()}`;
 const setup = (text: string) => `\n\n# What you know and what you can use\n${text.trimStart()}`;
 
 describe("the stable half", () => {
@@ -96,7 +96,7 @@ it("describes VPS persistence without treating the retained home volume as dispo
   expect(prompt).toContain("files and Chromium profiles there survive container recreation while that volume is kept");
   expect(prompt).toContain("recreating it replaces system changes outside persistent volumes");
   expect(prompt).not.toMatch(/\x42oat|API key|everything on it is wiped|filesystem is disposable/);
-  expect(CREDENTIAL_PROMPT).toContain("their own VPS needs no provider key");
+  expect(availableTools({ computerSelection: true } as never).find((tool) => tool.name === "select_computer")!.description).toContain("their own VPS needs no provider key");
   expect(CREDENTIAL_PROMPT).not.toContain("\x42oat");
   expect(JSON.stringify(availableTools({} as never).find((tool) => tool.name === "trigger"))).toContain("cloud uses the bot's own sandboxed VPS computer with the same model");
   expect(TRIGGER_PROMPT).not.toContain("box runs");
@@ -146,7 +146,7 @@ describe("buildSystemPrompt", () => {
     // memory is held for the conversation, so it rides in the cached half
     expect(built.stable).toBe(`${head("You are Kiwi.")}${setup(" Search past sessions.")} Your memory: likes tea.`);
     // A German person once read "Now the edits." between a bot's German lines: every line they see is in their language.
-    expect(REPLY_HABITS_PROMPT).toContain("in the language of their latest message, never the app's language or your own earlier lines, including a short note between steps and a message you pass on for them");
+    expect(REPLY_HABITS_PROMPT).toContain("in the language of their latest message, never the app's language or your own earlier lines");
     expect(built.volatile).not.toContain("likes tea");
     expect(built.volatile).toContain("@Fig");
     expect(built.volatile).not.toContain("Search past sessions");
@@ -207,7 +207,7 @@ describe("buildSystemPrompt", () => {
     expect(soul.text).toBe(soulSystemPrompt("Be brief. é"));
     expect(soul.bytes).toBe(Buffer.byteLength(soul.text, "utf8"));
     expect(built.text).toBe(head("You are Kiwi.", soul.text) + setup(" Your memory file is X."));
-    expect(built.text).not.toContain(DEFAULT_SOUL_PROMPT);
+    expect(built.text).not.toContain(DEFAULT_VOICE);
   });
 });
 
@@ -298,11 +298,12 @@ describe("computerPrompt", () => {
 });
 
 describe("shared sentences", () => {
-  it("each begins with one space so they concatenate onto the persona line", () => {
-    for (const sentence of [COMPOSIO_PROMPT, CREDENTIAL_PROMPT, TRIGGER_PROMPT, ROUTINE_EXECUTION_PROMPT, AUTOMATION_REPLY_PROMPT, AUTOMATION_IN_CHAT_PROMPT, LEARN_PROMPT, WEBHOOK_PROMPT, PROFILE_PROMPT, SIGN_IN_PROMPT]) {
+  it("each begins with one space so it runs on from the line before, or opens its own headed paragraph", () => {
+    for (const sentence of [COMPOSIO_PROMPT, ROUTINE_EXECUTION_PROMPT, AUTOMATION_REPLY_PROMPT, AUTOMATION_IN_CHAT_PROMPT, WEBHOOK_PROMPT, SIGN_IN_PROMPT]) {
       expect(sentence.startsWith(" ")).toBe(true);
       expect(sentence.startsWith("  ")).toBe(false);
     }
+    for (const section of [CREDENTIAL_PROMPT, TRIGGER_PROMPT, LEARN_PROMPT, PROFILE_PROMPT, widgetPrompt(false)]) expect(section).toMatch(/^\n\n[A-Z][a-z ]+: /);
   });
 
   it("customMcpPrompt names the mounted servers and is empty for none", () => {
@@ -321,26 +322,16 @@ describe("shared sentences", () => {
     );
   });
 
-  it("configuration prompts follow actual applied or pending results without elevating another bot", () => {
-    expect(PROFILE_PROMPT).toContain("propose_profile");
-    // said once, after the profile part, for skills and profile alike
-    expect(PROFILE_PROMPT).toContain("an applied change (yours or another bot's) is done, with an Undo for the person, so carry on without asking again");
-    expect(PROFILE_PROMPT).toContain("anything else in the app (any of their bots' setup, threads, computers, the app's settings), dusk_action");
-    expect(PROFILE_PROMPT).not.toContain("ask a reachable Chief");
-    expect(PROFILE_PROMPT).toContain("a pending one, or a card waiting for their OK, is proposed, never done: say it waits for them and end the turn. Never claim one before it applied");
-    expect(PROFILE_PROMPT).toContain("Full Access never widens another bot's permissions");
-    expect(LEARN_PROMPT).not.toContain("Follow the tool result");
-    expect(LEARN_PROMPT).not.toContain("/learn");
-    for (const prompt of [PROFILE_PROMPT, LEARN_PROMPT]) expect(prompt).not.toMatch(/nothing changes until the user confirms|may wait for the person/);
-    expect(LEARN_PROMPT).toContain("Change a skill they wrote or imported only when they ask.");
+  it("routes a change to dusk through the tool made for it, and treats a result waiting on the person as not done", () => {
+    expect(PROFILE_PROMPT).toContain("change yourself with propose_profile and your engine with propose_model");
+    expect(PROFILE_PROMPT).toContain("dusk_action when no other tool does it");
+    expect(PROFILE_PROMPT).toContain("A result that waits for their OK isn't done: say it waits for them and end the turn.");
     expect(LEARN_PROMPT).toContain("fix a learned skill that misled you before you finish");
-    // Triggers have no pending state: the bot sets them up in the same turn and the person undoes from the card.
-    expect(TRIGGER_PROMPT).toContain("set it up with trigger action=create in this turn");
-    expect(TRIGGER_PROMPT).toContain("without asking or announcing first");
-    expect(TRIGGER_PROMPT).toContain("Edit, Pause and Undo");
-    expect(TRIGGER_PROMPT).not.toMatch(/pending|explicitly asks/);
-    expect(CREDENTIAL_PROMPT).toContain("call request_credential");
-    expect(CREDENTIAL_PROMPT).not.toContain("applied immediately");
+    expect(TRIGGER_PROMPT).toContain("set it up with trigger action=create in this turn, without asking or announcing first");
+    expect(TRIGGER_PROMPT).toContain("Coming back to this chat later is wait_until kind=time with follow_up");
+    expect(TRIGGER_PROMPT).toContain("is a background_job");
+    expect(TRIGGER_PROMPT).toContain("Read the automations skill (read_skill name automations) before setting up a series of runs, a nag, a watch or a calendar rule");
+    expect(CREDENTIAL_PROMPT).toContain("comes through request_credential, never through chat");
   });
 });
 
@@ -426,7 +417,6 @@ describe("longCommandsPrompt", () => {
       const text = longCommandsPrompt(kind);
       expect(text).toContain("`timeout` in ms, up to 600000");
       expect(text).toContain("Never wait inside a command for CI or a deploy: check once");
-      expect(text).toContain("check once, set wait_until and end your turn. When the person writes while you work, answer them first.");
       expect(text).toContain("`find ~ -maxdepth 8 -iname`");
       expect(text).toContain("`gh auth status`");
       expect(text).not.toContain("vm_exec");
@@ -464,7 +454,6 @@ describe("reply style", () => {
     expect(built.stable).toContain(CONVERSATIONAL_STYLE_PROMPT);
     expect(built.volatile).not.toContain("Reply style");
     expect(CONVERSATIONAL_STYLE_PROMPT).toMatch(/short/i);
-    expect(CONVERSATIONAL_STYLE_PROMPT).toMatch(/blank line/);
     expect(CONVERSATIONAL_STYLE_PROMPT).toMatch(/code block/);
     expect(CONVERSATIONAL_STYLE_PROMPT).toMatch(/language/);
     expect(CONVERSATIONAL_STYLE_PROMPT).toContain("several steps, numbers or options gets short bullets, one idea per line");
@@ -490,40 +479,32 @@ describe("how every bot replies", () => {
     }
   });
 
-  it("asks for an ack before work, the plan once it runs, the verdict first, one question at most, plain words and money facts first", () => {
+  it("acks work first, leads with the verdict, checks current facts, asks for one thing at most and states money facts first", () => {
     for (const habit of [
-      "A question you can answer without tools gets the answer at once, in one message, with no ack first.",
-      "starts with a short ack, sent in the same step as your first tool call",
-      "what they will get and its shape",
-      "the verdict, the number or \"X is ready\" in the first sentence",
+      "A question you can answer without tools gets the answer at once, with no ack first",
+      "Work that needs tools starts with a short ack",
+      "the verdict, the number or \"X is ready\" first",
       "where the facts came from and how fresh they are",
-      "use the units, currency, time zone and numbers the person has told you about",
-      "no \"let me know if…\", no \"hope this helps\"",
-      "never end on an offer",
-      "Ask only for a value the work needs that is not in this chat, earlier chats, your memory",
-      "ask for that one thing with the reason",
-      "do every part that does not need it",
-      "never name tools or functions, the files that hold your notes or settings, MCP",
-      "state the money facts you found: price, fees, deposit, cancellation terms",
-      "Their pick of an option is the go-ahead.",
+      "Prices, rates, hours, scores and anything else current come from a search or a page read this turn",
+      "ask for that one thing with the reason and do every part that doesn't need it",
+      "state the money facts you found (price, fees, deposit, cancellation terms)",
       "Never ask for passwords, one-time codes or card numbers in chat.",
-      "say plainly what failed and what you did not do",
       "such as dragging the file into the chat or pasting the text",
     ]) expect(REPLY_HABITS_PROMPT).toContain(habit);
   });
 
   it("asks one thing with tap-to-answer choices, keeps forms for real edits, and confirms a routine in plain words", () => {
-    expect(widgetPrompt(false)).toContain("A pick that is theirs to make goes as tap-to-answer buttons (show_widget)");
+    expect(widgetPrompt(false)).toContain("a pick that is theirs to make goes as tap-to-answer buttons (show_widget)");
     expect(JSON.stringify(availableTools({} as never).find((tool) => tool.name === "show_widget"))).toContain("a Card with a Row of Buttons, one per option (onClickAction sends it in one tap)");
     expect(widgetPrompt(false)).not.toContain("never end a turn with a question in text that a form could ask");
-    expect(widgetPrompt(true)).toContain(`Data and comparisons go in a markdown table; ${ARTIFACT_PROMPT}. Before any purchase`);
+    expect(widgetPrompt(true)).toContain(`Data and comparisons go in a markdown table; ${ARTIFACT_PROMPT}. Any purchase`);
     for (const rule of ["changes in update_artifact", "goes in an artifact (create_artifact) unasked, not a file"]) expect(ARTIFACT_PROMPT).toContain(rule);
     for (const big of ["plan", "itinerary", "schedule", "budget", "report", "page", "app", "game", "tracker"]) expect(ARTIFACT_PROMPT).toMatch(new RegExp(`^long or many-part work to keep or share \\([^)]*\\b${big}\\b`));
     for (const small of ["post", "short email", "names", "fix", "cover letter", "a short weekly plan"]) expect(ARTIFACT_PROMPT).toMatch(new RegExp(`Short asks stay inline: [^.]*\\b${small}\\b`));
-    expect(widgetPrompt(false)).toContain("a plan, report or table over about 15 rows in a document (create_document). Before any purchase");
+    expect(widgetPrompt(false)).toContain("a plan, report or table over about 15 rows in a document (create_document). Any purchase");
     expect(widgetPrompt(false)).not.toMatch(/artifact/);
-    expect(TRIGGER_PROMPT).toContain("weekdays at 9:00 AM India time\", never a zone id");
-    expect(TRIGGER_PROMPT).toContain("where its results appear and when the first run is");
+    expect(TRIGGER_PROMPT).toContain("in their time zone as people say it (\"weekdays at 9:00 AM India time\")");
+    expect(TRIGGER_PROMPT).toContain("where results appear and when the first run is");
   });
 });
 
@@ -538,12 +519,8 @@ describe("workspacePrompt", () => {
     for (const name of named(text)) expect(listed(true).has(name), name).toBe(true);
   });
 
-  it("names only tools any bot has, and never the Chief's", () => {
-    const text = workspacePrompt(false);
-    expect(text).toContain("create_bot");
-    expect(text).not.toContain("propose_bot_deletion");
-    expect(text).toContain("change any of their bots, threads or the app (dusk_action)");
-    for (const name of named(text)) expect(listed(false).has(name), name).toBe(true);
+  it("adds nothing for a bot below a Chief", () => {
+    expect(workspacePrompt(false)).toBe("");
   });
 });
 
@@ -570,7 +547,7 @@ describe("act first, ask last", () => {
 
 describe("a shorter answer", () => {
   it("cuts words, never the facts the ask needs", () => {
-    expect(talkingStylePrompt("warm")).toContain("never the facts the ask needs (every item, name and total it asked for)");
+    expect(REPLY_HABITS_PROMPT).toContain("never fewer of the facts the ask needs (every item, name and total)");
   });
 });
 
@@ -583,6 +560,7 @@ it("an automation's report opens with the finding, and a scheduled run does its 
   expect(AUTOMATION_IN_CHAT_PROMPT).toContain("NEEDS INPUT:");
   expect(AUTOMATION_IN_CHAT_PROMPT).not.toContain("automation's name");
   expect(ROUTINE_EXECUTION_PROMPT).toContain("never set up an automation because they mention a time or a repeat");
+  expect(ROUTINE_EXECUTION_PROMPT).toContain("This run sends to other people only what its saved instructions name, to the people they name; anything else goes in your reply as a draft.");
 });
 
 it("a sandboxed engine asks to run a blocked step outside its sandbox instead of working around it", () => {
@@ -592,7 +570,7 @@ it("a sandboxed engine asks to run a blocked step outside its sandbox instead of
 it("pauses only an automation whose steps need an app not connected yet, and keeps one another app calls by link on", () => {
   // the trigger tool carries it, where the automation is made
   const trigger = availableTools({} as never).find((tool) => tool.name === "trigger")!.description;
-  expect(trigger).toContain("an automation whose steps need it is made paused until it is");
+  expect(trigger).toContain("One whose steps need an app that isn't connected yet is created paused");
   expect(trigger).toContain("one another app calls by link stays on");
   expect(TRIGGER_PROMPT).not.toContain("Connect card");
 });
@@ -607,7 +585,7 @@ describe("the secrets rule in a one-to-one chat", () => {
     for (const change of [{ team: true }, { chatApp: true }, { guest: true }, { member: true }, { personAsked: false }]) {
       expect(oneToOneCredentialPrompt({ ...own, ...change })).toBe(CREDENTIAL_PROMPT);
     }
-    expect(CREDENTIAL_PROMPT).toContain("never copy a value into a tool call, command or reply, or ask for one in chat.");
+    expect(CREDENTIAL_PROMPT).toContain("never copy a value into a tool call, command or reply.");
     expect(CREDENTIAL_PROMPT).not.toContain("own files");
   });
 });

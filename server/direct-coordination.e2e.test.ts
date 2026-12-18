@@ -92,7 +92,7 @@ it("lets a bot ask a bot in another sidebar section directly, with nothing set u
   await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "Please ask Clive if we can upgrade to the latest PHP version");
   expect((await f.cli("wait", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--timeout", "30")).status).toBe("settled");
   const asked = f.evidence().find((turn: any) => turn.botId === f.lead.id);
-  expect(asked.system).toContain("You can reach every other bot on this team");
+  expect(asked.system).toContain("Bring one in with coordinate_bots");
   expect(asked.system).not.toMatch(/department/i);
   const response = asked.evidence.find((entry: any) => entry.step).response;
   expect(response.result.isError).toBeFalsy();
@@ -151,7 +151,7 @@ it("coordinates a lead and its specialist from ordinary chat, each in its one ch
   for (const alias of ["delegate_bot", "ask_bot", "send_to_bot", "check_delegation", "wait_delegation"]) expect(tools).not.toContain(alias);
   expect(bots.find((bot: any) => bot.id === f.lead.id).tasks).toHaveLength(1);
   expect(bots.find((bot: any) => bot.id === f.specialist.id).tasks).toHaveLength(1);
-  expect(turn.system).toContain("Only an actual coordinate_bots result proves a teammate took part");
+  expect(turn.system).toContain("only an actual coordinate_bots result proves it took part");
 }), 45_000);
 
 it("shows a settled delegation and its resume in the parent thread, and notifies once, with the answer", () => fixture(async f => {

@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "set_status",
-      "description": "Your status line while you work: what you are doing now, 2 to 6 words, a gerund phrase about this task (\"comparing keyboard reviews\"), no ellipsis. Call it when work with tools starts and at each phase change, in the same step as that phase's first real tool call; never alone when you could batch. Never mention it to the person.",
+      "description": "Your status line while you work: what you are doing now, 2 to 6 words, a gerund phrase about this task (\"comparing keyboard reviews\"), no ellipsis. Call it when work with tools starts and at each phase change, in the same step as that phase's first real tool call; never alone when you could batch.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -214,7 +214,7 @@
     },
     {
       "name": "post_to_room",
-      "description": "Put one message into a shared room you belong to, for example when the user asks you to tell the team something. Get group_id from list_rooms. This posts and returns: no room member's turn starts, nobody replies, and nothing comes back except confirmation, so never use it to ask a question or hand out work (use coordinate_bots for those). Post once, say it in full, and tell the user what you posted. Set attach_voice_note true to attach this turn's voice note. If a post is refused, do not retry it unless the refusal says how: say what you wanted to post in your reply instead.",
+      "description": "Put one message into a shared room you belong to, for example when the user asks you to tell the team something. Get group_id from list_rooms. This posts and returns: no room member's turn starts, nobody replies, and nothing comes back except confirmation, so never use it to ask a question or hand out work (use coordinate_bots for those). Post once, and say it in full. Set attach_voice_note true to attach this turn's voice note. If a post is refused, do not retry it unless the refusal says how: say what you wanted to post in your reply instead.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -247,7 +247,7 @@
     },
     {
       "name": "request_credential",
-      "description": "Not for an AI provider key to chat with (MiniMax, OpenAI...): that is connect_ai_key. Ask the person for a secret on a secure card in the app or a QR-paired phone, never in chat. credential_id: a key dusk bot keeps (onePasswordToken: a 1Password service account token; email: a mailbox on any mail host, one card for its address and password; login: a site's password, for fill_login). Other secrets: label, reason, delivery. Pasted in their message, even with no NAME=? Call with pasted_as: dusk bot saves it, no card; carry on, never copy the value. You never see the value of a card; end the turn, and you resume when they save or decline.",
+      "description": "Ask the person for a secret on a secure card in the app or their QR-paired phone, so the value never passes through chat or through you. credential_id names a key dusk bot keeps: onePasswordToken for a 1Password service account token, email for a mailbox on another mail host (one card for address and password), login for a site password fill_login types. Gmail and Outlook come through connected apps, never this card. Any other secret takes label, reason and delivery. Already pasted in their message, even unnamed? Call with pasted_as: dusk bot saves it and shows no card; never copy the value. After a card, end your turn; you resume when they save or decline. An AI provider key for chatting (OpenAI, MiniMax...) goes to connect_ai_key.",
       "inputSchema": {
         "type": "object",
         "properties": {

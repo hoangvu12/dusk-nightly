@@ -220,11 +220,10 @@ describe("peer allow-list", () => {
       expect(systemPrompt).not.toContain(quill.id);
       expect(systemPrompt).not.toContain(patch.id);
       expect(systemPrompt).not.toContain("Team availability");
-      expect(systemPrompt).toContain("use coordinate_bots yourself");
-      expect(systemPrompt).toContain("without waiting to be told and without asking permission to consult them");
-      expect(systemPrompt).toContain("honoring any approval the tool requires");
-      expect(systemPrompt).toContain("Teammates are peers, not staff, with their own permissions");
-      expect(systemPrompt).toContain("you cannot grant them your access");
+      expect(systemPrompt).toContain("Bring one in with coordinate_bots");
+      expect(systemPrompt).toContain("that needs no extra OK, even for several bots");
+      expect(systemPrompt).toContain("Teammates are peers with their own permissions");
+      expect(systemPrompt).toContain("you can't grant them your access");
       expect(systemPrompt).not.toContain("Use delegate_bot");
       expect(systemPrompt).not.toContain("use ask_bot");
       // an ordinary bot makes a bot only on its person's ask; changing teams stays a Chief's

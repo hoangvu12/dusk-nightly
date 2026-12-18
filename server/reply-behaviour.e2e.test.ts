@@ -105,7 +105,7 @@ it("remembers at once, adds nothing on its own, forgets, and words a routine pla
     const asking = await turn(bot, "Book a table for 2 tonight at a good Italian place in Bangalore.", [
       { tool: "show_widget", arguments: { widget: { type: "Card", title: "What time works?", caption: "Or just type a time.", children: [{ type: "Row", children: ["7 PM", "8 PM", "9 PM"].map((label) => ({ type: "Button", label, onClickAction: { type: "time", payload: { time: label } } })) }] } } },
     ], "Here are three places with prices for two while you pick a time. Nothing gets booked until you pick a slot.");
-    expect(asking.results[0]).toMatch(/^Shown as widget \S+\. Its answer arrives as the person's next message, even while you are still working; if they type something else instead, that is their answer\./);
+    expect(asking.results[0]).toMatch(/^Shown as widget \S+\. Its answer arrives as the person's next message, even while you are still working; a typed reply that clearly picks is their answer, and an unclear one on a consequential choice gets one short question\./);
     const typed = await turn(bot, "Around 8:30 works.", [], "Checking 8:30 at the first place now.");
     expect(typed.results).toEqual([]);
     const messages = (await api(`/api/threads/${bot.activeTaskId}/messages?limit=200`)).messages as Array<{ role: string; text?: string; widget?: { settled?: unknown } }>;

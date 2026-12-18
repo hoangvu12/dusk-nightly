@@ -7,6 +7,7 @@ import type { AppConfig } from "../config.ts";
 import { availableTools } from "../drivers/agents-catalog.ts";
 import { catalogProfileFromEnv } from "../drivers/agents-catalog-profile.ts";
 import { learnSource } from "../skill-learn.ts";
+import { loadBundledSkills } from "../skill-library.ts";
 import { applyStagedSkillWrite, setSkillEnabled, stageSkillWrite } from "../skills.ts";
 import type { BotRecord, Store } from "../store.ts";
 import { workspaceDir } from "../workspace.ts";
@@ -76,4 +77,22 @@ describe("skills for engines with no file tools", () => {
     expect(tools("openai-compat")).toContain("read_skill");
     expect(tools("claudeAgent")).toContain("read_skill");
   });
+});
+
+it("read_skill reads a skill that ships with dusk bot by its name, and finds it by a query", async () => {
+  const bot = botWith();
+  const bundled = loadBundledSkills(new URL("../../skills", import.meta.url).pathname);
+  const reading = createSkillsLibraryHost({
+    store: { bot: () => undefined, messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
+    cfg: {} as AppConfig,
+    claudeUserSkills: () => false,
+    appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
+    bundled: () => bundled,
+  });
+  const read = await reading.readSkillTool(bot, bot.threadId, { name: "automations" });
+  expect(read.isError).toBeUndefined();
+  expect(read.text).toContain("name: automations");
+  expect(read.text).not.toContain("off for you");
+  expect((await reading.readSkillTool(bot, bot.threadId, { query: "series of runs nag watch calendar" })).text).toContain("- automations (on)");
+  expect((await host().readSkillTool(bot, bot.threadId, { name: "automations" })).isError).toBe(true);
 });

@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { nextCronRuns } from "../shared/routine-schedule.ts";
-import { availableTools } from "./drivers/agents-catalog.ts";
 
 it("takes cron through the real routine tools, applying the bot's own routine at once, preserving its zone and rejecting invalid API input", async () => {
   const fixture = await launchVerificationServer(process.env, undefined, undefined, undefined, { scripted: true });
@@ -24,9 +23,6 @@ it("takes cron through the real routine tools, applying the bot's own routine at
   };
   const cli = (...args: string[]) => runControlDusk([...args, "--url", fixture.info.url]) as Promise<any>;
   try {
-    // the calendar rule rides the trigger tool, where an automation is made, not the system prompt
-    expect(availableTools({} as never).find((tool) => tool.name === "trigger")!.description)
-      .toContain("A calendar rule (the last day of each month, the second Monday) is a cron schedule, never a daily AI date check.");
     expect((await cli("doctor")).ok).toBe(true);
     const { bot } = await cli("new-bot", "--name", "Cron fixture");
     const threadId = bot.activeTaskId;

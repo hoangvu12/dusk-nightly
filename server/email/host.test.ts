@@ -162,10 +162,10 @@ describe("a turn's Email tools", () => {
     expect(marked).toEqual([]);
   });
 
-  it("mounts only while a mailbox is connected, and its prompt says how to ask otherwise", async () => {
+  it("mounts only while a mailbox is connected, with no prompt otherwise", async () => {
     const empty = await fixture({}, undefined, false);
     expect(empty.host.integration({ id: "b", name: "A" }, () => "t", "http://127.0.0.1:1")).toBeNull();
-    expect(empty.host.prompt({ id: "b", name: "A" })).toContain("credential_id email");
+    expect(empty.host.prompt({ id: "b", name: "A" })).toBe("");
     const { host } = await fixture();
     const mount = host.integration({ id: "b", name: "A" }, () => "cap", "http://127.0.0.1:1")!;
     expect(mount.args.at(-1)).toBe("email");
