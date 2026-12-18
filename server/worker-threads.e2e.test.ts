@@ -188,8 +188,9 @@ describe("a bot orchestrates its workers", () => {
     }, 240_000);
 
     it("reads the worker's messages and tool steps, and pages a long one", async () => {
-      const long = "word ".repeat(8_000).trim();
-      workerSays([{ key: "long", match: [`Write it all ${tag}.`], streamTools: true, steps: [{ tool: "list_threads", arguments: {} }], reply: long }]);
+      const bubbles = Array.from({ length: 5 }, (_, index) => `${"word ".repeat(1_500)}part ${index + 1}`);
+      workerSays([{ key: "long", match: [`Write it all ${tag}.`], streamTools: true,
+        steps: [{ tool: "list_threads", arguments: {} }, ...bubbles.map((text) => ({ tool: "send_message", arguments: { text } }))], reply: "All written." }]);
       await quiet();
       await say(`LONG ${tag}`, [message(worker, `Write it all ${tag}.`)]);
       await expect.poll(async () => (await replies(server(), bot.id, worker)).some((text) => text.startsWith("word word")), { timeout: 60_000 }).toBe(true);
@@ -203,6 +204,7 @@ describe("a bot orchestrates its workers", () => {
       expect(first!.text).toMatch(/\] step: [^\n]*list_threads/);
       expect(first!.text).toMatch(/Characters 0-16000 of \d+\. Next page: read_thread with offset 16000\.$/);
       expect(second!.text).toMatch(/Characters 16000-32000 of \d+\. Next page: read_thread with offset 32000\.$/);
+      expect(second!.text).toContain("part 3");
 
       const last = (await lines(server(), bot.id, worker)).at(-1)!.id;
       const [later] = await say(`SINCE ${tag}`, [read(worker, { since: last })]);
