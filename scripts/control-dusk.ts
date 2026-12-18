@@ -299,7 +299,8 @@ export function verificationServerArgs(childEnv: NodeJS.ProcessEnv): string[] {
     ...(childEnv.DUSK_TEST_VPS_IDLE_CLOCK === "1" ? hook("vps-idle-clock-hooks.mjs") : []),
     ...(childEnv.DUSK_TEST_LOCAL_BROWSER_GUARD === "1" ? hook("local-browser-guard.mjs") : []),
     ...(childEnv.DUSK_E2B_API_URL ? hook("e2b-endpoint-hooks.mjs") : []),
-    ...(childEnv.DUSK_SERVER_COMPILE_CACHE ? [join(ROOT, "scripts", "desktop-server-entry.mjs"), "--test-server"] : [join(ROOT, "server", "index.ts")]),
+    ...(childEnv.DUSK_SERVER_COMPILE_CACHE ? ["--import", new URL("./desktop-server-entry.mjs?preload", import.meta.url).href] : []),
+    join(ROOT, "server", "index.ts"),
   ];
 }
 

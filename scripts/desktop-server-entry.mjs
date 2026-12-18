@@ -20,12 +20,7 @@ if (cacheRoot) {
   }
 }
 
-if (process.argv[2] === "--test-server") {
-  await import("../server/index.ts");
-  if (enabled) module.flushCompileCache();
-} else {
-  await import("./index.js");
-}
+if (!import.meta.url.endsWith("?preload")) await import("./index.js");
 
 // Node writes new entries when the process exits normally; a crash or a
 // Windows kill skips that, so write them once the server is up. Then drop
