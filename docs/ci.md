@@ -343,7 +343,7 @@ wait with `ship_without_ci`, for emergencies only.
 
 Known flaky tests are listed in `scripts/testing/ci-retry-list.json`: file,
 full test name (describe blocks and test joined with ` > `), owner, the
-evidence, and the date it was listed. In CI only (`CI=true`), the repo's
+evidence, the date it was listed and the date it expires. In CI only (`CI=true`), the repo's
 vitest runner (`scripts/testing/ci-retry-runner.ts`) gives each listed test
 two retries; nothing else is retried, and local runs never retry. Retries
 are bounded per file: once a listed test fails all three attempts, that is a
@@ -357,7 +357,8 @@ test that needed a retry is written to the vitest job's summary and raised as
 a warning annotation (`scripts/testing/ci-retry-summary.mjs`), so a flake
 that passed is still seen. Fix the test, then delete its entry;
 `scripts/testing/ci-retry-list.test.ts` fails on an entry whose test no longer
-exists.
+exists, and on an entry past its `expires` date, so the list cannot grow
+forever: fix the test, or renew the entry with new evidence and new dates.
 
 Windows runners run the suite about 1.45x slower than Linux. Every test and
 hook timeout doubles there (`server/testing/host-timeout.ts`): the defaults in

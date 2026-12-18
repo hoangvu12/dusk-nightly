@@ -21,9 +21,11 @@ describe("the known-flaky list", () => {
   it("names an existing test, an owner and a reason for every entry, once", () => {
     expect(list.length).toBeGreaterThan(0);
     for (const entry of list) {
-      expect(Object.keys(entry).sort()).toEqual(["file", "owner", "reason", "since", "test"]);
+      expect(Object.keys(entry).sort()).toEqual(["expires", "file", "owner", "reason", "since", "test"]);
       for (const value of Object.values(entry)) expect(value.trim()).not.toBe("");
       expect(entry.since).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(entry.expires).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(entry.expires > entry.since, `${entry.test} expires before it was listed`).toBe(true);
       expect(existsSync(join(ROOT, entry.file)), entry.file).toBe(true);
       // Each part of the name is a describe or test title in that file.
       const source = readFileSync(join(ROOT, entry.file), "utf8");
@@ -31,6 +33,12 @@ describe("the known-flaky list", () => {
     }
     const keys = list.map((entry) => `${entry.file} :: ${entry.test}`);
     expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("has no entry past its expiry date", () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const expired = list.filter((entry) => entry.expires < today).map((entry) => `${entry.file} > ${entry.test} (expired ${entry.expires})`);
+    expect(expired, "Fix these tests and delete their entries, or renew each with new evidence, a new since and a new expires").toEqual([]);
   });
 
   it("retries only in CI", () => {

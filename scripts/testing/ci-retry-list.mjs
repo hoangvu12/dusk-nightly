@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 /** Retries a listed test gets in CI: three attempts in all. */
 export const CI_RETRIES = 2;
 
-/** @typedef {{ file: string, test: string, owner: string, reason: string, since: string }} RetryEntry */
+/** @typedef {{ file: string, test: string, owner: string, reason: string, since: string, expires: string }} RetryEntry */
 
 /** The list; DUSK_VITEST_RETRY_LIST points elsewhere only for this mechanism's own tests.
  * @returns {RetryEntry[]} */
