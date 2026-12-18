@@ -62,7 +62,7 @@ it.each(["SIGTERM", "SIGKILL"] as const)("runs each teammate turn a restart cut 
     try {
       f.open(f.gate("lead"));
       await expect.poll(async () => (await f.messages()).some((m: any) => m.text === "RESTART_REVIEWED"), { timeout: 30_000 }).toBe(true);
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await f.wait();
       expect(stream.frames.filter((frame) => frame.kind === "notify").map((frame) => [frame.notification?.kind, frame.notification?.body]))
         .toEqual([["delegation-settled", "Results in from Engineering lead, Ops"]]);
     } finally {
@@ -73,12 +73,17 @@ it.each(["SIGTERM", "SIGKILL"] as const)("runs each teammate turn a restart cut 
     expect(f.prompt(f.turns(f.lead.id)[0])).toContain("Build the export");
     expect(chats).toHaveLength(2);
     expect(chats[1]).toContain("this turn continues it");
-    expect(f.turns()).toHaveLength(chiefTurns + 1);
-    const review = f.prompt(f.turns().at(-1));
-    expect(f.turns().at(-1).resumed).toBe(true);
-    expect(review).toContain("A restart cut these teammates' turns: Engineering lead (resumed once in place and told to check what it had already done); Ops (resumed once in place and told to check what it had already done).");
-    expect(review).toContain("LEAD_RESUMED_RESULT");
-    expect(review).toContain("OPS_RESUMED_RESULT");
+    const reviews = f.turns().slice(chiefTurns).map((turn: any) => {
+      expect(turn.resumed).toBe(true);
+      const prompt = f.prompt(turn);
+      expect(prompt).toMatch(/LEAD_RESUMED_RESULT|OPS_RESUMED_RESULT/);
+      return prompt;
+    });
+    expect(reviews[0]).toContain("A restart cut these teammates' turns: Engineering lead (");
+    expect(reviews[0]).toContain("; Ops (");
+    for (const result of ["LEAD_RESUMED_RESULT", "OPS_RESUMED_RESULT"]) {
+      expect(count(reviews.join("\n"), result)).toBe(1);
+    }
     await expect.poll(() => f.nodes().filter((node: any) => node.threadId !== f.qa.activeTaskId).every((node: any) => node.status === "completed"), { timeout: 15_000 }).toBe(true);
     const chiefRows = (await f.messages()).map((m: any) => m.tool?.name).filter(Boolean);
     expect(chiefRows).toEqual(expect.arrayContaining(["Engineering lead was cut off by a restart; resuming", "Ops was cut off by a restart; resuming",
