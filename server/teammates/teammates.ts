@@ -85,7 +85,7 @@ export function createTeammates(deps: TeammatesDeps) {
   const deviceOf = (id: string) => link.devices().find((device) => device.id === id);
 
   function elsewhere(): Teammate[] {
-    return deps.rows().filter((row) => !store.ownBot(row.id)).map((row) => ({
+    return deps.rows().map((row) => ({
       id: row.id, owner: row.owner, name: text(row.name) ?? row.id, title: text(row.title), hidden: row.hidden === true, section: text(row.section),
       visibility: row.visibility, defaultBot: row.defaultBot as DefaultBotFields["defaultBot"], busy: row.busy === true, activity: text(row.activity) as BotActivity | undefined,
       color: (text(row.color) ?? "blue") as BotRecord["color"], model: text((row.modelSelection as { model?: unknown } | undefined)?.model),

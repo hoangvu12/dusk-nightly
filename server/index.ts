@@ -4090,7 +4090,7 @@ const assignmentControl = createAssignmentControl({ node: (id) => coordinator.no
   readable: (reader, node, fromThreadId) => threadReadableFrom(fromThreadId)(node.threadId) && !cloudGuestDriven(node.threadId) && (node.groupId ? roomSharedWith(reader, store.group(node.groupId), (id) => store.bot(id) ?? undefined) : store.taskByThread(node.botId, node.threadId)?.openedBy !== undefined),
   steer: async (sender, senderThreadId, node, message) => { const target = store.bot(node.botId); return Boolean(target && await questionRouting.handOn({ sender, senderThreadId, target, message }, node)); }, restart: (id, note) => coordinator.restartAssignment(id, note),
   cancel: (id, reason, byItsRequester) => coordinator.cancelAssignment(id, reason, byItsRequester), told: (node, sender, reason) => void store.appendMessage(node.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(node.threadId), "server.teammates.cancelledBy", { bot: `@${sender.name}` }), ok: false, ...(reason ? { output: reason.slice(0, 400) } : {}) } }) });
-const teammateAway = (botId: string): Teammate | undefined => (store.ownBot(botId) ? undefined : teammates.row(botId));
+const teammateAway = (botId: string): Teammate | undefined => teammates.row(botId);
 const teammateWho = (botId: string) => store.bot(botId) ?? teammateAway(botId);
 function teammateAwayProblem(away: Teammate, node: HandoffView, parent?: HandoffView): string | undefined {
   if (away.hidden) return "The addressed agent no longer exists";
@@ -9336,7 +9336,7 @@ async function beginTurn(
         vpsUnavailableNote += desktopDiskNotes.note(teamComputer ? teamComputerOwner(teamComputer.id) : bot.id);
       }
       // One reachability rule: a bot is never told about a peer that coordinate_bots would refuse.
-      const sectionPeers = reachablePeers(store.bots, bot);
+      const sectionPeers = reachablePeers(botsHere(), bot);
       if (agentsMounted) {
         integrations.agents = agentsIntegration(bot.id, threadId, commsDepth, skillAuthoring, dispatchClaimId, opts?.coordination?.id, worksInWorkspace, instance.driverKind);
       }
@@ -13295,7 +13295,7 @@ ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => update
 const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
 ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
 const workerThreadHost = createWorkerThreadHost({ store, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), busy: threadBusy, openAsk: (threadId, requestId) => askMessageByRequest.has(`${threadId}:${requestId}`), answerAsk: async (botId, threadId, requestId, text) => await answerRequest(threadId, botForThread(botId, threadId)?.modelSelection.instanceId ?? "", requestId, "answer", text) === "answered", canSteer: canSteerThread, steer: steerThread, startQueuedTurns: drainQueuedSends, stop: (botId, threadId) => stopThreadForPerson(botId, threadId), workerStopped: (threadId) => workerBatches.stopped(threadId), remoteWorkerLive: (threadId) => remoteThreads.workerLive(threadId) });
-const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED, onTailnetAddress: (address) => webhookIngress?.tailnet.follow(address) }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR, autoChoice: (id) => computers.autoChoice(id), keepAutoChoice: (id, choice) => computers.keepAutoChoice(id, choice) }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const deviceBots = startDeviceBots({ link: deviceLink, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, chosenHome: () => home?.home() ?? null,
+const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED, onTailnetAddress: (address) => webhookIngress?.tailnet.follow(address) }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR, autoChoice: (id) => computers.autoChoice(id), keepAutoChoice: (id, choice) => computers.keepAutoChoice(id, choice) }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const runsHere = botRunsHere(store, deviceLink.id); const botsHere = () => store.bots.filter((bot) => runsHere(bot.id)); const deviceBots = startDeviceBots({ link: deviceLink, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: runsHere, store, chosenHome: () => home?.home() ?? null,
   hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), threads: () => remoteThreads.hostedBots().flatMap((bot) => (wireBot(bot).tasks ?? []).filter((task) => remoteThreads.hostedFor(task.threadId)).map((task) => ({ botId: bot.id, task }))) }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; } }); ROUTES.unshift(deviceBots.routes); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadDepth: (threadId) => threadDepthHere(threadId), engines: deviceEngines, engineContext: selectionContext, threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends, workers: workerThreadHost.workers, results: { deliver: (threadId, ok, queue) => workerBatches.deliver(threadId, ok, queue) } }); ROUTES.push(remoteThreads.routes, deviceEngineRoutes({ engines: deviceEngines, context: selectionContext }));
 const threadDepthHere = (threadId: string) => threadDepth(threadId, (id) => { const owner = store.botByThread(id); const task = owner && store.taskByThread(owner.id, id); return task?.parent?.threadId ?? task?.openedBy?.threadId; }, remoteThreads.hostedDepth);
 const threadResults = createThreadResults({ store, busy: threadBusy, awaitsAnswerOrHandOff: (threadId) => coordinator.awaitingAnswer(threadId) || coordinator.outstandingDirect(threadId).length > 0, deliver: (bot, task, parentThreadId, { ok, result }, origin) => {
@@ -14531,7 +14531,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
       }
       if (method === "GET" && path === "/api/internal/agents") {
         const sender = internalSender;
-        const bots = reachablePeers(store.bots, sender)
+        const bots = reachablePeers(botsHere(), sender)
           .map((b) => {
             const status = peerStatus(b.activity, b.busy);
             return {
@@ -15033,7 +15033,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         if (destination && destination.id !== source?.id && !outsideLineage.mayReach(address.threadId, destination.threadId)) return refuse(403, OUTSIDE_STAYS_HERE);
         const botIds: string[] = [];
         for (const raw of call.botIds) {
-          const resolved = resolveTeammate<RosterMember>([...store.bots, ...teammates.elsewhere()], internalSender, raw, placesElsewhere.explain, (bot) => (CLOUD_TEAM ? lookedAfterBy(bot, teamHost.personName) : null));
+          const resolved = resolveTeammate<RosterMember>([...botsHere(), ...teammates.elsewhere()], internalSender, raw, placesElsewhere.explain, (bot) => (CLOUD_TEAM ? lookedAfterBy(bot, teamHost.personName) : null));
           if ("error" in resolved) return refuse(403, resolved.error);
           botIds.push(resolved.id);
         }

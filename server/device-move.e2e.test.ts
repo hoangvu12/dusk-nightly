@@ -20,6 +20,7 @@ let desktopF: LinkedServer;
 let watcher: LinkedServer;
 
 const OWN_ONLY = { [OWN_ONLY_HEADER]: "1" };
+const CAPABILITY_KEY = "device-move-fixture-capability";
 
 async function api(server: LinkedServer, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
   const response = await fetch(`${server.url}${path}`, { method, headers: { ...headers, ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -61,7 +62,7 @@ async function busyBot(name: string, fileBytes: number, routineAt: number) {
 beforeAll(async () => {
   writeFileSync(TOOL_CALLS_END_ONCE_THIS_EXISTS, "");
   Object.assign(process.env, ENGINE);
-  linked = await launchLinkedServers(["laptop-c", "desktop-f", "desktop-e"]);
+  linked = await launchLinkedServers(["laptop-c", "desktop-f", "desktop-e"], { env: { DUSK_TEST_INTERNAL_CAPABILITY_KEY: CAPABILITY_KEY } });
   [laptopC, desktopF, watcher] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
 }, 120_000);
 
@@ -138,6 +139,24 @@ describe("moving a bot to another device", () => {
     } finally {
       live.close();
     }
+  }, 120_000);
+
+  it("lists the bot to a bot on the device it left as on the device it went to, and hands it work there", async () => {
+    const lead = (await api(laptopC, "POST", "/api/bots", { name: "Lead" })).body.bot as { id: string; threadId: string };
+    const bot = (await api(laptopC, "POST", "/api/bots", { name: "Heron" })).body.bot as { id: string };
+    expect((await api(laptopC, "POST", `/api/device-moves/${bot.id}`, { deviceId: desktopF.id })).status).toBe(202);
+    expect(await until(60_000, () => move(bot.id), (view) => view?.state !== "moving")).toEqual({ state: "moved", device: { id: desktopF.id, name: "desktop-f" } });
+    await until(10_000, () => botsOn(laptopC, bot.id), (shown) => shown.length === 1 && shown[0].movedTo === undefined);
+    const minted = await api(laptopC, "POST", "/api/testing/internal-capability", { botId: lead.id, threadId: lead.threadId, kind: "agents" }, { "x-dusk-test-capability": CAPABILITY_KEY });
+    expect(minted.status).toBe(201);
+    const asLead = { authorization: `Bearer ${minted.body.token}` };
+
+    const listed = await api(laptopC, "GET", `/api/internal/agents?self=${lead.id}`, undefined, asLead);
+    expect((listed.body.bots as any[]).filter((one) => one.id === bot.id)).toEqual([expect.objectContaining({ name: "Heron", device: "desktop-f", online: true })]);
+
+    const handed = await api(laptopC, "POST", "/api/internal/coordinate-bots", { botIds: [bot.id], message: "Count the shelves 3b8e." }, asLead);
+    expect(handed.status, JSON.stringify(handed.body)).toBe(200);
+    expect(handed.body.receipts).toEqual([expect.objectContaining({ botId: bot.id, outcome: "queued", detail: expect.stringContaining("on desktopF") })]);
   }, 120_000);
 
   it("leaves the bot working where it was, with everything it had, when the other device stops mid-move", async () => {
