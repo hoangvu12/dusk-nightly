@@ -25,7 +25,7 @@ import { createProxyHandler } from "../apps/companion/src/proxy.ts";
 import { createLinkService } from "../apps/link-service/src/app.mjs";
 import { createPhoneRelay, createRelayTunnel, PHONE_RELAY_BASE } from "../electron/phone-relay.mjs";
 import { createPhoneHub, x25519Pair } from "../apps/link-service/agent.mjs";
-import { universalPairLink, type MobilePairingResponse } from "../shared/mobile-link.ts";
+import { pairingQrLink, type MobilePairingResponse } from "../shared/mobile-link.ts";
 import { smokeAccount } from "./smoke/account.mjs";
 import { cloudPairingSignature, cloudRequestSignature } from "../server/cloud-home.ts";
 import { generateEntitlementSigner, signEntitlement } from "../shared/entitlement.ts";
@@ -397,7 +397,7 @@ async function main() {
       if (offer.status !== 200) return null;
       const shipped = build === "shipped" ? builds[kind] : builds[build], platform = build === "1.2.3" || build === "1.2.4" || build === "1.5" ? fakePlatform(kind, name, build) : fakePlatform(kind, name);
       let payload: unknown;
-      if (how === "qr") payload = shipped.readScanned(universalPairLink(body.link, body.code))?.payload;
+      if (how === "qr") payload = shipped.readScanned(pairingQrLink(body.link, body.code))?.payload;
       else payload = await shipped.resolveTypedCode(body.code!, link.base()).catch((error: Error) => { check(`${name}: typed code resolves`, false, error.message); return null; });
       if (!payload) { check(`${name}: reads the ${how}`, false); return null; }
       const paired = await shipped.redeemPairing(payload, platform).catch((error: Error & { code?: string }) => { check(`${name}: pairs`, false, error.code ?? error.message); return null; });
@@ -588,7 +588,7 @@ async function main() {
       const body = offer?.body as MobilePairingResponse | undefined;
       if (!check(`${name}: the server's code carries the relay`, Boolean(body), body ? body.payload.via.map((one) => one.kind).join(",") : "no relay")) return null;
       const shipped = builds[build], platform = fakePlatform(kind, name, build === "1.2.3" || build === "1.2.4" ? build : undefined);
-      const payload = how === "qr" ? shipped.readScanned(universalPairLink(body!.link, body!.code))?.payload : await shipped.resolveTypedCode(body!.code!, link.base()).catch(() => null);
+      const payload = how === "qr" ? shipped.readScanned(pairingQrLink(body!.link, body!.code))?.payload : await shipped.resolveTypedCode(body!.code!, link.base()).catch(() => null);
       const paired = payload ? await shipped.redeemPairing(payload, platform).catch(() => null) : null;
       if (!check(`${name}: pairs with the server by ${how} over the relay`, paired?.record.transport === "relay" && Boolean(paired.record.relay?.agentPub), paired?.record.transport ?? "failed")) return null;
       await shipped.createConnectionStore(platform).save(paired!.record, paired!.token);

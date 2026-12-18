@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { setLocale } from "@/lib/i18n";
 import { sessionCheck, sessionEnded } from "@/lib/session-ended";
 import { api } from "@/state/api";
-import { MOBILE_LINK_VERSION, mobileLinkUrl, universalPairLink, type MobileConnectionRecord, type MobileLinkPayload } from "../../../shared/mobile-link";
+import { MOBILE_LINK_VERSION, mobileLinkUrl, pairingQrLink, type MobileConnectionRecord, type MobileLinkPayload } from "../../../shared/mobile-link";
 import { holdSignInForService } from "../account/environment";
 import { PlatformContext, SecretsLocked, webPlatform, type MobilePlatform } from "../platform";
 import { ConnectionGate, pairedButUnreachable } from "./ConnectionGate";
@@ -371,7 +371,7 @@ it("restores a held universal pairing QR after a service-switch reload", async (
     grant: { id: "g-pc", secret: "s3cret", expiresAt: Date.now() + 600_000 },
     via: [{ kind: "https", url: "https://pc.example.test" }],
   };
-  const qr = universalPairLink(mobileLinkUrl(linkPayload), "ABCD-EFGH-JKLM", { code: "WXYZQRST", email: "owner@example.test", serviceOrigin: "https://dusk.bot" });
+  const qr = pairingQrLink(mobileLinkUrl(linkPayload), "ABCD-EFGH-JKLM", { code: "WXYZQRST", email: "owner@example.test", serviceOrigin: "https://dusk.bot" });
   holdSignInForService("https://dusk.bot", qr);
   prefs = new Map();
   platform = { ...platform, native: true, onAppUrl: () => () => {} };

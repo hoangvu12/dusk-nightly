@@ -81,7 +81,6 @@ export function pairingLinkIsNewer(input: string): boolean {
 }
 
 export function parseTypedPairing(input: string): MobilePairingPayload | TypedCode | null {
-  // the desktop's qr is an https link (a camera opens the app with it); the app's own scanner reads it the same way
   const value = appLinkFromUniversal(input) ?? input.trim();
   if (value.startsWith("duskbot:")) return parseMobilePairingLink(value);
   const browserQr = serverSignInQr(value);

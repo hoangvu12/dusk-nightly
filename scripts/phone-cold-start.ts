@@ -18,7 +18,7 @@ import { build } from "esbuild";
 
 import { createMobileSessions } from "../apps/companion/src/mobile.ts";
 import { createProxyHandler } from "../apps/companion/src/proxy.ts";
-import { universalPairLink, type MobilePairingResponse } from "../shared/mobile-link.ts";
+import { pairingQrLink, type MobilePairingResponse } from "../shared/mobile-link.ts";
 import { launchVerificationServer } from "./control-dusk.ts";
 import { fakePlatform, loadShippedPhone, SHIPPED_PHONES, type PhoneRecord, type ShippedPhone } from "./testing/shipped-phone.ts";
 
@@ -170,7 +170,7 @@ async function main() {
     const offer = await owner(desk, "POST", "/api/mobile/pairing", { companion: [{ url: companion, kind: "lan", priority: 200 }] });
     const body = offer.body as MobilePairingResponse;
     const shipped = phones["iPhone 1.2"];
-    const payload = shipped.readScanned(universalPairLink(body.link, body.code))?.payload;
+    const payload = shipped.readScanned(pairingQrLink(body.link, body.code))?.payload;
     const paired = await shipped.redeemPairing(payload, fakePlatform("ios", "pairing"));
     report(`iPhone 1.2 pairs over Wi-Fi with the fixture`, paired.record.transport === "companion");
     const lan = { kind: "companion", url: companion, net: "lan", priority: 200 };

@@ -9,7 +9,7 @@ import { PlatformContext, webPlatform, type MobilePlatform } from "../platform";
 import { firstStep, Onboarding } from "./Onboarding";
 import { typedCodeComplete } from "./code-field";
 import { redeemPairing } from "../connection/pair";
-import { MOBILE_LINK_VERSION, mobileLinkUrl, universalPairLink, type MobileLinkPayload } from "../../../shared/mobile-link";
+import { MOBILE_LINK_VERSION, mobileLinkUrl, pairingQrLink, type MobileLinkPayload } from "../../../shared/mobile-link";
 import { sealLookup } from "../../../server/mobile/lookup";
 
 vi.mock("@/components/Avatar", () => ({ MausAvatar: () => createElement("span"), BotAvatar: () => createElement("span") }));
@@ -537,7 +537,7 @@ describe("a signed-in desktop's QR signs the phone in as it pairs", () => {
     grant: { id: "grant-1", secret: "s3cret", expiresAt: Date.now() + 5 * 60_000 },
     via: [{ kind: "https", url: "https://mac.example.org" }],
   } as MobileLinkPayload;
-  const qr = universalPairLink(mobileLinkUrl(linkPayload), null, { code: "WXYZQRST", email: "owner@example.com" });
+  const qr = pairingQrLink(mobileLinkUrl(linkPayload), null, { code: "WXYZQRST", email: "owner@example.com" });
   const owner = { id: "owner", email: "owner@example.com" };
   const phoneCalls = () => fetcher.mock.calls.filter(([input]) => String(input).endsWith("/api/cloud/app/sign-in/phone"));
   const scanning = () => ({ ...platform, camera: {

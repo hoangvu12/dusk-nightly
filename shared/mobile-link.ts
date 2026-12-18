@@ -1,7 +1,7 @@
 // The phone link: how the mobile app pairs with one workspace (a VPS or a Mac) and reaches it from anywhere.
 //
 // A desktop owner or admin opens a short-lived grant (POST /api/mobile/pairing). It is shown three ways: a QR of
-// `mobileLinkUrl(payload)`, the same `duskbot://pair?m=...` deep link, and a typed code. The phone redeems the
+// `pairingQrLink(mobileLinkUrl(payload))`, the same `duskbot://pair?m=...` deep link, and a typed code. The phone redeems the
 // grant once (POST /api/mobile/redeem) and from then on holds one workspace session token, the same credential on
 // every route: a direct HTTPS origin, the link relay (a VPS without public ingress) or the Mac's companion sidecar.
 //
@@ -431,9 +431,9 @@ export const UNIVERSAL_LINK_HOSTS: readonly string[] = ["dusk.bot"];
  * account and pairs in one step; apps that predate it pair alone. */
 export type PairSignIn = { code: string; email: string; service?: SignInService };
 
-/** The desktop's one QR: `https://dusk.bot/m/pair#m=...&c=CODE`. With the app, iOS opens it there (the `m` pairs); without
- * it, the site's page sends them to the store and shows the typed code. Both ride after the `#`, which no server sees. */
-export function universalPairLink(deepLink: string, code: string | null, signIn?: { code: string; email: string; serviceOrigin?: string | null } | null): string {
+/** The desktop's one QR: `duskbot://pair?m=...&c=CODE`. A camera opens whichever dusk bot app is installed with it, as no
+ * https link can for an app the link's site does not vouch for; `c` is the code to type instead. */
+export function pairingQrLink(deepLink: string, code: string | null, signIn?: { code: string; email: string; serviceOrigin?: string | null } | null): string {
   let query = "";
   try { query = new URL(deepLink).search.slice(1); } catch {}
   const typed = code?.replace(/[^a-z0-9]/gi, "").toUpperCase();
@@ -441,7 +441,7 @@ export function universalPairLink(deepLink: string, code: string | null, signIn?
   const service = signIn?.serviceOrigin ? SIGN_IN_SERVICES[signIn.serviceOrigin] : undefined;
   const fields = [query, ...(typed ? [`c=${typed}`] : []), ...(account && signIn?.email.trim() ? [`a=${account}`, `ae=${encodeURIComponent(signIn.email.trim())}`] : []),
     ...(account && service ? [`as=${service}`] : [])].filter(Boolean);
-  return `https://${UNIVERSAL_LINK_HOSTS[0]}/m/pair#${fields.join("&")}`;
+  return `duskbot://pair?${fields.join("&")}`;
 }
 
 /** Validates and normalizes a desktop account sign-in carried alongside a pairing offer, or returns null. */

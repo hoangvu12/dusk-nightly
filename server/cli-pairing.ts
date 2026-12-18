@@ -2,7 +2,7 @@
 // owner just by being here, so it signs in once with the link printed for it.
 import qrcode from "qrcode-terminal";
 
-import { universalPairLink, type MobilePairingResponse } from "../shared/mobile-link.ts";
+import { pairingQrLink, type MobilePairingResponse } from "../shared/mobile-link.ts";
 
 /** A sign-in code for a web browser: `url` opens the web app's /pair, `localUrl` signs in a browser on this computer.
  * It never pairs the phone app (that is `duskbot pair --phone`), so it says so: a phone signed in this way gets no
@@ -33,7 +33,7 @@ export const PHONE_APP_HINT = "For the phone app, with notifications, run: duskb
  * server over the link relay, so it needs no public address. */
 export function phoneAppBlock(pairing: MobilePairingResponse, phone?: "ios" | "android"): string {
   const how = phone === "android" ? "Scan this in the dusk bot app (Add a computer or server), or with your camera:" : "Scan this with your phone's camera, or in the dusk bot app:";
-  const link = universalPairLink(pairing.link, pairing.code);
+  const link = pairingQrLink(pairing.link, pairing.code);
   const lines = [how, "", qrToString(link), "", `or open this link on the phone:  ${link}`];
   if (pairing.code) lines.push(`or type this code in the app:  ${pairing.code}`);
   lines.push(`expires:       ${new Date(pairing.expiresAt).toLocaleTimeString()} (single use)`, "Keep this code private.");

@@ -4,7 +4,7 @@ import { mobileLinkUrl, pairingFromPayload, type MobileLinkPayload, type MobileP
 import type { MobilePlatform } from "../platform";
 import { connectToWorkspace, createConnectionStore, PlaceGoneError } from "./connections";
 import { LINK_DEADLINE_MS, linkDeadline, PairError, pairError, pairingLinkIsNewer, parseTypedPairing, readScanned, redeemPairing, relaySecrets, resolveTypedCode } from "./pair";
-import { MOBILE_LINK_VERSION, universalPairLink, universalSignInLink } from "../../../shared/mobile-link";
+import { MOBILE_LINK_VERSION, pairingQrLink, universalSignInLink } from "../../../shared/mobile-link";
 import * as relay from "../transport/relay";
 import * as linkCrypto from "../transport/link-crypto";
 import { createRelaySecrets, UnsupportedCryptoError } from "../transport/link-crypto";
@@ -632,8 +632,8 @@ describe("the app's own scanner reads every qr the desktop, the site or an older
     via: [{ kind: "relay", base: "https://link.dusk.bot", channel: "abcdefghij", token: "tok_1", key: "k".repeat(43) }],
   });
 
-  it("pairs from this computer's qr, the https link and its duskbot:// form alike", () => {
-    for (const text of [universalPairLink(v2, "QWER-TYPL-KMNB"), universalPairLink(v2, null), v2, ` ${v2} `]) {
+  it("pairs from this computer's qr, an older desktop's https qr and the bare duskbot:// link alike", () => {
+    for (const text of [pairingQrLink(v2, "QWER-TYPL-KMNB"), pairingQrLink(v2, null), `https://dusk.bot/m/pair#${v2.split("?")[1]}&c=QWERTYPLKMNB`, v2, ` ${v2} `]) {
       expect(readScanned(text), text).toMatchObject({ kind: "pair", payload: { v: 2, credential: "s3cret", grantId: "g1" } });
     }
   });

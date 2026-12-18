@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { universalPairLink, type MobileDevice, type MobilePairingRequest, type MobilePairingResponse } from "../../shared/mobile-link";
+import { pairingQrLink, type MobileDevice, type MobilePairingRequest, type MobilePairingResponse } from "../../shared/mobile-link";
 import type { PhoneRelayState } from "../types/duskDesktop";
 import { companionBridge } from "./companion-bridge";
 import { t } from "./i18n";
@@ -42,7 +42,7 @@ export async function mintRelayOffer(): Promise<RelayOffer> {
   }
   await relayBeforePairing();
   const body = await api<MobilePairingResponse>("/api/mobile/pairing", { method: "POST", body: JSON.stringify(request) });
-  return { qr: universalPairLink(body.link, body.code), code: body.code, expiresAt: body.expiresAt, anywhere: body.payload.via.some((route) => route.kind === "relay") };
+  return { qr: pairingQrLink(body.link, body.code), code: body.code, expiresAt: body.expiresAt, anywhere: body.payload.via.some((route) => route.kind === "relay") };
 }
 
 export function newPhone(baseline: readonly string[], devices: readonly MobileDevice[]): MobileDevice | null {
