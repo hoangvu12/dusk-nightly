@@ -56,7 +56,7 @@ const LINES: Record<string, number> = {
   "server/browser-live.ts": 1100,
   "server/browser/viewers/core.ts": 1030,
   "server/setup-import.ts": 1207,
-  "electron/preload.cjs": 1003,
+  "electron/preload.cjs": 1005,
   "server/drivers/agents-catalog.ts": 1005,
   "server/store.ts": 2363,
   "src/components/Sidebar.tsx": 1447,

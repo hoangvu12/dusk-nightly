@@ -80,8 +80,6 @@ each `send`:
    them, and an address that fails shows the shop mark.
 3. `GMAIL_SEND_EMAIL`: **Edit**, change the text, **Send email**: the fake
    service gets the edited body. Again with **Don't send**: nothing reaches it.
-4. `confirm_purchase` with `without_asking` and a quote of the person's message:
-   the record card, **Bought without asking first, as you said**.
 
 Last exercised 2026-12-03 at 1440 and 390 wide; screenshots in the owner's review
 folder.

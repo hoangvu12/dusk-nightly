@@ -35,7 +35,7 @@
           },
           "end_turn": {
             "type": "boolean",
-            "description": "true ends the turn, so make it your last call, after any call it reports on; an ack too when all that follows is waiting; false while more follows."
+            "description": "true ends the turn: send it after any call it reports on; an ack may carry it when you'll only wait after starting the work; false while more follows."
           }
         },
         "required": [
@@ -329,7 +329,7 @@
     },
     {
       "name": "checklist",
-      "description": "Progress list for doing the same thing for 5+ items (DM a list of people, post to many groups). start with every item before the first; done right after each item, one call each; skip with a note if one cannot be done. Ticked items are final: never redo one. If your turn ends with items open, dusk bot carries on with the rest by itself, so never stop to ask whether to continue. done pauses a few seconds to pace sends. Site says too fast or try later: pause, then end your turn.",
+      "description": "Progress list for doing the same thing for 5+ items (DM a list of people, post to many groups). Sends as them begin only once their draft is approved. start with every item before the first; done right after each item, one call each; skip with a note if one cannot be done. Ticked items are final: never redo one. Items still open when your turn ends carry on by themselves, so never stop to ask whether to continue. Site says too fast or try later: pause, then end your turn.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -810,7 +810,7 @@
     },
     {
       "name": "stop_thread",
-      "description": "Stop a thread you started, or one those started, on any device; message_thread restarts it. all: true stops every thread and teammate hand-off this chat started, and theirs. When the person asks you to stop work in progress, call that first, or stop just the thread of a job they name.",
+      "description": "Stop a thread you or your threads started, on any device; message_thread restarts it. Asked to stop a job they name, stop its thread first; a general stop, or a teammate hand-off (thread_id can't), takes all: true, which stops every thread and hand-off this chat started, and theirs.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -865,7 +865,7 @@
     },
     {
       "name": "vm_exec",
-      "description": "Run a shell command on your Local VM or VPS desktop (as its desktop user, starting in /home/cua/workspace), and get its exit code, stdout and stderr back as text. Use this for all command-line work there: downloading with curl, calling an API, parsing a page or writing a CSV with python3, installing software, checking a file's size with ls -l. Never type commands into a terminal window and read screenshots. GUI programs you start appear on that desktop. For a long job raise timeout_seconds (default 60, at most 300). Only available while this turn has a Local VM or VPS desktop; one for their own computer or a Device they name goes to your shell tool or run_command.",
+      "description": "Run a shell command on your Local VM or VPS desktop (as its desktop user, starting in /home/cua/workspace), and get its exit code, stdout and stderr back as text. Use this for all command-line work there: downloading with curl, calling an API, parsing a page or writing a CSV with python3, installing software, checking a file's size with ls -l. Never type commands into a terminal window and read screenshots. GUI programs you start appear on that desktop. For a long job raise timeout_seconds (default 60, at most 300). Only available while this turn has a Local VM or VPS desktop; your own machine uses your shell tool; a named Device uses run_command.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -907,7 +907,7 @@
     },
     {
       "name": "show_widget",
-      "description": "Show an interactive widget in this chat: one question answered with a tap instead of typing (a time, a day, one of a few options), a form prefilled (defaultValue) with what they want to change, or a live status. Ask only what you cannot find or sensibly default, one question per widget; for a pick-one, a Card with a Row of Buttons, one per option (onClickAction sends it in one tap), at most six. Several fields only to change something that exists, or for required details you cannot default; \"remind me every weekday\" gets a TimePicker and a DayPicker. `widget` is one JSON tree. The root is {type:\"Card\"|\"ListView\", title?, caption?, children:[...], confirm?:{label,action}, cancel?:{label,action}}. Nodes: Row, Col, Box, Spacer, Divider, Text, Title, Caption, Markdown, Badge{label,color}, Icon{name}, Image{src}, Progress{value 0-1, or value and max}, Chart{data,series:[{type,dataKey}],xAxis}, Button{label,onClickAction}, Form{onSubmitAction,children}. Fields, each with a name and a short label: Select|RadioGroup{options:[{label,value}]}, DatePicker{min?,max?} (YYYY-MM-DD), TimePicker{min?,max?,step?} (HH:MM, 24-hour), DayPicker (days of the week, sent as \"mon,wed,fri\"), Checkbox, Input, Textarea. A ListView holds ListViewItem{children}; to have the person choose one row, give the ListView a name and each row a value, and confirm sends the pick. Select, RadioGroup and such a list also let the person type their own answer instead; set allowOther:false only when nothing but an option will do. An action is {type,payload?}; {type:\"open_url\",payload:{url}} opens a link. Labels are plain words, no emoji. A press (confirm, cancel, a button) arrives as their next message, even mid-turn. A typed reply that clearly picks an option is their answer; for a consequential choice (sending, spending, deleting, booking), an unclear one gets one short question, never a guess. Do what does not depend on it, then end your turn; never wait for it. To replace a widget in place (a progress bar moving, a status changing), call this again with the widget_id it returned; one the person already answered cannot be replaced, so show a new one. Keep it small: one confirm, one cancel, at most 8 rows. Never ask for passwords here. Not available in rooms.",
+      "description": "Show an interactive widget in this chat: one question answered with a tap instead of typing (a time, a day, one of a few options), a form prefilled (defaultValue) with what they want to change, or a live status. Ask only what you cannot find or sensibly default, one question per widget; for a pick-one, a Card with a Row of Buttons, one per option (onClickAction sends it in one tap), at most six. Several fields only to change something that exists or for required details; a call with no time chosen yet gets a TimePicker. `widget` is one JSON tree. The root is {type:\"Card\"|\"ListView\", title?, caption?, children:[...], confirm?:{label,action}, cancel?:{label,action}}. Nodes: Row, Col, Box, Spacer, Divider, Text, Title, Caption, Markdown, Badge{label,color}, Icon{name}, Image{src}, Progress{value 0-1, or value and max}, Chart{data,series:[{type,dataKey}],xAxis}, Button{label,onClickAction}, Form{onSubmitAction,children}. Fields, each with a name and a short label: Select|RadioGroup{options:[{label,value}]}, DatePicker{min?,max?} (YYYY-MM-DD), TimePicker{min?,max?,step?} (HH:MM, 24-hour), DayPicker (days of the week, sent as \"mon,wed,fri\"), Checkbox, Input, Textarea. A ListView holds ListViewItem{children}; to have the person choose one row, give the ListView a name and each row a value, and confirm sends the pick. Select, RadioGroup and such a list also let the person type their own answer instead; set allowOther:false only when nothing but an option will do. An action is {type,payload?}; {type:\"open_url\",payload:{url}} opens a link. Labels are plain words, no emoji. A press (confirm, cancel, a button) arrives as their next message, even mid-turn. A typed reply that clearly picks an option is their answer; for a consequential choice (sending, spending, deleting, booking), an unclear one gets one short question, never a guess. Do what does not depend on it, then end your turn; never wait for it. To replace a widget in place (a progress bar moving, a status changing), call this again with the widget_id it returned; one the person already answered cannot be replaced, so show a new one. Keep it small: one confirm, one cancel, at most 8 rows. Never ask for passwords here. Not available in rooms.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1049,7 +1049,7 @@
     },
     {
       "name": "confirm_purchase",
-      "description": "Required before a purchase's final step (Place order, Buy now, Pay, Book, Subscribe, sending money): shows the person the order summary from the checkout page and waits for their tap; the browser refuses that step until they confirm. Money as the page shows it; payment masked to its last four. Confirmed: take the step once. Cancelled: do not buy; that cancel is final for this purchase. Not for a free calendar invite.",
+      "description": "Required before any purchase's final step, in a browser, an app or an API (Place order, Buy now, Pay, Book, Subscribe, sending money): shows them the order summary and waits for their tap (in a browser it blocks that step until they confirm). Money as shown; payment masked to its last four. Confirmed: take the step once. Cancelled: do not buy; that cancel is final for this purchase. Not for a free calendar invite.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1126,7 +1126,7 @@
     },
     {
       "name": "show_products",
-      "description": "Show shopping results as cards in the chat: photo, name, price, link, over the one-per-line list when each has a photo and price. Real products from pages you read, https links and image addresses.",
+      "description": "Show shopping results as cards: photo, name, price, link, instead of the one-per-line list when each has a photo and price. Real products from pages you read, https links and image addresses.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1651,7 +1651,7 @@
     },
     {
       "name": "send_voice_note",
-      "description": "Send the user a voice note: a short spoken message synthesized with your configured voice, stored as audio, and attached to your last bubble this turn when it ends, or posted alone if you send none. Write the note as speakable words, exactly as it should be said, no lists, links or markdown meant for screens. The words are kept as the note's transcript, which the person can open to read instead of listening; they are not repeated in your reply, so do not write them out again. Use it for warmth, tone or emphasis a written line cannot carry; use ordinary text otherwise.",
+      "description": "Send the user a voice note: a short spoken message synthesized with your configured voice, stored as audio, and attached to your last bubble this turn when it ends (or a room post with attach_voice_note), or posted alone if you send none. Write it as speakable words, exactly as said: no lists, links or markdown. The words are kept as the note's transcript, which the person can open to read instead of listening; they are not repeated in your reply, so do not write them out again. Use it for warmth, tone or emphasis a written line cannot carry.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2493,7 +2493,7 @@
                     "sunday"
                   ]
                 },
-                "description": "For type weekly: required run days. For type interval: optional allowed days. Values use the computer's local timezone."
+                "description": "Weekly: required run days, in timeZone when given. Interval: optional allowed days. Otherwise the computer's timezone."
               },
               "every_minutes": {
                 "type": "integer",

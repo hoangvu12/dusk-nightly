@@ -73,7 +73,7 @@ const ROUTINE_SCHEDULE_SCHEMA = {
       type: "array",
       items: { type: "string", enum: WEEKDAYS },
       description:
-        "For type weekly: required run days. For type interval: optional allowed days. Values use the computer's local timezone.",
+        "Weekly: required run days, in timeZone when given. Interval: optional allowed days. Otherwise the computer's timezone.",
     },
     every_minutes: {
       type: "integer",
@@ -324,7 +324,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "vm_exec",
     description:
-      "Run a shell command on your Local VM or VPS desktop (as its desktop user, starting in /home/cua/workspace), and get its exit code, stdout and stderr back as text. Use this for all command-line work there: downloading with curl, calling an API, parsing a page or writing a CSV with python3, installing software, checking a file's size with ls -l. Never type commands into a terminal window and read screenshots. GUI programs you start appear on that desktop. For a long job raise timeout_seconds (default 60, at most 300). Only available while this turn has a Local VM or VPS desktop; one for their own computer or a Device they name goes to your shell tool or run_command.",
+      "Run a shell command on your Local VM or VPS desktop (as its desktop user, starting in /home/cua/workspace), and get its exit code, stdout and stderr back as text. Use this for all command-line work there: downloading with curl, calling an API, parsing a page or writing a CSV with python3, installing software, checking a file's size with ls -l. Never type commands into a terminal window and read screenshots. GUI programs you start appear on that desktop. For a long job raise timeout_seconds (default 60, at most 300). Only available while this turn has a Local VM or VPS desktop; your own machine uses your shell tool; a named Device uses run_command.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -558,7 +558,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "send_voice_note",
     description:
-      "Send the user a voice note: a short spoken message synthesized with your configured voice, stored as audio, and attached to your last bubble this turn when it ends, or posted alone if you send none. Write the note as speakable words, exactly as it should be said, no lists, links or markdown meant for screens. The words are kept as the note's transcript, which the person can open to read instead of listening; they are not repeated in your reply, so do not write them out again. Use it for warmth, tone or emphasis a written line cannot carry; use ordinary text otherwise.",
+      "Send the user a voice note: a short spoken message synthesized with your configured voice, stored as audio, and attached to your last bubble this turn when it ends (or a room post with attach_voice_note), or posted alone if you send none. Write it as speakable words, exactly as said: no lists, links or markdown. The words are kept as the note's transcript, which the person can open to read instead of listening; they are not repeated in your reply, so do not write them out again. Use it for warmth, tone or emphasis a written line cannot carry.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

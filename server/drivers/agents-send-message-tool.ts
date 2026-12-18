@@ -21,7 +21,7 @@ export const SEND_MESSAGE_TOOL_DEFINITION = {
     additionalProperties: false,
     properties: {
       text: { type: "string", minLength: 1, maxLength: SEND_MESSAGE_MAX },
-      end_turn: { type: "boolean", description: "true ends the turn, so make it your last call, after any call it reports on; an ack too when all that follows is waiting; false while more follows." },
+      end_turn: { type: "boolean", description: "true ends the turn: send it after any call it reports on; an ack may carry it when you'll only wait after starting the work; false while more follows." },
     },
     required: ["text", "end_turn"],
   },

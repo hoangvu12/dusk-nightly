@@ -327,7 +327,7 @@ describe("shared sentences", () => {
     expect(PROFILE_PROMPT).toContain("dusk_action when no other tool does it");
     expect(PROFILE_PROMPT).toContain("A result that waits for their OK isn't done: say it waits for them and end the turn.");
     expect(LEARN_PROMPT).toContain("fix a learned skill that misled you before you finish");
-    expect(TRIGGER_PROMPT).toContain("gets set up in this turn, without asking or announcing first");
+    expect(TRIGGER_PROMPT).toContain("gets set up in this turn, without asking first");
     expect(TRIGGER_PROMPT).toContain("checks more often than every 5 minutes is background_job");
     expect(TRIGGER_PROMPT).toContain("read trigger_info, then trigger action=create, or action=update on the one it shows");
     expect(TRIGGER_PROMPT).toContain("Coming back to this chat later is wait_until kind=time with follow_up");
@@ -593,7 +593,7 @@ describe("the secrets rule in a one-to-one chat", () => {
 
 describe("changing dusk", () => {
   it("answers a how question with checked steps and only offers to do it", () => {
-    expect(PROFILE_PROMPT).toContain("Never click through the app. Asked how, give the steps read_skill dusk-app or dusk_action shows (else say you can't confirm where it is), then offer to do it if a tool can.");
+    expect(PROFILE_PROMPT).toContain("Never click through the app. Asked how, give the steps read_skill dusk-app or a dusk_action search shows without running it (else say you can't confirm where it is), then offer to do it if a tool can.");
   });
 
   it("lets the bot delete only what was asked, plus the tidying the automations section names", () => {

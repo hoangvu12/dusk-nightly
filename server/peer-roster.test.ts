@@ -81,7 +81,7 @@ describe("the Chief of Staff", () => {
     const clive = { id: "chief", name: "Clive", section: "Personal", chiefOfStaff: true };
     expect(canReach(self, clive)).toBe(true);
     expect(resolveTeammate([...fleet, clive], self, "Clive")).toEqual({ id: "chief", byName: true });
-    expect(peerRosterSystemPrompt()).toContain("Team setup and changes to other bots go to a Chief of Staff through coordinate_bots");
+    expect(peerRosterSystemPrompt()).toContain("Changes to other bots use your tools' for_bot_id where offered, else a Chief of Staff via coordinate_bots");
   });
   it("oversees every bot: sidebar sections grant and withhold nothing", () => {
     expect(reachablePeers(fleet, chief).map(bot => bot.id)).toEqual(["writer", "coder", "elsewhere"]);

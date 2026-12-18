@@ -97,15 +97,20 @@ describe("updates come from the fork's own releases", () => {
       writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name: "duskbot", version: RUNNING }));
       const installed: string[] = [], out: string[] = [], err: string[] = [];
       const probes: UpdateProbes = {
-        current: RUNNING, serverRoot: join(packageDir, "dist-server"), platform: "linux", home: prefix, isRoot: false, isTTY: false,
+        current: RUNNING, serverRoot: join(packageDir, "dist-server"), dataDir: join(prefix, "data"), platform: "linux", home: prefix, isRoot: false, isTTY: false,
         env: { DUSK_RELEASE_FEED: `${feed.base}/download`, DUSK_RELEASE_PUBLIC_KEYS: `${ours.kid}:${ours.x}` },
         fetch: network(feed.base), exists: () => false, writable: () => true, confirm: async () => true,
         run: async (_file, args) => {
-          installed.push(args.at(-1)!);
-          writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name: "duskbot", version: NEXT }));
-          return { code: 0, stdout: "", stderr: "" };
+          const at = args.indexOf("--prefix");
+          if (at >= 0) {
+            installed.push(args.at(-1)!);
+            const staged = join(args[at + 1]!, "lib", "node_modules", "duskbot");
+            mkdirSync(staged, { recursive: true });
+            writeFileSync(join(staged, "package.json"), JSON.stringify({ name: "duskbot", version: NEXT }));
+          }
+          return { code: 0, stdout: args.at(-1) === "--version" ? `${NEXT}\n` : "", stderr: "" };
         },
-        tmpDir: () => mkdtempSync(join(prefix, "dl-")), log: (line) => out.push(line), error: (line) => err.push(line),
+        tmpDir: () => mkdtempSync(join(prefix, "dl-")), log: (line) => out.push(line), error: (line) => err.push(line), progress: () => {},
       };
       expect(await runUpdate({ command: "update", check: false, yes: true, json: false, verbose: true }, probes)).toBe(0);
       expect(err).toEqual([]);

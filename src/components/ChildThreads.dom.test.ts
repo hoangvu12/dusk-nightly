@@ -82,7 +82,7 @@ describe("child threads", () => {
     fixture.state = { ...fixture.state, bots: [roomBot, elsewhere], groups: [room] };
     show(createElement(RoomConversations, { group: room }));
     expect([...host.querySelectorAll("[data-child-thread]")].map((row) => row.getAttribute("data-child-thread"))).toEqual(["job"]);
-    show(createElement(RoomConversations, { group: { ...room, threadId: "quiet-room", tasks: [task("quiet-room", "Quiet")] } }));
+    show(createElement(RoomConversations, { group: { ...room, threadId: "quiet-room", tasks: [task("quiet-room", "Quiet")] } as unknown as Group }));
     expect(host.innerHTML).toBe("");
     show(createElement(ParentThread, { bot: { ...roomBot, threadId: "job" }, drawLink: true }));
     expect(host.querySelector('[data-parent-thread="room-thread"]')?.textContent).toBe("From #Release");

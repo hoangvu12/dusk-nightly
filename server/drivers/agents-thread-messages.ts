@@ -35,7 +35,7 @@ const WORKER_THREAD_TOOLS = [
   },
   {
     name: STOP_THREAD_TOOL,
-    description: "Stop a thread you started, or one those started, on any device; message_thread restarts it. all: true stops every thread and teammate hand-off this chat started, and theirs. When the person asks you to stop work in progress, call that first, or stop just the thread of a job they name.",
+    description: "Stop a thread you or your threads started, on any device; message_thread restarts it. Asked to stop a job they name, stop its thread first; a general stop, or a teammate hand-off (thread_id can't), takes all: true, which stops every thread and hand-off this chat started, and theirs.",
     inputSchema: { type: "object", additionalProperties: false, properties: { thread_id: { type: "string", description: "From start_thread or list_threads." }, all: { type: "boolean" } } },
   },
 ].map((tool) => {

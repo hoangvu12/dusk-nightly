@@ -83,7 +83,7 @@ describe("a bot's computer that could not be reached, in a chat", () => {
     expect(note).not.toMatch(/docker|EOF|%2F/i);
     expect(computerSkippedNote("the VPS is down", true)).toContain("Team incidents report");
     const gone = computerSkippedNote(RAW, false, true);
-    expect(gone).toContain("set it up again in Settings > Computers");
+    expect(gone).toContain("set it up again in Settings > Computer;");
     expect(gone).not.toMatch(/try again in a minute|docker|EOF/i);
   });
 });

@@ -72,7 +72,7 @@ describe("workspace", () => {
   it("tells a bot with attach_file to attach every file or picture meant for the person, and no one else", () => {
     const thread = ensureTaskWorkspace(BOT, "thread-first");
     const prompt = workspaceLocationsPrompt(BOT, thread, undefined, { attachFile: true });
-    expect(prompt).toContain("Attach any file or picture meant for them with attach_file in the same turn");
+    expect(prompt).toContain("Attach each file or picture they need with attach_file in the same turn (for many, the few that matter)");
     expect(prompt).not.toContain("inline images");
     expect(workspaceLocationsPrompt(BOT, thread)).not.toContain("attach_file");
   });
