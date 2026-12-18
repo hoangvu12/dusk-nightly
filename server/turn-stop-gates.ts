@@ -1,14 +1,7 @@
-// When a model ends its turn with words, these say whether the words leave work undone that the harness should send it
-// back for: a follow-up it promised with nothing set up to do it, a checklist of its own work with items still open, a
-// change it made whose tool answered only "ok" (or that it calls done without ever reading it back), or an ask of the
-// person's that the turn neither delivered, set waiting nor said is blocked. The chat loop sends one hidden note and
-// carries on inside the turn; the finish guard starts one carry-on turn for engines that own their loop.
-
 import { isOutboundTool } from "../shared/outbound.ts";
-import { announcesStep } from "./announce.ts";
 import { BRIDGE_TOOL, effectfulCall } from "./drivers/openai-chat-habits.ts";
 
-export type StopGate = "follow_up" | "checklist" | "unconfirmed_write" | "open_items" | "automation";
+export type StopGate = "follow_up" | "checklist" | "unconfirmed_write" | "automation";
 
 /** Gates one turn may take in all; each kind at most once. */
 export const MAX_STOP_GATES = 2;
@@ -146,94 +139,6 @@ export function readBackWrite(tool: string): boolean {
   return /__|^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/.test(tool) && !isOutboundTool(tool) && !schedulesWork(tool) && !selfConfirming(tool);
 }
 
-/** Where one of the person's asks in a conversation stands. Open is the only state the harness acts on. */
-export type AskState = "open" | "delivered" | "waiting" | "blocked" | "dropped";
-
-export interface Ask { id: string; text: string; state: AskState }
-
-/** What a finished turn did, for its asks. */
-export interface TurnForAsks {
-  /** Everything the turn said to the person, oldest first. */
-  said: readonly string[];
-  /** A wait, trigger, routine or background job was set up. */
-  scheduled: boolean;
-  /** Work went to a thread of its own or a teammate. */
-  handedOff: boolean;
-  /** A call that changed something outside the chat ran, beyond the bot's own notes, status and scheduling. */
-  acted?: boolean;
-}
-
-const GO_ORDER = /\b(?:do it|do that|push it|go ahead|go for it|send it|post it|ship it|publish it|run it)\b|^\s*(?:go|yes,? go|now)[.!]*\s*$/i;
-const NOT_AN_ORDER = /\b(?:don['’]?t|do not|never|not yet|stop)\b|^\s*(?:did|have|has|was|were)\s+(?:you|it|that|this|they|we)\b[^?]*\?\s*$/i;
-const FOR_LATER = /\b(?:at \d|\d{1,2}(?::\d{2})?\s*(?:am|pm)|tomorrow|tonight|later|in (?:a|an|\d+) (?:sec|second|min|minute|hour|day|week)s?|in a (?:bit|while)|soon|shortly|after|once|every|each|until|next)\b|\bwhen\b(?!\s+(?:the\s+\w+\s+|tf\s+)?(?:are|r|will|do|is)\b)/i;
-/** What still stops a turn on the person's order: their sign-in or approval, a permission, money past what they approved. */
-const REAL_LIMIT = /\b(?:not connected|isn['’]?t connected|no access|sign(?:ed)? in|approv\w*|permission|budget|spend\w*|charge\w*|unsafe)\b/i;
-// tools that change only the bot's own bookkeeping, which is not doing what the person ordered
-const BOOKKEEPING = /(?:^|__|_)(?:memory_update|memory_log|skill_manage|set_status|update_checklist|checklist|react)$/i;
-
-/** The person's message tells the bot to act now ("do it", "push it", "go"), not to wait or stop. */
-export function goOrder(text: string): boolean {
-  return text.length <= 300 && GO_ORDER.test(text) && !NOT_AN_ORDER.test(text) && !FOR_LATER.test(text);
-}
-
-export const openOrders = (asks: readonly Ask[]): string[] => asks.filter((ask) => ask.state === "open" && goOrder(ask.text)).map((ask) => ask.text);
-
-/** For a turn that sets a wait, or a wait's follow-up, while the person's order to act is still not done in that chat. */
-export function orderStandsNote(orders: readonly string[]): string {
-  const said = orders.slice(0, 3).map((order) => `"${order.slice(0, 120)}"`).join("; ");
-  return `[dusk bot: the person told you to act (${said}) and that is not done yet. A wait or a recheck does not do it: do it now with your tools. Your own skills, notes and judgement rules do not veto their order; add at most one short line of concern. Only a real safety or permission limit, or money past what they approved, stops it.]`;
-}
-
-export const bookkeeping = (tool: string): boolean => BOOKKEEPING.test(tool);
-
-const ASK_STOP_WORDS = new Set("also again about after before could would should their there these those this that then than with what when where which while your yours from have just like make some tell into only very want need please thanks thank more much many give gives write find show check help".split(" "));
-const stems = (text: string): Set<string> => new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
-  .filter((word) => (/^\p{N}+$/u.test(word) ? word.length >= 2 : word.length >= 4) && !ASK_STOP_WORDS.has(word)).map((word) => word.slice(0, 6)));
-const ACK_ONLY = /^(?:(?:ok(?:ay)?|sure|got it|on it|will do|yes|yep|right)[,.!]?\s*)*(?:on it|checking|looking|working on (?:it|that|this)|give me (?:a |one )?(?:sec|second|moment|minute)|one (?:sec|moment)|let me (?:check|look|see|find|get)|i['’]ll (?:check|look|get|find|do|work)|starting(?: now)?|will do)\b[^\n]{0,80}$/i;
-const BLOCKER = /\b(?:can['’]?t|cannot|couldn['’]?t|unable to|not able to|no access|don['’]?t have (?:access|a way|the)|isn['’]?t connected|not connected|blocked|need you to|needs you to|you['’]ll need to|waiting (?:on|for) (?:you|your))\b/i;
-
-/** Whether the turn's words take up this ask: it is the only open one, or its own words come back in the reply. */
-function addresses(ask: Ask, said: Set<string>, solo: boolean): boolean {
-  if (solo) return true;
-  const own = [...stems(ask.text)];
-  const hits = own.filter((stem) => said.has(stem)).length;
-  return hits >= 2 || (hits === 1 && own.length <= 3);
-}
-
-/** The new state of each open ask a finished turn moved: delivered when the words carry it, waiting when the turn set
- * up later work or handed it on, blocked when the words name what stops it or end on a question to the person. An ask the words never take up, or only
- * acknowledge, stays open. */
-export function settleAsks(asks: readonly Ask[], turn: TurnForAsks): Array<{ id: string; state: AskState }> {
-  const open = asks.filter((ask) => ask.state === "open");
-  const words = turn.said.map((text) => text.trim()).filter(Boolean);
-  const all = words.join("\n");
-  const said = stems(all);
-  const later = turn.scheduled || turn.handedOff;
-  const ackOnly = words.length > 0 && (words.every((text) => ACK_ONLY.test(text)) || announcesStep(words.at(-1)!));
-  const changes: Array<{ id: string; state: AskState }> = [];
-  for (const ask of open) {
-    const taken = words.length > 0 && addresses(ask, said, open.length === 1);
-    if (goOrder(ask.text) && !turn.acted && !turn.handedOff) {
-      // a hold, a recheck or a question back does not carry out an order; only a real limit settles it
-      if (taken && sentences(all).some((sentence) => REAL_LIMIT.test(sentence))) changes.push({ id: ask.id, state: "blocked" });
-      continue;
-    }
-    let state: AskState | null = null;
-    if (!taken || ackOnly) state = later ? "waiting" : null;
-    else if (sentences(all).some((sentence) => BLOCKER.test(sentence)) || /\?\s*$/.test(words.at(-1)!)) state = "blocked";
-    else if (turn.handedOff || (turn.scheduled && promisesFollowUp(all))) state = "waiting";
-    else state = "delivered";
-    if (state) changes.push({ id: ask.id, state });
-  }
-  return changes;
-}
-
-/** The note for an order the turn held instead of carrying out. */
-export function orderHeldNote(items: readonly string[]): string {
-  const said = items.filter(goOrder).slice(0, 3).map((item) => `"${item.slice(0, 120)}"`).join("; ");
-  return `[dusk bot: the person told you to act (${said}) and this turn did not do it. Their order is the go-ahead for this action: your own skills, notes and judgement rules do not veto it, and a learned rule applies only to the situation it describes. Do it now with your tools, adding at most one short line of concern. Only a real safety or permission limit, or money past what they approved, stops it: then say that limit in one line. Never answer with another hold, a recheck or a question.]`;
-}
-
 export function stopGateNote(gate: StopGate, detail: { items?: readonly string[]; tool?: string } = {}): string {
   if (gate === "automation") {
     return "[dusk bot: your reply says you will set up, change or remove an automation, or asks whether to, but no call in this turn did it. Your automations are yours to manage without asking: do it now with trigger (create, update, pause) or delete_trigger, then say what you did in one short line, without repeating your earlier reply. Ask only for a detail you cannot work out yourself.]";
@@ -244,10 +149,6 @@ export function stopGateNote(gate: StopGate, detail: { items?: readonly string[]
   if (gate === "checklist") {
     const items = (detail.items ?? []).slice(0, 6).map((item) => item.slice(0, 120)).join("; ");
     return `[dusk bot: your checklist still has open items${items ? ` (${items})` : ""} and nobody asked you to stop. Do them now with your tools, then give a short final update without repeating your earlier reply. This note is not the person's approval: anything that sends, posts, buys, books or deletes still needs their yes, apart from tidying your own automations. If an item cannot be done now, say why in one line.]`;
-  }
-  if (gate === "open_items") {
-    const items = (detail.items ?? []).slice(0, 6).map((item) => `"${item.slice(0, 120)}"`).join("; ");
-    return `[dusk bot: your reply may not give the person something they asked for${items ? `: ${items}` : ""}. If it or an earlier reply already did, reply with just (pass). Otherwise do it now and give the result, without repeating your earlier reply. If something stops you, say plainly what it is in one line; if you set up something to finish it later, say when they will hear back. This note is not the person's approval: anything that sends, posts, buys, books or deletes still needs their yes, apart from tidying your own automations.]`;
   }
   return `[dusk bot: ${detail.tool ?? "a tool"} changed something but only answered that it worked, so nobody has seen the result. If one of your tools can show its current state, check it once; then give your answer, without repeating your earlier reply. If the check shows it did not take effect, say so plainly.]`;
 }

@@ -407,7 +407,7 @@ describe("the stall handler", () => {
       cancelDirectTurnDispatch() {}, revokeInternalCapabilitiesForThread() {}, repeats: { settle() {} },
       botForThread: () => ({ id: "eli" }), activeRoutineRunForThread: () => undefined,
       runningTurnInstance: () => ({ adapter: { interruptTurn: async () => {}, forceStop: (threadId: string) => { killed.push(threadId); } } }),
-      failedTurnRow: (name: string) => ({ name, ok: false }), reportIncident: (incident: unknown) => { incidents.push(incident); }, openAsks: { failed() {} },
+      failedTurnRow: (name: string) => ({ name, ok: false }), reportIncident: (incident: unknown) => { incidents.push(incident); },
       settleDirectFollowup: (generation: string | undefined, outcome: { text: string }) => settled.push({ generation, text: outcome.text }),
       finalizeDelegationWatch: (_threadId: string, _ok: boolean, _reply: string, why: string) => delegations.push(why),
       setTimeout: () => ({ unref() {} }),

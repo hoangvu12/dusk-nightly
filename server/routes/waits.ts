@@ -6,7 +6,6 @@ import { WAIT_HOURS, WAIT_KINDS, type WaitKind } from "../../shared/waits.ts";
 import type { Surface } from "../../shared/wire.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import { expandHome } from "../wait-probes.ts";
-import { orderStandsNote } from "../turn-stop-gates.ts";
 import { waitList, type NewWaitCondition, type WaitManager } from "../waits.ts";
 import { PASS } from "./table.ts";
 
@@ -191,8 +190,6 @@ export interface WaitRouteContext {
   elsewhere?: (name: string) => { where: string } | { hint: string } | null;
   /** A follow-up would work in this chat, as any turn here does; else its run works apart. */
   followUpHere?: () => boolean;
-  /** The person's orders to act in this chat that no turn has carried out yet. */
-  orders?: () => readonly string[];
 }
 
 export function createWaitRoutes(deps: { waits: Pick<WaitManager, "create" | "list" | "cancel">; home?: () => string }) {
@@ -270,7 +267,6 @@ export function createWaitRoutes(deps: { waits: Pick<WaitManager, "create" | "li
     const text = request.kind === "time"
       ? `Set for ${iso(request.at!)} (wait id ${wait.id}): no AI runs before then. ${request.followUp ? (comesBack ? "Then you come back in this chat, with this conversation, and do what you wrote in follow_up." : "Then a run of yours does what you wrote in follow_up.") : "Then a reminder lands in this chat."} Tell the person in one sentence; do not check in the meantime.`
       : `Waiting for ${wait.label} (wait id ${wait.id}): plain checks, no AI, until ${iso(wait.expiresAt)}. When it happens a message lands in this chat${then}. Tell the person in one sentence; do not keep checking yourself.`;
-    const orders = ctx.orders?.() ?? [];
-    return void json(res, 201, { text: [text, note, orders.length ? orderStandsNote(orders) : ""].filter(Boolean).join("\n\n") });
+    return void json(res, 201, { text: [text, note].filter(Boolean).join("\n\n") });
   };
 }

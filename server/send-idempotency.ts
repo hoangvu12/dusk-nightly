@@ -34,8 +34,7 @@ export function acceptedSendMatch(
   ) {
     return { kind: "conflict" };
   }
-  const { ask: _ask, ...receipt } = message;
-  return { kind: "match", message: receipt };
+  return { kind: "match", message };
 }
 
 export class SendSequencer {

@@ -597,7 +597,7 @@ export interface WireMessage extends HelperIntroField, SetupCardFields, WaitLine
   /** Provider completion outcome, independent of whether it emitted text. */
   turnSucceeded?: boolean;
   /** An exact request was stopped; a restart must not revive an old result. */
-  requestCancelled?: boolean; /** user messages: one ask of the person's in a one-on-one chat as the open-item ledger keeps it: `open` is not yet delivered, set waiting (a wait, routine, job or handed-off work exists) or said to be blocked; `dropped` the person stopped it; `nudged` the bot was sent back once for it while open. */ ask?: { state: "open" | "delivered" | "waiting" | "blocked" | "dropped"; nudged?: true };
+  requestCancelled?: boolean;
   /** Set before execution and cleared only after the request's verified
    * final turn and dependencies settle. A restart never clears it. */
   requestPending?: boolean;

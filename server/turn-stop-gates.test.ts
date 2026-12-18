@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { automationCall, automationLeftUndone, bareAck, claimsDone, goOrder, MAX_STOP_GATES, openOrders, orderStandsNote, TurnGates, openChecklist, promisesFollowUp, ranTool, readBackWrite, schedulesCall, schedulesWork, settleAsks, stopGateFor, stopGateNote, type Ask, type StopGate, type TurnForAsks, type TurnSoFar } from "./turn-stop-gates.ts";
+import { automationCall, automationLeftUndone, bareAck, claimsDone, MAX_STOP_GATES, TurnGates, openChecklist, promisesFollowUp, ranTool, readBackWrite, schedulesCall, schedulesWork, stopGateFor, type StopGate, type TurnSoFar } from "./turn-stop-gates.ts";
 
 const turn = (over: Partial<TurnSoFar>): TurnSoFar => ({ reply: "", applied: new Set(), canSchedule: true, scheduled: false, effectful: 0, unconfirmed: null, ...over });
 
@@ -211,68 +211,6 @@ describe("honest status words", () => {
     expect(readBackWrite("mcp__dusk-agents__propose_profile")).toBe(false);
     expect(readBackWrite("mcp__dusk-agents__memory_update")).toBe(false);
     expect(readBackWrite("mcp__sheets__update_row")).toBe(true);
-  });
-});
-
-describe("settleAsks", () => {
-  const ask = (id: string, text: string): Ask => ({ id, text, state: "open" });
-  const turn = (said: string[], over: Partial<TurnForAsks> = {}): TurnForAsks => ({ said, scheduled: false, handedOff: false, ...over });
-
-  it("keeps an order open when the turn held, rechecked or asked instead of acting, and settles it on action or a real limit", () => {
-    const order = [ask("a", "here's the promo post, do it")];
-    expect(settleAsks(order, turn(["Holding: engagement stalled, so I set a recheck for 5pm."], { scheduled: true }))).toEqual([]);
-    expect(settleAsks(order, turn(["Should I push it anyway?"]))).toEqual([]);
-    expect(settleAsks(order, turn(["Pushed it to the panels."], { acted: true }))).toEqual([{ id: "a", state: "delivered" }]);
-    expect(settleAsks(order, turn(["I can't push it: X is not connected for me. Connect it under Apps."]))).toEqual([{ id: "a", state: "blocked" }]);
-    expect(settleAsks(order, turn(["Handed it to Quill."], { handedOff: true }))).toEqual([{ id: "a", state: "waiting" }]);
-  });
-
-  it("reads an order to act now, and not one to wait or stop", () => {
-    for (const text of ["do it", "so when the fuck are you gonna push it??", "go", "Go ahead.", "send it now"]) expect(goOrder(text), text).toBe(true);
-    for (const text of ["don't push it yet", "stop, do not send it", "what does it do", "let's go over the plan tomorrow"]) expect(goOrder(text), text).toBe(false);
-    for (const text of ["when are you gonna push it", "when tf will you post it", "push it, now"]) expect(goOrder(text), text).toBe(true);
-    for (const text of ["post it at 5pm", "push it when it hits 100 views", "send it tomorrow", "publish it in 2 hours", "post it once the video is up"]) expect(goOrder(text), text).toBe(false);
-    for (const text of ["Did you send it?", "did you truly send it?", "Have you run it yet?"]) expect(goOrder(text), text).toBe(false);
-  });
-
-  it("finds the orders still open among a chat's asks", () => {
-    const asks = [ask("a", "so when the fuck are you gonna push it??"), ask("b", "what's the view count"), { ...ask("c", "do it"), state: "delivered" as const }];
-    expect(openOrders(asks)).toEqual(["so when the fuck are you gonna push it??"]);
-    expect(orderStandsNote(openOrders(asks))).toContain('"so when the fuck are you gonna push it??"');
-  });
-
-  it("delivers a lone ask with any real answer, and keeps it open on an acknowledgement alone", () => {
-    expect(settleAsks([ask("a", "what's 18% of 2450")], turn(["18% of 2450 is 441."]))).toEqual([{ id: "a", state: "delivered" }]);
-    expect(settleAsks([ask("a", "what's 18% of 2450")], turn(["On it, checking now."]))).toEqual([]);
-    expect(settleAsks([ask("a", "what's 18% of 2450")], turn([]))).toEqual([]);
-    expect(settleAsks([ask("a", "write the PR summary as a saved doc")], turn(["I'll write the draft and link it from your notes hub."]))).toEqual([]);
-    expect(settleAsks([ask("a", "write the PR summary as a saved doc")], turn(["Saved it.", "I'll draft the summary now."]))).toEqual([]);
-    expect(settleAsks([ask("a", "thanks!")], turn(["Anytime."]))).toEqual([{ id: "a", state: "delivered" }]);
-    expect(settleAsks([ask("a", "send that email")], turn(["Which email do you mean?"]))).toEqual([{ id: "a", state: "blocked" }]);
-  });
-
-  it("with several asks, delivers those the words take up and leaves the rest open", () => {
-    const asks = [ask("a", "a one-line caption for my bakery's diwali post"), ask("b", "what's the weather in mumbai in july")];
-    expect(settleAsks(asks, turn(["Caption: Sweet lights, sweeter bites this Diwali at our bakery!"]))).toEqual([{ id: "a", state: "delivered" }]);
-  });
-
-  it("marks an ask waiting when the turn set up later work, and blocked when the words name what stops it", () => {
-    expect(settleAsks([ask("a", "remind me tomorrow at 9 to call my CA")], turn(["I'll remind you tomorrow at 9."], { scheduled: true }))).toEqual([{ id: "a", state: "waiting" }]);
-    expect(settleAsks([ask("a", "message Ramesh on whatsapp")], turn(["WhatsApp isn't connected, so I couldn't send it. Here's a draft."]))).toEqual([{ id: "a", state: "blocked" }]);
-    expect(settleAsks([ask("a", "x"), ask("b", "dig through the quarterly invoices")], turn(["Handed it to a thread of its own."], { handedOff: true }))).toEqual([{ id: "a", state: "waiting" }, { id: "b", state: "waiting" }]);
-  });
-
-  it("names the open asks in the note it sends back", () => {
-    const note = stopGateNote("open_items", { items: ["what's the weather in mumbai in july"] });
-    expect(note).toContain('"what\'s the weather in mumbai in july"');
-    expect(note).toContain("still needs their yes, apart from tidying your own automations");
-  });
-
-  it("sends back an ask the reply's words never named as maybe undelivered, with a way to end when it was delivered", () => {
-    const note = stopGateNote("open_items", { items: ["email the invoice to Priya", "and book the dentist for friday"] });
-    expect(note).not.toContain("this turn did not give them");
-    expect(note).toContain("your reply may not give the person something they asked for");
-    expect(note).toContain("If it or an earlier reply already did, reply with just (pass).");
   });
 });
 

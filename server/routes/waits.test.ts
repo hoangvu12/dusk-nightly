@@ -5,7 +5,6 @@ import { WAIT_KINDS } from "../../shared/waits.ts";
 import type { NewWait, WaitRecord } from "../waits.ts";
 import { createWaitRoutes, findWaitPeer, hostWaitRefusal, isNetworkPath, parseWaitRequest, waitSourceRefusal, WAIT_MESSAGES } from "./waits.ts";
 import { PASS } from "./table.ts";
-import { orderStandsNote } from "../turn-stop-gates.ts";
 
 const HOME = "/home/maus";
 const FILE_WAIT = { label: "the report", kind: "file_exists", path: "/r.txt" };
@@ -72,13 +71,6 @@ describe("the waits route", () => {
     const time = (await call("POST", "/api/internal/waits", { label: "l", kind: "time", minutes: 5, follow_up: "Deploy it." }, apart)).payload.text!;
     expect(time).toContain("Then a run of yours does what you wrote in follow_up.");
     for (const text of [page, time]) expect(text).not.toMatch(/results chat|separate|come back in this chat/i);
-  });
-  it("tells a turn that answers the person's order with a recheck to carry the order out now", async () => {
-    const order = "so when the fuck are you gonna push it??";
-    const text = (await call("POST", "/api/internal/waits", { label: "Lurka promo recheck", kind: "time", minutes: 30, follow_up: "Recheck the promo." }, { orders: () => [order] })).payload.text!;
-    expect(text.endsWith(orderStandsNote([order]))).toBe(true);
-    expect(orderStandsNote([order])).toContain("do it now with your tools");
-    expect((await call("POST", "/api/internal/waits", FILE_WAIT, { orders: () => [] })).payload.text).not.toContain("told you to act");
   });
   it("answers 200 for a condition already true and the manager's status for a refusal, and appends a note", async () => {
     waits.create.mockResolvedValueOnce({ state: "already", text: "It exists already." } as never);
