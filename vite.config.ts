@@ -5,7 +5,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { devApiProxy } from "./scripts/testing/dev-api-proxy.ts";
-import { DurationSequencer } from "./scripts/testing/duration-sequencer.ts";
+import { durationShards } from "./scripts/testing/duration-sequencer.ts";
 import { hostE2eOnly, portableE2eFiles } from "./scripts/testing/host-e2e.ts";
 import { hostTimeout } from "./server/testing/host-timeout.ts";
 import { manualChunks, treeshake } from "./scripts/manual-chunks.ts";
@@ -118,7 +118,7 @@ function preloadApp(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), windowPages(), preloadApp(), thirdPartyNotices()],
+  plugins: [react(), tailwindcss(), windowPages(), preloadApp(), thirdPartyNotices(), durationShards()],
   worker: { format: "es" },
   build: {
     rollupOptions: {
@@ -145,8 +145,6 @@ export default defineConfig({
     // harness servers, which a laptop feels. CI sets its runner's count (scripts/ci-scope.mjs).
     fileParallelism: workers > 1,
     maxWorkers: workers,
-    // --shard splits the files by recorded CI seconds, not count
-    sequence: { sequencer: DurationSequencer },
     // Known flakes in scripts/testing/ci-retry-list.json get two retries in
     // CI only, each reported.
     runner: "./scripts/testing/ci-retry-runner.ts",

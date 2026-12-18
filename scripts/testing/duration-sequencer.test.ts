@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BaseSequencer, type TestSequencerConstructor, type TestSpecification, type Vitest } from "vitest/node";
 import viteConfig from "../../vite.config.ts";
 import { VITEST_SHARDS } from "../ci-scope.mjs";
-import { DurationSequencer, SHARD_WEIGHTS_FILE, loadPlatformShardWeights, loadShardWeights, planShards, weightKey } from "./duration-sequencer.ts";
+import { DurationSequencer, durationShards, SHARD_WEIGHTS_FILE, loadPlatformShardWeights, loadShardWeights, planShards, weightKey } from "./duration-sequencer.ts";
 import { isPortableE2e } from "./host-e2e.ts";
 import { buildWeights, mergePlatformWeights, parseVitestLog, RUNNER_PLATFORMS } from "./update-shard-weights.mjs";
 
@@ -44,8 +44,17 @@ afterEach(() => {
 });
 
 describe("vitest shard balance", () => {
-  it("is the sequencer the suite runs with", () => {
-    expect(viteConfig.test?.sequence?.sequencer ?? BaseSequencer).toBe(DurationSequencer);
+  it("is the sequencer the suite runs with, unless the run shuffles its files", () => {
+    const plugin = durationShards();
+    const sequencerFor = (sequencer: TestSequencerConstructor) => {
+      const vitest = { config: { sequence: { sequencer } } };
+      (plugin.configureVitest as (context: { vitest: typeof vitest }) => void)({ vitest });
+      return vitest.config.sequence.sequencer;
+    };
+    expect(viteConfig.plugins?.flat().map((entry) => (entry as { name?: string } | null)?.name)).toContain(plugin.name);
+    expect(sequencerFor(BaseSequencer)).toBe(DurationSequencer);
+    class Shuffled extends BaseSequencer {}
+    expect(sequencerFor(Shuffled)).toBe(Shuffled);
   });
 
   it.each(CI_PLATFORMS)("gives no $os shard much more recorded time than the others", ({ platform, count, files }) => {

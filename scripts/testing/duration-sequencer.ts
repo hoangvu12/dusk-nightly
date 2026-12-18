@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import type { Plugin } from "vite";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
 
 import { E2E, hostE2eOnly, isPortableE2e } from "./host-e2e.ts";
@@ -93,4 +94,15 @@ export class DurationSequencer extends BaseSequencer {
     }
     return mine;
   }
+}
+
+// Vitest picks its random order for --sequence.shuffle.files only when the config names no sequencer, so this one is
+// set once the run's options are known, in place of the default order alone.
+export function durationShards(): Plugin {
+  return {
+    name: "duration-shards",
+    configureVitest({ vitest }) {
+      if (vitest.config.sequence.sequencer === BaseSequencer) vitest.config.sequence.sequencer = DurationSequencer;
+    },
+  };
 }
