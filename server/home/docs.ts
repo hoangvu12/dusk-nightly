@@ -5,8 +5,10 @@ import { z } from "zod";
 
 import type { TokenApps } from "../app-tokens/service.ts";
 import type { TokenAccount } from "../app-tokens/store.ts";
+import type { AppConfig } from "../config.ts";
 import type { ConnectorSync } from "../connector-sync.ts";
 import { LOGINS_FILE, type LoginStore } from "../login-store.ts";
+import { newBotDefaultsSchema, sharedNewBotDefaults, withSharedNewBotDefaults, type NewBotDefaults } from "../new-bot-defaults.ts";
 import { SAVED_SECRETS_FILE, type SavedSecretStore } from "../saved-secrets.ts";
 
 export type AgreedVersions = Record<string, string>;
@@ -82,6 +84,7 @@ export interface SharedDocsDeps {
   logins: Pick<LoginStore, "exportAll" | "importAll" | "clearHere">;
   connectors: Pick<ConnectorSync, "list" | "definition" | "put" | "remove">;
   tokenApps: Pick<TokenApps, "store" | "keep" | "remove">;
+  newBotDefaults: { here(): Pick<AppConfig, "newBotDefaults" | "defaultModelSelection">; save(value: NewBotDefaults): void };
   now?(): number;
 }
 
@@ -153,5 +156,16 @@ export function sharedDocs(deps: SharedDocsDeps): SharedDoc[] {
     ...keyed(tokenAccounts.parse, (file) => file.accounts.map((account) => [account.id, account] as [string, typeof account]), (_, kept) => ({ accounts: kept.map(([, account]) => account) }), byConnect),
   };
 
-  return [vault, logins, connectors, appTokens];
+  const sharedDefaults = (value: unknown) => (value === null ? null : newBotDefaultsSchema.parse(value));
+  const newBotDefaults = plain({
+    name: "newBotDefaults",
+    read: () => sharedNewBotDefaults(deps.newBotDefaults.here().newBotDefaults),
+    write(value) {
+      if (same(newBotDefaults.read(), value)) return;
+      deps.newBotDefaults.save(withSharedNewBotDefaults(sharedDefaults(value), deps.newBotDefaults.here()));
+    },
+    ...keyed(sharedDefaults, (value) => (value ? [["newBotDefaults", value] as [string, NewBotDefaults]] : []), (_, kept) => kept[0]?.[1] ?? null, byValue),
+  });
+
+  return [vault, logins, connectors, appTokens, newBotDefaults];
 }

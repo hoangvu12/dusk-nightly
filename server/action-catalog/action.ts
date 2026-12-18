@@ -18,6 +18,7 @@ export interface Action {
   asksFirst(input: Record<string, unknown>): boolean;
   personOnly: { doneIn: string } | null;
   otherDevice: boolean;
+  done: string | null;
 }
 
 interface Options {
@@ -27,6 +28,7 @@ interface Options {
   query?: readonly string[];
   body?: "base64-field";
   asksOnlyWhen?: (input: Record<string, unknown>) => boolean;
+  done?: string;
 }
 
 const KEY_TYPED_BY_PERSON = "A key is typed by the person, in Settings, never sent by a bot.";
@@ -52,6 +54,7 @@ export function action(id: string, route: `${Method} /api/${string}`, title: str
     asksFirst: (input) => risk === "approval" && (options.asksOnlyWhen?.(input) ?? true),
     personOnly: options.personOnly ? { doneIn: options.personOnly } : null,
     otherDevice: options.otherDevice ?? false,
+    done: options.done ?? null,
   };
 }
 

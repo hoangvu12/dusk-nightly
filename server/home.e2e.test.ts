@@ -51,6 +51,7 @@ const sidebarOrder = (server: LinkedServer) => api<{ prefs: Record<string, { val
 const appLabels = (server: LinkedServer) => api<{ accounts: Array<{ label: string }> }>(server, "/api/app-tokens").then((answer) => answer.body.accounts.map((account) => account.label));
 const composioMode =(server: LinkedServer) => api(server, "/api/config").then((answer) => answer.body.composio?.mode);
 const threadLimit =(server: LinkedServer) => api(server, "/api/config").then((answer) => answer.body.threads?.maxConcurrentPerBot);
+const newBotComputer = (server: LinkedServer) => api(server, "/api/bot-defaults").then((answer) => answer.body.defaults?.profile?.computer);
 const addLogin = (server: LinkedServer, username: string, password: string) =>
   api(server, "/api/logins", { method: "POST", body: { site: "example.com", username, password, bots: "all" } });
 async function deleteLogin(server: LinkedServer, username: string): Promise<number> {
@@ -125,6 +126,14 @@ describe("Home and shared settings", () => {
     expect(await within(() => mcpServers(laptopC), (names) => names.includes("notes"))).toContain("notes");
     expect(await within(() => sidebarOrder(laptopC), (value) => value === order)).toBe(order);
     expect(await loginNames(serverA)).toEqual(["owner"]);
+  }, 60_000);
+
+  it("starts a new bot on another Device on the New bot defaults set on one", async () => {
+    expect((await api(desktopD, "/api/config", { method: "PATCH", body: { newBotDefaults: { profile: { computer: "off" }, memory: {}, skills: [], routines: [] } } })).status).toBe(200);
+    expect(await within(() => newBotComputer(laptopC), (computer) => computer === "off")).toBe("off");
+    const made = await api<{ bot: { computer?: string } }>(laptopC, "/api/bots", { method: "POST", body: { name: "Porter" } });
+    expect(made.status).toBe(201);
+    expect(made.body.bot.computer).toBe("off");
   }, 60_000);
 
   it("uses a Composio key saved on one Device on every other, never in plain text there, and drops it everywhere when cleared", async () => {

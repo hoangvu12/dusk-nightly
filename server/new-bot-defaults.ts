@@ -5,6 +5,7 @@ import { isModelVariant } from "./contracts.ts";
 import { normalizeCronSchedule } from "../shared/routine-schedule.ts";
 import { parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
 import type { TeamSetupFields } from "../shared/team-setup.ts";
+import type { AppConfig } from "./config.ts";
 
 const strings = (max: number, length: number) => z.array(z.string().max(length)).max(max);
 const clock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
@@ -110,6 +111,20 @@ export const newBotDefaultsSchema = z.object({
   "Bot defaults must fit within 900 KB");
 
 export type NewBotDefaults = z.infer<typeof newBotDefaultsSchema>;
+
+const ONE_COMPUTER_FIELDS: readonly string[] = ["modelSelection", "cwd", "browserProfile"];
+const profileFields = (profile: NewBotDefaults["profile"] | undefined, oneComputer: boolean) =>
+  Object.fromEntries(Object.entries(profile ?? {}).filter(([key]) => ONE_COMPUTER_FIELDS.includes(key) === oneComputer));
+
+export function sharedNewBotDefaults(saved: NewBotDefaults | undefined): NewBotDefaults | null {
+  const shared = newBotDefaultsSchema.parse({ ...saved, profile: profileFields(saved?.profile, false) });
+  return JSON.stringify(shared) === JSON.stringify(newBotDefaultsSchema.parse({})) ? null : shared;
+}
+
+export function withSharedNewBotDefaults(shared: NewBotDefaults | null, here: Pick<AppConfig, "newBotDefaults" | "defaultModelSelection">): NewBotDefaults {
+  const own = { ...(here.defaultModelSelection ? { modelSelection: here.defaultModelSelection } : {}), ...profileFields(here.newBotDefaults?.profile, true) };
+  return newBotDefaultsSchema.parse({ ...shared, profile: { ...shared?.profile, ...own } });
+}
 
 export function botMadeDefaults(saved: NewBotDefaults | undefined): Pick<TeamSetupFields, "computer" | "autoStartVps"> {
   const { computer, autoStartVps } = saved?.profile ?? {};

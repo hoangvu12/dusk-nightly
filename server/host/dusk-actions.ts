@@ -92,7 +92,7 @@ export function createDuskActions(deps: DuskActionsDeps) {
       const answer = await deps.answer(acting.auth, routeCall(action, input.data, device?.id));
       if (answer.status < 200 || answer.status >= 300) return ctx.json(ctx.res, answer.status, { error: `${action.title}: ${errorOf(answer)}` });
       if (writes) deps.decided({ threadId: ctx.threadId, botId: ctx.bot.id, botName: ctx.bot.name, tool: "dusk_action", summary: `${action.title}: ${change.replace(/\n/g, "; ")}`, asked });
-      return ctx.json(ctx.res, 200, { text: `${action.title}: done.\n${answerText(answer)}` });
+      return ctx.json(ctx.res, 200, { text: `${action.title}: done.${action.done ? ` ${action.done}` : ""}\n${answerText(answer)}` });
     },
   };
 }
