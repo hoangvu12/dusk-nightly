@@ -171,7 +171,16 @@ jobs:
           head: ${{ needs.assemble.outputs.head }}
       - name: package (unsigned)
         working-directory: src
-        run: pnpm package:win
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+          const checkedByStatic = 'node scripts/typecheck.mjs && ';
+          if (!pkg.scripts.build.startsWith(checkedByStatic)) throw new Error('Review the Windows build command');
+          pkg.scripts.build = pkg.scripts.build.slice(checkedByStatic.length);
+          writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          NODE
+          pnpm package:win
       - name: start the packaged server
         working-directory: src
         run: |
