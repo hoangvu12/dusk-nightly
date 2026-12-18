@@ -1,0 +1,9 @@
+{
+  "id": "dusk-app",
+  "name": "dusk bot app map",
+  "version": "1.0.0",
+  "description": "Where things are in the dusk bot app: menus, Settings panes, the bot panel, and what differs on desktop, web and phone.",
+  "defaultEnabled": true,
+  "triggerTerms": [],
+  "requiredCapabilities": []
+}
