@@ -309,9 +309,9 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
         },
         { seedMessages: false },
       );
-      startFocused(created.id);
       importedBots.push(created);
       botIds.set(member.key, created.id);
+      startFocused(created.id);
       const playbooks = (agent?.playbooks ?? []).flatMap((key) => {
         const playbook = playbookByKey.get(key);
         return playbook ? [{ ...playbook }] : [];

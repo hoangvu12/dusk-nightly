@@ -738,6 +738,7 @@ describe("agents-proxy MCP surface", () => {
       "background_job",
       "propose_profile",
       "propose_model",
+      "read_skill",
       "skills_list",
       "skill_manage",
       "mcp_server",
@@ -1042,11 +1043,11 @@ describe("agents-proxy MCP surface", () => {
     for (const list of [await rpc("tools/list"), await roomRpc("tools/list")]) {
       const start = list.result.tools.find((tool: { name: string }) => tool.name === "start_thread");
       expect(start.inputSchema.required).toEqual(["title", "message"]);
-      expect(Object.keys(start.inputSchema.properties)).toEqual(["title", "message", "folder", "model_selection"]);
+      expect(Object.keys(start.inputSchema.properties)).toEqual(["title", "message", "folder", "skills", "model_selection"]);
     }
     const start = (await roomRpc("tools/list")).result.tools.find((tool: { name: string }) => tool.name === "start_thread");
     expect(start.description).toContain("Open a thread of your own under this conversation");
-    expect(start.description).toContain("For a teammate, use coordinate_bots instead.");
+    expect(start.description).toContain("For a teammate, use coordinate_bots.");
     expect(start.description).toContain("do not retry it");
     expect(start.description).not.toMatch(/\b(delegate_bot|ask_bot)\b/);
   });
