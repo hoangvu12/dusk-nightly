@@ -1,4 +1,4 @@
-import { request, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders } from "node:http";
+import { request, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { pipeline } from "node:stream";
 import { z } from "zod";
@@ -46,8 +46,10 @@ export function appStreamRequest(method: string, path: string, from: IncomingHtt
   return { [METHOD_HEADER]: method, [PATH_HEADER]: path, ...(from["content-type"] ? { "content-type": from["content-type"] } : {}), ...passedOn(from) };
 }
 
-export function endToEnd(answer: IncomingMessage): OutgoingHttpHeaders {
-  return Object.fromEntries(Object.entries(answer.headers).filter(([name]) => !HOP_BY_HOP.has(name)));
+export function relayAnswer(answer: IncomingMessage, res: ServerResponse): void {
+  if (res.destroyed) return void answer.destroy();
+  res.writeHead(answer.statusCode ?? 502, Object.fromEntries(Object.entries(answer.headers).filter(([name]) => !HOP_BY_HOP.has(name))));
+  pipeline(answer, res, () => {});
 }
 
 function ownStream(own: Loopback): RawHandler {
@@ -60,10 +62,7 @@ function ownStream(own: Loopback): RawHandler {
       return res.end(JSON.stringify({ error: "Send the method and an /api/ path." }));
     }
     const type = req.headers["content-type"];
-    const out = request({ host: "127.0.0.1", port: own.port, path, method, headers: { ...headersFor(own, type), ...passedOn(req.headers) } }, (answer) => {
-      res.writeHead(answer.statusCode ?? 502, endToEnd(answer));
-      pipeline(answer, res, () => {});
-    });
+    const out = request({ host: "127.0.0.1", port: own.port, path, method, headers: { ...headersFor(own, type), ...passedOn(req.headers) } }, (answer) => relayAnswer(answer, res));
     out.on("error", () => {
       if (res.headersSent) return res.destroy();
       res.writeHead(502, { "content-type": "application/json" });

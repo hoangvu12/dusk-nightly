@@ -16694,6 +16694,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
 
     return json(res, 404, { error: `no route: ${method} ${path}` });
   } catch (e) {
+    if (res.headersSent) { console.error(`error after answering ${method} ${path}:`, e); return void res.destroy(); }
     if (isDiskFull(e)) return json(res, 507, { error: "The disk is full, so this could not be saved. Free up some space, then try again.", code: "disk_full" });
     const status = (e as any)?.status ?? 500;
     if ((e as { status?: unknown })?.status === undefined) console.error(`unhandled error on ${method} ${path}:`, e);

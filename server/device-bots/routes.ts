@@ -3,7 +3,7 @@ import type { IncomingMessage } from "node:http";
 import { createReadStream, existsSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
-import { pipeline, Readable } from "node:stream";
+import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 
 import { ATTACHMENTS_DIR, FILE_MIMES, imageMimeOf } from "../attachments.ts";
@@ -18,7 +18,7 @@ import type { SharedListGap } from "../../shared/home.ts";
 import { startHomeIndex, type HomeIndex } from "../home-index/device.ts";
 import { botRow, groupRow, type BotRow, type IndexView, type ListedRow, type OwnRows, type ThreadRow } from "../home-index/rows.ts";
 import type { Store, StoreChange } from "../store.ts";
-import { APP_STREAM, appEvents, appRequest, appStreamRequest, endToEnd, ownRequest, OWN_ONLY_HEADER, RELAYED_FIELD, THREAD_ROUTED_HEADER, type Loopback } from "./serve.ts";
+import { APP_STREAM, appEvents, appRequest, appStreamRequest, ownRequest, OWN_ONLY_HEADER, RELAYED_FIELD, relayAnswer, THREAD_ROUTED_HEADER, type Loopback } from "./serve.ts";
 
 type Wire = Record<string, unknown> & { id: string };
 interface Chat { bots?: Wire[]; groups?: Wire[]; sections?: string[] }
@@ -285,9 +285,9 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
       const sent = raw && message ? await withAttachmentsThere(deviceId, raw) : raw;
       const body = sent ? Readable.from(sent) : hasBody ? req : undefined;
       const answer = await sendStream(deviceId, method, `${url.pathname}${url.search}`, sent ? { ...req.headers, "content-length": String(sent.length) } : req.headers, body);
-      res.writeHead(answer.statusCode ?? 502, endToEnd(answer));
-      pipeline(answer, res, () => {});
+      relayAnswer(answer, res);
     } catch (error) {
+      if (res.headersSent) throw error;
       if (req.destroyed && !req.complete) return void res.destroy();
       const status = Number(Reflect.get(Object(error), "status")) || 502;
       if (status >= 502) heardFrom(deviceId, false);
@@ -400,8 +400,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     for (const entry of answers) if (entry && entry !== found) entry.answer.resume();
     if (!found) return PASS;
     holders.set(name, found.deviceId);
-    res.writeHead(found.answer.statusCode ?? 502, endToEnd(found.answer));
-    pipeline(found.answer, res, () => {});
+    relayAnswer(found.answer, res);
   }
 
   function hostOf(botId: string, threadId: string): string | undefined {

@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import type { OutgoingHttpHeaders } from "node:http";
+import { connect, type TcpNetConnectOpts } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { runControlDusk } from "../scripts/control-dusk.ts";
+import { APP_STREAM, appStreamRequest } from "./device-bots/serve.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 import type { RestartableServer } from "./testing/restartable-server.ts";
@@ -38,6 +41,12 @@ async function newBot(server: RestartableServer, name: string, section?: string)
   const { id } = (await runControlDusk(["new-bot", "--name", name, ...(section ? ["--section", section] : []), "--url", server.url]) as { bot: { id: string } }).bot;
   return { id, threadId: (await bot(server, id))!.threadId };
 }
+async function askThenLeave(to: TcpNetConnectOpts, method: string, path: string, headers: OutgoingHttpHeaders): Promise<void> {
+  const lines = Object.entries({ host: to.host, ...headers }).map(([name, value]) => `${name}: ${value}\r\n`).join("");
+  const socket = connect(to, () => socket.end(`${method} ${path} HTTP/1.1\r\n${lines}\r\n`));
+  await new Promise((resolve) => socket.on("error", () => {}).on("close", resolve).resume());
+}
+
 beforeAll(async () => {
   gates = mkdtempSync(join(tmpdir(), "dusk-device-bots-"));
   release = join(gates, "release");
@@ -138,6 +147,21 @@ describe("one bot list across Devices", () => {
       expect(readFileSync(there).equals(bytes), kind).toBe(true);
     }
   }, 60_000);
+
+  it("keeps desktop-d answering after the app leaves a bot on the other Device while desktop-d is still asking that Device for the bot's computer", async () => {
+    const computer = `/api/bots/${scout.id}/computer`;
+    await askThenLeave({ host: "127.0.0.1", port: desktopD.port }, "GET", computer, {});
+    expect((await api(desktopD, "GET", computer)).status).toBe(200);
+    expect((await api(desktopD, "GET", "/api/health")).status).toBe(200);
+  });
+
+  it("keeps server-a answering after desktop-d drops its link request for the bot's computer before server-a has the answer", async () => {
+    const computer = `/api/bots/${scout.id}/computer`;
+    await askThenLeave({ host: serverA.address, port: linked.linkPort, localAddress: desktopD.address }, "POST", `/link/${APP_STREAM}`,
+      { ...appStreamRequest("GET", computer, {}), "x-dusk-device": desktopD.id, "content-length": "0" });
+    expect((await api(desktopD, "GET", computer)).status).toBe(200);
+    expect((await api(serverA, "GET", "/api/health")).status).toBe(200);
+  });
 
   it("keeps a stopped Device's bots listed as offline, across a restart of desktop-d, and brings them back", async () => {
     const live = await openSse(`${desktopD.url}/api/events`);
