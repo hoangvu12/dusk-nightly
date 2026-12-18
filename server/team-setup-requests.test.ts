@@ -50,7 +50,7 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
   const canPersist = vi.fn((): { ok: true } | { ok: false; status: number; error: string } => ({ ok: true }));
   const created = vi.fn();
   const service = new TeamSetupRequestService({ store, teams: () => teams, maxBots: 100, hasTeamAuthority, botLimit: createBotLimit({ starter: () => plan.starter, bots: () => bots }),
-    canPersist, ownsThread: () => sourceExists, targetBusy, deleteBot, autoApply, validateChange, onBotCreated: created,
+    canPersist, ownsThread: () => sourceExists, targetBusy, deleteBot, autoApply, validateChange, onBotCreated: created, newBotDefaults: () => ({}),
     validateModel: (selection, current) => {
       if (!({ claude: ["sonnet", "opus"], codex: ["gpt-fixture"] }[selection.instanceId]?.includes(selection.model))) return "Model is not in the current catalog";
       return current?.approvalMode === "full" && selection.instanceId !== current.modelSelection.instanceId ? "Existing permissions are incompatible" : null;

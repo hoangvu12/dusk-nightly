@@ -4,6 +4,7 @@ import { EFFORT_LEVELS, MAUS_COLOR_NAMES } from "../shared/wire.ts";
 import { isModelVariant } from "./contracts.ts";
 import { normalizeCronSchedule } from "../shared/routine-schedule.ts";
 import { parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
+import type { TeamSetupFields } from "../shared/team-setup.ts";
 
 const strings = (max: number, length: number) => z.array(z.string().max(length)).max(max);
 const clock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
@@ -109,6 +110,12 @@ export const newBotDefaultsSchema = z.object({
   "Bot defaults must fit within 900 KB");
 
 export type NewBotDefaults = z.infer<typeof newBotDefaultsSchema>;
+
+export function botMadeDefaults(saved: NewBotDefaults | undefined): Pick<TeamSetupFields, "computer" | "autoStartVps"> {
+  const { computer, autoStartVps } = saved?.profile ?? {};
+  return { ...(computer ? { computer } : {}), ...(autoStartVps === undefined ? {} : { autoStartVps }) };
+}
+
 /** The first thing wrong, as one sentence: a field's own message, else which field is not valid. */
 function settingsError(error: z.ZodError): string {
   const issue = error.issues[0];

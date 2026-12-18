@@ -15,7 +15,7 @@ import { loadTeamFile, type DesiredBot, type TeamFile } from "./team-file.ts";
 
 type Rec = Record<string, any>;
 
-function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; config?: Rec } = {}) {
+function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; config?: Rec; defaults?: Rec } = {}) {
   const state = {
     bots: (seed.bots ?? []).map((bot) => ({ busy: false, title: "", description: "", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, ...bot })) as Rec[],
     groups: seed.groups ?? [],
@@ -37,7 +37,7 @@ function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; co
       if (method === "PUT") for (const [name, value] of Object.entries(body as Rec)) state.config[name] = { ...state.config[name], configured: true, ...(value.everyClaudeBot !== undefined ? { everyClaudeBot: value.everyClaudeBot } : {}) };
       return state.config;
     }
-    if (url.pathname === "/api/bot-defaults") return { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } };
+    if (url.pathname === "/api/bot-defaults") return { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, defaults: seed.defaults ?? { profile: {}, memory: {}, skills: [], routines: [] } };
     if (url.pathname === "/api/instances") return { instances: [{ instanceId: "claude", driverKind: "claudeAgent", snapshot: { state: "available" }, models: { default: "claude-sonnet-5", options: [{ id: "claude-sonnet-5" }, { id: "claude-haiku-5" }] } }] };
     if (url.pathname === "/api/sidebar-sections") {
       if (method === "POST") state.sections.push(body.name);
@@ -50,7 +50,7 @@ function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; co
     }
     if (url.pathname === "/api/bots" && method === "GET") return { bots: state.bots, groups: state.groups };
     if (url.pathname === "/api/bots" && method === "POST") {
-      const bot = { id: `bot-${++ids}`, busy: false, name: body.name, title: body.title ?? "", description: body.description ?? "",
+      const bot = { ...body.settings, id: `bot-${++ids}`, busy: false, name: body.name, title: body.title ?? "", description: body.description ?? "",
         ...(body.section ? { section: body.section } : {}), modelSelection: body.modelSelection ?? { instanceId: "claude", model: "claude-sonnet-5" } };
       state.bots.push(bot);
       return { bot };
@@ -134,6 +134,12 @@ describe("team apply", () => {
     const second = await reconcile(client, file(), options());
     expect(second).toMatchObject({ lines: [], created: 0, changed: 0, deleted: 0, writes: 0 });
     expect(writes).toEqual([]);
+  });
+
+  it("starts a bot the file gives no computer on the person's New bot default", async () => {
+    const { client, state } = workspace({ defaults: { profile: { computer: "off", autoStartVps: false }, memory: {}, skills: [], routines: [] } });
+    await reconcile(client, file({ bots: [{ ...lead, computer: undefined }, priya] }), options());
+    expect(state.bots.find((bot) => bot.name === "Room Lead")).toMatchObject({ computer: "off", autoStartVps: false });
   });
 
   it("changes only what differs, with the words for it", async () => {

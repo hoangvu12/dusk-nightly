@@ -1,5 +1,5 @@
 import type { StoredBodyId } from "./bot-body.ts";
-import type { MausColor, ModelSelection } from "./wire.ts";
+import type { MausColor, ModelSelection, Surface } from "./wire.ts";
 
 export interface TeamSetupFields {
   name?: string;
@@ -13,6 +13,9 @@ export interface TeamSetupFields {
   mascotBody?: StoredBodyId | null;
   /** Create only: the MCP servers its role needs; every other starts off for it. */
   mcpServers?: string[];
+  /** Create only: where the new bot works, from the person's New bot defaults; never chosen by a bot. */
+  computer?: Surface | "off";
+  autoStartVps?: boolean;
   section?: string;
   modelSelection?: ModelSelection;
   chiefOfStaff?: boolean;
