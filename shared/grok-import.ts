@@ -114,7 +114,7 @@ const first = (...values: unknown[]) => values.map(str).find(Boolean) ?? "";
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const strings = (value: unknown) => list(value).map((item) => (isRecord(item) ? first(item.text, item.content, item.name) : str(item))).filter(Boolean);
 /** One line of plain text: control and separator characters become spaces (a scan, as in bot-profile.ts). */
-function oneLine(value: string): string {
+export function oneLine(value: string): string {
   let out = "";
   for (const ch of value) {
     const code = ch.charCodeAt(0);
@@ -122,7 +122,7 @@ function oneLine(value: string): string {
   }
   return out.replace(/\s+/g, " ").trim();
 }
-const clip = (value: string, max: number) => (value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`);
+export const clip = (value: string, max: number) => (value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`);
 
 const CREDENTIAL_KEY = /(?:^|_)(?:api_?key|apikey|token|secret|passwd|passphrase|credentials?|auth|authorization|bearer|cookies?|private_?key|access_?key|session_?(?:id|key|token))(?:_|$)|key$/i;
 /** Named value slots of an app: their values are never read, so their names are listed rather than refused. */
@@ -332,7 +332,7 @@ export function parseGrokExport(text: string): GrokBot[] {
 const slug = (value: string, max: number) =>
   value.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, max).replace(/-+$/, "");
 
-function uniqueSlug(value: string, fallback: string, taken: Set<string>, max = 64): string {
+export function uniqueSlug(value: string, fallback: string, taken: Set<string>, max = 64): string {
   const base = slug(value, max - 3) || fallback;
   let candidate = base;
   for (let n = 2; taken.has(candidate); n += 1) candidate = `${base}-${n}`;

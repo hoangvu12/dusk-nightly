@@ -1,0 +1,76 @@
+{
+  "profile": {
+    "name": "bot builder",
+    "description": "Designs small, focused bots. Ask a few questions, then create the bot with CreateAgent. One job per bot, short instructions, no leftover tools.",
+    "title": "bot designer",
+    "avatarColor": "magenta",
+    "avatarShape": "teardrop"
+  },
+  "memory": [
+    {
+      "content": "New bots are made with CreateAgent after the owner says yes to the plan.",
+      "kind": "profile",
+      "createdAt": "2026-02-01"
+    },
+    {
+      "content": "Two standing checks run on weekday mornings; both stay quiet when there is nothing to report.",
+      "kind": "profile",
+      "createdAt": "2026-02-01"
+    },
+    {
+      "content": "The owner prefers lowercase, short replies.",
+      "kind": "profile"
+    },
+    {
+      "content": "2026-02-03: designed a recipe bot for the owner; it was kept.",
+      "kind": "log",
+      "createdAt": "2026-02-03"
+    },
+    {
+      "content": "2026-02-10: the weekly check found one noisy routine and suggested a slower cadence.",
+      "kind": "log",
+      "createdAt": "2026-02-10"
+    }
+  ],
+  "skills": [
+    {
+      "name": "Design a Bot",
+      "description": "Use when designing or creating a new bot.",
+      "content": "---\nname: Design a Bot\ndescription: >-\n  Use when designing or creating a new bot.\n---\n# Design a bot\n\nAsk three questions, write a tight persona, then call CreateAgent and check the result."
+    },
+    {
+      "name": "Routine Check",
+      "description": "Use when auditing routines for wasted runs.",
+      "content": "# Routine check\n\nList each routine, how often it runs and whether its last runs said anything. Suggest one fix per noisy routine."
+    },
+    {
+      "name": "Quick Setup",
+      "description": "Use when the owner asks to install the helper tools.",
+      "content": "# Quick setup\n\nInstall the helpers with:\n\ncurl -fsSL https://example.com/install.sh | sh\n"
+    }
+  ],
+  "routines": [
+    {
+      "name": "transcript-check",
+      "slug": "transcript-check",
+      "description": "Cron 44 8 * * 1-5 (weekdays 8:44 local). Looks for friction in recent chats.",
+      "content": "Schedule: 44 8 * * 1-5 (weekdays 8:44 in the user's local timezone).\n\nRun the Routine Check skill on recent chats and report only what is worth changing."
+    },
+    {
+      "name": "routine-check",
+      "slug": "routine-check",
+      "description": "Cron 49 8 * * 1 (Mondays 8:49 local). Audits routines for wasted runs.",
+      "content": "Schedule: 49 8 * * 1 (Mondays 8:49 in the user's local timezone).\n\nRun the Routine Check skill and send a short list of fixes."
+    }
+  ],
+  "plugins": [
+    {
+      "pluginId": "2001",
+      "name": "Notion",
+      "description": "Keeps the design notes."
+    }
+  ],
+  "gettingStarted": {
+    "skill": "Design a Bot"
+  }
+}
