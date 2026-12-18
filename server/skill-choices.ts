@@ -1,8 +1,8 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 
-import { writeFileAtomic } from "./atomic.ts";
+import { readSavedStateOrEmpty, writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 
 const choicesPath = (botId: string) => join(DATA_DIR, "skill-state", botId, "imported-skills.json");
@@ -11,11 +11,7 @@ const choicesSchema = z.object({ off: z.array(z.string()), on: z.record(z.string
 export type SkillChoices = z.infer<typeof choicesSchema>;
 
 export function readSkillChoices(botId: string): SkillChoices {
-  try {
-    const parsed = choicesSchema.safeParse(JSON.parse(readFileSync(choicesPath(botId), "utf8")));
-    if (parsed.success) return parsed.data;
-  } catch {}
-  return { off: [], on: {} };
+  return readSavedStateOrEmpty(choicesPath(botId), choicesSchema, { off: [], on: {} });
 }
 
 export function writeSkillChoices(botId: string, choices: SkillChoices): void {

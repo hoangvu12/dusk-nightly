@@ -1,9 +1,9 @@
-import { readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { join } from "node:path";
+import { z } from "zod";
 
 import type { WireComputer } from "../../shared/computers.ts";
-import { writeFileAtomicIfChanged } from "../atomic.ts";
+import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import { PASS } from "../routes/table.ts";
 
@@ -23,10 +23,7 @@ export interface ComputerChoiceContext {
 export function createComputerChoice(deps: { dataDir: string; computers(): WireComputer[] }) {
   const file = join(deps.dataDir, "thread-computers.json");
   const key = (botId: string, threadId: string) => `${botId} ${threadId}`;
-  const load = (): Record<string, string> => {
-    try { return JSON.parse(readFileSync(file, "utf8")) as Record<string, string>; }
-    catch { return {}; }
-  };
+  const load = () => readSavedStateOrEmpty(file, z.record(z.string(), z.string()), {});
   const chosen = (botId: string, threadId: string) => {
     const id = load()[key(botId, threadId)];
     return id === undefined ? undefined : deps.computers().find((computer) => computer.id === id);

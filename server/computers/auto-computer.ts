@@ -1,14 +1,15 @@
-import { readFileSync } from "node:fs";
+import { z } from "zod";
 
 import type { WireComputer } from "../../shared/computers.ts";
-import { writeFileAtomicIfChanged } from "../atomic.ts";
+import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
 import { desktopCapacity } from "../vps-capacity.ts";
 import { defaultRunner, VPS_ENVIRONMENT_LABEL, vpsContainerName, vpsDockerArgs } from "../vps-computer.ts";
 import { VPS_MANAGED_LABEL } from "../vps-managed-names.ts";
 
 export type BoxTrouble = "unreachable" | "cooldown" | "full";
 export type Trouble = BoxTrouble | "e2bUnusable";
-export interface AutoChoice { computerId: string; kind: "ssh" | "e2b" }
+const autoChoices = z.record(z.string(), z.object({ computerId: z.string(), kind: z.enum(["ssh", "e2b"]) }));
+export type AutoChoice = z.infer<typeof autoChoices>[string];
 
 export interface AutoComputerDeps {
   file: string;
@@ -21,10 +22,7 @@ export interface AutoComputerDeps {
 }
 
 export function createAutoComputer(deps: AutoComputerDeps) {
-  const choices = new Map<string, AutoChoice>(Object.entries((() => {
-    try { return JSON.parse(readFileSync(deps.file, "utf8")) as Record<string, AutoChoice>; }
-    catch { return {}; }
-  })()));
+  const choices = new Map(Object.entries(readSavedStateOrEmpty(deps.file, autoChoices, {})));
   const save = () => writeFileAtomicIfChanged(deps.file, `${JSON.stringify(Object.fromEntries(choices), null, 2)}\n`);
 
   const keep = (botId: string, choice: AutoChoice): void => {
