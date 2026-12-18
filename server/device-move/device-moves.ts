@@ -1,3 +1,4 @@
+import { runsOn } from "../bot-moves.ts";
 import type { DeviceLink } from "../device-link/link.ts";
 import type { Store } from "../store.ts";
 import { startReceiving, type ReceiveDeps } from "./receive.ts";
@@ -13,7 +14,6 @@ export function createDeviceMoves(deps: Omit<SendDeps, "link"> & Omit<ReceiveDep
 export function botRunsHere(store: Pick<Store, "ownBot">, deviceId: string): (botId: string) => boolean {
   return (botId) => {
     const bot = store.ownBot(botId);
-    if (!bot) return false;
-    return bot.movedTo?.state !== "moved" && bot.movedTo?.team.id !== deviceId;
+    return Boolean(bot && runsOn(bot, deviceId));
   };
 }

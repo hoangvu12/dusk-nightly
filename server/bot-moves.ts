@@ -37,6 +37,9 @@ export function assertBotHere(bot: Pick<BotRecord, "name" | "movedTo"> | null | 
   if (said) throw Object.assign(new Error(said), { status: 409, code: "moved" });
 }
 
+export const runsOn = (bot: Pick<BotRecord, "movedTo">, deviceId: string): boolean =>
+  bot.movedTo?.state !== "moved" && bot.movedTo?.team.id !== deviceId;
+
 export function createBotMoves(deps: BotMovesDeps) {
   const now = deps.now ?? Date.now;
   const automations = (botId: string) => [

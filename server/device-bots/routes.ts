@@ -8,6 +8,7 @@ import { text } from "node:stream/consumers";
 
 import { ATTACHMENTS_DIR, FILE_MIMES, imageMimeOf } from "../attachments.ts";
 import { onJsonBody } from "../harness/http.ts";
+import { runsOn } from "../bot-moves.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
 import { PASS, type RouteContext, type RouteHandler } from "../routes/table.ts";
 import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
@@ -17,7 +18,7 @@ import { ON_DEVICE_PARAM, UPLOAD_THREAD_PARAM } from "../../shared/device-link.t
 import type { SharedListGap } from "../../shared/home.ts";
 import { startHomeIndex, type HomeIndex } from "../home-index/device.ts";
 import { botRow, groupRow, type BotRow, type IndexView, type ListedRow, type OwnRows, type ThreadRow } from "../home-index/rows.ts";
-import type { Store, StoreChange } from "../store.ts";
+import type { BotRecord, Store, StoreChange } from "../store.ts";
 import { APP_STREAM, appEvents, appRequest, appStreamRequest, ownRequest, OWN_ONLY_HEADER, RELAYED_FIELD, relayAnswer, THREAD_ROUTED_HEADER, type Loopback } from "./serve.ts";
 
 type Wire = Record<string, unknown> & { id: string };
@@ -190,8 +191,8 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     const kind = String(payload.kind);
     if (!RELAYED_KINDS.has(kind) || listGap()) return;
     if (kind === "bot") {
-      const bot = payload.bot as Wire;
-      if (here(bot.id)) return;
+      const bot = payload.bot as Wire & Pick<BotRecord, "movedTo">;
+      if (here(bot.id) || !runsOn(bot, deviceId)) return;
       owners.bots.set(bot.id, deviceId);
       for (const id of threadIds(bot)) { owners.threads.set(id, deviceId); threadBots.set(id, bot.id); }
       broadcast({ ...payload, bot: { ...elsewhere(bot, deviceId), chiefOfStaff: undefined, deviceOffline: false }, [RELAYED_FIELD]: deviceId });

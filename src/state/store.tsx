@@ -1253,7 +1253,7 @@ export function reducer(state: AppState, action: Action): AppState {
         awaitingThreadSnapshot: switchedThread || b.awaitingThreadSnapshot,
         // Complete frames omit cleared optional fields; copy them so the spread cannot keep stale values.
         ...clearableSettings(action.bot, b),
-        section: action.bot.section,
+        section: action.bot.section, movedTo: action.bot.movedTo,
         tasks: action.bot.tasks ? mergeTaskStamps(b.tasks, action.bot.fromIndex ? withTaskSettings(b.tasks, action.bot.tasks) : action.bot.tasks) : b.tasks,
         // Old approvals must never be sent to the replacement thread while its transcript loads.
         messages: switchedThread ? [] : b.messages,

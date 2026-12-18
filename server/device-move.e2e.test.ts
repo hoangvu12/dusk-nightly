@@ -8,6 +8,7 @@ import type { DevicesView } from "../shared/device-link.ts";
 import { OWN_ONLY_HEADER } from "./device-bots/serve.ts";
 import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
 import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { openSse } from "./testing/sse.ts";
 
 const turns = mkdtempSync(join(tmpdir(), "dusk-device-move-"));
 const TOOL_CALLS_END_ONCE_THIS_EXISTS = join(turns, "release");
@@ -16,6 +17,7 @@ const ENGINE = { FAKE_CLAUDE_TOOL_CALLS: JSON.stringify([{ name: "Bash", input: 
 let linked: LinkedServers;
 let laptopC: LinkedServer;
 let desktopF: LinkedServer;
+let watcher: LinkedServer;
 
 const OWN_ONLY = { [OWN_ONLY_HEADER]: "1" };
 
@@ -59,8 +61,8 @@ async function busyBot(name: string, fileBytes: number, routineAt: number) {
 beforeAll(async () => {
   writeFileSync(TOOL_CALLS_END_ONCE_THIS_EXISTS, "");
   Object.assign(process.env, ENGINE);
-  linked = await launchLinkedServers(["laptop-c", "desktop-f"]);
-  [laptopC, desktopF] = linked.servers as [LinkedServer, LinkedServer];
+  linked = await launchLinkedServers(["laptop-c", "desktop-f", "desktop-e"]);
+  [laptopC, desktopF, watcher] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
 }, 120_000);
 
 afterAll(async () => {
@@ -104,6 +106,21 @@ describe("moving a bot to another device", () => {
     expect(ran.runs.filter((run) => run.routineId === bot.routine.id).map((run) => run.status)).toContain("completed");
     expect((await routinesOn(laptopC)).runs.some((run) => run.routineId === bot.routine.id)).toBe(false);
   }, 240_000);
+
+  it("keeps the bot shown on a third device, which never hears it was moved away or hidden", async () => {
+    const bot = (await api(laptopC, "POST", "/api/bots", { name: "Scout" })).body.bot as { id: string };
+    await until(10_000, () => botsOn(watcher, bot.id), (shown) => shown.length === 1);
+    const live = await openSse(`${watcher.url}/api/events`);
+    try {
+      expect((await api(laptopC, "POST", `/api/device-moves/${bot.id}`, { deviceId: desktopF.id })).status).toBe(202);
+      expect(await until(60_000, () => move(bot.id), (view) => view?.state !== "moving")).toEqual({ state: "moved", device: { id: desktopF.id, name: "desktop-f" } });
+      const later = (await api(laptopC, "POST", "/api/bots", { name: "Later" })).body.bot as { id: string };
+      await live.until((frame) => frame.kind === "bot" && frame.bot?.id === later.id && !frame.bot.fromIndex, 20_000);
+      expect(live.frames.filter((frame) => frame.kind === "bot" && frame.bot?.id === bot.id && (frame.bot.hidden || frame.bot.movedTo?.state === "moved"))).toEqual([]);
+    } finally {
+      live.close();
+    }
+  }, 120_000);
 
   it("leaves the bot working where it was, with everything it had, when the other device stops mid-move", async () => {
     const bot = await busyBot("Wren", 1_500_000, Date.now() + 3_600_000);
