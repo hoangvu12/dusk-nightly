@@ -156,7 +156,7 @@ describe("moving a bot to another device", () => {
 
     const handed = await api(laptopC, "POST", "/api/internal/coordinate-bots", { botIds: [bot.id], message: "Count the shelves 3b8e." }, asLead);
     expect(handed.status, JSON.stringify(handed.body)).toBe(200);
-    expect(handed.body.receipts).toEqual([expect.objectContaining({ botId: bot.id, outcome: "queued", detail: expect.stringContaining("on desktopF") })]);
+    expect(handed.body.receipts).toEqual([expect.objectContaining({ botId: bot.id, outcome: "started", detail: expect.stringContaining("on desktopF; Heron starts it there now") })]);
   }, 120_000);
 
   it("leaves the bot working where it was, with everything it had, when the other device stops mid-move", async () => {

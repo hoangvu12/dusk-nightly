@@ -191,7 +191,7 @@ it("R3 a consultation reaches a teammate without waiting, and the asker is woken
   expect(Date.now() - started).toBeLessThan(5_000);
   expect(asked.body.deprecation).toBeUndefined();
   expect(asked.body.text).toBeUndefined();
-  expect(asked.body.receipts[0]).toMatchObject({ botId: f.peer.id, outcome: "queued" });
+  expect(asked.body.receipts[0]).toMatchObject({ botId: f.peer.id, outcome: "started" });
   await expect.poll(() => f.children().length, { timeout: 15_000 }).toBe(1);
   expect(f.children()[0]).toMatchObject({ mode: "consult", reply: "resume", text: question, botId: f.peer.id });
 
@@ -265,7 +265,7 @@ it("R4 a one-way notice opens a notify child in the peer's own chat and never re
   expect(sent.body.deprecation).toBeUndefined();
   expect(sent.body.message).toContain("Nothing comes back");
   const receipt = sent.body.receipts[0];
-  expect(receipt).toMatchObject({ botId: f.peer.id, outcome: "queued" });
+  expect(receipt).toMatchObject({ botId: f.peer.id, outcome: "started" });
   expect(receipt.threadId).toEqual(expect.any(String));
   // one chat per bot: even thread "new" lands in the peer's own chat
   expect(receipt.threadId).toBe(f.peer.activeTaskId);
@@ -297,7 +297,7 @@ it("R5 an external runtime delegates, long-polls assignment_status for the settl
   expect(handed.body.rootId).toEqual(expect.any(String));
   expect(handed.body.message).toContain("assignment_status");
   const requestId = handed.body.receipts[0].requestId;
-  expect(handed.body.receipts[0]).toMatchObject({ botId: f.peer.id, outcome: "queued" });
+  expect(handed.body.receipts[0]).toMatchObject({ botId: f.peer.id, outcome: "started" });
   await expect.poll(() => f.roots().length, { timeout: 15_000 }).toBe(1);
   expect(f.roots()[0]).toMatchObject({ id: handed.body.rootId, threadId: gateway.threadId, botId: gateway.id, reply: "poll" });
   expect(f.raw(handed.body.rootId)).toMatchObject({ requester: { kind: "external_runtime", runId: expect.stringContaining(gateway.id) },

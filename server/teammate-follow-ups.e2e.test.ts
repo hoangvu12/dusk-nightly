@@ -219,7 +219,7 @@ it("F2 keeps Clive's two briefs and his follow-up in Mira's one chat, opens no t
   expect(f.turn("MA2").threadId, "the follow-up ran in the thread Clive named").toBe(threadA);
   expect((await f.tasks(f.mira.id)).length, "no thread was opened for it").toBe(before);
   const [sent] = f.replies("C-MORE");
-  expect(sent.receipts).toEqual([expect.objectContaining({ outcome: "queued", threadId: threadA })]);
+  expect(sent.receipts).toEqual([expect.objectContaining({ outcome: "started", threadId: threadA })]);
   expect(f.read("C2")).toContain("F2-A-MORE-RESULT: chart added to report A.");
 }), hostTimeout(90_000));
 
@@ -236,7 +236,8 @@ it("F4 keeps a second assignment Clive hands Mira in the same turn its own job, 
     await f.say(f.clive.id, f.job, "F4-JOB: have Mira export the invoices and the receipts.");
     await expect.poll(() => f.keys(f.clive.id), { timeout: 30_000 }).toEqual(["C0"]);
     expect(existsSync(f.ready("mira")), "the first was running when the second was sent").toBe(true);
-    expect(f.replies("C0").map((sent: any) => sent.receipts[0].outcome)).toEqual(["queued", "queued"]);
+    expect(f.replies("C0").map((sent: any) => [sent.receipts[0].outcome, sent.receipts[0].detail])).toEqual([["started", expect.stringMatching(/; Mira started it now$/)],
+      ["queued", expect.stringMatching(/; waiting for an earlier turn in that thread to finish$/)]]);
     expect(f.children().map((row: any) => [row.brief, row.status])).toEqual([["F4-A-BRIEF: export the invoices.", "running"], ["F4-B-BRIEF: export the receipts.", "queued"]]);
     f.open("mira");
     await expect.poll(() => f.allDone() && f.children().every((row: any) => row.status === "completed"), { timeout: 30_000 }).toBe(true);
@@ -369,6 +370,6 @@ it("F3 sends work Clive names for Mira's own chat to that one chat as one job", 
     { arguments: { bot_ids: [f.mira.id], message: "F3-BRIEF: look at this.", thread: f.mira.activeTaskId } }], reply: "C0: sent." });
   await f.say(f.clive.id, f.job, "F3-JOB: have Mira look at this in her own chat.");
   await expect.poll(() => f.keys(f.clive.id), { timeout: 30_000 }).toEqual(["C0"]);
-  expect(f.replies("C0")).toEqual([expect.objectContaining({ receipts: [expect.objectContaining({ outcome: "queued", threadId: f.mira.activeTaskId })] })]);
+  expect(f.replies("C0")).toEqual([expect.objectContaining({ receipts: [expect.objectContaining({ outcome: "started", threadId: f.mira.activeTaskId })] })]);
   expect(f.children()).toHaveLength(1);
 }), hostTimeout(60_000));

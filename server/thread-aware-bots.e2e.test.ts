@@ -455,7 +455,7 @@ describe("coordinate_bots on a teammate", () => {
       const opened = await api("POST", "/api/internal/threads", { toBotId: near.id, title: "Job", message: "go" }, token);
       expect(opened.status, JSON.stringify(opened.body)).toBe(200);
       expect(opened.body.deprecation).toBeUndefined();
-      expect(opened.body.receipts).toEqual([expect.objectContaining({ botId: near.id, outcome: "queued", threadId: expect.any(String) })]);
+      expect(opened.body.receipts).toEqual([expect.objectContaining({ botId: near.id, outcome: "started", threadId: expect.any(String) })]);
       const job = opened.body.receipts[0].threadId as string;
       expect(job).toBe(near.threadId);
       expect((await botState(near.id)).tasks).toHaveLength(1);
