@@ -35,6 +35,11 @@ describe("a failed reply's row", () => {
     expect(lines[0]).toContain("[email]");
   });
 
+  it("keeps a key the provider's words carry out of the row every app reads", () => {
+    const tool = failedTurnRow("401 Unauthorized: invalid x-api-key sk-ant-api03-abcdefghijklmnopqrstuvwx (Authorization: Bearer abcdef123456ghijkl)", {}, () => {});
+    expect(failedTurnCause(tool.name)).toBe("401 Unauthorized: invalid x-api-key «redacted 37 chars» (Authorization: Bearer «redacted 18 chars»)");
+  });
+
   it("carries Google's verify page in its own field, and never logs a link's query", () => {
     const lines: string[] = [];
     const cause = `Please verify your account: https://accounts.google.com/signin/continue?sarp=1&authuser=ada%40example.test ${"x".repeat(700)}`;

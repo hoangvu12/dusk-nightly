@@ -5,6 +5,7 @@
 import { plainComputerFailure } from "./computer-unreachable.ts";
 import type { PlaceRow } from "./place-view.ts";
 import { shortenHomePaths } from "./raw-detail.ts";
+import { redactSecretsInText } from "./redact.ts";
 
 const MARKER = "error:";
 
@@ -98,7 +99,7 @@ export function failedTurnTool(
   cause: string,
   flags: { setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; place?: PlaceRow; limitResetsAt?: number; partial?: boolean; owned?: boolean; reason?: FailedReplyReason; blocker?: BrowserBlocker; errorRef?: string; verifyUrl?: string } = {},
 ): FailedTurnTool {
-  const clean = shortenHomePaths(plainComputerFailure(withoutEchoedPrompt(cause)));
+  const clean = shortenHomePaths(plainComputerFailure(redactSecretsInText(withoutEchoedPrompt(cause))));
   const words = clean.length > FAILED_TURN_MAX_CHARS ? `${clean.slice(0, FAILED_TURN_MAX_CHARS - 1)}…` : clean;
   return {
     name: `${MARKER} ${words}`,
