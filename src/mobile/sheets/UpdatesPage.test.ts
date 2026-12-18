@@ -5,7 +5,7 @@ import { phoneAppRow, serverRow } from "./UpdatesPage";
 
 beforeAll(() => setLocale("en"));
 const feed = (android?: object) => parseLatestFeed({ v: 1, version: "0.2.31", ...(android ? { android } : {}) });
-const apk = "https://github.com/DuskBotAI/duskbot-releases/releases/download/v0.2.31/DuskBot.apk";
+const apk = "https://github.com/hoangvu12/dusk-nightly/releases/download/v1.2.12/DuskBot-Nightly-1.2.12.apk";
 
 describe("this phone's row", () => {
   it("on Android, offers the newer APK when one is out", () => {

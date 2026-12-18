@@ -1,10 +1,11 @@
 // What each release changed (apps/site/public/landing/releases/changelog.json, written at release time) and the parts of
 // latest.json the apps read to say a newer version exists. Both files are optional: a missing or odd one reads as empty.
 
+import { compareVersions, RELEASE_VERSION } from "./update-guard.ts";
+
 export const CHANGELOG_URL = "https://dusk.bot/releases/changelog.json";
-export const LATEST_URL = "https://dusk.bot/releases/latest.json";
-/** always the newest APK: every release carries it forward */
-export const LATEST_APK_URL = "https://github.com/DuskBotAI/duskbot-releases/releases/latest/download/DuskBot.apk";
+export const RELEASES_PAGE = "https://github.com/hoangvu12/dusk-nightly/releases";
+export const LATEST_URL = `${RELEASES_PAGE}/download/feed/latest.json`;
 
 export type ReleaseArea = "desktop" | "phone" | "server" | "cli" | "all";
 /** which heading a change sits under in the apps' What's new; a release with none set is one plain list */
@@ -90,8 +91,8 @@ export function parseLatestFeed(body: unknown): LatestFeed {
   const raw = body as { version?: unknown; android?: { version?: unknown; code?: unknown; url?: unknown } } | null;
   const version = typeof raw?.version === "string" && VERSION.test(raw.version) ? raw.version : null;
   const android = raw?.android;
-  const androidVersion = typeof android?.version === "string" && VERSION.test(android.version) ? android.version : null;
-  const url = typeof android?.url === "string" && /^https:\/\/(github\.com\/DuskBotAI\/|dusk\.bot\/)/.test(android.url) ? android.url : LATEST_APK_URL;
+  const androidVersion = typeof android?.version === "string" && RELEASE_VERSION.test(android.version) ? android.version : null;
+  const url = typeof android?.url === "string" && android.url.startsWith(`${RELEASES_PAGE}/`) ? android.url : RELEASES_PAGE;
   return { version, android: androidVersion ? { version: androidVersion, code: count(android?.code) ?? null, url } : null };
 }
 
@@ -99,5 +100,5 @@ export function parseLatestFeed(body: unknown): LatestFeed {
 export function apkBehind(feed: LatestFeed, own: { version: string; build?: number | null }): boolean {
   if (!feed.android) return false;
   if (feed.android.code !== null && own.build) return feed.android.code > own.build;
-  return compareRelease(feed.android.version, own.version) > 0 && VERSION.test(own.version);
+  return RELEASE_VERSION.test(own.version) && compareVersions(feed.android.version, own.version) > 0;
 }

@@ -72,7 +72,7 @@ it("opens Android's link page with the APK download beside the same qr", async (
   expect(steps.querySelectorAll(":scope > li")).toHaveLength(2);
   expect(steps.textContent).toContain("Get the dusk bot app");
   const apk = steps.querySelector("[data-phone-apk]")!;
-  expect(apk.getAttribute("href")).toBe("https://dusk.bot/download#android");
+  expect(apk.getAttribute("href")).toBe("https://github.com/hoangvu12/dusk-nightly/releases");
   expect(apk.textContent).toBe("Download");
   expect(apk.getAttribute("aria-label")).toBe("Download dusk bot for Android");
   expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("https://dusk.bot/m/pair#m=offer1&c=ABCDEFGH0001");

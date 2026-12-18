@@ -1,13 +1,13 @@
 // whether the server this phone talks to needs a newer phone app (shared/server-api.ts phoneTooOld), and where to get one.
 // a server older than the phone needs is never the person's job: a VPS or dusk cloud server updates itself.
 import { useEffect, useState } from "react";
+import { RELEASES_PAGE } from "../../../shared/release-notes";
 import { MIN_SERVER_API_LEVEL, phoneTooOld, serverApiLevel } from "../../../shared/server-api";
 import type { MobilePlatform } from "../platform";
 
 /** the App Store's numeric id for the iPhone app (apps/site/releases.json "ios") */
 export const IOS_APP_STORE_ID: string | null = "6834725640";
-/** the Android app is a signed APK on dusk.bot's download page, not on Google Play */
-export const ANDROID_APP_URL = "https://dusk.bot/download#android";
+export const ANDROID_APP_URL = RELEASES_PAGE;
 
 export function storeUrl(kind: MobilePlatform["kind"], iosId: string | null = IOS_APP_STORE_ID): string {
   if (kind === "android") return ANDROID_APP_URL;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LATEST_APK_URL, apkBehind, parseChangelog, parseLatestFeed, releasesBetween, releasesFor } from "./release-notes";
+import { RELEASES_PAGE, apkBehind, parseChangelog, parseLatestFeed, releasesBetween, releasesFor } from "./release-notes";
 
 const body = {
   v: 1,
@@ -52,10 +52,20 @@ describe("latest.json for Android", () => {
     expect(apkBehind(parseLatestFeed(null), { version: "1.2.9" })).toBe(false);
   });
 
-  it("links only dusk bot's own downloads", () => {
-    expect(feed({ version: "1.2.12", code: 13, url: "https://github.com/DuskBotAI/duskbot-releases/releases/download/v0.2.31/DuskBot.apk" }).android)
-      .toEqual({ version: "1.2.12", code: 13, url: "https://github.com/DuskBotAI/duskbot-releases/releases/download/v0.2.31/DuskBot.apk" });
-    expect(feed({ version: "1.2.12", url: "https://evil.example/DuskBot.apk" }).android).toEqual({ version: "1.2.12", code: null, url: LATEST_APK_URL });
+  it("links only our own downloads, and our releases page for any other", () => {
+    const ours = "https://github.com/hoangvu12/dusk-nightly/releases/download/v0.2.48-nightly.202612190204/DuskBot-Nightly-0.2.48-nightly.202612190204.apk";
+    expect(feed({ version: "0.2.48-nightly.202612190204", code: 507004, url: ours }).android)
+      .toEqual({ version: "0.2.48-nightly.202612190204", code: 507004, url: ours });
+    for (const url of ["https://github.com/DuskBotAI/duskbot-releases/releases/download/v0.2.31/DuskBot.apk", "https://dusk.bot/download", "https://evil.example/DuskBot.apk"]) {
+      expect(feed({ version: "1.2.12", url }).android?.url, url).toBe(RELEASES_PAGE);
+    }
+  });
+
+  it("knows a newer nightly from this one", () => {
+    const newer = feed({ version: "0.2.48-nightly.202612190204", code: 507004 });
+    expect(apkBehind(newer, { version: "0.2.48-nightly.202612180204" })).toBe(true);
+    expect(apkBehind(newer, { version: "0.2.48-nightly.202612190204" })).toBe(false);
+    expect(apkBehind(newer, { version: "0.2.49-nightly.202612010000" })).toBe(false);
   });
 
   it("compares the build number when both say one, else the version", () => {
