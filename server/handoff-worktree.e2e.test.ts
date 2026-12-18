@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -8,7 +8,9 @@ import { launchVerificationServer, runControlDusk } from "../scripts/control-dus
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
 
 it("with isolation worktree, a teammate works in a new git worktree from the asker's commit, named in the receipt and in assignment_status", async () => {
-  const session = await launchVerificationServer(process.env, undefined, undefined, undefined, { scripted: true });
+  const gitBin = mkdtempSync(join(tmpdir(), "dusk-git-bin-"));
+  symlinkSync(execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(), join(gitBin, "git"));
+  const session = await launchVerificationServer({ ...process.env, DUSK_EXTRA_PATH: gitBin }, undefined, undefined, undefined, { scripted: true });
   const { url, dataDir } = session.info;
   const cli = (...args: string[]) => runControlDusk([...args, "--url", url]) as Promise<any>;
   const api = async (method: string, path: string, body?: unknown) => {
@@ -76,5 +78,6 @@ it("with isolation worktree, a teammate works in a new git worktree from the ask
     await session.close();
     rmSync(site, { recursive: true, force: true });
     rmSync(plain, { recursive: true, force: true });
+    rmSync(gitBin, { recursive: true, force: true });
   }
 }, 150_000);

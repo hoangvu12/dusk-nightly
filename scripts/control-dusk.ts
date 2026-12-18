@@ -143,6 +143,7 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
     const normalized = key.toUpperCase();
     if (value && platformKeys.has(normalized)) childEnv[normalized] = value;
   }
+  if (parentEnv.DUSK_EXTRA_PATH) childEnv.DUSK_EXTRA_PATH = parentEnv.DUSK_EXTRA_PATH;
   const fixtureTemp = join(dataDir, "tmp");
   const home = verificationHome(parentEnv, dataDir);
   Object.assign(childEnv, {

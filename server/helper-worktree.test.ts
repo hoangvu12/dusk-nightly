@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetPathCache } from "./env-path.ts";
 import { createHelperWorktree, worktreeField, removeUntouchedWorktree, worktreeBase } from "./helper-worktree.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
@@ -55,6 +56,18 @@ describe("helper worktrees", () => {
     git(plain, "init", "-q");
     expect(await worktreeBase(plain)).toEqual({ error: expect.stringContaining("has no commit yet") });
     expect(await worktreeBase(undefined)).toEqual({ error: expect.stringContaining("has none here") });
+  });
+
+  it("says git is missing, not that the folder is no repository, when git cannot be found", async () => {
+    vi.stubEnv("DUSK_TEST_SEALED_PATH", "1");
+    vi.stubEnv("PATH", join(root, "empty"));
+    resetPathCache();
+    try {
+      expect(await worktreeBase(repo)).toEqual({ error: expect.stringContaining("git was not found on this computer") });
+    } finally {
+      vi.unstubAllEnvs();
+      resetPathCache();
+    }
   });
 
   it("removes only a worktree that is exactly as created", async () => {

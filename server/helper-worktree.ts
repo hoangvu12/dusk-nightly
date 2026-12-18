@@ -4,8 +4,11 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 
+import { augmentedPath } from "./env-path.ts";
+
 const run = promisify(execFile);
-const git = async (cwd: string, args: string[]) => (await run("git", ["-C", cwd, ...args], { windowsHide: true, timeout: 60_000 })).stdout.trim();
+const gitEnv = () => ({ ...process.env, PATH: augmentedPath() });
+const git = async (cwd: string, args: string[]) => (await run("git", ["-C", cwd, ...args], { windowsHide: true, timeout: 60_000, env: gitEnv() })).stdout.trim();
 
 export type WorktreeBase = { repo: string; commit: string; subfolder: string };
 export type HelperWorktree = { repo: string; root: string; cwd: string; branch: string; commit: string };
@@ -21,7 +24,8 @@ export async function isolationBase(call: { away: boolean; thread: string; folde
 export async function worktreeBase(folder: string | undefined): Promise<WorktreeBase | { error: string }> {
   if (!folder) return { error: `Isolation "worktree" needs this conversation's own project folder, and it has none here. ${SHARED}` };
   let repo: string;
-  try { repo = await git(folder, ["rev-parse", "--show-toplevel"]); } catch {
+  try { repo = await git(folder, ["rev-parse", "--show-toplevel"]); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { error: `Isolation "worktree" needs git, and git was not found on this computer. ${SHARED}` };
     return { error: `Isolation "worktree" needs your folder to be a git repository, and ${folder} is not one. ${SHARED}` };
   }
   let commit: string;
@@ -56,7 +60,7 @@ export function worktreeField(cwd: string | null | undefined, dataDir: string): 
   const inside = relative(worktreesDir(dataDir), resolve(cwd));
   if (!inside || inside.startsWith("..") || isAbsolute(inside)) return {};
   try {
-    const branch = execFileSync("git", ["-C", cwd, "branch", "--show-current"], { windowsHide: true, timeout: 5_000, encoding: "utf8" }).trim();
+    const branch = execFileSync("git", ["-C", cwd, "branch", "--show-current"], { windowsHide: true, timeout: 5_000, encoding: "utf8", env: gitEnv() }).trim();
     return { worktree: { path: cwd, ...(branch ? { branch } : {}) } };
   } catch {
     return { worktree: { path: cwd } };
