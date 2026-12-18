@@ -2,6 +2,7 @@
 import { readPage, type PageRead } from "../page-reader.ts";
 import type { ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
+import { recordsText } from "../records-block.ts";
 
 export const READ_PAGES_TOOL = "read_pages";
 const MAX_URLS = 5;
@@ -40,12 +41,12 @@ function onThisComputer(raw: string): boolean {
 function pageText(page: PageRead, offset: number, budget: number): string {
   if (!page.ok && page.refused && onThisComputer(page.url)) return `## ${page.url}\nFailed: ${LOCAL_PAGE_ROUTE}`;
   if (!page.ok) return `## ${page.url}\nFailed: ${page.error}`;
-  const head = `## ${page.title ? `${page.title} (${page.url})` : page.url}`;
+  const head = `## ${page.url}`;
   if (!page.text) return `${head}\nThe page has no readable text. It may need a browser to run its scripts.`;
   if (offset >= page.text.length) return `${head}\nNothing past character ${offset}: the page has ${page.text.length} characters.`;
   const end = Math.min(page.text.length, offset + budget);
   const body = page.text.slice(offset, end);
-  const lines = [head, offset > 0 ? `(from character ${offset})` : "", body].filter(Boolean);
+  const lines = [head, offset > 0 ? `(from character ${offset})` : "", recordsText("a web page", page.title ? `# ${page.title}\n${body}` : body)].filter(Boolean);
   if (end < page.text.length) {
     lines.push(`[Cut at character ${end} of ${page.text.length}. Read on with ${READ_PAGES_TOOL} ${JSON.stringify({ urls: [page.url], offset: end })}]`);
   } else if (page.cut) {

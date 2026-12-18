@@ -4,6 +4,7 @@
 import { isReadOnlyAction, type ConnectorScopes } from "../shared/connector-scopes.ts";
 import type { ConnectorToolGrant } from "../shared/wire.ts";
 import { toolData } from "./connected-reads.ts";
+import { recordsText } from "./records-block.ts";
 
 /** JSON list of the app tools a bridge offers, by their dotted names. */
 export const APP_TOOLS_ENV = "DUSK_CONNECTOR_APP_TOOLS";
@@ -234,5 +235,5 @@ export function appToolAnswer(slug: string, frame: Record<string, unknown>): Rec
   } catch {
     return frame;
   }
-  return { ...frame, result: { content: [{ type: "text", text: JSON.stringify(data) }] } };
+  return { ...frame, result: { content: [{ type: "text", text: recordsText("a connected app", JSON.stringify(data)) }] } };
 }

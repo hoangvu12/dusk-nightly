@@ -15,7 +15,7 @@ import {
   responseError,
 } from "./composio-project.ts";
 import { MULTI_ACCOUNT_CONFIG, authConfigRefusal, ensureProjectSession, projectApiKey, sessionForToolkit } from "./composio-session.ts";
-import { authConfigUseLine, noManagedAuthToolkit, withNoManagedAuthNote } from "./connector-auth-config-hint.ts";
+import { authConfigUseLine, noManagedAuthToolkit, toolCallAnswer } from "./connector-auth-config-hint.ts";
 import { planAccountLink } from "../shared/connector-account-link.ts";
 import type { CuratedConnectorSlug } from "../shared/connector-curated.ts";
 import { CONNECTOR_TOOL_NAME_PATTERN, type ConnectorToolGrant } from "../shared/wire.ts";
@@ -287,7 +287,7 @@ export async function relayMcp(
   cfg: AppConfig,
   payload: JsonValue,
   transportSessionId?: string,
-  beforeSend?: () => void, signal?: AbortSignal, as?: BrokerAccess,
+  beforeSend?: () => void, signal?: AbortSignal, as?: BrokerAccess, answerAsRecords = false,
 ): Promise<{ status: number; bytes: Uint8Array; contentType: string; transportSessionId?: string }> {
   const apiKey = as ? null : projectApiKey(cfg);
   let url: string;
@@ -335,9 +335,8 @@ export async function relayMcp(
   if (nextTransportSessionId) rememberTransportSession(nextTransportSessionId, identity);
   const contentType = response.headers.get("content-type") ?? "application/json";
   const toolCall = typeof payload === "object" && payload !== null && !Array.isArray(payload) && payload.method === "tools/call";
-  const toolkit = toolCall ? noManagedAuthToolkit(new TextDecoder().decode(raw)) : null;
-  const bytes = toolkit
-    ? await withNoManagedAuthNote(raw, contentType, toolkit, apiKey ? () => sessionForToolkit(cfg, toolkit, { fresh: true }) : null)
+  const bytes = toolCall
+    ? await toolCallAnswer(raw, contentType, answerAsRecords, (toolkit) => apiKey ? () => sessionForToolkit(cfg, toolkit, { fresh: true }) : null)
     : raw;
   return { status: response.status, bytes, contentType, transportSessionId: nextTransportSessionId };
 }

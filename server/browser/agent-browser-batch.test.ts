@@ -5,6 +5,7 @@ import fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { BrowserRuntime, type BrowserSpawnSpec } from "../browser-runtime.ts";
+import { pageRecords } from "../browser-tool-shape.ts";
 import { planAgentBrowserBatch, stepAction } from "./agent-browser-batch.ts";
 
 const selector = { type: "string", description: "Element @ref from snapshot, or a CSS selector." };
@@ -147,7 +148,7 @@ describe("a batch on the agent-browser engine", () => {
       "Step 2 of 3 failed, so the 1 after it did not run. The 1 before it ran.",
       expect.stringMatching(/^1\. press: press \{"key":"Tab"\}/),
       "2. click failed: Element not found: #missing",
-      `The page now:\n- button "Pay" [ref=e1]`,
+      `The page now:\n${pageRecords(`- button "Pay" [ref=e1]`)}`,
     ]);
     expect(calls().filter((entry) => entry.name === "agent_browser_press")).toHaveLength(1);
   });
@@ -181,7 +182,7 @@ describe("settled reads on the agent-browser engine", () => {
     const started = Date.now();
     const result = await call("agent_browser_snapshot");
     expect(texts(result)[0]).toMatch(/^Bot check: cleared \(Cloudflare\)\. The site ran a Cloudflare bot check first; it cleared by itself after [12] s\.$/);
-    expect(texts(result)[1]).toBe(`- button "Pay" [ref=e1]`);
+    expect(texts(result)[1]).toBe(pageRecords(`- button "Pay" [ref=e1]`));
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(calls().map((entry) => entry.name)).toEqual(["probe", "probe", "probe", "agent_browser_wait_for_load", "probe", "agent_browser_snapshot"]);
   });
@@ -192,14 +193,14 @@ describe("settled reads on the agent-browser engine", () => {
     expect(texts(result)[0]).toMatch(/still shows a PerimeterX bot check after 0 s\. Never click it, solve it or try to hide that you are a bot\. Do not wait or reload yourself: call request_sign_in/);
     expect(held.calls().filter((entry) => entry.name === "probe")).toHaveLength(1);
     const plain = engine([page()]);
-    expect(texts(await plain.call("agent_browser_read"))).toEqual(["read {}"]);
+    expect(texts(await plain.call("agent_browser_read"))).toEqual([pageRecords("read {}")]);
   });
 
   it("gives placeholders up to 2 s after open, and says when they stayed", async () => {
     const { call } = engine([page({ busy: true })]);
     const result = await call("agent_browser_open", { url: "https://shop.test" });
     expect(texts(result)[0]).toMatch(/Parts of the page were still loading after 2 s/);
-    expect(texts(result)).toContain(`- button "Pay" [ref=e1]`);
+    expect(texts(result)).toContain(pageRecords(`- button "Pay" [ref=e1]`));
   });
 
   it("stops waiting on a check as soon as a person takes the browser", async () => {

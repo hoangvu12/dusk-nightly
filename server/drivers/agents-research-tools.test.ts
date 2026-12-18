@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { callTool, type ToolCallContext } from "./agents-call.ts";
 import { availableTools, catalogProfileFromEnv } from "./agents-catalog.ts";
 import { WEB_SEARCH_NOT_CONFIGURED } from "../web-search-many.ts";
+import { recordsText } from "../records-block.ts";
 
 describe("web_search_many on the agents server", () => {
   it("is listed only with the research credential and availability switches", () => {
@@ -24,7 +25,7 @@ describe("web_search_many on the agents server", () => {
 });
 
 describe("web_search_many results as text", () => {
-  it("lists each page once, numbered, with what each query cost or that it was reused", async () => {
+  it("lists each page once, numbered, inside a records block, with what each query cost or that it was reused outside it", async () => {
     const { searchResultsText } = await import("./agents-research-tools.ts");
     const page = (n: number, url = `https://site${n}.com/a`) => ({ title: `Page ${n}`, url, snippet: `About ${n}.` });
     const result = searchResultsText([
@@ -34,10 +35,9 @@ describe("web_search_many results as text", () => {
     ]);
     expect(result).toEqual({ text: [
       "## notion pricing ($0.0010)",
-      "1. Page 1\n   https://site1.com/a\n   About 1.",
-      "2. Page 2\n   https://site2.com/a\n   About 2.",
+      recordsText("web search results", "1. Page 1\n   https://site1.com/a\n   About 1.\n2. Page 2\n   https://site2.com/a\n   About 2."),
       "## coda pricing (reused from a search minutes ago, no charge)",
-      "3. Page 3\n   https://site3.com/a\n   About 3.",
+      recordsText("web search results", "3. Page 3\n   https://site3.com/a\n   About 3."),
       "Also here: #1 above.",
       "## broken",
       "Failed: Web search failed. Try again shortly.",

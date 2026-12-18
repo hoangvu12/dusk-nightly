@@ -4,6 +4,7 @@
 import type { AuthConfigChoice } from "./composio-project.ts";
 import type { ToolkitSession } from "./composio-session.ts";
 import { withFailedCallHint } from "./connector-scope-hint.ts";
+import { recordsAnswer } from "./records-block.ts";
 
 const NO_MANAGED_AUTH = /does not manage auth for toolkit\s+([A-Za-z0-9_-]+)/i;
 
@@ -51,4 +52,15 @@ export async function withNoManagedAuthNote(
     ? selfHostedNote(toolkit, await ready().catch((error: unknown) => error instanceof Error ? error : new Error(String(error))))
     : MANAGED_NOTE(toolkit);
   return withFailedCallHint(bytes, contentType, NO_MANAGED_AUTH, () => note, []);
+}
+
+export async function toolCallAnswer(
+  raw: Uint8Array,
+  contentType: string,
+  asRecords: boolean,
+  ready: (toolkit: string) => (() => Promise<ToolkitSession>) | null,
+): Promise<Uint8Array> {
+  const toolkit = noManagedAuthToolkit(new TextDecoder().decode(raw));
+  const answer = asRecords ? recordsAnswer(raw, contentType) : raw;
+  return toolkit ? withNoManagedAuthNote(answer, contentType, toolkit, ready(toolkit)) : answer;
 }

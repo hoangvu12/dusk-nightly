@@ -2,6 +2,7 @@
 // repeated on every tool, and every result arrives twice (text plus a 3-5x larger structuredContent that Codex keeps in history).
 import { withDialogTool } from "./browser-relayed-tools.ts";
 import { trimResultText } from "./mcp-trim.ts";
+import { recordsText } from "./records-block.ts";
 
 /** A model must never set these: `session` reaches another bot's browser, `extraArgs`/`caCert`/`headed`/`webgpu`/`webmcp`
  * change the launch (`headed` overrides AGENT_BROWSER_HEADED), `all` on close closes every bot's browser, and a
@@ -22,6 +23,24 @@ type Tool = { inputSchema?: { properties?: Record<string, unknown>; required?: u
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
+
+const PAGE_READS: ReadonlySet<string> = new Set(["agent_browser_snapshot", "agent_browser_read", "agent_browser_get_text", "agent_browser_get_title", "agent_browser_eval", "agent_browser_console"]);
+const pageParts = new WeakSet<object>();
+
+export function markPageRead(params: unknown, result: unknown): unknown {
+  if (!isRecord(params) || !PAGE_READS.has(String(params.name)) || !isRecord(result) || !Array.isArray(result.content)) return result;
+  for (const part of result.content) if (isRecord(part) && part.type === "text") pageParts.add(part);
+  return result;
+}
+
+export function pagePart(text: string): { type: "text"; text: string } {
+  const part = { type: "text" as const, text };
+  pageParts.add(part);
+  return part;
+}
+
+export const pageRecords = (text: string): string => recordsText("the page in your browser", text);
+export const asPageRecords = (part: object, text: string): string => pageParts.has(part) ? pageRecords(text) : text;
 
 /** agent-browser 0.37.0 fetches a `url` given to agent_browser_read with its own HTTP client, around the browser and its
  * egress gate, and ignores every proxy setting; without one it reads the open tab. */
@@ -154,7 +173,8 @@ export function shapeBrowserToolResult(result: unknown, options: { toolName?: st
     if (!isRecord(part) || part.type !== "text" || typeof part.text !== "string") return part;
     textParts++;
     const outcome = trimResultText({ text: withDialogTool(withoutLifecycle(part.text)), budget, toolName: options.toolName });
-    return { ...part, text: outcome.trimmed ? outcome.text + BROWSER_NARROWING_HINT : outcome.text };
+    const text = asPageRecords(part, outcome.text);
+    return { ...part, text: outcome.trimmed ? text + BROWSER_NARROWING_HINT : text };
   });
   if (!textParts) return { ...result, content };
   return { ...Object.fromEntries(Object.entries(result).filter(([key]) => key !== "structuredContent")), content };

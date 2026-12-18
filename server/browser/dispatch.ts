@@ -4,7 +4,7 @@
 // navigate, status) and apps/server/src/mcp/PreviewAutomationBroker.ts, MIT License, Copyright (c) 2026 T3 Tools Inc.
 // (full text in third_party/t3-code/LICENSE); modified: one in-process host instead of a broker, tabs that belong to
 // the profile, the CDP driver instead of Playwright, and dusk bot's page-change and page-health lines.
-import { describePageChange, sanitizeUrl, type PageState } from "../browser-tool-shape.ts";
+import { describePageChange, pagePart, sanitizeUrl, type PageState } from "../browser-tool-shape.ts";
 import type { CdpBrowser } from "./cdp/browser.ts";
 import type { Download } from "./cdp/downloads.ts";
 import { DriverError, isUnanswered } from "./cdp/errors.ts";
@@ -351,7 +351,7 @@ async function snapshotResult(context: ToolContext, tab: Tab, { includeImage = f
   };
 }
 
-async function readText(tab: Tab, input: ToolInput<"agent_browser_read">): Promise<string> {
+async function readText(tab: Tab, input: ToolInput<"agent_browser_read">): Promise<{ text: string; more: string | null }> {
   const limit = Math.min(input.maxChars ?? MAX_VISIBLE_TEXT_LENGTH, 40_000);
   const offset = input.offset ?? 0;
   let text: string;
@@ -363,7 +363,7 @@ async function readText(tab: Tab, input: ToolInput<"agent_browser_read">): Promi
   }
   const part = text.slice(offset, offset + limit);
   const more = text.length > offset + limit || (input.ref === undefined && input.selector === undefined && part.length === limit);
-  return `${part}${more ? `\n… (more text: call again with offset ${offset + part.length})` : ""}`;
+  return { text: part, more: more ? `… (more text: call again with offset ${offset + part.length})` : null };
 }
 
 function element(input: { ref?: string; selector?: string; x?: number; y?: number }, point = true) {
@@ -429,7 +429,8 @@ export async function executeTool(context: ToolContext, call: ToolCall): Promise
         const opens = call.input.url !== undefined && call.input.url.trim() !== "";
         if (opens) await tab.page.navigate(agentUrl(call.input.url!), { readiness: "load", timeoutMs: remaining(context) });
         const note = await settled(context, tab, opens);
-        return textResult(note, `${pageLabel(describe(tab))}\n${await readText(tab, call.input)}`);
+        const read = await readText(tab, call.input);
+        return { content: [...textResult(note, pageLabel(describe(tab))).content, ...read.text ? [pagePart(read.text)] : [], ...textResult(read.more).content] };
       });
     }
     case "agent_browser_screenshot": {

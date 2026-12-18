@@ -4,6 +4,8 @@ import { delimiter, join, posix, win32 } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../shared/redact.ts";
 import { BROWSER_VIEWPORT } from "./browser-page-size.ts";
+import { pageRecords } from "./browser-tool-shape.ts";
+import { recordsBody } from "./records-block.ts";
 import { BROWSER_CALL_DEFAULTS, BROWSER_HOVER_TOOL, BROWSER_RESTART_TOOL, BROWSER_UPLOAD_TOOL, BrowserRuntime, PERSON_ACTED, PERSON_TYPED_ON_PAGE, TransportError, browserRuntimeEnv, formatBrowserTiming, type BrowserSpawnSpec, type BrowserTiming } from "./browser-runtime.ts";
 import { launchSettingsKey } from "./browser-launch-key.ts";
 import { browserIdleMs } from "./browser-lifecycle-cleanup.ts";
@@ -334,7 +336,7 @@ describe("server-owned browser MCP runtime", () => {
       for (const name of ["agent_browser_snapshot", "agent_browser_eval", "agent_browser_read", "agent_browser_get_text", "agent_browser_console", "agent_browser_network_requests"]) {
         const result = await value.agentRpc("leaky", leaking, "tools/call", { name, arguments: {} }) as { content: Array<{ type: string; text?: string; data?: string }> };
         expect(JSON.stringify(result), name).not.toContain(leaked);
-        expect(result.content[0]!.text, name).toBe(`page says ${HELD_SECRET_MASK}`);
+        expect(recordsBody(result.content[0]!.text!), name).toBe(`page says ${HELD_SECRET_MASK}`);
         expect(result.content[1], name).toEqual({ type: "image", data: "AAAA", mimeType: "image/png" });
       }
     } finally { remove(); }
@@ -370,7 +372,7 @@ describe("server-owned browser MCP runtime", () => {
     }) as { isError: boolean; content: Array<{ text: string }> };
     expect(result.isError).toBe(true);
     expect(result.content[1].text).toContain("verification failed");
-    expect(result.content[2].text).toBe("Snapshot unavailable");
+    expect(result.content[2].text).toBe(pageRecords("Snapshot unavailable"));
   });
   it("preserves navigation when its observation rejects at the RPC level", async () => {
     const value = runtime(), failing = spec();
@@ -408,7 +410,7 @@ describe("server-owned browser MCP runtime", () => {
     expect(JSON.parse(result.content[0].text)).toEqual({ name: "agent_browser_open", arguments: { url: "https://example.com" } });
     expect(result.content[1].text).toContain("sign-in");
     expect(result.content[1].text).toContain("Its refs are current");
-    expect(JSON.parse(result.content[2].text)).toEqual({ name: "agent_browser_snapshot", arguments: { compact: true } });
+    expect(result.content[2].text).toBe(pageRecords(JSON.stringify({ name: "agent_browser_snapshot", arguments: { compact: true } })));
   });
   it("says what an action changed on the page, read with eval so the model's refs stay valid", async () => {
     const result = await runtime().agentRpc("act", spec(), "tools/call", {

@@ -3,7 +3,7 @@
 // The snapshot bound follows pingdotgg/t3code@00cdceb1 apps/server/src/mcp/McpHttpServer.ts (boundSnapshotMetadata),
 // MIT License, Copyright (c) 2026 T3 Tools Inc. (full text in third_party/t3-code/LICENSE); modified: a text tree with
 // refs instead of JSON, and parts shed in dusk bot's order.
-import { DEFAULT_BROWSER_RESULT_BUDGET, sanitizeUrl } from "../browser-tool-shape.ts";
+import { asPageRecords, DEFAULT_BROWSER_RESULT_BUDGET, pageRecords, sanitizeUrl } from "../browser-tool-shape.ts";
 import { trimResultText } from "../mcp-trim.ts";
 
 export type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -68,14 +68,14 @@ export function snapshotText(parts: SnapshotParts): string {
   const header = `Page ${pageLabel(parts)}${parts.frames > 1 ? `, ${parts.frames} frames` : ""}.`;
   const omitted: string[] = [];
   let health = parts.health ?? "";
-  const room = MAX_SNAPSHOT_BYTES - utf8(header) - 200;
+  const room = MAX_SNAPSHOT_BYTES - utf8(header) - utf8(pageRecords("")) - 200;
   if (health && utf8(health) + utf8(parts.tree) > room) {
     health = "";
     omitted.push("what the page reported");
   }
   const tree = cutLines(parts.tree, room - utf8(health));
   if (tree.cut || parts.truncated) omitted.push("the rest of the tree (scroll, or read one part with agent_browser_read)");
-  return [header, tree.text, health, omitted.length ? `Left out: ${omitted.join("; ")}.` : ""].filter(Boolean).join("\n");
+  return [header, pageRecords(tree.text), health, omitted.length ? `Left out: ${omitted.join("; ")}.` : ""].filter(Boolean).join("\n");
 }
 
 /** Every text part fits the result budget, with a hint to narrow the next read. */
@@ -85,7 +85,8 @@ export function shapeResult(result: ToolResult, toolName: string, budget = DEFAU
     content: result.content.map((part) => {
       if (part.type !== "text") return part;
       const outcome = trimResultText({ text: part.text, budget, toolName });
-      return { ...part, text: outcome.trimmed ? outcome.text + NARROWING_HINT : outcome.text };
+      const text = asPageRecords(part, outcome.text);
+      return { ...part, text: outcome.trimmed ? text + NARROWING_HINT : text };
     }),
   };
 }

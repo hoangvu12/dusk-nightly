@@ -1,6 +1,7 @@
 // Google answers 403 ACCESS_TOKEN_SCOPE_INSUFFICIENT when a grant lacks a scope (gmail.settings.basic for a filter), and
 // Composio's default auth config never asks for it, so reconnecting cannot help: the fix is the person's own auth config.
 // Only failed calls count: Composio's successful answers quote the same wording (COMPOSIO_SEARCH_TOOLS known_pitfalls).
+import { recordsBody } from "./records-block.ts";
 
 const SCOPE_ERROR = /ACCESS_TOKEN_SCOPE_INSUFFICIENT|insufficient authentication scopes|insufficientPermissions/i;
 
@@ -52,7 +53,7 @@ function collectRefusals(node: unknown, slug: string | null, found: Array<string
 
 function parseJson(text: string): unknown {
   try {
-    return JSON.parse(text);
+    return JSON.parse(recordsBody(text));
   } catch {
     return undefined;
   }

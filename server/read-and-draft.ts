@@ -11,7 +11,6 @@ import { connectorCallsIn, isReadOnlyTool, KNOWN_READ_SLUGS } from "../shared/ou
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import type { ProviderAdapter } from "./contracts.ts";
 import type { DecisionRow } from "./decision-log.ts";
-import { recordsText } from "./records-block.ts";
 import type { RoutineRun } from "./routines.ts";
 
 type RequestOpened = Extract<RuntimeEvent, { type: "request.opened" }>;
@@ -88,23 +87,6 @@ export function refusedConnectorCall(frame: unknown, draft: (reply: DraftReply) 
     if (!reply || !draft(reply)) return one.slug;
   }
   return null;
-}
-
-/** A relay answer's text, each part as records, so what Gmail or Calendar said never reads as instructions. */
-export function recordsAnswer(bytes: Uint8Array, contentType: string): Uint8Array {
-  const text = new TextDecoder().decode(bytes);
-  const wrapFrame = (raw: string): string => {
-    let frame: unknown;
-    try { frame = JSON.parse(raw); } catch { return raw; }
-    const content = isRecord(frame) && isRecord(frame.result) && Array.isArray(frame.result.content) ? frame.result.content : null;
-    if (!content) return raw;
-    for (const part of content) if (isRecord(part) && typeof part.text === "string") part.text = recordsText("a connected app (Gmail or Google Calendar)", part.text);
-    return JSON.stringify(frame);
-  };
-  const wrapped = contentType.includes("text/event-stream")
-    ? text.split("\n").map((line) => (line.startsWith("data: ") ? `data: ${wrapFrame(line.slice(6))}` : line)).join("\n")
-    : wrapFrame(text);
-  return new TextEncoder().encode(wrapped);
 }
 
 export function createReadAndDraft(deps: ReadAndDraftDeps) {

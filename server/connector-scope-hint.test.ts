@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { browserFallbackHint, scopeHint, withBrowserFallback, withScopeHint } from "./connector-scope-hint.ts";
+import { recordsAnswer } from "./records-block.ts";
 
 const encode = (value: unknown) => new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value));
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -98,6 +99,17 @@ describe("connector scope hint only for failed calls (#2467)", () => {
     expect(out.result.content).toHaveLength(2);
     expect(out.result.content[1].text).toContain("gmail.settings.sharing");
     expect(out.result.content[1].text).not.toContain("gmail.settings.basic");
+  });
+
+  it("reads a refusal nested in a batch through the records block the app's answer comes in, and adds the hint after the block", () => {
+    const batch = toolResult(5, {
+      successful: false,
+      data: { results: [{ tool_slug: "GMAIL_ADD_FORWARDING_ADDRESS", response: { successful: false, data: {}, error: "403 Forbidden: ACCESS_TOKEN_SCOPE_INSUFFICIENT" } }] },
+    });
+    const out = JSON.parse(decode(withScopeHint(recordsAnswer(encode(batch), "application/json"), "application/json", ["GMAIL_ADD_FORWARDING_ADDRESS"])));
+    expect(out.result.content).toHaveLength(2);
+    expect(out.result.content[0].text).toMatch(/^\[Records from a connected app/);
+    expect(out.result.content[1].text).toContain("gmail.settings.sharing");
   });
 
   it("annotates a failed call that reports its 403 in an error field", () => {

@@ -5,6 +5,7 @@
 import { agentsCallMember } from "../../shared/agents-tool-names.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
+import { recordsText } from "../records-block.ts";
 
 /** Each call's route, by the member name it goes by (x_search's actions are its members). */
 const RESEARCH_ROUTES: Readonly<Record<string, string>> = {
@@ -33,7 +34,18 @@ export async function callResearchTool(name: string, args: Json, context: ToolCa
   const { ok, body } = await context.client.apiResponse(`/api/internal/${RESEARCH_ROUTES[member]}`, { method: "POST", body: JSON.stringify(input) });
   if (ok && name === "web_search_many" && typeof body.message === "string") return { text: body.message };
   if (ok && name === "web_search_many" && Array.isArray(body.results)) return searchResultsText(body.results);
-  return ok ? { text: JSON.stringify(body) } : { text: String(body.error ?? "Research failed. Try again shortly."), isError: true };
+  if (!ok) return { text: String(body.error ?? "Research failed. Try again shortly."), isError: true };
+  const source = name === "x_search" ? "X" : member === "research_call" ? "a research provider" : null;
+  return { text: source ? fencedAnswer(source, body) : JSON.stringify(body) };
+}
+
+const OWN_FIELDS: ReadonlySet<string> = new Set(["newestId", "more", "moreReplies", "freshness", "note", "cost", "callId", "upstreamFailed"]);
+
+function fencedAnswer(source: string, body: Json): string {
+  const entries = Object.entries(body);
+  const own = entries.filter(([key]) => OWN_FIELDS.has(key));
+  const outside = JSON.stringify(Object.fromEntries(entries.filter(([key]) => !OWN_FIELDS.has(key))));
+  return [own.length ? JSON.stringify(Object.fromEntries(own)) : "", recordsText(source, outside)].filter(Boolean).join("\n");
 }
 
 const pageKey = (url: string) => url.replace(/^https?:\/\/(?:www\.)?/i, "").replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
@@ -53,14 +65,16 @@ export function searchResultsText(answers: readonly unknown[]): ToolCallResult {
     const rows = Array.isArray(results) ? results.filter((row): row is Json => Boolean(row) && typeof row === "object") : [];
     if (!rows.length) lines.push("No results.");
     const again: number[] = [];
+    const listed: string[] = [];
     for (const row of rows) {
       const url = String(row.url ?? "");
       const earlier = seen.get(pageKey(url));
       if (earlier !== undefined) { again.push(earlier); continue; }
       seen.set(pageKey(url), (found += 1));
       const snippet = String(row.snippet ?? "").replace(/\s+/g, " ").trim();
-      lines.push(`${found}. ${String(row.title ?? "").trim() || url}\n   ${url}${snippet ? `\n   ${snippet}` : ""}`);
+      listed.push(`${found}. ${String(row.title ?? "").trim() || url}\n   ${url}${snippet ? `\n   ${snippet}` : ""}`);
     }
+    if (listed.length) lines.push(recordsText("web search results", listed.join("\n")));
     if (again.length) lines.push(`Also here: ${again.map((index) => `#${index}`).join(", ")} above.`);
   }
   if (failed === answers.length) return { text: lines.join("\n"), isError: true };

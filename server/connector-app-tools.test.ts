@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { APP_TOOLS, appToolAnswer, appToolCall, appToolEntries, appToolsFor } from "./connector-app-tools.ts";
+import { recordsText } from "./records-block.ts";
 
 const CONNECTED = ["gmail", "googlecalendar", "github"];
 const READS = ["gmail.search_emails", "gmail.read_email", "gmail.read_email_thread", "gmail.list_drafts", "gmail.read_draft", "googlecalendar.list_events", "googlecalendar.list_calendars"];
@@ -63,9 +64,10 @@ describe("a call to one", () => {
     expect(appToolCall("COMPOSIO_SEARCH_TOOLS", {})).toBeNull();
   });
 
-  it("answers with the tool's own data, and passes a refusal or failure through as it came", () => {
-    const ok = { jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ successful: true, data: { results: [{ tool_slug: "GMAIL_FETCH_EMAILS", response: { successful: true, data: { messages: [{ messageId: "m1" }] } } }] } }) }] } };
-    expect(appToolAnswer("GMAIL_FETCH_EMAILS", ok)).toEqual({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ messages: [{ messageId: "m1" }] }) }] } });
+  it("answers with the tool's own data as records, read from the records the relay sent, and passes a refusal or failure through as it came", () => {
+    const relayed = recordsText("a connected app", JSON.stringify({ successful: true, data: { results: [{ tool_slug: "GMAIL_FETCH_EMAILS", response: { successful: true, data: { messages: [{ messageId: "m1" }] } } }] } }));
+    const ok = { jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: relayed }] } };
+    expect(appToolAnswer("GMAIL_FETCH_EMAILS", ok)).toEqual({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: recordsText("a connected app", JSON.stringify({ messages: [{ messageId: "m1" }] })) }] } });
     const refused = { jsonrpc: "2.0", id: 1, result: { isError: true, content: [{ type: "text", text: "\"GMAIL_SEND_EMAIL\" is not granted to this bot. This call was not performed." }] } };
     expect(appToolAnswer("GMAIL_SEND_EMAIL", refused)).toBe(refused);
   });

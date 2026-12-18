@@ -2,6 +2,7 @@
 // the default connected account of each app. Tool names, arguments and answer shapes follow Composio's documentation; the
 // fixtures are not yet checked against the live service, so an answer of any other shape is an error, never an empty list.
 import { parseMcpResponse } from "./connector-tools-list.ts";
+import { recordsBody } from "./records-block.ts";
 
 export const READ_APPS = ["gmail", "googlecalendar"] as const;
 export type ReadApp = (typeof READ_APPS)[number];
@@ -116,7 +117,7 @@ export function toolData(slug: string, frame: Record<string, unknown> | null): u
   if (text === undefined) throw new Error(`${slug}: the answer had no text`);
   let body: Record<string, unknown> | undefined;
   try {
-    body = record(JSON.parse(text));
+    body = record(JSON.parse(recordsBody(text)));
   } catch {
     throw new Error(`${slug}: the answer was not JSON`);
   }

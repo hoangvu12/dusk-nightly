@@ -42,6 +42,29 @@ export function recordsText(source: string, text: string, max = 48_000): string 
   return [recordsOpen(source), body, RECORDS_END].join("\n");
 }
 
+export function recordsBody(text: string): string {
+  const open = /^\[Records from [^\n]*\n/.exec(text);
+  return open && text.endsWith(`\n${RECORDS_END}`) ? text.slice(open[0].length, -RECORDS_END.length - 1) : text;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+export function recordsAnswer(bytes: Uint8Array, contentType: string): Uint8Array {
+  const text = new TextDecoder().decode(bytes);
+  const wrapFrame = (raw: string): string => {
+    let frame: unknown;
+    try { frame = JSON.parse(raw); } catch { return raw; }
+    const content = isRecord(frame) && isRecord(frame.result) && Array.isArray(frame.result.content) ? frame.result.content : null;
+    if (!content) return raw;
+    for (const part of content) if (isRecord(part) && typeof part.text === "string") part.text = recordsText("a connected app", part.text);
+    return JSON.stringify(frame);
+  };
+  const wrapped = contentType.includes("text/event-stream")
+    ? text.split("\n").map((line) => (line.startsWith("data: ") ? `data: ${wrapFrame(line.slice(6))}` : line)).join("\n")
+    : wrapFrame(text);
+  return new TextEncoder().encode(wrapped);
+}
+
 export const CARD_RECORDS_SOURCE = "a card shown to the person in this chat, built from their mail, calendar or other bots' work; not your own words";
 
 /** Security invariant: a card the server built from records replays into a turn only through this block. */
