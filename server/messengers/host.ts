@@ -238,6 +238,24 @@ export function createMessengerHost(deps: MessengerHostDeps) {
     }
   }
 
+  const telegramHookUrl = (base: string, botId: string) => `${base}/hooks/telegram/${botId}`;
+  const releasedHooks = new Set<string>();
+
+  function leaveMoved(botId: string): void {
+    for (const platform of MESSENGER_PLATFORMS) stopRunner(botId, platform);
+    if (releasedHooks.has(botId) || !link(botId, "telegram")) return;
+    releasedHooks.add(botId);
+    void releaseTelegramHook(botId).catch(() => log("A moved bot's Telegram webhook could not be removed."));
+  }
+
+  async function releaseTelegramHook(botId: string): Promise<void> {
+    const one = link(botId, "telegram");
+    const base = deps.hookBase();
+    if (!one || !base) return;
+    const info = await telegram.call<{ url?: string }>(one.token, "getWebhookInfo");
+    if (info.url === telegramHookUrl(base, botId)) await telegram.call(one.token, "deleteWebhook", { drop_pending_updates: false });
+  }
+
   async function startTelegram(botId: string, explicit: boolean): Promise<void> {
     stopRunner(botId, "telegram");
     const one = link(botId, "telegram");
@@ -248,7 +266,7 @@ export function createMessengerHost(deps: MessengerHostDeps) {
       const secret = one.webhookSecret ?? randomBytes(32).toString("base64url");
       if (!one.webhookSecret) secrets.patch(botId, "telegram", { webhookSecret: secret });
       try {
-        await telegram.call(one.token, "setWebhook", { url: `${base}/hooks/telegram/${botId}`, secret_token: secret, allowed_updates: TELEGRAM_UPDATES, max_connections: 4 });
+        await telegram.call(one.token, "setWebhook", { url: telegramHookUrl(base, botId), secret_token: secret, allowed_updates: TELEGRAM_UPDATES, max_connections: 4 });
         setRuntime(botId, "telegram", { state: "online", delivery: "webhook" });
       } catch (error) {
         setRuntime(botId, "telegram", { state: "error", delivery: "webhook", error: platformError("telegram", error).message });
@@ -514,6 +532,7 @@ export function createMessengerHost(deps: MessengerHostDeps) {
     if (req.method !== "POST") { hookAnswer(res, 405); return true; }
     const one = link(match[1]!, "telegram");
     if (!one || !telegramHookSecretMatches(req, one.webhookSecret)) { req.resume(); hookAnswer(res, 401); return true; }
+    if (deps.bot(match[1]!)?.moved) { req.resume(); hookAnswer(res, 503); return true; }
     deps.arrived?.();
     const chunks: Buffer[] = [];
     let size = 0;
@@ -743,7 +762,8 @@ export function createMessengerHost(deps: MessengerHostDeps) {
     stopReadyWait = null;
     for (const one of secrets.links()) {
       const bot = deps.bot(one.botId);
-      if (bot && !bot.moved) void start(one.botId, one.platform, false).catch(() => {});
+      if (bot?.moved) leaveMoved(one.botId);
+      else if (bot) void start(one.botId, one.platform, false).catch(() => {});
     }
     bridge.resume();
   }
@@ -775,9 +795,7 @@ export function createMessengerHost(deps: MessengerHostDeps) {
         if (change.type === "bot.deleted" && change.botId) {
           for (const platform of MESSENGER_PLATFORMS) if (secrets.ready() && link(change.botId, platform)) void disconnect(change.botId, platform);
         }
-        if (change.type === "bot" && change.botId && deps.bot(change.botId)?.moved) {
-          for (const platform of MESSENGER_PLATFORMS) stopRunner(change.botId, platform);
-        }
+        if (change.type === "bot" && change.botId && deps.bot(change.botId)?.moved) leaveMoved(change.botId);
       });
       begin();
     },

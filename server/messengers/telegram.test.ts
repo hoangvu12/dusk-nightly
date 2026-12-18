@@ -378,6 +378,35 @@ describe("Telegram chat channel", () => {
     expect(fake.sent("getUpdates")).toHaveLength(0);
   });
 
+  it("on a Cloud home, a bot that moves away gives up its webhook and the door takes none of its updates", async () => {
+    const fake = await startFakeTelegram({ token: TOKEN });
+    cleanups.push(() => fake.close());
+    const f = await fixture({ fake, hookBase: "https://home.example.test" });
+    const door = createServer((req, res) => { void f.host.door(req, res, new URL(req.url ?? "/", "http://x")); });
+    await new Promise<void>((resolve) => door.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise<void>((resolve) => door.close(() => resolve())));
+    await f.host.connect("bot-nova", "telegram", TOKEN);
+    const secret = fake.webhook().secret;
+    f.move();
+    await expect.poll(() => fake.webhook().url).toBe("");
+    const hello = { update_id: 3, message: { message_id: 7, from: { ...OWNER, is_bot: false }, chat: { id: OWNER.id, type: "private" }, text: "hi" } };
+    const posted = await fetch(`http://127.0.0.1:${(door.address() as AddressInfo).port}/hooks/telegram/bot-nova`,
+      { method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret }, body: JSON.stringify(hello) });
+    expect(posted.status).toBe(503);
+    expect(f.sent).toEqual([]);
+  });
+
+  it("leaves a webhook another home set for a bot that moved away from this one", async () => {
+    const f = await fixture({ hookBase: "https://home.example.test" });
+    await f.host.connect("bot-nova", "telegram", TOKEN);
+    await f.host.stop();
+    await fetch(`${f.fake.origin}/bot${TOKEN}/setWebhook`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: "https://other.example.test/hooks/telegram/bot-nova", secret_token: "other" }) });
+    const before = f.fake.calls.length;
+    await fixture({ dataDir: f.dataDir, fake: f.fake, hookBase: "https://home.example.test", moved: true });
+    await expect.poll(() => f.fake.calls.slice(before).map((call) => call.method)).toContain("getWebhookInfo");
+    expect(f.fake.webhook().url).toBe("https://other.example.test/hooks/telegram/bot-nova");
+  });
+
   it("a bot moved in with one person let in there needs no pairing: that person is its owner", async () => {
     const f = await fixture();
     const status = await f.host.connect("bot-nova", "telegram", TOKEN, { allowed: [{ id: "501", kind: "person" }] });
