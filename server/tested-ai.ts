@@ -6,11 +6,6 @@
 // (selectDefaultModelSelection's `answered`), when the default moves to the best AI that did; a failed AI is tried once
 // more ten minutes later. Results are kept for a day per instance and sign-in, so a start or a settings save doesn't send
 // another test message.
-//
-// The first bot the app made follows the default (the `follower`, kept with the results) until the person writes to it
-// or chooses a model for it or one of its conversations. It moves only after a test result, only to an AI that answered,
-// and only away from one that didn't answer or up to a better one: a status read alone never moves it. A saved default
-// (Settings, `duskbot setup`, the New Bot defaults) is never tested here and never moves.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -200,9 +195,9 @@ export function createTestedAi(deps: TestedAiDeps) {
     const leave = resultOf(from)?.state === "failed" || signedOut(from) || from.enabled === false;
     if (!leave && rankAis([from, to])[0] !== to) return;
     const tasks = store.tasks(bot.id);
-    // writing to it keeps the app's pick, unless that AI is signed out: its replies all failed, so nothing was chosen
-    if (tasks.some((task) => task.modelSelection !== undefined)
-      || (!signedOut(from) && tasks.some((task) => store.messagesFor(task.threadId).some((message) => message.role === "user")))) return clearFollower();
+    const stillAnswers = !leave;
+    const personWrote = tasks.some((task) => store.messagesFor(task.threadId).some((message) => message.role === "user"));
+    if (tasks.some((task) => task.modelSelection !== undefined) || (stillAnswers && personWrote)) return clearFollower();
     if (tasks.some((task) => deps.threadBusy(bot.id, task.threadId))) return;
     saved.follower = { botId: bot.id, selection: structuredClone(deps.forBot(target)) };
     save();
@@ -278,8 +273,8 @@ export function createTestedAi(deps: TestedAiDeps) {
       if (!bot) return;
       if (store.tasks(bot.id).some((task) => task.modelSelection !== undefined)) return clearFollower();
       if (exactly(bot.modelSelection, follower.selection)) return;
-      // A first bot made before any AI could run gets the default from the app once one can: that is still the app's pick.
-      if (empty(follower.selection) && lastSelection && same(bot.modelSelection, lastSelection)) {
+      const appStillPicking = empty(follower.selection) && !bot.modelChosen;
+      if (appStillPicking) {
         saved.follower = { botId: bot.id, selection: structuredClone(bot.modelSelection) };
         save();
         return;

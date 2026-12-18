@@ -10,7 +10,7 @@ import { backgroundAiChecks, configIdentity, createTestedAi, type TestedAiDeps }
 
 type Message = { role: string };
 type Task = { threadId: string; modelSelection?: ModelSelection };
-type Bot = { id: string; chiefOfStaff?: boolean; modelSelection: ModelSelection; tasks: Task[] };
+type Bot = { id: string; chiefOfStaff?: boolean; modelSelection: ModelSelection; modelChosen?: true; tasks: Task[] };
 type Change = { type: string; botId?: string; threadId?: string; message?: Message };
 
 const MINUTE = 60_000;
@@ -344,13 +344,12 @@ describe("testing an AI with one tiny message before a new bot's default trusts 
     expect(configIdentity(named("One"))).toBe(configIdentity(named("Two")));
   });
 
-  it("never moves a first bot the person chose a model for, wrote to, or set a conversation's AI on", async () => {
+  it("never moves a first bot the person chose a model for or set a conversation's AI on", async () => {
     for (const touch of [
       // The same model at another effort is a choice too (the very same choice again can't be told apart from none).
       () => store.choose("chief", { ...on("claude"), effort: "low" }),
       () => store.choose("chief", on("grok")),
       () => { chief().tasks[0]!.modelSelection = on("claude"); store.emit({ type: "bot", botId: "chief" }); },
-      () => store.say("chief-main", "user"),
     ]) {
       rmSync(join(data, "ai-checks.json"), { force: true });
       store = new FakeStore(() => pick);
@@ -366,6 +365,53 @@ describe("testing an AI with one tiny message before a new bot's default trusts 
       expect(pick).toEqual(on("grok"));
       expect(store.applyModelDefault).not.toHaveBeenCalled();
     }
+  });
+
+  it("moves a first bot written to off an AI whose test message failed, once another answered", async () => {
+    answers.claude = silent;
+    await boot();
+    store.say("chief-main", "user");
+    await wait(2 * MINUTE);
+    expect(pick).toEqual(on("grok"));
+    expect(chief().modelSelection).toEqual({ ...on("grok"), effort: "high" });
+  });
+
+  it("keeps a first bot written to on its AI while that AI answers, even when a better one turns up", async () => {
+    instances = [ready("grok", "grokAgent")];
+    await boot();
+    store.say("chief-main", "user");
+    instances = [ready("grok", "grokAgent"), ready("claude", "claudeAgent")];
+    refresh();
+    await settled();
+    expect(pick).toEqual(on("claude"));
+    expect(chief().modelSelection).toEqual(on("grok"));
+  });
+
+  it("lets a first bot made before any AI could run follow the AI its first send took, and moves it off that AI when its test fails", async () => {
+    instances = [];
+    await boot();
+    instances = [ready("claude", "claudeAgent"), ready("grok", "grokAgent")];
+    answers.claude = silent;
+    store.say("chief-main", "user");
+    store.choose("chief", on("claude"));
+    refresh();
+    await settled();
+    await wait(2 * MINUTE);
+    expect(chief().modelSelection).toEqual({ ...on("grok"), effort: "high" });
+  });
+
+  it("never moves a first bot made before any AI could run once the person picks its model", async () => {
+    instances = [];
+    await boot();
+    instances = [ready("claude", "claudeAgent"), ready("grok", "grokAgent")];
+    answers.claude = silent;
+    chief().modelChosen = true;
+    store.choose("chief", on("claude"));
+    refresh();
+    await settled();
+    await wait(2 * MINUTE);
+    expect(pick).toEqual(on("grok"));
+    expect(chief().modelSelection).toEqual(on("claude"));
   });
 
   it("moves only the first bot the app made: never a Chief someone promoted, one a team setup made, or a busy one", async () => {
