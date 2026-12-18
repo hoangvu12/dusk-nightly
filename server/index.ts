@@ -15231,7 +15231,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
               for (const lane of lanes.values()) coordinator.poll(lane);
             }
             const current = coordinator.status(id) ?? status;
-            const report = EXTERNAL ? undefined : coordinator.report(id);
+            const report = EXTERNAL ? undefined : coordinator.takeReport(id);
             return json(res, 200, { assignment: shape(current.assignment), children: current.children.map(shape), inbox: current.inbox, ...(report ? { report } : {}) });
           }
           await new Promise((wake) => setTimeout(wake, 500));

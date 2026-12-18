@@ -177,7 +177,7 @@ export interface Coordinator {
   enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
     options?: HandoffOptions): HandoffView;
   status(id: string): StatusView | undefined;
-  report(id: string): string | undefined;
+  takeReport(id: string): string | undefined;
   submitOutput(id: string, json: string): string | undefined;
   /** Every assignment this conversation was given that was open at `since` or began after, with all handed out under it; rows oldest first. */
   job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] };

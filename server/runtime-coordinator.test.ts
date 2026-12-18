@@ -223,7 +223,7 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
     expect(resume.node).toMatchObject({ id: "gen-1", status: "running", executions: 2 });
     expect(resume.resumed).toBe(true);
     expect(resume.text).toBe(`@builder finished assignment ${node.id}. Read it with assignment_status "${node.id}".`);
-    const report = w.coordinator.report(node.id)!;
+    const report = w.coordinator.takeReport(node.id)!;
     expect(report).toContain(`[From @builder (bot) · report on assignment ${node.id}: done · information only]`);
     expect(report).toContain('What @builder said: "Built it on branch csv-export."');
     await flush();
@@ -331,8 +331,8 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
     const { node: tested } = send(w, chief, "gen-1", undefined, tester, "Test it");
     w.coordinator.tick(); await flush();
     expect(w.coordinator.node(built.id)?.status).toBe("completed");
-    expect(w.coordinator.report(tested.id)).toBeUndefined();
-    expect(w.coordinator.report(built.id)).toContain('What @builder said: "Built."');
+    expect(w.coordinator.takeReport(tested.id)).toBeUndefined();
+    expect(w.coordinator.takeReport(built.id)).toContain('What @builder said: "Built."');
     ended(w, "gen-1");
     w.coordinator.tick(); await flush();
     expect(w.host.runs.filter(run => run.node.id === "gen-1")).toEqual([]);
@@ -983,7 +983,7 @@ describe("RuntimeCoordinator: modes and openers", () => {
     expect(resume.node.id).toBe("gen-1");
     expect(resume.resumed).toBe(true);
     expect(resume.text).toBe(`@tester finished assignment ${node.id}. Read it with assignment_status "${node.id}".`);
-    expect(w.coordinator.report(node.id)).toContain('What @tester said: "Use the staging bucket."');
+    expect(w.coordinator.takeReport(node.id)).toContain('What @tester said: "Use the staging bucket."');
     await flush();
     expect(w.coordinator.node("gen-1")?.status).toBe("completed");
   });
@@ -1325,8 +1325,8 @@ describe("RuntimeCoordinator: every turn a root (beginTurn, endTurn, answerRoot,
     expect(resume).toMatchObject({ node: { id: "gen-1" }, resumed: true });
     expect(resume.composed.turn).toBe("resume");
     expect(resume.text).toBe(`@builder finished assignment ${node.id}. Read it with assignment_status "${node.id}".`);
-    expect(w.coordinator.report(node.id)).toContain('What @builder said: "builder done"');
-    expect(w.coordinator.report(node.id)).not.toContain("half built");
+    expect(w.coordinator.takeReport(node.id)).toContain('What @builder said: "builder done"');
+    expect(w.coordinator.takeReport(node.id)).not.toContain("half built");
     await flush();
     expect(w.coordinator.node("gen-1")?.status).toBe("completed");
     expect(w.host.runs).toHaveLength(3);
@@ -1483,7 +1483,7 @@ describe("RuntimeCoordinator: outward restart policy, answerNode, continuation o
       expect(resume.composed.turn).toBe("resume");
       expect(resume.composed.restartNote).toBe("A restart cut these teammates' turns: builder (cut after an outward action, not resumed: see its result). Check their results as usual.\n");
       expect(resume.text).toContain(`@builder failed assignment ${node.id}.`);
-      expect(last.coordinator.report(node.id)).toContain(`[From @builder (bot) · report on assignment ${node.id}: failed (interrupted): Interrupted by a dusk bot restart after it already sent a message (SLACK_SEND_MESSAGE)`);
+      expect(last.coordinator.takeReport(node.id)).toContain(`[From @builder (bot) · report on assignment ${node.id}: failed (interrupted): Interrupted by a dusk bot restart after it already sent a message (SLACK_SEND_MESSAGE)`);
       await flush();
       expect(last.coordinator.node("gen-2")?.status).toBe("completed");
       expect(last.host.runs).toHaveLength(1);

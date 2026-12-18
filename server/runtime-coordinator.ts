@@ -233,7 +233,7 @@ export class RuntimeCoordinator implements Coordinator {
     return view(result.assignment, parent);
   }
 
-  report(id: string): string | undefined {
+  takeReport(id: string): string | undefined {
     this.ready();
     const a = this.store.get(id);
     const parent = a?.parentId ? this.store.get(a.parentId) : undefined;
