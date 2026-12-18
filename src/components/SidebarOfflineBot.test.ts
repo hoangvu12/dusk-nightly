@@ -20,7 +20,7 @@ const scout: Bot = {
   messages: [{ id: "b1", role: "bot", kind: "text", text: "Repos checked.", at: 1 }] as Bot["messages"],
 };
 
-const preview = (text: string) => `<span dir="auto" class="truncate">${text}</span>`;
+const preview = (text: string) => `>${text}<`;
 
 function rowAfter(...frames: Array<Partial<Bot>>): string {
   const state = frames.reduce<AppState>((current, frame) => reducer(current, { type: "botPatched", bot: { ...scout, ...frame } as Bot }), { ...initialState, bots: [scout] });
