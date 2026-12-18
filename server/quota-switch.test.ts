@@ -238,6 +238,20 @@ describe("quota switch", () => {
       expect(notices()).toContainEqual({ name: expect.stringMatching(/^notice: Claude hit its limit(?: until [^,]+)?, Codex is answering\.$/), ok: true });
     });
 
+    it("tells the backup which steps the cut-off turn ran and how each ended, since its own history does not have them", async () => {
+      const carryOn = vi.fn<NonNullable<QuotaSwitchDeps["carryOn"]>>(async () => undefined);
+      deps.turnStops = { failureCause: () => cause, read: () => ({ acted: true, flags: { limit: "engine" } }) };
+      quota = createQuotaSwitch({ ...deps, carryOn });
+      store.appendMessage(bot.threadId, { role: "bot", kind: "activity", tool: { name: "gmail_send", itemId: "old", summary: "Emailed the old draft", ok: true } });
+      const messageId = said("email the invoice to Rosa and file it");
+      store.appendMessage(bot.threadId, { role: "bot", kind: "activity", tool: { name: "gmail_send", itemId: "i1", summary: "Emailed the invoice to Rosa", ok: true } });
+      store.appendMessage(bot.threadId, { role: "bot", kind: "activity", tool: { name: "drive_upload", itemId: "i2", summary: "Filed the invoice", ok: false } });
+      await limited({ messageId });
+      const note = carryOn.mock.calls[0]![2];
+      expect(note).toContain("The steps it ran before it was cut off:\n[ran: gmail_send: Emailed the invoice to Rosa (ok)]\n[ran: drive_upload: Filed the invoice (failed)]");
+      expect(note).not.toContain("old draft");
+    });
+
     it("sends the request again as it was when the limited turn had done nothing yet", async () => {
       const carryOn = vi.fn<NonNullable<QuotaSwitchDeps["carryOn"]>>(async () => undefined);
       deps.turnStops = { failureCause: () => cause, read: () => ({ acted: false, flags: { limit: "engine" } }) };
