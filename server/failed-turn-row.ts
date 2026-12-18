@@ -1,5 +1,3 @@
-// every failed reply's row is made here: the server's one reading of what stopped it, and a short code the person can
-// quote to support, logged with the real cause, which no app shows.
 import { failedTurnTool, withoutEchoedPrompt, type FailedTurnTool } from "../shared/failed-turn.ts";
 import { redactSecretsInText } from "../shared/redact.ts";
 import { errorKind, newErrorRef, rowFailureKind } from "../shared/failure-plan.ts";

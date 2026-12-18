@@ -25,7 +25,8 @@ const { trailingRows } = await import("@/lib/failed-reply");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-fixture.instances = [{ instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", snapshot: { state: "available", authenticated: true } } as InstanceInfo];
+fixture.instances = [{ instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", snapshot: { state: "available", authenticated: true },
+  models: { default: "sonnet", options: [{ id: "sonnet", label: "Sonnet" }] } } as InstanceInfo];
 fixture.bots = [{ id: "echo", name: "Echo", modelSelection: { instanceId: "claude", model: "sonnet" } } as Bot];
 
 // no_ai closes by itself once the bot answers on an AI of its own, as here; its card has its own test

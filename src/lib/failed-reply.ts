@@ -11,6 +11,8 @@ import { isCancelledTranscriptRow } from "../../shared/client-cancel";
 import { freeFallback } from "../../shared/ai-ranking";
 import { errorKind, rowFailureKind, type ErrorKind, type FailureKind } from "../../shared/failure-plan";
 import { failureOf, type UsageReason } from "../../shared/usage-signals";
+import { providerReason } from "../../shared/provider-reason";
+import { rawDetailIn } from "../../shared/raw-detail";
 
 export type FailedReplyKind = FailureKind;
 
@@ -98,6 +100,24 @@ const ENGINE_EXITS: ReadonlySet<UsageReason> = new Set(["cli_exit_early", "crash
 export function plainFailureWords(cause: string): string | null {
   const kind = errorKind(rowFailureKind({ name: cause, reason: ENGINE_EXITS.has(failureOf(cause).reason) ? "cli_exit" : undefined }));
   return kind === "busy" || kind === "no_reply" ? t(WORDS[kind], { engine: t("failedReply.yourAi") }) : null;
+}
+
+const DRIVER_QUOTED_PROVIDER_WORDS = /\b(?:says|error): "([^"]+)"/;
+const BARE_FAILED = /^[\w .-]{0,30}\bfailed$/i;
+const OPENAI_NO_BODY = /^status code \(no body\)$/i;
+const JS_ERROR_NAME = /^(?:Type|Reference|Syntax|Range)Error\b/;
+const SIGN_IN_WORDS = /\b(?:log(?:ged)? ?(?:in|out)|login|sign(?:ed)? ?(?:in|out)|oauth|unauthori[sz]ed|authenticat\w*|(?:token|session|credentials?) (?:has |have |is )?(?:expired|invalid|revoked))\b/i;
+const MODEL_WORD = /\bmodels?\b/i;
+const KINDS_WITHOUT_OWN_CAUSE: ReadonlySet<ErrorKind> = new Set(["other", "model"]);
+
+export type EngineRefusal = { words: string; setting?: "model" | "sign_in" };
+
+export function engineRefusal(kind: FailedReplyKind, cause: string): EngineRefusal | null {
+  if (!KINDS_WITHOUT_OWN_CAUSE.has(errorKind(kind))) return null;
+  const words = providerReason(DRIVER_QUOTED_PROVIDER_WORDS.exec(cause)?.[1] ?? cause);
+  if (!words || rawDetailIn(words) || [BARE_FAILED, OPENAI_NO_BODY, JS_ERROR_NAME].some((pattern) => pattern.test(words))) return null;
+  const setting = SIGN_IN_WORDS.test(words) ? "sign_in" : MODEL_WORD.test(words) || errorKind(kind) === "model" ? "model" : undefined;
+  return setting ? { words, setting } : { words };
 }
 
 /** Most actionable first: when bots fail for different reasons, the card says the one a person can fix. */

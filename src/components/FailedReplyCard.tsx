@@ -2,13 +2,13 @@ import { createContext, useMemo, useState } from "react";
 import { t } from "@/lib/i18n";
 import { botEngine, claudeUpdateTarget, signedInChatGpt } from "@/lib/failed-turn";
 import { modelSelectionForPick } from "@/lib/model-choices";
-import { blockerDetail, canOfferSignIn, ownAiInstead, currentFailureWords, failedReplyDetail, failedReplyKind, failedReplyTitle, mostActionable, ownKeyCommand, restartAlreadyDid, trailingRows } from "@/lib/failed-reply";
+import { blockerDetail, canOfferSignIn, engineRefusal, ownAiInstead, currentFailureWords, failedReplyDetail, failedReplyKind, failedReplyTitle, mostActionable, ownKeyCommand, restartAlreadyDid, trailingRows, type EngineRefusal } from "@/lib/failed-reply";
 import { statusActivity } from "@/lib/activity-runs";
 import { lowerFirst } from "@/lib/lower-first";
 import { resetTime } from "@/lib/limit-resets";
 import { providerName } from "@/lib/simple-model-menu";
 import { openPlaceAction, placeRowViewFor, usePlaceSeat, worksOnSimpleLabel } from "@/lib/place-view";
-import { useStore, type Message, type ModelSelection } from "@/state/store";
+import { useStore, type InstanceInfo, type Message, type ModelSelection } from "@/state/store";
 import { failedTurnCause } from "../../shared/failed-turn";
 import { failurePlan, type FailureAction } from "../../shared/failure-plan";
 import { openExternalLink } from "@/lib/app-links";
@@ -55,6 +55,12 @@ export function useTrailingRows(messages: readonly Message[], live = true): Trai
 
 function modelLabel(engine: { models: { options: readonly { id: string; label?: string }[] } } | undefined, model: string | undefined): string {
   return engine?.models.options.find((option) => option.id === model)?.label || model || t("failedReply.yourAi");
+}
+
+function refusalLine(refusal: EngineRefusal, engine: InstanceInfo | undefined, engineName: string, model: string | undefined): string {
+  if (refusal.setting === "model" && model) return t("failedReply.refusedModel", { model: modelLabel(engine, model), words: refusal.words });
+  if (refusal.setting === "sign_in") return t("failedReply.refusedSignIn", { engine: engineName, words: refusal.words });
+  return t("failedReply.refusedSaid", { words: refusal.words });
 }
 
 export function foldedNoticeIds(rows: TrailingRows | null): ReadonlySet<string> {
@@ -239,12 +245,15 @@ export function FailedReplyCard({ rows, group = false, botId: ownBotId, threadId
     actions.push({ label: t("chat.rescue.switchAi"), onClick: () => openBotSettings(dispatch, "model", { botId: rescue.botId }) });
     actions.push({ label: t("chat.rescue.connect"), onClick: () => dispatch(openEngines) });
   } else {
+    const refusal = engineRefusal(lead.kind, cause);
+    const kind = refusal?.setting === "sign_in" ? "signed_out" : refusal?.setting === "model" ? "model_not_found" : lead.kind;
+    if (refusal) detail = refusalLine(refusal, lead.engine, engineName, lead.bot?.modelSelection.model || lead.engine?.models.default);
     const offer = (action: FailureAction | undefined): CardAction | null => {
       if (action === "retry") return retry ? { label: t("failedReply.tryAgain"), onClick: retry } : null;
       if (action === "continue_after_reset") return resume ?? null;
       if (action === "sign_in") {
         // Connect an AI, opened on this AI's card; an AI the flow can't sign in opens at its place in settings
-        const tile = (canOfferSignIn(lead.kind, lead.engine) || signInNotice) && lead.engine && aiTileOf(lead.engine);
+        const tile = (canOfferSignIn(kind, lead.engine) || signInNotice) && lead.engine && aiTileOf(lead.engine);
         return { label: t("chat.notice.signIn"), onClick: switchChatGpt ?? (() => tile ? setConnecting(tile) : dispatch(openEngines)) };
       }
       if (action === "verify_account") return { label: t("failedReply.verifyAccount"), onClick: () => void openExternalLink(verifyPage(tool.verifyUrl)) };
@@ -255,12 +264,12 @@ export function FailedReplyCard({ rows, group = false, botId: ownBotId, threadId
       if (action === "open_folder") return leadBotId ? { label: t("botPanel.page.folder"), onClick: () => openBotSettings(dispatch, "access", { botId: leadBotId, page: "folder" }) } : null;
       if (action === "set_up_engine") return { label: t("failedReply.setUp", { engine: engineName }), onClick: () => dispatch(openEngines) };
       if (action === "new_chat") return !group && leadBotId ? { label: t("failedReply.newChat"), onClick: () => { close(); dispatch({ type: "newTask", botId: leadBotId }); } } : null;
-      if (action === "switch_ai") return leadBotId ? { label: t(lead.kind === "region_blocked" ? "failedReply.chooseModel" : "chat.rescue.switchAi"), onClick: () => openBotSettings(dispatch, "model", { botId: leadBotId }) } : null;
+      if (action === "switch_ai") return leadBotId ? { label: t(lead.kind === "region_blocked" || refusal?.setting === "model" ? "failedReply.chooseModel" : "chat.rescue.switchAi"), onClick: () => openBotSettings(dispatch, "model", { botId: leadBotId }) } : null;
       return null;
     };
-    const plan = failurePlan(lead.kind);
+    const plan = failurePlan(kind);
     const first = offer(plan.action) ?? offer(plan.instead);
-    const after = first && offer(plan.after);
+    const after = !refusal && first && offer(plan.after);
     if (first) actions.push(first);
     if (after) actions.push(after);
   }

@@ -92,11 +92,11 @@ describe("a refusal a setting fixes", () => {
 describe("the card says what really stopped the reply", () => {
   const text = () => document.querySelector("[data-chat-error]")?.textContent ?? "";
 
-  it("says its kind's one sentence, never the cause, with the code support finds the cause by", async () => {
-    await show(failed("The workspace was restored from a backup before this finished.", { errorRef: "D-7F3K" }), vi.fn());
+  it("says its kind's one sentence, never a raw cause, with the code support finds the cause by", async () => {
+    await show(failed("request to https://api.example.com/v1/messages failed, reason: socket hang up", { errorRef: "D-7F3K" }), vi.fn());
     expect(text()).toContain("Your bot couldn't finish this reply. Try again.");
     expect(text()).toContain("Ref D-7F3K");
-    expect(text()).not.toContain("restored from a backup");
+    expect(text()).not.toContain("socket hang up");
   });
 
   it("a turn a restart cut says so, and Try again warns before it can repeat what already ran", async () => {
