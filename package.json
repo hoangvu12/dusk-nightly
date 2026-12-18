@@ -54,6 +54,7 @@
     "typecheck:dashboard": "tsc -p apps/dashboard/tsconfig.json",
     "build": "node scripts/typecheck.mjs && vite build",
     "typecheck": "node scripts/typecheck.mjs",
+    "typecheck:fast": "pnpm --package=@typescript/native-preview@7.0.0-dev.20260707.2 dlx -c \"tsgo --noEmit && tsgo --noEmit -p server/tsconfig.sources.json && tsgo --noEmit -p server/tsconfig.tests-top.json && tsgo --noEmit -p server/tsconfig.tests-nested.json\"",
     "test": "vitest run && pnpm broker:test && pnpm test:electron && pnpm test:packaged-server",
     "test:electron": "node --test \"electron/*.node-test.mjs\"",
     "test:main": "node scripts/test-main.mjs",
