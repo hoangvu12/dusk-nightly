@@ -15,7 +15,7 @@ import { toolDetailPreview } from "../tool-summary.ts";
 import { ChatToolMountError, ChatToolSessionError, chatToolNotices, mountChatTools, type ChatToolDefinition, type ChatToolSession, type ChatToolResult } from "./chat-mcp-tools.ts";
 import { noteToolBudget } from "../tool-budgets.ts";
 import { assertImageTransport, chatImageBudget, chatToolImages, chatUserContent, type ChatContentPart } from "./chat-images.ts";
-import { trimBrowserContext } from "./chat-context-trim.ts"; import { engineRefusedImage } from "../turn-images.ts"; import { boundTurnResults } from "./chat-turn-budget.ts"; import { withoutTurnHints } from "../habit-reminder.ts";
+import { trimBrowserContext } from "./chat-context-trim.ts"; import { engineRefusedImage } from "../turn-images.ts"; import { boundTurnResults } from "./chat-turn-budget.ts";
 import { promptHalves, volatileContextNote, withContextNote } from "./prompt-split.ts";
 import { createChatToolApproval, refusal } from "./chat-tool-approval.ts";
 import { chatToolBatches } from "./chat-tool-batches.ts";
@@ -403,7 +403,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     const kept = turn.recalled ? turn.text.replace(`${turn.recalled}\n\n`, "") : turn.text;
     const record = {
       text: kept,
-      sent: textOnly(withContextNote(note, withoutTurnHints(kept))),
+      sent: textOnly(withContextNote(note, kept)),
       ...(note ? { volatile } : {}),
       after: transcript.length ? fingerprint(transcript.at(-1)!.text) : "",
     };
@@ -510,7 +510,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       let nudges = 0, effectful = 0, toolsRan = 0, toolFailedEver = false, lastReply = "", cutContinues = 0;
       const said: string[] = []; let unread: string[] = [];
       const steps: { title: string; ok: boolean }[] = []; let spent = `${MAX_CHAT_ROUNDS} steps`;
-      let callsAtNudge = -1; const gates = new TurnGates(); gates.recap = turn.asksAboutChat === true; const repeats = new ChatRepeatGuard({ stops: Boolean(options.localModel) });
+      let callsAtNudge = -1; const gates = new TurnGates(); const repeats = new ChatRepeatGuard({ stops: Boolean(options.localModel) });
       let unreadable: false | "call" | "reasoning" = false, askedAgain = false, nudged = false, forceTool = false, forced: "required" | undefined;
       const gatewaySession = conversationSession(turn.threadId), backups = new TurnBackups(turn.chatBackups); let carrier: ChatBackup | undefined, modelChecked = false, serverModels: string[] | undefined;
       try {

@@ -3,7 +3,6 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
-import { QUICK_QUESTION_HINT } from "./habit-reminder.ts";
 
 const MCP_FIXTURE = `
 import { createInterface } from 'node:readline';
@@ -149,7 +148,7 @@ it("keeps an API engine's per-request prompt bounded, its prefix stable, its ear
     const questionToolCalls = lastQuestion.slice(questionAt).filter((message) => message.role === "tool").length;
     const summaries = other.filter((request) => !/one short chat message/.test(text(request.messages[0]?.content))).length;
     const replayed = JSON.stringify(lastQuestion);
-    const report = { rows, prefixes, questionRequests: questionRequests.length, questionToolCalls, questionHint: text(lastQuestion[questionAt]?.content), summaries,
+    const report = { rows, prefixes, questionRequests: questionRequests.length, questionToolCalls, summaries,
       summarized: replayed.includes("Earlier conversation summary"), firstAsk: replayed.includes("Run order batch 1 and post"),
       dump: process.env.API_TURN_BUDGET_DUMP ? { tools: lastQuestion.length && questionRequests.at(-1)!.request.tools, system: text(lastQuestion[0]?.content), preview: await api("GET", `/api/bots/${bot.id}/system-prompt`) } : undefined };
     if (process.env.API_TURN_BUDGET_REPORT) writeFileSync(process.env.API_TURN_BUDGET_REPORT, JSON.stringify(report, null, 1));
@@ -160,7 +159,6 @@ it("keeps an API engine's per-request prompt bounded, its prefix stable, its ear
     expect(kept.length / prefixes.length, JSON.stringify(prefixes)).toBeGreaterThanOrEqual(0.7);
     expect(report.questionRequests).toBe(1);
     expect(report.questionToolCalls).toBe(0);
-    expect(report.questionHint).toContain(QUICK_QUESTION_HINT);
     // the window dropped the early turns, and an idle summary kept them: the first ask still reaches the question's turn
     expect(report.summarized).toBe(true);
     expect(report.firstAsk).toBe(true);

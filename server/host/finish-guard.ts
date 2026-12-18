@@ -82,7 +82,7 @@ export function planSignature(plan: PlanSteps): string {
 const endsOnQuestion = (text: string) => /\?\s*[)"'”]?\s*$/.test(text.trim());
 
 /** Why a finished turn should carry on, or null. */
-export function finishReason(turn: { text: string; tools: number; plan: PlanSteps | null; toolsAfterText?: number; cut?: boolean; scheduled?: boolean; effectful?: number; gated?: readonly string[]; unread?: string | null; asks?: readonly string[]; card?: boolean; recap?: boolean; automations?: ReadonlySet<AutomationDeed> }): FinishReason | null {
+export function finishReason(turn: { text: string; tools: number; plan: PlanSteps | null; toolsAfterText?: number; cut?: boolean; scheduled?: boolean; effectful?: number; gated?: readonly string[]; unread?: string | null; asks?: readonly string[]; card?: boolean; automations?: ReadonlySet<AutomationDeed> }): FinishReason | null {
   if (!turn.text.trim()) return null;
   if (turn.cut) return { kind: "cut" };
   if (turn.asks?.some(goOrder) && !turn.gated?.includes("open_items")) return { kind: "asks", items: [...turn.asks] };
@@ -91,7 +91,7 @@ export function finishReason(turn: { text: string; tools: number; plan: PlanStep
   // only once work is underway: a question before any tool ran may be the soul's own "ask before you start"
   if (lastWords && turn.tools > 0 && asksToCarryOn(turn.text)) return { kind: "next" };
   // before the question check: "Want me to delete the old ones?" is the bot's own call to make
-  if (turn.automations && !turn.recap && !turn.gated?.includes("automation") && automationLeftUndone(turn.text, turn.automations).length) return { kind: "automation" };
+  if (turn.automations && !turn.gated?.includes("automation") && automationLeftUndone(turn.text, turn.automations).length) return { kind: "automation" };
   if (endsOnQuestion(turn.text)) return null;
   if (turn.plan && turn.plan.open > 0) return { kind: "plan", ...turn.plan };
   if (!turn.scheduled && !turn.gated?.includes("follow_up") && promisesFollowUp(turn.text)) return { kind: "promise" };
@@ -128,8 +128,6 @@ export interface FinishGuardDeps {
   /** Something waits on the person, a message of theirs is queued, the thread is busy again, or it waits on teammates'
    * answers, which resume it (a carry-on there would take that turn's place and could not reach them). */
   held(threadId: string): boolean;
-  /** The person's message only asks where things stand. Asked when the turn starts. */
-  recap?(threadId: string): boolean;
   /** Starts the next turn with a note only the bot reads. */
   carryOn(botId: string, threadId: string, note: string): Promise<unknown>;
   /** The quiet line the person sees, "Continuing: 2 of 5 steps left". */
@@ -142,7 +140,7 @@ export interface FinishGuardDeps {
   review?: (botId: string, threadId: string, turn: { said: readonly string[]; startedAt: number }) => Promise<string[] | null>;
 }
 
-interface Turn { text: string; said: string[]; recap: boolean; tools: number; toolsAfterText: number; plan: PlanSteps | null; carriable: boolean; scheduled: boolean; handedOff: boolean; effectful: number; acted: number; unread: string | null; made: boolean; card: boolean; startedAt: number; automations: Set<AutomationDeed> }
+interface Turn { text: string; said: string[]; tools: number; toolsAfterText: number; plan: PlanSteps | null; carriable: boolean; scheduled: boolean; handedOff: boolean; effectful: number; acted: number; unread: string | null; made: boolean; card: boolean; startedAt: number; automations: Set<AutomationDeed> }
 
 export function createFinishGuard(deps: FinishGuardDeps) {
   const later = deps.later ?? ((run: () => void, ms: number) => { setTimeout(run, ms).unref?.(); });
@@ -166,7 +164,7 @@ export function createFinishGuard(deps: FinishGuardDeps) {
         const state = carried.get(threadId);
         if (state?.ours) state.ours = false;
         else carried.delete(threadId);
-        turns.set(threadId, { text: "", said: [], recap: deps.recap?.(threadId) === true, tools: 0, toolsAfterText: 0, plan: null, carriable: deps.botOf(threadId) !== null, scheduled: false, handedOff: false, effectful: 0, acted: 0, unread: null, made: false, card: false, startedAt: Date.now(), automations: new Set() });
+        turns.set(threadId, { text: "", said: [], tools: 0, toolsAfterText: 0, plan: null, carriable: deps.botOf(threadId) !== null, scheduled: false, handedOff: false, effectful: 0, acted: 0, unread: null, made: false, card: false, startedAt: Date.now(), automations: new Set() });
         return;
       }
       const turn = turns.get(threadId);

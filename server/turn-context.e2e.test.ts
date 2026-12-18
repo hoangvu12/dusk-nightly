@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import type { WireBot } from "../shared/wire.ts";
-import { HABIT_REMINDER } from "./habit-reminder.ts";
 import { HANDOFF_BRIEF_RULE } from "./handoff-brief.ts";
 import { splitLaunchNote } from "./testing/launch-note.ts";
 import { NEXT_STEP_LEAD } from "./tool-next-step.ts";
@@ -69,24 +68,6 @@ it("tells time in the zone the person's app gave, with the part of the day", asy
   const prompt = promptWith("What should I do tonight?");
   expect(prompt).toMatch(/^Current time when this message was sent: \w+day (morning|afternoon|evening|night), \d{4}-\d{2}-\d{2} \d{2}:\d{2} America\/New_York \(Eastern time, UTC-0[45]:00\)\./);
 }, 60_000);
-
-it("re-sends the one-line habit reminder once the chat reaches 20 messages, and not before", async () => {
-  const bot = await newBot("Longchat");
-  const textRows = async () => ((await api<{ messages: Array<{ role: string; kind: string }> }>(`/api/threads/${encodeURIComponent(bot.threadId)}/messages?limit=200`)).body.messages)
-    .filter((row) => row.kind === "text" && (row.role === "user" || row.role === "bot")).length;
-  const carried: boolean[] = [], expected: boolean[] = [];
-  for (let index = 1; index <= 11; index += 1) {
-    // the person's new message is the one more
-    expected.push((await textRows()) + 1 >= 20);
-    await turn(bot.id, bot.threadId, `Long chat message number ${index}.`);
-    const prompt = promptWith(`Long chat message number ${index}.`)!;
-    carried.push(prompt.split("\n")[0]!.includes(HABIT_REMINDER));
-    expect(prompt.match(/Reminder: /g)?.length ?? 0).toBeLessThanOrEqual(1);
-  }
-  expect(carried).toEqual(expected);
-  expect(carried[0]).toBe(false);
-  expect(carried.at(-1)).toBe(true);
-}, 180_000);
 
 it("a failed call to the person's own MCP server reads with what to do next", async () => {
   const failure = join(scratch, "mcp-failure.txt");

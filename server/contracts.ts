@@ -220,9 +220,6 @@ export interface SendTurnInput {
   /** Times an API-model turn that answers after a failed tool call, without saying what failed, is sent back to fix it
    * (`loopGuard.correctiveRounds`); absent is the driver's default (2); never after a denial. */
   toolErrorCorrectiveRounds?: number;
-  /** The person's message only asks where things stand (a yes/no or status question, no request): a reply recapping
-   * earlier turns' work is not held to this turn's tool calls. */
-  asksAboutChat?: true;
   /** The chat-completions AIs a chat-engine turn falls back to, best first, when its own AI's provider refuses or drops a
    * request after its retries; read only on such a failure: `limit` for a usage or rate limit, `outage` for anything else. */
   chatBackups?: (why: "limit" | "outage") => readonly ChatBackup[];

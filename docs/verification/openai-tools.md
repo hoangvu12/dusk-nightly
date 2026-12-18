@@ -226,7 +226,7 @@ setup cancellation and direct-turn mounting. The selected-image and browser
 checks are fixture evidence; real provider authentication and production VPS
 reachability are outside these tests.
 
-## Turn size, cache-friendly prefix and quick questions
+## Turn size and cache-friendly prefix
 
 An API engine resends the whole turn on every step, so three things keep each
 request small and its start unchanged for the provider's prefix cache:
@@ -245,17 +245,10 @@ request small and its start unchanged for the provider's prefix cache:
   idle fold (a few minutes after the turn, never on the person's time) writes
   them into the conversation's checkpoint summary, and later turns replay that
   summary before the recent messages.
-- **Hints ride one turn**: the long-chat reminder and the quick-answer and
-  venting hints are dropped from a person's message when it replays in later
-  turns (`withoutTurnHints`).
-- **Status questions** (`asksAboutChat` in `server/habit-reminder.ts`): a short
-  yes/no or status question with no request in it ("ur done with the orders
-  right") gets a hint to answer in a line or two, checking first with one tool
-  call anything that can have changed since.
 
 ```sh
 pnpm exec vitest run server/api-turn-budget.e2e.test.ts
-pnpm exec vitest run server/drivers/chat-turn-budget.test.ts server/context-rebuild.test.ts server/habit-reminder.test.ts server/turn-stop-gates.test.ts
+pnpm exec vitest run server/drivers/chat-turn-budget.test.ts server/context-rebuild.test.ts server/turn-stop-gates.test.ts
 ```
 
 `server/api-turn-budget.e2e.test.ts` replays a 40-turn chat on a fake

@@ -265,8 +265,6 @@ export interface TurnSoFar {
   unconfirmed: string | null;
   /** The last change no lookup followed, by tool name, whatever its tool answered; it counts only when the reply calls the work done. */
   unread?: string | null;
-  /** The person only asked where things stand, so the reply may recap what earlier turns did. */
-  recap?: boolean;
   /** What successful calls did to the bot's automations. */
   automations?: ReadonlySet<AutomationDeed>;
 }
@@ -277,7 +275,7 @@ export function stopGateFor(turn: TurnSoFar): { gate: StopGate; note: string } |
   if (!turn.applied.has("follow_up") && turn.canSchedule && !turn.scheduled && promisesFollowUp(turn.reply)) {
     return { gate: "follow_up", note: stopGateNote("follow_up") };
   }
-  if (!turn.applied.has("automation") && turn.canSchedule && !turn.recap && automationLeftUndone(turn.reply, turn.automations ?? new Set()).length) {
+  if (!turn.applied.has("automation") && turn.canSchedule && automationLeftUndone(turn.reply, turn.automations ?? new Set()).length) {
     return { gate: "automation", note: stopGateNote("automation") };
   }
   const items = !turn.applied.has("checklist") && turn.effectful > 0 ? openChecklist(turn.reply) : null;
@@ -298,8 +296,6 @@ export class TurnGates {
   private unconfirmed: string | null = null;
   private unread: string | null = null;
   private readonly automations = new Set<AutomationDeed>();
-  /** The turn answers a status question: a recap of earlier turns' work. */
-  recap = false;
   private lookupFor = (_tool: string) => false;
 
   /** `automationRun`: a routine's own run, whose promises of later work are its routine's. */
@@ -325,7 +321,7 @@ export class TurnGates {
 
   /** The note to send back for a reply that would end the turn, or null; a note given counts as applied. */
   gate(reply: string): string | null {
-    const found = stopGateFor({ reply, applied: this.applied, canSchedule: this.canSchedule, scheduled: this.scheduled, effectful: this.effectful, unconfirmed: this.unconfirmed, unread: this.unread, recap: this.recap, automations: this.automations });
+    const found = stopGateFor({ reply, applied: this.applied, canSchedule: this.canSchedule, scheduled: this.scheduled, effectful: this.effectful, unconfirmed: this.unconfirmed, unread: this.unread, automations: this.automations });
     if (found) this.applied.add(found.gate);
     return found?.note ?? null;
   }
