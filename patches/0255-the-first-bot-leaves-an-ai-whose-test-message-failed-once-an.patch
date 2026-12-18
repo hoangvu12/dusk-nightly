@@ -1,0 +1,136 @@
+From 903a6bd1c8349634664bbc0530d99c3730ed1d36 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:14:04 +0000
+Subject: [PATCH] The first bot leaves an AI whose test message failed once
+ another answered, even after the person wrote to it, and a first bot made
+ before any AI could run keeps following the default from the AI its first
+ send took; a model the person picked is never moved
+
+Writing to the first bot ended its following of the default, so a bot the app put on an AI that then failed its test (a model the provider refuses as not a chat model) kept failing every reply even after another AI answered. Writing now pins the app's pick only while that AI can answer, as a sign-out already did. A first bot made before any AI could run lost its following when its first send took the first working AI before the engines were read; any AI the app gives it then is followed, and a pick the person made (modelChosen) is not. A saved model on an existing install with no following record is left as it is: modelChosen is the only record of a pick and older picks don't have it.
+---
+ server/tested-ai.test.ts | 52 +++++++++++++++++++++++++++++++++++++---
+ server/tested-ai.ts      | 15 ++++--------
+ 2 files changed, 54 insertions(+), 13 deletions(-)
+
+diff --git a/server/tested-ai.test.ts b/server/tested-ai.test.ts
+index 402d7244a969354c67b652a24409f3f5b873605a..f9de96107b6a9659d1ad1c2090d8f6a08e0842e6 100644
+--- a/server/tested-ai.test.ts
++++ b/server/tested-ai.test.ts
+@@ -10,7 +10,7 @@ import { backgroundAiChecks, configIdentity, createTestedAi, type TestedAiDeps }
+ 
+ type Message = { role: string };
+ type Task = { threadId: string; modelSelection?: ModelSelection };
+-type Bot = { id: string; chiefOfStaff?: boolean; modelSelection: ModelSelection; tasks: Task[] };
++type Bot = { id: string; chiefOfStaff?: boolean; modelSelection: ModelSelection; modelChosen?: true; tasks: Task[] };
+ type Change = { type: string; botId?: string; threadId?: string; message?: Message };
+ 
+ const MINUTE = 60_000;
+@@ -344,13 +344,12 @@ describe("testing an AI with one tiny message before a new bot's default trusts
+     expect(configIdentity(named("One"))).toBe(configIdentity(named("Two")));
+   });
+ 
+-  it("never moves a first bot the person chose a model for, wrote to, or set a conversation's AI on", async () => {
++  it("never moves a first bot the person chose a model for or set a conversation's AI on", async () => {
+     for (const touch of [
+       // The same model at another effort is a choice too (the very same choice again can't be told apart from none).
+       () => store.choose("chief", { ...on("claude"), effort: "low" }),
+       () => store.choose("chief", on("grok")),
+       () => { chief().tasks[0]!.modelSelection = on("claude"); store.emit({ type: "bot", botId: "chief" }); },
+-      () => store.say("chief-main", "user"),
+     ]) {
+       rmSync(join(data, "ai-checks.json"), { force: true });
+       store = new FakeStore(() => pick);
+@@ -368,6 +367,53 @@ describe("testing an AI with one tiny message before a new bot's default trusts
+     }
+   });
+ 
++  it("moves a first bot written to off an AI whose test message failed, once another answered", async () => {
++    answers.claude = silent;
++    await boot();
++    store.say("chief-main", "user");
++    await wait(2 * MINUTE);
++    expect(pick).toEqual(on("grok"));
++    expect(chief().modelSelection).toEqual({ ...on("grok"), effort: "high" });
++  });
++
++  it("keeps a first bot written to on its AI while that AI answers, even when a better one turns up", async () => {
++    instances = [ready("grok", "grokAgent")];
++    await boot();
++    store.say("chief-main", "user");
++    instances = [ready("grok", "grokAgent"), ready("claude", "claudeAgent")];
++    refresh();
++    await settled();
++    expect(pick).toEqual(on("claude"));
++    expect(chief().modelSelection).toEqual(on("grok"));
++  });
++
++  it("lets a first bot made before any AI could run follow the AI its first send took, and moves it off that AI when its test fails", async () => {
++    instances = [];
++    await boot();
++    instances = [ready("claude", "claudeAgent"), ready("grok", "grokAgent")];
++    answers.claude = silent;
++    store.say("chief-main", "user");
++    store.choose("chief", on("claude"));
++    refresh();
++    await settled();
++    await wait(2 * MINUTE);
++    expect(chief().modelSelection).toEqual({ ...on("grok"), effort: "high" });
++  });
++
++  it("never moves a first bot made before any AI could run once the person picks its model", async () => {
++    instances = [];
++    await boot();
++    instances = [ready("claude", "claudeAgent"), ready("grok", "grokAgent")];
++    answers.claude = silent;
++    chief().modelChosen = true;
++    store.choose("chief", on("claude"));
++    refresh();
++    await settled();
++    await wait(2 * MINUTE);
++    expect(pick).toEqual(on("grok"));
++    expect(chief().modelSelection).toEqual(on("claude"));
++  });
++
+   it("moves only the first bot the app made: never a Chief someone promoted, one a team setup made, or a busy one", async () => {
+     answers.claude = silent;
+     await boot();
+diff --git a/server/tested-ai.ts b/server/tested-ai.ts
+index 12a062e7f945c7ce7a4f58c03b25dce32cde5a16..407e2a2937ff402b302f79444bad1fb9852131b0 100644
+--- a/server/tested-ai.ts
++++ b/server/tested-ai.ts
+@@ -6,11 +6,6 @@
+ // (selectDefaultModelSelection's `answered`), when the default moves to the best AI that did; a failed AI is tried once
+ // more ten minutes later. Results are kept for a day per instance and sign-in, so a start or a settings save doesn't send
+ // another test message.
+-//
+-// The first bot the app made follows the default (the `follower`, kept with the results) until the person writes to it
+-// or chooses a model for it or one of its conversations. It moves only after a test result, only to an AI that answered,
+-// and only away from one that didn't answer or up to a better one: a status read alone never moves it. A saved default
+-// (Settings, `duskbot setup`, the New Bot defaults) is never tested here and never moves.
+ import { createHash } from "node:crypto";
+ import { mkdirSync, readFileSync } from "node:fs";
+ import { dirname } from "node:path";
+@@ -200,9 +195,9 @@ export function createTestedAi(deps: TestedAiDeps) {
+     const leave = resultOf(from)?.state === "failed" || signedOut(from) || from.enabled === false;
+     if (!leave && rankAis([from, to])[0] !== to) return;
+     const tasks = store.tasks(bot.id);
+-    // writing to it keeps the app's pick, unless that AI is signed out: its replies all failed, so nothing was chosen
+-    if (tasks.some((task) => task.modelSelection !== undefined)
+-      || (!signedOut(from) && tasks.some((task) => store.messagesFor(task.threadId).some((message) => message.role === "user")))) return clearFollower();
++    const stillAnswers = !leave;
++    const personWrote = tasks.some((task) => store.messagesFor(task.threadId).some((message) => message.role === "user"));
++    if (tasks.some((task) => task.modelSelection !== undefined) || (stillAnswers && personWrote)) return clearFollower();
+     if (tasks.some((task) => deps.threadBusy(bot.id, task.threadId))) return;
+     saved.follower = { botId: bot.id, selection: structuredClone(deps.forBot(target)) };
+     save();
+@@ -278,8 +273,8 @@ export function createTestedAi(deps: TestedAiDeps) {
+       if (!bot) return;
+       if (store.tasks(bot.id).some((task) => task.modelSelection !== undefined)) return clearFollower();
+       if (exactly(bot.modelSelection, follower.selection)) return;
+-      // A first bot made before any AI could run gets the default from the app once one can: that is still the app's pick.
+-      if (empty(follower.selection) && lastSelection && same(bot.modelSelection, lastSelection)) {
++      const appStillPicking = empty(follower.selection) && !bot.modelChosen;
++      if (appStillPicking) {
+         saved.follower = { botId: bot.id, selection: structuredClone(bot.modelSelection) };
+         save();
+         return;

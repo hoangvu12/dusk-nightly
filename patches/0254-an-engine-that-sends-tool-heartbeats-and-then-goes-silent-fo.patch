@@ -1,0 +1,485 @@
+From e19fa193a2c43a609386baba39c8152594255cf3 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:21:57 +0000
+Subject: [PATCH] An engine that sends tool heartbeats and then goes silent for
+ 5 minutes while a tool runs has its one-on-one turn restarted and resumed,
+ after a log line with its last event, open tool and process; the quick reply
+ to a message sent meanwhile knows how long ago the work was last heard from
+ and which step still runs
+
+---
+ server/host/side-replies.test.ts    | 18 +++++++-
+ server/host/side-replies.ts         | 10 ++++-
+ server/host/silence-restart.test.ts | 57 ++++++++++++++++++++++++
+ server/host/silence-restart.ts      | 64 ++++++++++++++++++++++++++
+ server/index.ts                     |  6 ++-
+ server/side-reply-prompt.ts         |  5 +++
+ server/turn-watchdog.test.ts        | 69 ++++++++++++++++++++++++++---
+ server/turn-watchdog.ts             | 28 +++++++++---
+ 8 files changed, 241 insertions(+), 16 deletions(-)
+ create mode 100644 server/host/silence-restart.test.ts
+ create mode 100644 server/host/silence-restart.ts
+
+diff --git a/server/host/side-replies.test.ts b/server/host/side-replies.test.ts
+index 0c147dfd3c6b726dbb16443abbf04a3a9926e3dc..4c456474833a4f6ea416d4d97d52e2b7ff42ee13 100644
+--- a/server/host/side-replies.test.ts
++++ b/server/host/side-replies.test.ts
+@@ -97,8 +97,22 @@ describe("side reply decisions", () => {
+     expect(prompt).not.toContain("Person: are you doing this yourself?");
+   });
+ 
++  it("tells the responder how long ago the work was last heard from, and which step is still running", async () => {
++    let clock = 0;
++    const { replies, prompts, send } = setup({ now: () => clock });
++    replies.onEvent(toolStart("WebSearch", { query: "Delhi to Goa flights next week" }, "tool-1"));
++    replies.onEvent(event({ type: "item.updated", itemType: "tool" }));
++    clock += 20 * 60_000;
++    await send("are you stuck?");
++    replies.onEvent(event({ type: "item.updated", itemType: "tool" }));
++    replies.onEvent(event({ type: "item.completed", itemType: "tool", itemId: "tool-1", ok: true }));
++    await send("and now?");
++    expect(prompts[0]).toMatch(/Last heard from the work 20 min ago, with this step still running: [^\n]*Goa flights/);
++    expect(prompts[1]).toContain("Last heard from the work under a minute ago.\n");
++  });
++
+   it("tells the responder a note waits for the current step when the engine cannot take one now", () => {
+-    const prompt = sideReplyPrompt({ name: "Pepper", task: { ask: "x", minutes: 2, steps: [], said: [] }, recent: [], message: "only direct flights", notesNow: false });
++    const prompt = sideReplyPrompt({ name: "Pepper", task: { ask: "x", minutes: 2, minutesSinceHeard: 0, steps: [], said: [] }, recent: [], message: "only direct flights", notesNow: false });
+     expect(prompt).toContain("as soon as the current step finishes");
+   });
+ 
+@@ -214,7 +228,7 @@ describe("side reply routing", () => {
+   });
+ 
+   it("never lets a new request read as a question, nor as a redirect unless the task is dropped", () => {
+-    const prompt = sideReplyPrompt({ name: "Pepper", task: { ask: "x", minutes: 2, steps: [], said: [] }, recent: [], message: "what's the weather in Goa?", notesNow: true });
++    const prompt = sideReplyPrompt({ name: "Pepper", task: { ask: "x", minutes: 2, minutesSinceHeard: 0, steps: [], said: [] }, recent: [], message: "what's the weather in Goa?", notesNow: true });
+     expect(prompt).toContain("Never pick answer for a request to find, make, check or do something, or for a question about something outside this task that needs looking up");
+     expect(prompt).toContain("A new request that does not drop the task is task, not redirect.");
+     expect(parseSideDecision('{"kind":"task","reply":"Sure, on it alongside."}')).toEqual({ kind: "task", reply: "Sure, on it alongside." });
+diff --git a/server/host/side-replies.ts b/server/host/side-replies.ts
+index e8cb707afea5236089cee309853ffa93b31fecf5..d417bc3c5beb5a409b4176f8928ccd10eec59856 100644
+--- a/server/host/side-replies.ts
++++ b/server/host/side-replies.ts
+@@ -99,6 +99,8 @@ export interface SideRepliesDeps<R extends SideRequest> {
+ interface Progress {
+   turnId?: string;
+   startedAt: number;
++  heardAt: number;
++  openStepByItemId: Map<string, string>;
+   status?: string;
+   steps: string[];
+   said: string[];
+@@ -151,6 +153,8 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
+       task: {
+         ask: runningAsk(rows, request.messageId),
+         minutes: live ? (now() - live.startedAt) / 60_000 : 1,
++        minutesSinceHeard: live ? (now() - live.heardAt) / 60_000 : 0,
++        ...(live?.openStepByItemId.size ? { openStep: [...live.openStepByItemId.values()].at(-1) } : {}),
+         ...(live?.status ? { status: live.status } : {}),
+         steps: live?.steps ?? [],
+         checklist: checklistState(deps.checklist(request.botId, request.threadId)),
+@@ -312,7 +316,7 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
+     onEvent(event: RuntimeEvent): void {
+       const { threadId } = event;
+       if (event.type === "turn.started") {
+-        progress.set(threadId, { turnId: event.turnId, startedAt: now(), steps: [], said: [], added: waiting.get(threadId) ?? [] });
++        progress.set(threadId, { turnId: event.turnId, startedAt: now(), heardAt: now(), openStepByItemId: new Map(), steps: [], said: [], added: waiting.get(threadId) ?? [] });
+         waiting.delete(threadId);
+         for (const done of launches.get(threadId) ?? []) done(true);
+         return;
+@@ -324,9 +328,13 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
+       }
+       const live = progress.get(threadId);
+       if (!live || (event.turnId && live.turnId && event.turnId !== live.turnId)) return;
++      live.heardAt = now();
+       if (event.type === "item.started" && event.itemType === "tool") {
+         const step = derivedLabel(event, "en", undefined, STEP_CHARS)?.label;
+         if (step && live.steps.at(-1) !== step) live.steps = [...live.steps, step].slice(-KEPT_STEPS);
++        if (event.itemId) live.openStepByItemId.set(event.itemId, step ?? event.title ?? "a step");
++      } else if (event.type === "item.completed" && event.itemType === "tool" && event.itemId) {
++        live.openStepByItemId.delete(event.itemId);
+       } else if (event.type === "turn.progress" && event.label) {
+         live.status = event.label;
+       } else if (event.type === "item.completed" && event.itemType === "assistant_text" && event.text.trim()) {
+diff --git a/server/host/silence-restart.test.ts b/server/host/silence-restart.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2ebb583af3ac87faa7abf1859cd99c3c557bb1d5
+--- /dev/null
++++ b/server/host/silence-restart.test.ts
+@@ -0,0 +1,57 @@
++import { describe, expect, it } from "vitest";
++
++import type { RuntimeEvent } from "../contracts.ts";
++import type { WatchedTurn } from "../turn-watchdog.ts";
++import { createSilenceRestart } from "./silence-restart.ts";
++
++const SILENT_MS = 5 * 60_000;
++
++function harness(options: { oneOnOne?: boolean; held?: boolean } = {}) {
++  const stops: Array<{ threadId: string; line: string }> = [];
++  const carried: Array<{ botId: string; threadId: string; note: string }> = [];
++  const logs: string[] = [];
++  const restart = createSilenceRestart({
++    oneOnOneBot: () => (options.oneOnOne === false ? null : "bot-1"),
++    enginePid: () => process.pid,
++    stop: async (threadId, line) => { stops.push({ threadId, line }); },
++    carryOnHeld: () => options.held === true,
++    carryOn: async (botId, threadId, note) => { carried.push({ botId, threadId, note }); },
++    log: (line) => logs.push(line),
++    now: () => Date.parse("2026-01-01T00:05:00.000Z"),
++    later: (run) => run(),
++  });
++  const turn: WatchedTurn = { threadId: "thread-1", botId: "bot-1", startedAt: 0, lastEventAt: 0, waitingOnHuman: false,
++    waitingOnComputer: false, runningToolTitles: new Map([["tool-1", "Agent"]]), sentToolHeartbeat: true };
++  const ended = (type: "turn.completed" | "session.exited" = "turn.completed") =>
++    restart.onEvent({ eventId: "e", provider: "claudeAgent", threadId: "thread-1", createdAt: "", type, ...(type === "turn.completed" ? { ok: false, stopReason: "interrupted" } : {}) } as RuntimeEvent);
++  return { restart, turn, stops, carried, logs, ended };
++}
++
++describe("silence restart", () => {
++  it("logs what it knows, stops the silent turn, and once it has ended carries the task on in the same chat", () => {
++    const h = harness();
++    expect(h.restart.restartIfOneOnOne(h.turn, SILENT_MS)).toBe(true);
++    expect(h.logs).toEqual([`[turn] thread-1: engine silent for 5 min with Agent open (last event 2026-01-01T00:00:00.000Z, engine pid ${process.pid} alive); restarting the turn`]);
++    expect(h.stops).toEqual([{ threadId: "thread-1", line: "Restarted a step that had gone silent for 5 min" }]);
++    expect(h.carried).toEqual([]);
++    h.ended();
++    expect(h.carried).toEqual([{ botId: "bot-1", threadId: "thread-1", note: expect.stringContaining('went silent for 5 min while "Agent" ran, so it was restarted') }]);
++    h.ended();
++    expect(h.carried).toHaveLength(1);
++  });
++
++  it("leaves a thread that is not a one-on-one chat to the usual stall path", () => {
++    const h = harness({ oneOnOne: false });
++    expect(h.restart.restartIfOneOnOne(h.turn, SILENT_MS)).toBe(false);
++    h.ended();
++    expect(h.stops).toEqual([]);
++    expect(h.carried).toEqual([]);
++  });
++
++  it("carries nothing on when the person has already sent the next message", () => {
++    const h = harness({ held: true });
++    h.restart.restartIfOneOnOne(h.turn, SILENT_MS);
++    h.ended("session.exited");
++    expect(h.carried).toEqual([]);
++  });
++});
+diff --git a/server/host/silence-restart.ts b/server/host/silence-restart.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..cb836ea2f338374902091773a0cb5040bcbeb467
+--- /dev/null
++++ b/server/host/silence-restart.ts
+@@ -0,0 +1,64 @@
++import type { RuntimeEvent } from "../contracts.ts";
++import type { WatchedTurn } from "../turn-watchdog.ts";
++import { ranFor } from "./person-first.ts";
++
++const START_DELAY_MS = 400;
++
++export interface SilenceRestartDeps {
++  oneOnOneBot(threadId: string): string | null;
++  enginePid(turn: WatchedTurn): number | undefined;
++  stop(threadId: string, line: string): Promise<unknown>;
++  carryOnHeld(threadId: string): boolean;
++  carryOn(botId: string, threadId: string, note: string): Promise<unknown>;
++  log(line: string): void;
++  now?(): number;
++  later?(run: () => void, ms: number): void;
++}
++
++export function restartedLine(silentMs: number): string {
++  return `Restarted a step that had gone silent for ${ranFor(silentMs)}`;
++}
++
++export function silenceNote(tools: readonly string[], silentMs: number): string {
++  return `[dusk bot: your work went silent for ${ranFor(silentMs)} while ${tools.map((tool) => JSON.stringify(tool)).join(", ")} ran, so it was restarted. Carry on with the task from where it stopped. That step may not have finished: check what it left before you use its result or run it again.]`;
++}
++
++function processState(pid: number | undefined): string {
++  if (pid === undefined) return "no engine process";
++  try {
++    process.kill(pid, 0);
++    return `engine pid ${pid} alive`;
++  } catch (error) {
++    return (error as NodeJS.ErrnoException).code === "EPERM" ? `engine pid ${pid} alive` : `engine pid ${pid} gone`;
++  }
++}
++
++export function createSilenceRestart(deps: SilenceRestartDeps) {
++  const now = deps.now ?? Date.now;
++  const later = deps.later ?? ((run: () => void, ms: number) => { setTimeout(run, ms).unref?.(); });
++  const restarting = new Map<string, { botId: string; note: string }>();
++
++  return {
++    restartIfOneOnOne(turn: WatchedTurn, silentMs: number): boolean {
++      const tools = [...turn.runningToolTitles.values()];
++      const botId = deps.oneOnOneBot(turn.threadId);
++      deps.log(`[turn] ${turn.threadId.slice(0, 8)}: engine silent for ${ranFor(silentMs)} with ${tools.join(", ")} open (last event ${new Date(now() - silentMs).toISOString()}, ${processState(deps.enginePid(turn))}); ${botId ? "restarting the turn" : "stopping it"}`);
++      if (!botId) return false;
++      restarting.set(turn.threadId, { botId, note: silenceNote(tools, silentMs) });
++      void deps.stop(turn.threadId, restartedLine(silentMs)).catch(() => {});
++      return true;
++    },
++
++    onEvent(event: RuntimeEvent): void {
++      if (event.type !== "turn.completed" && event.type !== "session.exited") return;
++      const { threadId } = event;
++      const next = restarting.get(threadId);
++      if (!next) return;
++      restarting.delete(threadId);
++      later(() => {
++        if (deps.carryOnHeld(threadId) || deps.oneOnOneBot(threadId) !== next.botId) return;
++        void deps.carryOn(next.botId, threadId, next.note).catch(() => {});
++      }, START_DELAY_MS);
++    },
++  };
++}
+diff --git a/server/index.ts b/server/index.ts
+index bcefe3747cd3d7b016b90c261a9fed0787bb0f9c..1dcda97aa7633a7da89a0b035fc2cdf13168a97d 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -655,7 +655,7 @@ import { createLiveRoutes } from "./routes/live.ts";
+ import { createNotificationRoutes } from "./routes/notifications.ts";
+ import { createTodayRoutes } from "./routes/today.ts"; import { createInboxRoutes } from "./routes/inbox.ts"; import { createSidebarSectionRoutes } from "./routes/sidebar-sections.ts";
+ import { createToolTimingRoute, createUsageRoutes } from "./routes/usage.ts"; import { createSpendRoutes } from "./routes/spend.ts"; import { createSpend } from "./spend.ts"; import { createRoutineGuard, DRY_RUN_REFUSAL } from "./host/routine-guard.ts"; import { testRunMounts } from "./dry-run-mounts.ts"; import { createRoutineHost } from "./host/routine-quiet-host.ts"; import { appLabel, reconnectCard, signedOutApps } from "./host/routine-auth.ts";
+-import { createReconnectResume } from "./host/reconnect-resume.ts"; import { mcpServerLabel } from "./remote-mcp-label.ts"; import { tokenApp as tokenAppSpec } from "../shared/app-tokens.ts";
++import { createReconnectResume } from "./host/reconnect-resume.ts"; import { createSilenceRestart } from "./host/silence-restart.ts"; import { mcpServerLabel } from "./remote-mcp-label.ts"; import { tokenApp as tokenAppSpec } from "../shared/app-tokens.ts";
+ import { createFinishGuard } from "./host/finish-guard.ts"; import { createDeliverableCheck } from "./host/deliverable-check.ts"; import { createOpenAsks } from "./host/open-asks.ts"; import { connectedTools, createToolFirst } from "./tools-before-computer.ts"; import { createTurnWorkers } from "./host/turn-workers.ts"; import { runsCommands } from "./bot-reach.ts"; import { createLimitHold, probeEngine, refusedStartWaits } from "./host/limit-hold.ts"; import { createBatchContinue } from "./host/batch-continue.ts"; import { checklistDir, readChecklist } from "./batch-checklist.ts"; import { createChecklistRoutes } from "./routes/checklist.ts"; import { createActionReceipts } from "./host/action-receipts.ts"; import { createDocumentRoutes } from "./routes/bot-documents.ts"; import { createArtifacts, resendConfig } from "./artifacts/service.ts"; import { createArtifactListRoutes } from "./routes/artifact-list.ts"; import { applyIncludedArtifactsMessage, artifactsAvailable, artifactsEnabled } from "./artifacts/access.ts"; import { BotDocuments } from "./bot-documents.ts"; import { carryIntoNextTurn } from "./drivers/openai-chat-carry.ts";
+ import { createBrowserLoops } from "./host/browser-loops.ts"; import { createBotMessageRoutes } from "./routes/bot-messages.ts";
+ import { clearInternalTurn, isInternalTurn, markInternalTurn } from "./internal-turns.ts"; import { createFirstReplyRescue } from "./first-reply-rescue.ts"; import { createTurnBeats } from "./turn-beats.ts"; import { createSideReplies, repliesWhileWorking, type SideRequest, type SideSendFacts } from "./host/side-replies.ts";
+@@ -5254,7 +5254,7 @@ function stoppedTurnText(threadId: string, turnId: string | undefined, cause?: s
+ }
+ const watchdog = new TurnWatchdog({
+   stallMs: TURN_STALL_MS, toolStallMs: TOOL_STALL_MS, toolQuietMs: (threadId) => bus.toolQuietMs(threadId),
+-  checkMs: 60_000,
++  checkMs: 60_000, restartSilentEngine: (turn, silentMs) => silenceRestart.restartIfOneOnOne(turn, silentMs),
+   onStall: (turn, silentMs, reason) => {
+     const stalledResourceOwner = turnResourceOwners.get(turn.threadId);
+     const stalledGeneration = directTurnGenerationByThread.get(turn.threadId);
+@@ -7972,6 +7972,8 @@ bus.subscribe((event: RuntimeEvent) => { if (event.type === "turn.started" || ev
+ async function stopTurnForPersonsLine(threadId: string, line: string) { const bot = store.botByThread(threadId); if (!bot) return; store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } }); turnStops.stopping(threadId, liveTurnByThread.get(threadId), line); await interruptDirectThread(bot.id, threadId, line); } const personFirst = createPersonFirst({ firstMs: Number(process.env.DUSK_PERSON_FIRST_MS) || undefined, waiting: (threadId) => watchdog.waiting(threadId) || activeRoutineRunForThread(threadId) !== null,
+   stop: (threadId, line) => stopTurnForPersonsLine(threadId, line) });
+ bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) personFirst.onEvent(event); });
++const silenceRestart = createSilenceRestart({ oneOnOneBot: oneOnOne, carryOnHeld: batchHeld, stop: stopTurnForPersonsLine, log: (line) => console.warn(line), enginePid: (turn) => runningTurnInstance(botForThread(turn.botId, turn.threadId), turn.threadId)?.adapter.enginePid?.(turn.threadId),
++  carryOn: (botId, threadId, note) => startTurn(botId, note, { threadId, unattended: true, cardContinuation: true }) }); bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) silenceRestart.onEvent(event); });
+ // A first reply that never comes gets one notice with a way out (server/first-reply-rescue.ts), on listeners of their own.
+ const firstReplyRescue = createFirstReplyRescue({ store, botForThread, speaker: (threadId) => groupSpeakers.get(threadId), runningEngine: (threadId) => runningTurnEngines.get(threadId)?.instanceId,
+   engineName: (instanceId) => engineName(instanceId), quiet: (threadId) => isInternalTurn(threadId) || activeRoutineRunForThread(threadId) !== null,
+diff --git a/server/side-reply-prompt.ts b/server/side-reply-prompt.ts
+index 7989bd3fd9b3ac64254179dde06c9768e3e01307..7c6adec0bb54c9a9eefa39357581528158714bf9 100644
+--- a/server/side-reply-prompt.ts
++++ b/server/side-reply-prompt.ts
+@@ -21,6 +21,8 @@ export interface SideTaskState {
+   /** The request the running task works on. */
+   ask: string;
+   minutes: number;
++  minutesSinceHeard: number;
++  openStep?: string;
+   /** The status line's words for what it does right now. */
+   status?: string;
+   /** What it has done so far, in plain words, newest last. */
+@@ -52,6 +54,7 @@ const MESSAGE_CHARS = 1_500;
+ const STEPS = 8;
+ const RECENT = 8;
+ export const REPLY_CHARS = 900;
++const SILENT_MINUTES = 3;
+ 
+ const clip = (text: string, max: number) => {
+   const flat = text.replace(/\s+/g, " ").trim();
+@@ -75,6 +78,7 @@ export function sideReplyPrompt(input: SidePromptInput): string {
+     ">>>",
+     ...(task.added?.length ? ["Also asked during this task, being done alongside it:", ...task.added.slice(-STEPS).map((ask) => `- ${clip(ask, 160)}`)] : []),
+     `Working on it for about ${Math.max(1, Math.round(task.minutes))} min.${task.status ? ` Right now: ${clip(task.status, 80)}.` : ""}`,
++    `Last heard from the work ${task.minutesSinceHeard < 1 ? "under a minute" : `${Math.round(task.minutesSinceHeard)} min`} ago${task.openStep ? `, with this step still running: ${clip(task.openStep, 100)}` : ""}.`,
+     "Steps so far, newest last:",
+     steps,
+     ...(list ? [`Checklist${list.title ? ` "${clip(list.title, 80)}"` : ""}: ${list.done} of ${list.total} done${list.next ? `, next: ${clip(list.next, 100)}` : ""}.`] : []),
+@@ -103,6 +107,7 @@ export function sideReplyPrompt(input: SidePromptInput): string {
+     "Rules for the reply:",
+     `- Write as ${name}, in the first person, in the language of the new message. To the person you are the one doing the work: never mention another process, a helper, a model, tools or the app.`,
+     "- Short and plain: one to three sentences, at most 60 words. No greeting, no emoji.",
++    `- When the work has not been heard from for ${SILENT_MINUTES} min or more, never say it is fine, going well or not stuck: say plainly how long it has been silent.`,
+     "- You can look anything up as a task, so never say you cannot check or see something. Never state results, numbers, prices or facts that are not given above, and never promise a time. If you do not know yet, say the task is still running. Never say a new request is done.",
+     "",
+     'Answer with exactly one line of JSON and nothing else: {"kind": "answer" | "steer" | "task" | "stop" | "redirect", "reply": "..."}',
+diff --git a/server/turn-watchdog.test.ts b/server/turn-watchdog.test.ts
+index f36831c26839a04a03d62394fc95e32b9b29c7b1..882785421a2ba7f6216d39438817adf9487a5765 100644
+--- a/server/turn-watchdog.test.ts
++++ b/server/turn-watchdog.test.ts
+@@ -8,29 +8,33 @@ import { EngineMemory } from "./engine-memory.ts";
+ import type { Message } from "./store.ts";
+ import { stoppedTurnRow } from "./person-stops.ts";
+ import { TurnStops, stoppedTurnOutcome } from "./turn-outcome.ts";
+-import { TOOL_LIFE_CEILING, stallLimitMs, TurnWatchdog, type WatchedTurn } from "./turn-watchdog.ts";
++import { HEARTBEAT_SILENCE_MS, TOOL_HEARTBEAT_MS, TOOL_LIFE_CEILING, stallLimitMs, TurnWatchdog, type WatchedTurn } from "./turn-watchdog.ts";
+ 
+ const STALL = 10_000;
+ const TOOL_STALL = 50_000;
+ const base = { eventId: "e1", provider: "claudeAgent", threadId: "t1", createdAt: "2026-01-01T00:00:00.000Z" };
+ const text: RuntimeEvent = { ...base, type: "content.delta", streamKind: "assistant_text", delta: "working" };
+-const toolStarted = (itemId: string): RuntimeEvent => ({ ...base, type: "item.started", itemType: "tool", itemId });
++const toolStarted = (itemId: string, title?: string): RuntimeEvent => ({ ...base, type: "item.started", itemType: "tool", itemId, ...(title ? { title } : {}) });
++const heartbeat: RuntimeEvent = { ...base, type: "item.updated", itemType: "tool" };
++const HOURS_2 = 2 * 60 * 60_000;
+ const toolEnded = (itemId: string): RuntimeEvent => ({ ...base, type: "item.completed", itemType: "tool", itemId, ok: true });
+ 
+-function rig(toolQuietMs?: (threadId: string) => number | null) {
++function rig(toolQuietMs?: (threadId: string) => number | null, toolStallMs = TOOL_STALL, restarts = false) {
+   let now = 0;
+   const stalls: WatchedTurn[] = [];
++  const restarted: Array<{ turn: WatchedTurn; silentMs: number }> = [];
+   const limits: number[] = [];
+   const dog = new TurnWatchdog({
+     stallMs: STALL,
+-    toolStallMs: TOOL_STALL,
++    toolStallMs,
+     checkMs: 60_000,
+     onStall: (turn, silentMs, reason) => { stalls.push(turn); limits.push(silentMs); reasons.push(reason); },
+     ...(toolQuietMs ? { toolQuietMs } : {}),
++    restartSilentEngine: (turn, silentMs) => { restarted.push({ turn, silentMs }); return restarts; },
+     now: () => now,
+   });
+   const reasons: string[] = [];
+-  return { dog, stalls, limits, reasons, tick: (ms: number) => (now += ms) };
++  return { dog, stalls, limits, reasons, restarted, tick: (ms: number) => (now += ms) };
+ }
+ 
+ describe("TurnWatchdog", () => {
+@@ -304,6 +308,61 @@ describe("TurnWatchdog", () => {
+     expect(limits).toEqual([STALL]);
+   });
+ 
++  it("restarts a tool's turn once its engine, which sends heartbeats, has sent nothing for HEARTBEAT_SILENCE_MS", () => {
++    const { dog, stalls, restarted, tick } = rig(undefined, HOURS_2, true);
++    dog.watch("t1", "bot1");
++    dog.observe(toolStarted("tool-1", "Agent"));
++    dog.observe(heartbeat);
++    tick(HEARTBEAT_SILENCE_MS - 1);
++    dog.sweep();
++    expect(restarted).toHaveLength(0);
++    tick(1);
++    dog.sweep();
++    expect(restarted.map(({ turn, silentMs }) => [[...turn.runningToolTitles.values()], silentMs])).toEqual([[["Agent"], HEARTBEAT_SILENCE_MS]]);
++    expect(stalls).toHaveLength(0);
++    dog.sweep();
++    expect(restarted).toHaveLength(1);
++  });
++
++  it("stops a turn whose engine stopped beating when it cannot be restarted, at the heartbeat limit", () => {
++    const { dog, restarted, limits, reasons, tick } = rig(undefined, HOURS_2);
++    dog.watch("t1", "bot1");
++    dog.observe(toolStarted("tool-1"));
++    dog.observe(heartbeat);
++    tick(HEARTBEAT_SILENCE_MS);
++    dog.sweep();
++    expect(restarted).toHaveLength(1);
++    expect(reasons).toEqual(["silent"]);
++    expect(limits).toEqual([HEARTBEAT_SILENCE_MS]);
++  });
++
++  it("keeps a tool running for as long as its engine's heartbeats keep coming", () => {
++    const { dog, stalls, restarted, tick } = rig(undefined, HOURS_2);
++    dog.watch("t1", "bot1");
++    dog.observe(toolStarted("tool-1"));
++    for (let at = 0; at < HOURS_2 / 2; at += TOOL_HEARTBEAT_MS) {
++      tick(TOOL_HEARTBEAT_MS);
++      dog.observe(heartbeat);
++      dog.sweep();
++    }
++    expect(stalls).toHaveLength(0);
++    expect(restarted).toHaveLength(0);
++  });
++
++  it("gives an engine that sends no heartbeat the whole tool limit, as before", () => {
++    const { dog, stalls, restarted, limits, reasons, tick } = rig(undefined, HOURS_2, true);
++    dog.watch("t1", "bot1");
++    dog.observe(toolStarted("tool-1"));
++    tick(HOURS_2 - 1);
++    dog.sweep();
++    expect(stalls).toHaveLength(0);
++    tick(1);
++    dog.sweep();
++    expect(restarted).toHaveLength(0);
++    expect(reasons).toEqual(["silent"]);
++    expect(limits).toEqual([HOURS_2]);
++  });
++
+   it("says a bot is answering while one of its turns runs unparked, and not once it waits or ends", () => {
+     const { dog } = rig();
+     expect(dog.answering("bot1")).toBe(false);
+diff --git a/server/turn-watchdog.ts b/server/turn-watchdog.ts
+index 2d4315e7f7176d94ce8d0d5121f4a9d15ebb5664..05607c1a9b93f1564c372f365fca5a1e029980fa 100644
+--- a/server/turn-watchdog.ts
++++ b/server/turn-watchdog.ts
+@@ -4,6 +4,10 @@ import type { RuntimeEvent } from "./contracts.ts";
+ // Drivers report a tool only when it starts and when it ends, so a turn with a tool running may stay silent for toolStallMs.
+ /** how many tool limits a running tool's signs of life may keep one turn going */
+ export const TOOL_LIFE_CEILING = 3;
++/** How often an engine that beats sends its heartbeat while a tool runs (Claude Code's tool_progress). */
++export const TOOL_HEARTBEAT_MS = 30_000;
++const MISSED_HEARTBEATS = 10;
++export const HEARTBEAT_SILENCE_MS = MISSED_HEARTBEATS * TOOL_HEARTBEAT_MS;
+ 
+ export interface WatchedTurn {
+   threadId: string;
+@@ -12,7 +16,8 @@ export interface WatchedTurn {
+   lastEventAt: number;
+   waitingOnHuman: boolean;
+   waitingOnComputer: boolean;
+-  runningTools: Set<string>;
++  runningToolTitles: Map<string, string>;
++  sentToolHeartbeat: boolean;
+   /** Stop was pressed: past this the turn is over, whatever its engine still says or waits on. */
+   stopAt?: number;
+   /** that Stop was the person's own, not the app's (a bot removed, every turn stopped at once) */
+@@ -36,6 +41,7 @@ export interface TurnWatchdogOptions {
+   checkMs: number;
+   /** silentMs: the silence that stopped the turn, stallMs or toolStallMs. */
+   onStall: (turn: WatchedTurn, silentMs: number, reason: StallReason) => void;
++  restartSilentEngine?: (turn: WatchedTurn, silentMs: number) => boolean;
+   /** How long since a running tool of the thread last printed or used the CPU; null when it never has. */
+   toolQuietMs?: (threadId: string) => number | null;
+   now?: () => number;
+@@ -72,16 +78,17 @@ export class TurnWatchdog {
+   watch(threadId: string, botId: string): void {
+     const at = this.now();
+     this.turns.set(threadId, { threadId, botId, startedAt: at, lastEventAt: at, waitingOnHuman: false, waitingOnComputer: false,
+-      runningTools: new Set() });
++      runningToolTitles: new Map(), sentToolHeartbeat: false });
+   }
+ 
+   observe(event: RuntimeEvent): void {
+     const turn = this.turns.get(event.threadId);
+     if (!turn) return;
+     turn.lastEventAt = this.now();
++    if (event.type === "item.updated" && event.itemType === "tool") turn.sentToolHeartbeat = true;
+     if ((event.type !== "item.started" && event.type !== "item.completed") || event.itemType !== "tool" || !event.itemId) return;
+-    if (event.type === "item.completed") turn.runningTools.delete(event.itemId);
+-    else turn.runningTools.add(event.itemId);
++    if (event.type === "item.completed") turn.runningToolTitles.delete(event.itemId);
++    else turn.runningToolTitles.set(event.itemId, event.title ?? "tool");
+   }
+ 
+   setWaitingOnHuman(threadId: string, waiting: boolean): void {
+@@ -152,9 +159,18 @@ export class TurnWatchdog {
+         continue;
+       }
+       if (parked(turn)) continue;
+-      const silentMs = turn.runningTools.size > 0 ? Math.max(this.opts.stallMs, this.opts.toolStallMs) : this.opts.stallMs;
++      const toolRuns = turn.runningToolTitles.size > 0;
++      const toolLimitMs = Math.max(this.opts.stallMs, this.opts.toolStallMs);
++      if (toolRuns && turn.sentToolHeartbeat) {
++        const heartbeatLimitMs = Math.min(HEARTBEAT_SILENCE_MS, toolLimitMs);
++        if (at - turn.lastEventAt < heartbeatLimitMs) continue;
++        this.turns.delete(turn.threadId);
++        if (!this.opts.restartSilentEngine?.(turn, at - turn.lastEventAt)) this.opts.onStall(turn, heartbeatLimitMs, "silent");
++        continue;
++      }
++      const silentMs = toolRuns ? toolLimitMs : this.opts.stallMs;
+       if (at - turn.lastEventAt < silentMs) continue;
+-      const quiet = turn.runningTools.size > 0 ? this.opts.toolQuietMs?.(turn.threadId) ?? null : null;
++      const quiet = toolRuns ? this.opts.toolQuietMs?.(turn.threadId) ?? null : null;
+       // signs of life stretch a turn, never past TOOL_LIFE_CEILING tool limits from its start: a tool that prints forever ends too
+       if (quiet !== null && quiet < silentMs && at - turn.startedAt < TOOL_LIFE_CEILING * this.opts.toolStallMs) {
+         turn.lastEventAt = at - quiet;

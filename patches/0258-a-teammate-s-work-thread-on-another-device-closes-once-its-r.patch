@@ -1,0 +1,109 @@
+From 5933a08a4411fcb315489696a73dd34953616bb0 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:14:34 +0000
+Subject: [PATCH] A teammate's work thread on another Device closes once its
+ result is back in the asking chat, as one on the same Device does
+
+---
+ server/index.ts                        |  7 ++++---
+ server/teammates-elsewhere.e2e.test.ts | 20 ++++++++++++++++++++
+ server/teammates/teammates.ts          | 16 ++++++++++++++--
+ 3 files changed, 38 insertions(+), 5 deletions(-)
+
+diff --git a/server/index.ts b/server/index.ts
+index 195b89c3df7df9e6949bed1a49b3da8f08cf8d50..7a803a583120bb0cd265908bf36314121ac3d71b 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -4198,9 +4198,10 @@ const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoor
+         const source = store.bot(parent.botId);
+         if (source) markTaskContextExternallyUpdated(source, parent.threadId);
+       }
+-      const childTask = store.taskByThread(child.botId, child.threadId);
+-      if (!child.groupId && child.status === "completed" && !problem && !childTask?.closedBy && !coordinator.activeDirect(child.threadId)
+-        && childTask?.openedBy?.kind === "work" && childTask.openedBy.botId === parent.botId) {
++      const childTask = store.taskByThread(child.botId, child.threadId), requester = store.bot(parent.botId);
++      const settled = !child.groupId && child.status === "completed" && !problem && !coordinator.activeDirect(child.threadId);
++      if (settled && away && requester) void teammates.close(away, child.id, requester).catch(() => {});
++      else if (settled && !childTask?.closedBy && childTask?.openedBy?.kind === "work" && childTask.openedBy.botId === parent.botId) {
+         store.setTaskClosedBy(child.botId, child.threadId,
+           { botId: parent.botId, name: store.bot(parent.botId)?.name ?? childTask.openedBy.name, at: Date.now() });
+       }
+diff --git a/server/teammates-elsewhere.e2e.test.ts b/server/teammates-elsewhere.e2e.test.ts
+index bec953a418043b9f30ca5ba9f64240faa9b89798..77041ce48d64e60b1b171cd46882fec56978a556 100644
+--- a/server/teammates-elsewhere.e2e.test.ts
++++ b/server/teammates-elsewhere.e2e.test.ts
+@@ -141,6 +141,26 @@ describe("teammates on another Device", () => {
+     expect(replayed).not.toContain("Teammate result withheld");
+   }, 240_000);
+ 
++  it("closes the work thread it opened on the other Device once that work's result is back", async () => {
++    script(serverB, archivist, { key: "tally", match: ["Tally the shelf 7e1f."], reply: "The shelf holds 9 boxes 2d6a." });
++    script(serverA, planner,
++      { key: "tally-hand", match: ["Get the shelf tallied 4c0b"], steps: [{ arguments: { bot_ids: [archivist.id], message: "Tally the shelf 7e1f." } }], reply: "Handed over." },
++      { key: "tally-back", match: ["The shelf holds 9 boxes 2d6a."], reply: "Archivist tallied 9 boxes." });
++    const handed = JSON.parse(replies(await say(serverA, planner, "Get the shelf tallied 4c0b", "tally-hand"))[0]!.text) as { receipts: Array<{ threadId: string }> };
++    const { threadId } = handed.receipts[0]!;
++    type Task = { threadId: string; openedBy?: { kind?: string; botId: string }; closedBy?: { botId: string; name: string } };
++    const workThread = async () => ((await listed(serverB, archivist.id)) as Bot & { tasks: Task[] }).tasks.find((task) => task.threadId === threadId);
++    expect(await workThread()).toMatchObject({ openedBy: { kind: "work", botId: planner.id } });
++
++    await vi.waitFor(() => { if (!turn(serverA, "tally-back")) throw new Error("the Planner was not resumed with the tally"); }, POLL);
++    const closed = await vi.waitFor(async () => {
++      const task = await workThread();
++      if (!task?.closedBy) throw new Error("the work thread on server-b is still open");
++      return task;
++    }, POLL);
++    expect(closed.closedBy).toMatchObject({ botId: planner.id, name: "Planner" });
++  }, 120_000);
++
+   it("answers the question its work there waits on, and that work carries on with the answer in its thread", async () => {
+     const gate = `${serverB.planPath}.asked`;
+     script(serverB, archivist,
+diff --git a/server/teammates/teammates.ts b/server/teammates/teammates.ts
+index 0ed528963d8cb8de8cee5582e448ae56c15b0106..c2ece4c4fe369ddda6ba8472ac1256e71c727d2d 100644
+--- a/server/teammates/teammates.ts
++++ b/server/teammates/teammates.ts
+@@ -36,6 +36,7 @@ export const teammateState = linkRoute("teammate-state",
+   z.union([z.object({ state: z.literal("running") }), outcome.extend({ state: z.literal("done") })]));
+ export const teammateStop = linkRoute("teammate-stop", z.object({ nodeId: z.string().min(1) }), z.object({}));
+ export const teammateAnswered = linkRoute("teammate-answered", z.object({ nodeId: z.string().min(1), answer: z.string() }), z.object({}));
++export const teammateClose = linkRoute("teammate-close", z.object({ nodeId: z.string().min(1), by: z.object({ botId: z.string().min(1), name: z.string() }) }), z.object({}));
+ 
+ const savedRun = z.object({
+   nodeId: z.string(), caller: z.string(), botId: z.string(), threadId: z.string(), since: z.string().optional(),
+@@ -57,7 +58,7 @@ export interface TeammatesDeps {
+   dataDir: string;
+   link: DeviceLink;
+   rows(): BotRow[];
+-  store: Pick<Store, "ownBot" | "taskByThread" | "createTask" | "workThread" | "activePath" | "messagesFor" | "patchMessage" | "onChange">;
++  store: Pick<Store, "ownBot" | "taskByThread" | "createTask" | "workThread" | "activePath" | "messagesFor" | "patchMessage" | "onChange" | "setTaskClosedBy">;
+   start(botId: string, threadId: string, text: string, origin: WorkOrigin, asker: { botId: string; name: string }): Promise<Opened>;
+   unsettled(botId: string, threadId: string): boolean;
+   stop(botId: string, threadId: string): Promise<void>;
+@@ -205,6 +206,15 @@ export function createTeammates(deps: TeammatesDeps) {
+     return {};
+   });
+ 
++  link.handle(teammateClose, async ({ nodeId, by }, caller) => {
++    const record = handedBy(nodeId, caller.id);
++    const task = store.taskByThread(record.botId, record.threadId);
++    if (task && !task.closedBy && task.openedBy?.kind === "work" && task.openedBy.botId === by.botId && !deps.unsettled(record.botId, record.threadId)) {
++      store.setTaskClosedBy(record.botId, record.threadId, { ...by, at: Date.now() });
++    }
++    return {};
++  });
++
+   link.handle(teammateAnswered, async ({ nodeId, answer }, caller) => {
+     if (!deps.answered(nodeId, answer, caller.id)) throw new DeviceLinkError(404, "No work handed from here waits on that question.");
+     return {};
+@@ -223,7 +233,9 @@ export function createTeammates(deps: TeammatesDeps) {
+     }
+   });
+ 
+-  return { elsewhere, row, offline, open, run, level: (threadId: string) => levels.get(threadId) };
++  const close = (to: Teammate, nodeId: string, by: BotRecord) => link.call(to.owner, teammateClose, { nodeId, by: { botId: by.id, name: by.name } });
++
++  return { elsewhere, row, offline, open, run, close, level: (threadId: string) => levels.get(threadId) };
+ }
+ 
+ export type Teammates = ReturnType<typeof createTeammates>;

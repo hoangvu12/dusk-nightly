@@ -1,4 +1,4 @@
-From e525aceda69438f421abab3c40e24932092077a3 Mon Sep 17 00:00:00 2001
+From 9db5e487fb6dad38426c3ae73b15526f5b794d61 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Fri, 18 Dec 2026 08:06:24 +0000
 Subject: [PATCH] POST /api/team-library/grok previews a marketplace bot signed
@@ -8,6 +8,7 @@ Subject: [PATCH] POST /api/team-library/grok previews a marketplace bot signed
  the intro can open with a starting skill
 
 ---
+ server/action-catalog/people.ts |   1 +
  server/grok-marketplace.test.ts |  98 +++++++++++++++++++
  server/grok-marketplace.ts      | 161 ++++++++++++++++++++++++++++++++
  server/index.ts                 |  11 ++-
@@ -15,10 +16,22 @@ Subject: [PATCH] POST /api/team-library/grok previews a marketplace bot signed
  server/routes/bot-messages.ts   |   8 +-
  server/routes/teams.ts          |  16 ++++
  server/side-jobs.ts             |   6 +-
- 7 files changed, 312 insertions(+), 8 deletions(-)
+ 8 files changed, 313 insertions(+), 8 deletions(-)
  create mode 100644 server/grok-marketplace.test.ts
  create mode 100644 server/grok-marketplace.ts
 
+diff --git a/server/action-catalog/people.ts b/server/action-catalog/people.ts
+index e6c956b634f5b4762e5182640ea974f443f60994..40e0c829a08f33c15c800062e2a3c0c9bbb7e38b 100644
+--- a/server/action-catalog/people.ts
++++ b/server/action-catalog/people.ts
+@@ -18,6 +18,7 @@ export const PEOPLE: readonly Action[] = [
+   action("team-library.team", "GET /api/team-library/teams/:id", "Preview a ready-made team", {}, { risk: "everyday" }),
+   action("team.import-library", "POST /api/teams/import", "Add a ready-made team or bot", { mode: z.literal("add"), team: z.string().optional(), bot: z.string().optional() }, { risk: "everyday", query: ["mode"] }),
+   action("team-library.github", "POST /api/team-library/github", "Load a team from a GitHub link", { url: z.string() }, { risk: "approval" }),
++  action("team-library.grok", "POST /api/team-library/grok", "Preview a Grok Bot from its marketplace link", { url: z.string() }, { risk: "approval" }),
+   action("team.import-file", "POST /api/teams/import", "Import a team or bot package file", { mode: z.literal("add"), visibility: z.string().optional(), package: z.unknown() }, { risk: "approval", query: ["mode", "visibility"] }),
+   action("team.import-backup", "POST /api/teams/import", "Restore bots from a team backup", { mode: z.literal("add"), backup: z.unknown() }, { risk: "approval", query: ["mode"] }),
+   action("team.scout", "GET /api/teams/scout", "Suggest a team for a project folder", { cwd: z.string() }, { risk: "everyday" }),
 diff --git a/server/grok-marketplace.test.ts b/server/grok-marketplace.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..8f1311f609127d7df33b721e0c06e643aabca54b

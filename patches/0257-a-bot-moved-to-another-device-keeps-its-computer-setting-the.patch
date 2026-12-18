@@ -1,0 +1,257 @@
+From a8d88a7046be41ed7f2ba0b7a5192af609fb4ab9 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:13:06 +0000
+Subject: [PATCH] A bot moved to another Device keeps its computer setting
+ there, and one on Auto keeps the computer its Desktop was on, which Auto
+ picks again only when that Device can't reach it; a setting for the old
+ Device's own screen or VM arrives as Auto
+
+---
+ server/computers/auto-computer.ts | 10 +++++--
+ server/computers/computers.ts     |  3 +-
+ server/device-move/link-routes.ts | 10 ++++++-
+ server/device-move/receive.ts     |  8 ++++--
+ server/device-move/send.ts        |  8 ++++--
+ server/e2b-removal.e2e.test.ts    | 46 +++++++++++++++++++++++++++----
+ server/index.ts                   |  2 +-
+ 7 files changed, 72 insertions(+), 15 deletions(-)
+
+diff --git a/server/computers/auto-computer.ts b/server/computers/auto-computer.ts
+index 8c279a707d8153d9b148dfd19d227fe6ce9433a6..3beb5f6556fa8e975f6f2df0a481fccbd516e29c 100644
+--- a/server/computers/auto-computer.ts
++++ b/server/computers/auto-computer.ts
+@@ -27,11 +27,14 @@ export function createAutoComputer(deps: AutoComputerDeps) {
+   })()));
+   const save = () => writeFileAtomicIfChanged(deps.file, `${JSON.stringify(Object.fromEntries(choices), null, 2)}\n`);
+ 
+-  const choose = (botId: string, computer: WireComputer): boolean => {
+-    const changed = choices.get(botId)?.computerId !== computer.id;
+-    choices.set(botId, { computerId: computer.id, kind: computer.kind });
++  const keep = (botId: string, choice: AutoChoice): void => {
++    choices.set(botId, choice);
+     save();
+     deps.hostsChanged();
++  };
++  const choose = (botId: string, computer: WireComputer): boolean => {
++    const changed = choices.get(botId)?.computerId !== computer.id;
++    keep(botId, { computerId: computer.id, kind: computer.kind });
+     return changed;
+   };
+ 
+@@ -47,6 +50,7 @@ export function createAutoComputer(deps: AutoComputerDeps) {
+ 
+   return {
+     choices: (): ReadonlyMap<string, AutoChoice> => choices,
++    keep,
+     async settle(botId: string): Promise<void> {
+       const computers = deps.computers();
+       const boxes = computers.filter((computer) => computer.kind === "ssh");
+diff --git a/server/computers/computers.ts b/server/computers/computers.ts
+index 08a48996c9a60bdd6b8f47a1bda1fd4ea3bfc155..b10ca096ce9ee450fdf6c80a2f5afe736159a378 100644
+--- a/server/computers/computers.ts
++++ b/server/computers/computers.ts
+@@ -331,5 +331,6 @@ export function startComputers(deps: ComputersDeps) {
+     return json(res, removed.status, removed.body);
+   };
+ 
+-  return { doc, routes, choice: choice.route, computerName: (computerId: string) => current().computers.find((one) => one.id === computerId)?.name };
++  return { doc, routes, choice: choice.route, computerName: (computerId: string) => current().computers.find((one) => one.id === computerId)?.name,
++    autoChoice: (botId: string) => auto.choices().get(botId), keepAutoChoice: auto.keep };
+ }
+diff --git a/server/device-move/link-routes.ts b/server/device-move/link-routes.ts
+index 2a2937c55d422355b76c8946daab61a196080c2f..ab9d99bde0d5c8b03c4f96b37aee106b61c2bea0 100644
+--- a/server/device-move/link-routes.ts
++++ b/server/device-move/link-routes.ts
+@@ -1,6 +1,7 @@
+ import { z } from "zod";
+ 
+ import { linkRoute } from "../device-link/route.ts";
++import { isValidSshAlias } from "../vps-config.ts";
+ 
+ const botId = z.string().regex(/^[\w-]{8,128}$/u);
+ const answer = z.object({ status: z.number().int(), body: z.unknown() });
+@@ -20,6 +21,13 @@ export const moveRequest = linkRoute("bot-move-request", z.object({
+   type: z.string().max(200).optional(),
+ }), answer);
+ 
+-export const moveDone = linkRoute("bot-move-done", z.object({ bot: botId, on: z.array(z.string().max(200)).max(500) }), z.object({ switched: z.number().int() }));
++const carriedComputer = z.object({
++  computer: z.enum(["cloud", "vm", "local", "browser", "off"]).optional(),
++  vpsAlias: z.string().refine(isValidSshAlias).optional(),
++  auto: z.object({ computerId: z.string().min(1).max(128), kind: z.enum(["ssh", "e2b"]) }).optional(),
++});
++
++export const moveDone = linkRoute("bot-move-done", z.object({ bot: botId, on: z.array(z.string().max(200)).max(500), computer: carriedComputer.optional() }),
++  z.object({ switched: z.number().int() }));
+ 
+ export const moveAbandon = linkRoute("bot-move-abandon", z.object({ bot: botId }), z.object({}));
+diff --git a/server/device-move/receive.ts b/server/device-move/receive.ts
+index a0569b83e7c78c99c3504b6171907b6d49ac9fff..0ec5e7bc1c35a5b76f4aa4ca22717b2167d1d2fa 100644
+--- a/server/device-move/receive.ts
++++ b/server/device-move/receive.ts
+@@ -3,6 +3,7 @@ import { join } from "node:path";
+ import { z } from "zod";
+ 
+ import { readSavedStateOrEmpty, writeFileAtomic } from "../atomic.ts";
++import type { AutoChoice } from "../computers/auto-computer.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
+ import type { RoutineManager } from "../routines.ts";
+@@ -18,6 +19,7 @@ export interface ReceiveDeps {
+   sessions: SelfSessions;
+   loopbackUrl: string;
+   dataDir: string;
++  keepAutoChoice(botId: string, choice: AutoChoice): void;
+ }
+ 
+ const arrivalSchema = z.object({ from: z.string(), state: z.enum(["arriving", "done"]), at: z.number() });
+@@ -119,7 +121,7 @@ export function startReceiving(deps: ReceiveDeps): void {
+     return { status: response.status, body: parsed };
+   });
+ 
+-  deps.link.handle(moveDone, async ({ bot, on }, caller) => {
++  deps.link.handle(moveDone, async ({ bot, on, computer }, caller) => {
+     const arrival = arrivals[bot];
+     if (arrival?.state === "done" && arrival.from === caller.id) return { switched: 0 };
+     arriving(bot, caller.id);
+@@ -131,7 +133,9 @@ export function startReceiving(deps: ReceiveDeps): void {
+       const routine = id ? routines?.listRoutines().find((held) => held.id === id && held.botId === bot) : undefined;
+       if (routine && !routine.enabled && routines!.update(routine.id, { enabled: true })) switched++;
+     }
+-    deps.store.patchBot(bot, { movedTo: undefined });
++    const machineLeftBehind = computer?.computer === "local" || computer?.computer === "vm";
++    deps.store.patchBot(bot, { movedTo: undefined, computer: machineLeftBehind ? undefined : computer?.computer, vpsAlias: computer?.vpsAlias });
++    if (computer?.auto) deps.keepAutoChoice(bot, computer.auto);
+     arrivals[bot] = { ...arrival!, state: "done", at: Date.now() };
+     save();
+     closeApi(bot);
+diff --git a/server/device-move/send.ts b/server/device-move/send.ts
+index 673a89f59bc9050fb833a6ebcc2bddc62d4f8c96..486a8050a702a5e26b2622c4e1f0428b880c92ee 100644
+--- a/server/device-move/send.ts
++++ b/server/device-move/send.ts
+@@ -5,6 +5,7 @@ import { z } from "zod";
+ import { createCloudSend, type CloudSendSession } from "../../electron/cloud-send.mjs";
+ import { readSavedStateOrEmpty, writeFileAtomic } from "../atomic.ts";
+ import { botMoveRefusal, createBotMoves, type BotMovesDeps } from "../bot-moves.ts";
++import type { AutoChoice } from "../computers/auto-computer.ts";
+ import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+@@ -16,6 +17,7 @@ export interface SendDeps extends Omit<BotMovesDeps, "now"> {
+   sessions: SelfSessions;
+   loopbackUrl: string;
+   dataDir: string;
++  autoChoice(botId: string): AutoChoice | undefined;
+ }
+ 
+ const PART_BYTES = 512 * 1024;
+@@ -114,9 +116,11 @@ export function createDeviceMoveSender(deps: SendDeps): { routes: RouteHandler;
+   async function finish(bot: string): Promise<void> {
+     const move = journal[bot]!;
+     const team = { id: move.to, name: move.name };
+-    const on = (deps.store.bot(bot)?.movedTo?.held ?? []).filter((key) => key.startsWith("routine:"));
++    const record = deps.store.bot(bot);
++    const on = (record?.movedTo?.held ?? []).filter((key) => key.startsWith("routine:"));
++    const computer = { computer: record?.computer, vpsAlias: record?.vpsAlias, auto: deps.autoChoice(bot) };
+     try {
+-      await deps.link.call(move.to, moveDone, { bot, on }, { timeoutMs: REQUEST_MS });
++      await deps.link.call(move.to, moveDone, { bot, on, computer }, { timeoutMs: REQUEST_MS });
+     } catch (error) {
+       const arrivalGone = error instanceof DeviceLinkError && error.status === 409;
+       if (arrivalGone) return failed(bot, error);
+diff --git a/server/e2b-removal.e2e.test.ts b/server/e2b-removal.e2e.test.ts
+index 76ec8e79e546a537807b8affd30b8bdb067e1fd2..0dadc6a0f43175436d733fa698ab6bb7e1763244 100644
+--- a/server/e2b-removal.e2e.test.ts
++++ b/server/e2b-removal.e2e.test.ts
+@@ -1,5 +1,6 @@
+ import { execFileSync } from "node:child_process";
+-import { randomBytes } from "node:crypto";
++import { createHash, randomBytes } from "node:crypto";
++import { createServer, type AddressInfo } from "node:net";
+ import { dirname } from "node:path";
+ import { afterAll, beforeAll, describe, expect, it } from "vitest";
+ 
+@@ -8,6 +9,7 @@ import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./te
+ import { startFakeE2b } from "./testing/fake-e2b.ts";
+ 
+ const KEY = `e2b_${randomBytes(20).toString("hex")}`;
++const BOX_KEY = `-----BEGIN OPENSSH PRIVATE KEY-----\n${randomBytes(48).toString("base64")}\n-----END OPENSSH PRIVATE KEY-----`;
+ const SETTLE_MS = 20_000;
+ 
+ let fake: Awaited<ReturnType<typeof startFakeE2b>>;
+@@ -45,7 +47,17 @@ async function sandboxFor(server: LinkedServer, computer: WireComputer, name: st
+   return bot;
+ }
+ 
+-const sshDir = () => dirname(execFileSync(process.platform === "win32" ? "where" : "which", ["ssh-keygen"], { encoding: "utf8" }).split(/\r?\n/)[0]!);
++const botOn = async (server: LinkedServer, id: string) => (await api<{ bots: Array<Record<string, unknown>> }>(server, "/api/bots?messages=0")).body.bots.find((bot) => bot.id === id);
++const sandboxesOf = (botId: string) => [...fake.sandboxes.values()]
++  .filter((sandbox) => (sandbox.create.metadata as Record<string, string>).duskBot === createHash("sha256").update(botId).digest("hex").slice(0, 16));
++
++async function moveTo(from: LinkedServer, to: LinkedServer, botId: string): Promise<void> {
++  expect((await api(from, `/api/device-moves/${botId}`, { method: "POST", body: { deviceId: to.id } })).status).toBe(202);
++  const moved = await within(() => api<{ move: { state: string } | null }>(from, `/api/device-moves/${botId}`).then((answer) => answer.body.move), (move) => move?.state !== "moving");
++  expect(moved).toMatchObject({ state: "moved" });
++}
++
++const sshDir = () =>dirname(execFileSync(process.platform === "win32" ? "where" : "which", ["ssh-keygen"], { encoding: "utf8" }).split(/\r?\n/)[0]!);
+ 
+ describe("removing E2B from Computers", () => {
+   beforeAll(async () => {
+@@ -87,11 +99,10 @@ describe("removing E2B from Computers", () => {
+     const [sandbox] = [...fake.sandboxes.values()];
+     const keyOnDesktopD = sandbox!.files.get("/home/user/.ssh/authorized_keys")?.content;
+ 
+-    expect((await api(desktopD, `/api/device-moves/${bot.id}`, { method: "POST", body: { deviceId: laptopC.id } })).status).toBe(202);
+-    const moved = await within(() => api<{ move: { state: string } | null }>(desktopD, `/api/device-moves/${bot.id}`).then((answer) => answer.body.move), (move) => move?.state !== "moving");
+-    expect(moved).toMatchObject({ state: "moved" });
++    await moveTo(desktopD, laptopC, bot.id);
+     expect(await within(async () => sandbox!.state, (state) => state === "paused")).toBe("paused");
+ 
++    expect(await botOn(laptopC, bot.id), "its computer setting went with it").toMatchObject({ computer: "cloud", vpsAlias: computer.alias });
+     const connections = fake.sshdConnections();
+     await api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
+     await expect.poll(() => fake.sshdConnections(), { timeout: 30_000, message: "Laptop C's Desktop commands reach the sandbox" }).toBeGreaterThan(connections);
+@@ -99,4 +110,29 @@ describe("removing E2B from Computers", () => {
+     expect(sandbox!.state).toBe("running");
+     expect(sandbox!.files.get("/home/user/.ssh/authorized_keys")?.content, "Laptop C's own key reaches it").not.toBe(keyOnDesktopD);
+   }, 180_000);
++
++  it("keeps a bot on Auto on the E2B sandbox its Desktop was on when it moves, without trying an SSH box there", async () => {
++    const bot = (await api<{ bot: { id: string } }>(desktopD, "/api/bots", { method: "POST", body: { name: "On Auto" } })).body.bot;
++    expect((await api(desktopD, `/api/bots/${bot.id}`, { method: "PATCH", body: { computer: null, browser: false } })).status).toBe(200);
++    await api(desktopD, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
++    const [sandbox] = sandboxesOf(bot.id);
++    expect(sandbox, "Auto put its Desktop on E2B, the only computer").toBeDefined();
++
++    let boxReached = 0;
++    const box = createServer((socket) => { boxReached++; socket.destroy(); });
++    await new Promise<void>((resolve) => box.listen(0, "127.0.0.1", resolve));
++    try {
++      const address = `dusk@127.0.0.1:${(box.address() as AddressInfo).port}`;
++      const added = await api(laptopC, "/api/computers", { method: "POST", body: { name: "Studio box", address, secret: BOX_KEY } });
++      expect(added.status, JSON.stringify(added.body)).toBe(201);
++      await moveTo(desktopD, laptopC, bot.id);
++      expect(await botOn(laptopC, bot.id), "still on Auto").not.toHaveProperty("computer");
++      await api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
++      expect(sandboxesOf(bot.id), "the same sandbox").toEqual([sandbox]);
++      expect(sandbox!.state).toBe("running");
++      expect(boxReached, "Auto did not pick again, so it did not try the box").toBe(0);
++    } finally {
++      box.close();
++    }
++  }, 180_000);
+ });
+diff --git a/server/index.ts b/server/index.ts
+index 1dcda97aa7633a7da89a0b035fc2cdf13168a97d..195b89c3df7df9e6949bed1a49b3da8f08cf8d50 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -13288,7 +13288,7 @@ ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => update
+ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
+ const workerThreadHost = createWorkerThreadHost({ store, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), busy: threadBusy, openAsk: (threadId, requestId) => askMessageByRequest.has(`${threadId}:${requestId}`), answerAsk: async (botId, threadId, requestId, text) => await answerRequest(threadId, botForThread(botId, threadId)?.modelSelection.instanceId ?? "", requestId, "answer", text) === "answered", canSteer: canSteerThread, steer: steerThread, startQueuedTurns: drainQueuedSends, stop: (botId, threadId) => stopThreadForPerson(botId, threadId), workerStopped: (threadId) => workerBatches.stopped(threadId), remoteWorkerLive: (threadId) => remoteThreads.workerLive(threadId) });
+-const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const deviceBots = startDeviceBots({ link: deviceLink, routes: ROUTES, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, chosenHome: () => home?.home() ?? null,
++const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR, autoChoice: (id) => computers.autoChoice(id), keepAutoChoice: (id, choice) => computers.keepAutoChoice(id, choice) }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const deviceBots = startDeviceBots({ link: deviceLink, routes: ROUTES, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, chosenHome: () => home?.home() ?? null,
+   hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), threads: () => remoteThreads.hostedBots().flatMap((bot) => (wireBot(bot).tasks ?? []).filter((task) => remoteThreads.hostedFor(task.threadId)).map((task) => ({ botId: bot.id, task }))) }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; } }); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadDepth: (threadId) => threadDepthHere(threadId), engines: deviceEngines, engineContext: selectionContext, threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends, workers: workerThreadHost.workers, results: { deliver: (threadId, ok, queue) => workerBatches.deliver(threadId, ok, queue) } }); ROUTES.push(remoteThreads.routes, deviceEngineRoutes({ engines: deviceEngines, context: selectionContext }));
+ const threadDepthHere = (threadId: string) => threadDepth(threadId, (id) => { const owner = store.botByThread(id); const task = owner && store.taskByThread(owner.id, id); return task?.parent?.threadId ?? task?.openedBy?.threadId; }, remoteThreads.hostedDepth);
+ const threadResults = createThreadResults({ store, busy: threadBusy, awaitsAnswerOrHandOff: (threadId) => coordinator.awaitingAnswer(threadId) || coordinator.outstandingDirect(threadId).length > 0, deliver: (bot, task, parentThreadId, { ok, result }, origin) => {

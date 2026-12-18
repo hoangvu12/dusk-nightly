@@ -1,0 +1,67 @@
+From add27ad8fb2f3d6dc5a66c176653b25f401ec605 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:19:21 +0000
+Subject: [PATCH] The server no longer reads DUSK_E2B_API_URL: a fixture given
+ a loopback fake E2B loads a test hook that points E2B calls at it, as the
+ fixture clocks do
+
+---
+ scripts/control-dusk.ts               |  1 +
+ server/computers/e2b-computers.ts     |  2 --
+ server/testing/e2b-endpoint-hooks.mjs | 15 +++++++++++++++
+ 3 files changed, 16 insertions(+), 2 deletions(-)
+ create mode 100644 server/testing/e2b-endpoint-hooks.mjs
+
+diff --git a/scripts/control-dusk.ts b/scripts/control-dusk.ts
+index 64039ec608877fd410c4d55222cc3d28b1f23aad..bb9e8359d43796ed86ce2a29be90c984a10fbc8e 100644
+--- a/scripts/control-dusk.ts
++++ b/scripts/control-dusk.ts
+@@ -298,6 +298,7 @@ export function verificationServerArgs(childEnv: NodeJS.ProcessEnv): string[] {
+     ...(childEnv.DUSK_TEST_MEMORY_GATE === "1" ? hook("memory-gate-hooks.mjs") : []),
+     ...(childEnv.DUSK_TEST_VPS_IDLE_CLOCK === "1" ? hook("vps-idle-clock-hooks.mjs") : []),
+     ...(childEnv.DUSK_TEST_LOCAL_BROWSER_GUARD === "1" ? hook("local-browser-guard.mjs") : []),
++    ...(childEnv.DUSK_E2B_API_URL ? hook("e2b-endpoint-hooks.mjs") : []),
+     join(ROOT, "server", "index.ts"),
+   ];
+ }
+diff --git a/server/computers/e2b-computers.ts b/server/computers/e2b-computers.ts
+index 8caccec835e724c98047a5037a435ccb0f36dabb..44bdf2e88f7b533a812b984f2741cf29221d49b9 100644
+--- a/server/computers/e2b-computers.ts
++++ b/server/computers/e2b-computers.ts
+@@ -15,7 +15,6 @@ export interface E2bComputersDeps {
+ 
+ export function createE2bComputers(deps: E2bComputersDeps) {
+   const sandboxes = new Map<string, E2bSandboxes>();
+-  const fakeApi = process.env.DUSK_E2B_API_URL;
+   const dirOf = (computerId: string) => join(deps.dataDir, "e2b", computerId);
+ 
+   const of = (computerId: string): E2bSandboxes => {
+@@ -26,7 +25,6 @@ export function createE2bComputers(deps: E2bComputersDeps) {
+         apiKey: () => deps.apiKey(computerId),
+         hostFor: (botId) => e2bBotHost(`${E2B_COMPUTER_ALIAS_PREFIX}${computerId}`, botId),
+         tags: { duskComputer: computerId },
+-        ...(fakeApi ? { endpoints: { apiUrl: fakeApi, sandboxUrl: fakeApi } } : {}),
+       });
+       found.start();
+       sandboxes.set(computerId, found);
+diff --git a/server/testing/e2b-endpoint-hooks.mjs b/server/testing/e2b-endpoint-hooks.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..82e02d68de978f7a41c36c36cc0f9b5b17125885
+--- /dev/null
++++ b/server/testing/e2b-endpoint-hooks.mjs
+@@ -0,0 +1,15 @@
++import { registerHooks } from "node:module";
++
++const fake = process.env.DUSK_E2B_API_URL ?? "";
++if (!/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(fake)) throw new Error("The E2B endpoint seam requires a loopback fake");
++const sandboxes = new URL("../e2b-sandboxes.ts", import.meta.url).href;
++const anchor = "const endpoints = options.endpoints ?? { apiUrl: E2B_API_URL };";
++registerHooks({
++  load(url, context, nextLoad) {
++    const result = nextLoad(url, context);
++    if (url !== sandboxes) return result;
++    const source = String(result.source);
++    if (source.split(anchor).length !== 2) throw new Error("E2B endpoint seam changed");
++    return { ...result, source: source.replace(anchor, `const endpoints = options.endpoints ?? { apiUrl: ${JSON.stringify(fake)}, sandboxUrl: ${JSON.stringify(fake)} };`) };
++  },
++});

@@ -1,0 +1,82 @@
+From c541ab64741ecccd3e787d451956cbd7e1764c46 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:09:23 +0000
+Subject: [PATCH] A lead whose last reply repeats its previous one word for
+ word reports that reply to its requester, not the engine's stop reason
+ ("end_turn"): the chat still drops the repeated bubble, and the result reads
+ the reply the turn gave
+
+---
+ server/index.ts                        |  4 +--
+ server/lead-repeated-reply.e2e.test.ts | 47 ++++++++++++++++++++++++++
+ 2 files changed, 49 insertions(+), 2 deletions(-)
+ create mode 100644 server/lead-repeated-reply.e2e.test.ts
+
+diff --git a/server/index.ts b/server/index.ts
+index f9d17971f0f1e1d0576e36fca3322c69f31401a1..295f531a22b135f269e6211e8efcb8a1304a47ec 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -5336,8 +5336,8 @@ bus.subscribe((event: RuntimeEvent) => {
+     revokeInternalCapabilityForProviderEvent(event);
+     if (event.turnId && store.botByThread(event.threadId)) {
+       const reply = event.ok ? store.messagesFor(event.threadId).findLast(message =>
+-        message.role === "bot" && message.kind === "text" && message.turnId === event.turnId)?.text : undefined;
+-      const text = event.ok ? reply || event.stopReason || "The bot finished without a text reply"
++        message.role === "bot" && message.kind === "text" && message.turnId === event.turnId)?.text ?? lastReply.get(event.threadId) : undefined;
++      const text = event.ok ? reply || "The bot finished without a text reply"
+         : stoppedTurnText(event.threadId, event.turnId, undefined, event.stopReason);
+       const handoffPath = turnStops.read(event.threadId, event.turnId)?.handoffPath;
+       const outcome: DirectTurnOutcome = { ok: event.ok, text: unansweredApprovals.annotate(event.threadId, event.turnId, text.slice(0, 12_000), event.ok),
+diff --git a/server/lead-repeated-reply.e2e.test.ts b/server/lead-repeated-reply.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5fb455a9f313bdec6e0e61f1171cd0778dfba4cf
+--- /dev/null
++++ b/server/lead-repeated-reply.e2e.test.ts
+@@ -0,0 +1,47 @@
++import { existsSync, readFileSync, writeFileSync } from "node:fs";
++import { join } from "node:path";
++import { expect, it } from "vitest";
++import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
++
++it("gives a lead's requester its last reply when that reply repeats the one before it word for word", async () => {
++  const fixture = await launchVerificationServer({}, undefined, undefined, undefined, { scripted: true });
++  const { url, dataDir } = fixture.info;
++  const planPath = join(dataDir, "room-plan.json");
++  const cyGate = join(dataDir, "cy-gate");
++  const plans: Record<string, { turns: any[] }> = {};
++  const providerTurns = (): any[] => existsSync(`${planPath}.evidence.jsonl`)
++    ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
++  const cli = (...args: string[]) => runControlDusk([...args, "--url", url]) as Promise<any>;
++  const coordinate = (botId: string, key: string, message: string) =>
++    ({ tool: "coordinate_bots", arguments: { bot_ids: [botId], request_key: key, message }, expectError: false });
++  const plan = (botId: string, ...turns: any[]) => { (plans[botId] ??= { turns: [] }).turns.push(...turns); writeFileSync(planPath, JSON.stringify(plans)); };
++  const turnsOf = (botId: string) => providerTurns().filter(turn => turn.botId === botId);
++  try {
++    const clive = (await cli("new-bot", "--name", "Clive", "--section", "Operations")).bot;
++    const ada = (await cli("new-bot", "--name", "Ada", "--section", "Operations")).bot;
++    const bea = (await cli("new-bot", "--name", "Bea", "--section", "Operations")).bot;
++    const cy = (await cli("new-bot", "--name", "Cy", "--section", "Operations")).bot;
++
++    plan(clive.id,
++      { steps: [coordinate(ada.id, "lead-ada", "Have Bea and Cy each run a check; do not run them yourself.")], reply: "Handed to Ada." },
++      { reply: "Ada reported." });
++    plan(ada.id,
++      { steps: [coordinate(bea.id, "check-bea", "Run the first check."), coordinate(cy.id, "check-cy", "Run the second check.")], reply: "Handed to Bea and Cy." },
++      { reply: "The checks are in." },
++      { reply: "The checks are in." });
++    plan(bea.id, { reply: "First check done." });
++    plan(cy.id, { reply: "Second check done.", gateFile: cyGate });
++
++    await cli("send", "--bot", clive.id, "--task", clive.activeTaskId, "--text", "Ask Ada to have Bea and Cy run the checks.");
++    await expect.poll(() => turnsOf(ada.id).length, { timeout: 30_000 }).toBe(2);
++    writeFileSync(cyGate, "go");
++    await expect.poll(() => turnsOf(clive.id).length, { timeout: 30_000 }).toBe(2);
++    expect(turnsOf(ada.id)).toHaveLength(3);
++    const adaRead = turnsOf(clive.id)[1].reads.join("\n");
++    expect(adaRead).toContain('What @Ada said: "The checks are in."');
++    expect(adaRead).not.toContain("end_turn");
++  } finally {
++    console.info(JSON.stringify({ providerTurns: providerTurns().map(turn => ({ botId: turn.botId, threadId: turn.threadId, reads: turn.reads })) }));
++    await fixture.close();
++  }
++}, 150_000);

@@ -1,0 +1,51 @@
+From c3443b0f2d93edec589fd28923399195578ce489 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 11:08:11 +0000
+Subject: [PATCH] Verification servers reuse the desktop compile cache in a
+ separate directory for each test worker
+
+---
+ scripts/control-dusk.ts          | 4 +++-
+ scripts/desktop-server-entry.mjs | 7 ++++++-
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/scripts/control-dusk.ts b/scripts/control-dusk.ts
+index bb9e8359d43796ed86ce2a29be90c984a10fbc8e..8d4fb90d57b5151eb78fc7f0186e056ca3e12c41 100644
+--- a/scripts/control-dusk.ts
++++ b/scripts/control-dusk.ts
+@@ -299,7 +299,7 @@ export function verificationServerArgs(childEnv: NodeJS.ProcessEnv): string[] {
+     ...(childEnv.DUSK_TEST_VPS_IDLE_CLOCK === "1" ? hook("vps-idle-clock-hooks.mjs") : []),
+     ...(childEnv.DUSK_TEST_LOCAL_BROWSER_GUARD === "1" ? hook("local-browser-guard.mjs") : []),
+     ...(childEnv.DUSK_E2B_API_URL ? hook("e2b-endpoint-hooks.mjs") : []),
+-    join(ROOT, "server", "index.ts"),
++    ...(childEnv.DUSK_SERVER_COMPILE_CACHE ? [join(ROOT, "scripts", "desktop-server-entry.mjs"), "--test-server"] : [join(ROOT, "server", "index.ts")]),
+   ];
+ }
+ 
+@@ -395,6 +395,8 @@ export async function launchVerificationServer(
+ 
+   const log = openSync(logPath, "a", 0o600);
+   const childEnv = verificationServerEnvironment(parentEnv, dataDir, port);
++  const worker = process.env.VITEST_POOL_ID;
++  if (worker && /^\d+$/.test(worker)) childEnv.DUSK_SERVER_COMPILE_CACHE = join(ROOT, "node_modules", ".cache", "dusk-server", worker);
+   // Opt-in live Local VM fixture: keep the temporary home and fake engine,
+   // granting only the explicitly selected machine connection and static UI.
+   if (localVm) Object.assign(childEnv, {
+diff --git a/scripts/desktop-server-entry.mjs b/scripts/desktop-server-entry.mjs
+index f2befce97e85272ab9a4f6ee56b29824835b6d8f..e56ddb8102e1e5f5ff8e659389b37996cc15f81b 100644
+--- a/scripts/desktop-server-entry.mjs
++++ b/scripts/desktop-server-entry.mjs
+@@ -20,7 +20,12 @@ if (cacheRoot) {
+   }
+ }
+ 
+-await import("./index.js");
++if (process.argv[2] === "--test-server") {
++  await import("../server/index.ts");
++  if (enabled) module.flushCompileCache();
++} else {
++  await import("./index.js");
++}
+ 
+ // Node writes new entries when the process exits normally; a crash or a
+ // Windows kill skips that, so write them once the server is up. Then drop
