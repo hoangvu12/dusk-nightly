@@ -9,35 +9,35 @@
       "since": "2026-10-08"
     },
     {
-      "file": "server/delta-context.e2e.test.ts",
+      "file": "server/delta-context-switch.e2e.test.ts",
       "test": "offers a steer written into a resume the provider then rejected on the next turn",
       "owner": "milind-soni",
       "reason": "Failed 7 runs (6 branches, 2 main runs) since Sep 24, Windows; same commit later green.",
       "since": "2026-10-08"
     },
     {
-      "file": "server/delta-context.e2e.test.ts",
+      "file": "server/delta-context-replay.e2e.test.ts",
       "test": "gives a replacement session the full assignment when a result returns after its resume was rejected",
       "owner": "milind-soni",
       "reason": "Failed 5 runs since Sep 24, mostly Windows; same commit later green.",
       "since": "2026-10-08"
     },
     {
-      "file": "server/delta-context.e2e.test.ts",
+      "file": "server/delta-context-replay.e2e.test.ts",
       "test": "credits a replacement session only with its rebuild, and its return is woken for the result that just ended, not an earlier one",
       "owner": "milind-soni",
       "reason": "Failed 5 runs since Sep 24, mostly Windows; same commit later green.",
       "since": "2026-10-08"
     },
     {
-      "file": "server/delta-context.e2e.test.ts",
+      "file": "server/delta-context-replay.e2e.test.ts",
       "test": "does not send a message again that a recovery replay carried, including one the unseen limit had deferred",
       "owner": "milind-soni",
       "reason": "Failed 4 runs since Sep 24, mostly Windows; same commit later green.",
       "since": "2026-10-08"
     },
     {
-      "file": "server/delta-context.e2e.test.ts",
+      "file": "server/delta-context-replay.e2e.test.ts",
       "test": "replays again when a replacement session fails before the provider acts on it",
       "owner": "milind-soni",
       "reason": "Timed out at 60 s in 3 Windows runs since Sep 24 (its timeout now doubles on Windows too).",
@@ -128,7 +128,7 @@
       "since": "2026-12-01"
     },
     {
-      "file": "server/direct-coordination.e2e.test.ts",
+      "file": "server/direct-coordination-follow-up.e2e.test.ts",
       "test": "runs the owed direct follow-up while the same bot works in another thread",
       "owner": "Yabuku-xD",
       "reason": "Failed in CI of PR #478 (run 46623629685) and of fix-app-trigger-restore-enabled (run 46370208019); passed 3 of 3 local runs.",
