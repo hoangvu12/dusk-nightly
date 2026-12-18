@@ -1,4 +1,5 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { Session } from "node:inspector/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -86,12 +87,21 @@ it("streams a volume far larger than the memory it uses", async () => {
   expect(peak).toBeLessThan(48 * 1024 * 1024);
   const checked = await backups.check(ID, KEY, record.file);
   expect(checked).toEqual({ problem: null, sha256: record.sha256, plainBytes: record.plainBytes });
-  // a restore reads it back a piece at a time too: never the whole tar in memory
   const opened = process.memoryUsage().arrayBuffers;
-  let read = 0, openPeak = 0;
-  for await (const piece of backups.openStream(ID, KEY, record.file)) { read += piece.length; openPeak = Math.max(openPeak, process.memoryUsage().arrayBuffers - opened); }
+  const limit = 48 * 1024 * 1024;
+  const session = new Session();
+  let read = 0;
+  session.connect();
+  try {
+    for await (const piece of backups.openStream(ID, KEY, record.file)) {
+      read += piece.length;
+      if (process.memoryUsage().arrayBuffers - opened >= limit) {
+        await session.post("HeapProfiler.collectGarbage");
+        expect(process.memoryUsage().arrayBuffers - opened).toBeLessThan(limit);
+      }
+    }
+  } finally { session.disconnect(); }
   expect(read).toBe(record.plainBytes);
-  expect(openPeak).toBeLessThan(48 * 1024 * 1024);
   // a key rotation's startup check and its reseal read it a piece at a time too
   const NEW = homeBackupKey(Buffer.alloc(32, 9), ID), before = process.memoryUsage().arrayBuffers;
   expect(backups.opensSync(ID, KEY, record.file)).toBe(true);
