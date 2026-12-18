@@ -49,6 +49,8 @@ describe("habit reminder", () => {
       expect(asksAboutChat(text), text).toBe(false);
     }
     expect(habitReminder(3, "did you post it?")).toBe(` ${QUICK_QUESTION_HINT}`);
+    expect(habitReminder(3, "is it done?")).not.toMatch(/without tools/);
+    expect(habitReminder(3, "is it done?")).toContain("can have changed since (a job, a teammate, a send, a routine), check that with one tool call first");
     expect(habitReminder(25, "post it")).toBe(` ${HABIT_REMINDER}`);
     expect(QUICK_QUESTION_HINT).not.toMatch(/\n|\u2014/);
   });

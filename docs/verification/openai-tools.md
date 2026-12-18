@@ -250,8 +250,8 @@ request small and its start unchanged for the provider's prefix cache:
   turns (`withoutTurnHints`).
 - **Status questions** (`asksAboutChat` in `server/habit-reminder.ts`): a short
   yes/no or status question with no request in it ("ur done with the orders
-  right") gets a hint to answer from the chat when it already holds the answer,
-  and its reply may recap earlier turns' work without the claim checks sending
+  right") gets a hint to answer in a line or two, checking first with one tool
+  call anything that can have changed since, and its reply may recap earlier turns' work without the claim checks sending
   the model back to redo it.
 
 ```sh

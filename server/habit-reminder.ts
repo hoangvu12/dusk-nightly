@@ -22,7 +22,7 @@ export function venting(text: string): boolean {
   return line.length > 0 && line.length <= 400 && FEELING.test(line) && !ASKS.test(line);
 }
 
-export const QUICK_QUESTION_HINT = "This is a quick question about this chat: when the chat above already holds the answer, answer it in a line or two without tools; use a tool only to check what the chat does not show.";
+export const QUICK_QUESTION_HINT = "This is a quick question about this chat: keep the answer to a line or two. When it depends on something that can have changed since (a job, a teammate, a send, a routine), check that with one tool call first.";
 
 const REQUEST = /\b(?:can|could|would|will|wanna|want to) (?:you|u|ya)\b|\b(?:please|pls|plz)\b|^(?:go|do|make|send|post|write|check|look|find|search|run|start|stop|fix|set|add|remove|delete|cancel|book|buy|draft|create|update|show|tell|give|get|open|read|pull|schedule|remind|redo|retry|continue|keep)\b/i;
 const FILLER = "(?:(?:yeah|yes|yep|ok(?:ay)?|so|and|but|wait|hey|like|um+|hmm+|oh|btw|also)[\\s,]+)*";
