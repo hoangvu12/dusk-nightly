@@ -66,9 +66,9 @@ describe("the fence around a read-and-draft run", () => {
     expect(gate.answers({ ...(event as object), threadId: "main-chat" } as never, bot, say)).toBe(false);
   });
 
-  it("lets it reach only conversation reads, its own results, hooks and the relay of dusk bot's routes", () => {
+  it("lets it reach only conversation reads, its own results, hooks, the relay and its own sends of dusk bot's routes", () => {
     const { gate } = fence();
-    for (const route of [["GET", "/api/internal/session-search"], ["POST", "/api/internal/hook"], ["POST", "/api/internal/connectors/mcp"]]) {
+    for (const route of [["GET", "/api/internal/session-search"], ["POST", "/api/internal/hook"], ["POST", "/api/internal/connectors/mcp"], ["POST", "/api/internal/send-message"]]) {
       expect(gate.refusesRoute(bot, "run-thread", route[0]!, route[1]!)).toBe(false);
     }
     for (const route of [["POST", "/api/internal/coordinate"], ["POST", "/api/internal/memory"], ["POST", "/api/internal/options-card"], ["POST", "/api/internal/trigger-requests"], ["POST", "/api/internal/waits"], ["GET", "/api/internal/waits"], ["POST", "/api/internal/waits/cancel"]]) {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { roomTurnVoiceNote } from "./group-voice.ts";
+import { UNDELIVERED_NOTE } from "./host/turn-sends.ts";
 
 // The fixture can only write one fixed file in the launcher's disposable home: provider arguments cannot select a path.
 const MCP_FIXTURE = `
@@ -49,6 +50,7 @@ function expectMemoryHeld(request: ChatRequest, text: string) {
 it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls through real harness approval and continuation, preserving text and cancellation", async instanceId => {
   const requests: ChatRequest[] = [];
   const beats: ChatRequest[] = [];
+  const resumes: ChatRequest[] = [];
   let scenario = "allow";
   const upstream = createServer(async (req, res) => {
     if (req.headers.authorization !== "Bearer synthetic-fixture-key") {
@@ -71,6 +73,12 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
       beats.push(request);
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "SKIP" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+      return;
+    }
+    if (JSON.stringify(request.messages.at(-1)?.content ?? "").includes(UNDELIVERED_NOTE)) {
+      resumes.push(request);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Nothing more to send." }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
       return;
     }
     requests.push(request);
@@ -158,7 +166,11 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
       const memoryDirectory = join(fixture.info.dataDir, "workspaces", bot.id);
       mkdirSync(memoryDirectory, { recursive: true });
       writeFileSync(join(memoryDirectory, "MEMORY.md"), "# Memory\n- Fixture prefers concise replies.\n");
-      const before = requests.length;
+      const before = requests.length, resumedBefore = resumes.length;
+      const keptPrivate = async (shown: { messages: any[] }, said: string) => {
+        expect(shown.messages.some((message: any) => message.text?.includes(said))).toBe(false);
+        await expect.poll(() => resumes.slice(resumedBefore).some((resume) => resume.messages[0]?.content?.startsWith(`You are API tool ${mode},`)), { timeout: 15_000 }).toBe(true);
+      };
       expect((await control(["send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "Write the verification artifact if a structured tool is requested."])).success).toBe(true);
       const wait = () => control(["wait", "--bot", bot.id, "--task", bot.activeTaskId, "--timeout", "20"]);
       let settled = await wait();
@@ -195,7 +207,7 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
           expect(settled.status).toBe("settled");
           expect(readFileSync(artifact, "utf8")).toBe("verified");
           expect(result?.content).toContain("created verification artifact");
-          expect(messages.messages.some((message: any) => message.text?.includes("The artifact was created."))).toBe(true);
+          await keptPrivate(messages, "The artifact was created.");
           if (mode === "selected") expect(requests[before]!.tools?.map((tool) => tool.function.name)).toEqual(["selected_write_file"]);
         } else {
           expect(settled.status).toBe("failed");
@@ -209,7 +221,7 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
           expect(messages.messages.some((message: any) => message.card?.dismissed && message.card.answered === "deny")).toBe(true);
           expect(messages.messages.some((message: any) => message.tool?.ok === false)).toBe(true);
         } else expect(settled.status).toBe("settled");
-        if (mode === "text") expect(messages.messages.some((message: any) => message.text?.includes("fixture-call"))).toBe(true);
+        if (mode === "text") await keptPrivate(messages, "fixture-call");
       }
       if (mode === "tools-off" || mode === "scope-empty") {
         expect(requests[before]).not.toHaveProperty("tools");

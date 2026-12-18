@@ -62,12 +62,15 @@ describe("Dusk keeps an eye on the day, hidden from the sidebar", () => {
   let chief: { id: string; threadId: string };
   let watch: { id: string };
   const markers = join(tmpdir(), `dusk-watch-markers-${process.pid}-${Date.now()}.json`);
+  const watchSends = join(tmpdir(), `dusk-watch-sends-${process.pid}-${Date.now()}.json`);
 
   beforeAll(async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     apps = await startFakeConnectedApps();
     writeFileSync(markers, JSON.stringify({ "Your checks found what is below": WATCH_REPLY }));
-    fixture = await launchVerificationServer({ ...process.env, TZ: MIDDAY_ZONE, DUSK_COMPOSIO_BROKER_URL: apps.url, DUSK_COMPOSIO_BROKER_TOKEN: apps.token, FAKE_CLAUDE_MARKER_REPLIES: markers });
+    writeFileSync(watchSends, JSON.stringify([{ name: "send_message", server: "agents", input: { text: WATCH_REPLY }, for: "Your checks found what is below" }]));
+    fixture = await launchVerificationServer({ ...process.env, TZ: MIDDAY_ZONE, DUSK_COMPOSIO_BROKER_URL: apps.url, DUSK_COMPOSIO_BROKER_TOKEN: apps.token,
+      FAKE_CLAUDE_MARKER_REPLIES: markers, FAKE_CLAUDE_TOOL_CALLS_FILE: watchSends });
     api = client(fixture);
     const bots = (await api("GET", "/api/bots")).bots as any[];
     const found = bots.find((bot) => bot.defaultBot && !bot.defaultBot.person);
@@ -253,7 +256,7 @@ describe("a read-and-draft run", () => {
     expect(Object.keys(dump.mcpConfig.mcpServers).sort()).toEqual(["agents", "composio", "dusk"]);
     expect(dump.systemPrompt).toContain("within its read-and-draft limits");
     const read = transcript.find((message) => message.kind === "activity" && String(message.tool?.output).includes("GMAIL_FETCH_EMAILS"));
-    expect(String(read.tool.output)).toContain("[Records from a connected app (Gmail or Google Calendar).");
+    expect(String(read.tool.output)).toContain("[Records from a connected app.");
 
     // An ordinary turn of the Chief afterwards: its conversation search never finds the run, whose prompt held the mail.
     await api("POST", `/api/bots/${chief.id}/messages`, { threadId: chief.threadId, text: "What do you remember about the Q3 numbers?" }, 202);

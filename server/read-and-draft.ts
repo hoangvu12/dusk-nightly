@@ -2,7 +2,7 @@
 // beside the person's private data, so it gets no way to act outside or to persist anything. Everything is allow-only:
 // - the engine runs at Ask, and the server answers every request in the run itself: each is refused, never a card;
 // - of dusk bot's own routes it may reach only conversation reads, the paging of its own long results, the engine's
-//   hooks and the connected-apps relay;
+//   hooks, the connected-apps relay and send_message, which posts only into the run's own conversation;
 // - through the relay it may only read Gmail and Google Calendar, and write a draft replying in one of the threads its
 //   checks handed it, to that thread's sender, once;
 // - what those reads return reaches it only as records;
@@ -10,6 +10,7 @@
 import { connectorCallsIn, isReadOnlyTool, KNOWN_READ_SLUGS } from "../shared/outbound.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import type { ProviderAdapter } from "./contracts.ts";
+import { SEND_MESSAGE_PATH } from "./drivers/agents-send-message-tool.ts";
 import type { DecisionRow } from "./decision-log.ts";
 import type { RoutineRun } from "./routines.ts";
 
@@ -36,6 +37,7 @@ const ROUTES: ReadonlySet<string> = new Set([
   "POST /api/internal/tool-result",
   "POST /api/internal/hook",
   "POST /api/internal/connectors/mcp",
+  `POST ${SEND_MESSAGE_PATH}`,
 ]);
 
 /** Composio's meta tools that only describe tools; connecting an account waits for a person, so it is not here. */
