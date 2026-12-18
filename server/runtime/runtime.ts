@@ -43,7 +43,8 @@ export const PARENT_NOT_ACTIVE = "parent_not_active: a helper can only be starte
 
 const defaultClock: Clock = { now: () => Date.now(), monotonic: () => performance.now() };
 
-interface LiveTurn { controller: AbortController; interruption: boolean }
+type TurnPurpose = "answers_question" | "work";
+interface LiveTurn { controller: AbortController; purpose: TurnPurpose }
 
 type TerminalStatus = "completed" | "failed" | "cancelled";
 
@@ -316,7 +317,7 @@ export class Runtime {
     let input: RunInput;
     let delivered: string[];
     let carrying: string[];
-    let interruption: boolean;
+    let purpose: TurnPurpose;
     try {
       const children = this.store.children(n.id);
       const inbox = this.unread(n, children);
@@ -325,14 +326,14 @@ export class Runtime {
       const fresh = new Set(inbox.filter(i => i.kind === "needs_input").map(i => i.assignmentId));
       const again = new Set(n.restart === "rerun" ? n.carrying : undefined);
       const asked = awaited(children).filter(c => asking(c) && (fresh.has(c.id) || again.has(c.id)));
-      interruption = resumed && n.restart !== "rerun" && asked.length > 0;
+      purpose = resumed && n.restart !== "rerun" && asked.length > 0 ? "answers_question" : "work";
       const names = this.names(n, parent);
       const turn: RunInput["turn"] = resumed ? "resume" : n.restart === "rerun" ? "rerun" : n.answer !== undefined ? "answered"
         : n.continuation ? "continued" : "first";
       input = {
         turn,
         resumed: turn !== "first",
-        restartNote: interruption ? "" : restartNote(n, children, child => this.names(child, n).assignee, n.restart === "rerun" ? this.progressOf(n) : []),
+        restartNote: purpose === "answers_question" ? "" : restartNote(n, children, child => this.names(child, n).assignee, n.restart === "rerun" ? this.progressOf(n) : []),
         envelope: composeEnvelope(n, names, parent),
         ...(n.answer !== undefined ? { answer: n.answer } : {}),
         ...(n.continuation ? { continuation: { note: n.continuation.note, ...(n.continuation.handoffPath ? { handoffPath: n.continuation.handoffPath } : {}) } } : {}),
@@ -364,7 +365,7 @@ export class Runtime {
     this.heldFor.delete(n.id);
     this.touch(n, root);
     const controller = new AbortController();
-    const live: LiveTurn = { controller, interruption };
+    const live: LiveTurn = { controller, purpose };
     this.turns.set(n.id, live);
     let turn: Promise<RunResult>;
     try {
@@ -401,7 +402,7 @@ export class Runtime {
 
   private settleTurn(n: Assignment, result: RunResult, live?: LiveTurn): void {
     const now = this.clock.now();
-    if (!live?.interruption) delete n.restart;
+    if (live?.purpose !== "answers_question") delete n.restart;
     delete n.answer; delete n.answeredBy; delete n.carrying;
     // Access is rechecked as the turn ends: a reply that lands after the route closed is never retained.
     const parentRow = n.parentId ? this.store.get(n.parentId) : undefined;
