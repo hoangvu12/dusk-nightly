@@ -4100,6 +4100,10 @@ function teammateAwayProblem(away: Teammate, node: HandoffView, parent?: Handoff
   if (!from || from.hidden || (parent.groupId ? !store.groupTaskByThread(parent.groupId, parent.threadId) : !store.taskByThread(from.id, parent.threadId))) return "Source membership or task was removed";
   return peerAllowed(from, away) ? undefined : reachRefusal(from, away)!;
 }
+function handoffProblem(node: HandoffView, parent?: HandoffView): string | undefined {
+  const away = teammateAway(node.botId);
+  return away ? teammateAwayProblem(away, node, parent) : roomHandoffProblem(node, parent);
+}
 const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoordinator({
   dataDir: DATA_DIR,
   now: Date.now, wrote: handoffTicks.kick,
@@ -4168,7 +4172,7 @@ const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoor
       if (parent.groupId ? !group || !store.groupTaskByThread(group.id, parent.threadId) : !store.taskByThread(parent.botId, parent.threadId)) return;
       const bot = teammateWho(child.botId), away = teammateAway(child.botId);
       if (store.messagesFor(parent.threadId).some(m => m.roomRequest?.id === child.id && m.roomRequest.phase === "result")) return;
-      const problem = roomHandoffProblem(child, parent);
+      const problem = handoffProblem(child, parent);
       store.appendMessage(parent.threadId, {
         role: "bot", kind: "activity",
         roomRequest: { id: child.id, phase: "result" },
@@ -10666,8 +10670,8 @@ function teammateReportContext(requestId: string, readerBotId?: string): string 
   const node = coordinator.node(requestId);
   const parent = node?.parentId ? coordinator.node(node.parentId) : undefined;
   const reader = parent && readerBotId ? { ...parent, botId: readerBotId } : parent;
-  if (!node || !reader || roomHandoffProblem(node, reader)) return "[Teammate result withheld or no longer retained]";
-  const bot = store.bot(node.botId)?.name;
+  if (!node || !reader || handoffProblem(node, reader)) return "[Teammate result withheld or no longer retained]";
+  const bot = teammateWho(node.botId)?.name;
   return `${reportNote(bot ?? "Teammate")}\n${JSON.stringify({ bot, task: escapeNotes(node.text), status: node.status, result: escapeNotes(node.result) })}`;
 }
 

@@ -103,9 +103,9 @@ describe("teammates on another Device", () => {
       { key: "back-again", match: ["The margins are wide 1c8d."], reply: "Archivist says the margins are wide." });
 
     const handed = await say(serverA, planner, "Hand the ledger over 2b7e", "hand");
-    const receipt = JSON.parse(replies(handed)[0]!.text) as { receipts: Array<{ threadId: string; outcome: string; detail: string }> };
+    const receipt = JSON.parse(replies(handed)[0]!.text) as { receipts: Array<{ threadId: string; requestId: string; outcome: string; detail: string }> };
     expect(receipt.receipts[0]).toMatchObject({ outcome: "queued", detail: expect.stringContaining("on server-b") });
-    const threadId = receipt.receipts[0]!.threadId;
+    const { threadId, requestId } = receipt.receipts[0]!;
 
     await vi.waitFor(() => { if (!turn(serverB, "count")) throw new Error("the Archivist has not run on server-b"); }, POLL);
     const ran = turn(serverB, "count")!;
@@ -116,6 +116,9 @@ describe("teammates on another Device", () => {
     await vi.waitFor(() => { if (!turn(serverA, "back")) throw new Error("the Planner was not resumed with the result"); }, POLL);
     expect(turn(serverA, "back")!.threadId).toBe(planner.threadId);
     expect(ownTurnText(turn(serverA, "back")!.prompt)).toMatch(/@Archivist finished assignment \S+\. Read it with assignment_status/);
+    const resultRow = ((await api(serverA, "GET", `/api/threads/${planner.threadId}/messages?limit=300`)).messages as Array<{ roomRequest?: { id: string; phase: string }; tool?: unknown }>)
+      .find((one) => one.roomRequest?.id === requestId && one.roomRequest.phase === "result");
+    expect(resultRow?.tool).toEqual({ name: "Archivist replied", ok: true, output: "The ledger has 12 lines 9b3f." });
 
     await runControlDusk(["wait", "--bot", planner.id, "--task", planner.threadId, "--timeout", "60", "--url", serverA.url]);
     plans.get(serverA)![planner.id]!.script.find((entry) => entry.key === "follow")!.steps = [{ arguments: { bot_ids: [archivist.id], message: "And the margins 6e2a.", thread: threadId } }];
@@ -125,6 +128,17 @@ describe("teammates on another Device", () => {
     expect(turn(serverB, "margins")).toMatchObject({ botId: archivist.id, threadId });
     await vi.waitFor(() => { if (!turn(serverA, "back-again")) throw new Error("the Planner was not resumed with the follow-up's result"); }, POLL);
     expect(ownTurnText(turn(serverA, "back-again")!.prompt)).toMatch(/@Archivist finished assignment \S+\. Read it with assignment_status/);
+
+    await runControlDusk(["wait", "--bot", planner.id, "--task", planner.threadId, "--timeout", "60", "--url", serverA.url]);
+    script(serverA, planner, { key: "recall", match: ["What did the Archivist count 3d3d"], reply: "12 lines." });
+    const followAsk = ((await api(serverA, "GET", `/api/threads/${planner.threadId}/messages?limit=300`)).messages as Array<{ id: string; role: string; text?: string }>)
+      .findLast((one) => one.role === "user" && one.text === "Ask about the margins 8d4c")!;
+    expect((await api(serverA, "POST", `/api/bots/${planner.id}/messages/${followAsk.id}/edit`, { threadId: planner.threadId, text: "What did the Archivist count 3d3d" })).status).toBeLessThan(300);
+    await vi.waitFor(() => { if (!turn(serverA, "recall")) throw new Error("the Planner did not take the recall turn"); }, POLL);
+    const replayed = JSON.stringify(turn(serverA, "recall")!.prompt);
+    expect(replayed).toContain("@Archivist (bot)");
+    expect(replayed).toContain("The ledger has 12 lines 9b3f.");
+    expect(replayed).not.toContain("Teammate result withheld");
   }, 240_000);
 
   it("answers the question its work there waits on, and that work carries on with the answer in its thread", async () => {
