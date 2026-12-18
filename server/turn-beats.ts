@@ -1,9 +1,3 @@
-// The rhythm of a working turn, kept by the harness rather than left to the engine: a short ack a few seconds after the
-// person asks for real work, then, on a job past fifteen seconds, a second message saying what they will get, and on a long job a milestone
-// when nothing has been said for a while. A small fast model writes each one in the bot's voice from what the person asked
-// and the steps run so far; the engine's own turn runs on untouched. Each beat is dropped the moment the engine has said
-// the same kind of thing itself, or is writing its result. Never for routines, teammates, cards or other turns nobody
-// watches, and only while features.quickUpdates is not false.
 import { classifyTurn } from "./turn-route.ts";
 import { derivedLabel } from "./harness/derived-status.ts";
 import type { RuntimeEvent } from "./contracts.ts";

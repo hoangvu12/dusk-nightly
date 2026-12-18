@@ -113,7 +113,7 @@ export function llmThreadTitlesEnabled(config: FeatureFlagConfig | null | undefi
 }
 
 export function quickUpdatesEnabled(config: FeatureFlagConfig | null | undefined): boolean {
-  return config?.features?.quickUpdates !== false;
+  return config?.features?.quickUpdates === true;
 }
 
 /** Artifacts (Settings > Artifacts, the bot panel's Artifacts line, the chat's artifact card): on when the server reports

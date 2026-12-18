@@ -31,7 +31,8 @@
 - Never in rooms: room messages keep queueing for the room's next turn and room
   routing picks who answers. Never for apps, teammates, routines, relayed
   lines, calls, images, an explicit queue or restart choice, a turn waiting on
-  the person, or with `features.quickUpdates` off.
+  the person, or with `features.quickUpdates` off (the default; it is on only
+  once the person turns on Quick updates while working).
 
 ## Enter steers, Ctrl/⌘+Enter queues
 

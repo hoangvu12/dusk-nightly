@@ -664,7 +664,7 @@ export function tidyHour(cfg: AppConfig): number {
 }
 
 export function quickUpdatesEnabled(cfg: Pick<AppConfig, "features">): boolean {
-  return cfg.features?.quickUpdates !== false;
+  return cfg.features?.quickUpdates === true;
 }
 
 /** chat is chat only: tool steps, "Worked for" folds and run receipts show only in advanced mode, whatever showToolCalls says */

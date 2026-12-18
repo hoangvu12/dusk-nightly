@@ -27,6 +27,8 @@ it("acks real work once its first tool runs, labels the status line from the cal
   };
   const stream = await openSse(`${url}/api/events`, { origin: url });
   try {
+    const quickUpdatesOn = await fetch(`${url}/api/config`, { method: "PATCH", headers: { "content-type": "application/json", origin: url }, body: JSON.stringify({ features: { quickUpdates: true } }) });
+    expect(quickUpdatesOn.status).toBe(200);
     const { bot } = await control(["new-bot", "--name", "Juno"]);
     const threadId = bot.activeTaskId;
     expect((await control(["send", "--bot", bot.id, "--task", threadId, "--text", "Research this week's cheapest Delhi to Goa fares"])).success).toBe(true);
