@@ -2,6 +2,8 @@
 // from this server's own state on each turn: an MCP server that needs a sign-in here, connected apps
 // assigned to the bot but not connected here, an MCP server that runs on the person's computer, and what stayed on the
 // computer the bots moved here from. So the bot says so in plain words, with the link that connects it.
+import { setTimeout as sleep } from "node:timers/promises";
+
 import type { ConnectorToolGrant } from "../shared/wire.ts";
 import { toolkitName } from "./activity.ts";
 import type { McpAuthState } from "./mcp-oauth.ts";
@@ -9,6 +11,7 @@ import { isRemoteMcpServer, mcpServerServes, parseStoredMcpServer } from "./mcp-
 import { stayedConnectors, stayedWhyText } from "./cloud-connections-stayed.ts";
 
 const COMPOSIO_TTL_MS = 20_000;
+const TURN_WAITS_FOR_READ_MS = 3_000;
 const SLUG = /^[a-z0-9_][a-z0-9_-]{0,80}$/u;
 
 export interface ConnectionPromptSources {
@@ -26,28 +29,28 @@ export type ConnectionPromptBot = { id: string; mcpServers?: string[]; composio?
 
 /** `origin`: My Cloud's public address, where `/?connect=<id>` opens the page that connects it; null on the person's own
  * computer, where the same lines name what is not connected right now without a link or a move. */
-export function createConnectionPrompt(sources: ConnectionPromptSources, origin: string | null): (bot: ConnectionPromptBot) => string {
+export function createConnectionPrompt(sources: ConnectionPromptSources, origin: string | null): (bot: ConnectionPromptBot) => Promise<string> {
   const known = new Map<string, { at: number; connected: boolean }>();
   let reading: Promise<void> | null = null;
   let failedAt = 0;
+  const seenConnectedLately = (entry: { at: number; connected: boolean } | undefined) => entry?.connected === true && Date.now() - entry.at <= COMPOSIO_TTL_MS;
 
-  /** What is known of these apps now; any not read in the last 20 seconds is read in the background, for the next turn.
-   * A read that failed waits 20 seconds too. */
-  function connected(slugs: string[]): Array<[string, boolean]> {
-    const stale = slugs.filter((slug) => Date.now() - (known.get(slug)?.at ?? 0) > COMPOSIO_TTL_MS);
-    if (stale.length && !reading && Date.now() - failedAt > COMPOSIO_TTL_MS) {
-      reading = sources.composioConnected(stale)
-        .then((answer) => { const at = Date.now(); for (const slug of stale) known.set(slug, { at, connected: answer[slug] === true }); })
+  async function connected(slugs: string[]): Promise<Array<[string, boolean]>> {
+    const unsure = slugs.filter((slug) => !seenConnectedLately(known.get(slug)));
+    if (unsure.length && !reading && Date.now() - failedAt > COMPOSIO_TTL_MS) {
+      reading = sources.composioConnected(unsure)
+        .then((answer) => { const at = Date.now(); for (const slug of unsure) known.set(slug, { at, connected: answer[slug] === true }); })
         .catch(() => { failedAt = Date.now(); })
         .finally(() => { reading = null; });
     }
+    if (unsure.length && reading) await Promise.race([reading, sleep(TURN_WAITS_FOR_READ_MS, undefined, { ref: false })]);
     return slugs.flatMap((slug): Array<[string, boolean]> => { const entry = known.get(slug); return entry ? [[slug, entry.connected]] : []; });
   }
 
   const link = (id: string) => `${origin}/?connect=${encodeURIComponent(id)}`;
   const local = origin === null;
 
-  return (bot) => {
+  return async (bot) => {
     const toConnect: string[] = [];
     const elsewhere = new Map<string, string[]>();
     for (const stayed of local ? [] : stayedConnectors(sources.mcpServers(), sources.programs?.() ?? [])) {
@@ -65,7 +68,7 @@ export function createConnectionPrompt(sources: ConnectionPromptSources, origin:
       }
     }
     const granted = bot.composio === false ? [] : Object.keys(bot.connectorTools ?? {});
-    const apps = connected(granted.filter((slug) => SLUG.test(slug))).filter(([, on]) => !on).map(([slug]) => toolkitName(slug.toUpperCase()));
+    const apps = (await connected(granted.filter((slug) => SLUG.test(slug)))).filter(([, on]) => !on).map(([slug]) => toolkitName(slug.toUpperCase()));
     if (local) {
       return [
         toConnect.length ? ` Signed out right now: the MCP server${toConnect.length > 1 ? "s" : ""} ${toConnect.join(", ")}. When a task needs one, tell the person in one line to sign in to it in dusk bot's Apps; do not try its tools until then.` : "",
