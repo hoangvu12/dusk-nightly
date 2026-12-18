@@ -10,6 +10,7 @@ import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
 import { soulHash } from "../bot-folder.ts";
 import { rotationColor } from "../bot-look.ts";
 import { botMoveRefusal } from "../bot-moves.ts";
+import { livesOn } from "../device-move/moved-out.ts";
 import { newId } from "../contracts.ts";
 import { onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
@@ -85,6 +86,7 @@ export interface RemoteThreadsDeps {
   dataDir: string;
   link: DeviceLink;
   store: Pick<Store, "bots" | "bot" | "ownBot" | "createTask" | "hostThreads" | "patchBot" | "deleteBot" | "botByThread" | "groupByThread" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange" | "tasks">;
+  movedOut: PersonasDeps["movedOut"];
   skills: PersonasDeps["skills"];
   mcp: PersonasDeps["mcp"];
   indexedTitle(threadId: string): string | undefined;
@@ -294,7 +296,8 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     const record = saved.started.find((started) => started.threadId === input.threadId && started.deviceId === caller.id && started.parent.threadId === input.parentThreadId);
     if (!record) throw new DeviceLinkError(404, "No thread was started from here with that id.");
     const parent = store.bot(record.parent.botId);
-    const moved = botMoveRefusal(parent);
+    const gone = parent ? null : deps.movedOut.get(record.parent.botId);
+    const moved = gone ? livesOn(gone, deviceName(gone.to)) : botMoveRefusal(parent);
     record.state = input.ok && !moved ? "done" : "failed";
     record.heardAt = Date.now();
     save();

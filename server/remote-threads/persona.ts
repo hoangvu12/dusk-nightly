@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { botMoveRefusal } from "../bot-moves.ts";
+import { livesOn, type MovedOutEntries } from "../device-move/moved-out.ts";
 import type { McpServerSpec, RemoteMcpSpec } from "../contracts.ts";
 import { onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
@@ -39,6 +40,7 @@ export interface TurnPersona { name?: string; persona: string; soul: string; mem
 export interface PersonasDeps {
   link: DeviceLink;
   store: Pick<Store, "ownBot">;
+  movedOut: Pick<MovedOutEntries, "get">;
   skills: { listBotSkills(bot: BotRecord): Array<{ name: string; enabled: boolean }>; readBotSkillFile(bot: BotRecord, name: string): string | null };
   mcp(bot: BotRecord): Promise<Record<string, McpServerSpec>>;
 }
@@ -47,13 +49,15 @@ const PLAIN: TurnPersona = { persona: "You run one task another device sent here
 
 const statusOf = (result: Record<string, unknown>) => result.ok === true ? 200 : result.code === "conflict" || result.code === "ambiguous" ? 409 : 400;
 
-export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hosted: (threadId: string) => { bot?: HostedBot; plain?: boolean } | undefined) {
+export function createPersonas({ link, store, movedOut, skills, mcp }: PersonasDeps, hosted: (threadId: string) => { bot?: HostedBot; plain?: boolean } | undefined) {
   const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
   const away = (id: string) => whyNotOnline(link.devices().find((device) => device.id === id) ?? { name: id }).replace(/\.$/, "");
   const thisTurn = new Map<string, TurnPersona>();
 
   function ownBot(botId: string): BotRecord {
     const bot = store.ownBot(botId);
+    const gone = bot ? null : movedOut.get(botId);
+    if (gone) throw new DeviceLinkError(409, livesOn(gone, deviceName(gone.to)));
     if (!bot) throw new DeviceLinkError(404, "That bot is no longer on its device.");
     const moved = botMoveRefusal(bot);
     if (moved) throw new DeviceLinkError(409, moved);

@@ -10,9 +10,12 @@ import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import { moveAbandon, moveBegin, moveDone, movePart, moveRequest } from "./link-routes.ts";
+import { leaveForGood, type LeaveDeps, type MovedOutEntries } from "./moved-out.ts";
 import { openSelfApi, type SelfSessions } from "./self-api.ts";
 
-export interface SendDeps extends Omit<BotMovesDeps, "now"> {
+export interface SendDeps extends Omit<BotMovesDeps, "now" | "store"> {
+  store: BotMovesDeps["store"] & LeaveDeps["store"];
+  movedOut: MovedOutEntries;
   link: Pick<DeviceLink, "id" | "devices" | "call">;
   sessions: SelfSessions;
   loopbackUrl: string;
@@ -126,7 +129,7 @@ export function createDeviceMoveSender(deps: SendDeps): { routes: RouteHandler; 
       if (arrivalGone) return failed(bot, error);
       return;
     }
-    moves.moved(bot, team);
+    if (record) leaveForGood(deps, record, move.to, Date.now());
     settle(bot, { state: "moved", device: team });
   }
 

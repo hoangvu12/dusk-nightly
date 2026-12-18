@@ -143,19 +143,20 @@ export function createSlackHost(deps: SlackHostDeps) {
     if (change.type === "thread.deleted" && change.threadId) bridge.forgetThread(change.threadId);
     if (!change.botId || !store.bot(change.botId)) return;
     const botId = change.botId;
-    if (change.type === "bot.deleted") {
+    if (change.type === "bot.deleted" && !deps.bot(botId)?.moved) {
       sockets.stop(botId);
       socketStates.delete(botId);
       bridge.forgetBot(botId);
       void provisioner.remove(botId);
       return;
     }
-    if (change.type !== "bot") return;
+    if (change.type !== "bot" && change.type !== "bot.deleted") return;
     if (deps.bot(botId)?.moved) {
       sockets.stop(botId);
       socketStates.delete(botId);
       void handover.sync();
     }
+    if (change.type === "bot.deleted") return;
     clearTimeout(updates.get(botId));
     updates.set(botId, setTimeout(() => {
       updates.delete(botId);

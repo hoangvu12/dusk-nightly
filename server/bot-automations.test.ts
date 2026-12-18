@@ -17,7 +17,7 @@ function fixture(bots: string[], owners: { routines?: string[]; runs?: string[];
     apps: { remove: vi.fn(async (_id: string) => true), list: () => (owners.apps ?? []).map((botId, index) => ({ id: `app-${index}`, botId })) },
     waits: { removeForBot: vi.fn(), owners: () => owners.waits ?? [] },
   };
-  tieAutomationsToBots(store, automations as never);
+  tieAutomationsToBots(store, automations as never, () => false);
   return { automations, emit: (change: { type: string; botId?: string }) => listener!(change) };
 }
 

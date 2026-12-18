@@ -149,7 +149,7 @@ export function createBotDirectory(deps: BotDirectoryDeps) {
       const members = answers.flatMap(({ device, read }) => (typeof read === "string" ? [] : read.map((one) => fromNow(device.id, device.name, one))));
       return { members: [...local, ...members], incomplete: "Home unreachable, bots on offline Devices not shown" };
     }
-    const rows = view.bots.filter((row) => row.owner !== link.id && !local.some((bot) => bot.id === row.id) && row.movedTo?.state !== "moved");
+    const rows = view.bots.filter((row) => row.owner !== link.id && !local.some((bot) => bot.id === row.id));
     const owners = [...new Set(rows.map((row) => row.owner))];
     const reads = new Map(status ? await Promise.all(owners.map(async (owner) => {
       const device = others.find((one) => one.id === owner) ?? { id: owner, name: view.devices.find((one) => one.id === owner)?.name ?? owner, online: false, alwaysOn: false, self: false };

@@ -792,7 +792,8 @@ export function createMessengerHost(deps: MessengerHostDeps) {
       if (stopWatching) return;
       stopWatching = deps.onStoreChange((change) => {
         if (change.type === "thread.deleted" && change.threadId) bridge.forgetThread(change.threadId);
-        if (change.type === "bot.deleted" && change.botId) {
+        if (change.type === "bot.deleted" && change.botId && deps.bot(change.botId)?.moved) leaveMoved(change.botId);
+        else if (change.type === "bot.deleted" && change.botId) {
           for (const platform of MESSENGER_PLATFORMS) if (secrets.ready() && link(change.botId, platform)) void disconnect(change.botId, platform);
         }
         if (change.type === "bot" && change.botId && deps.bot(change.botId)?.moved) leaveMoved(change.botId);

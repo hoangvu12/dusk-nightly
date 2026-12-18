@@ -93,6 +93,7 @@ export interface ComputersDeps {
   homeStore: Pick<SavedSecretStore, "adopt" | "find" | "list" | "remove">;
   home: HomeVault;
   store: Pick<Store, "bots" | "bot" | "tasks" | "patchBot" | "patchTask" | "appendMessage">;
+  movedAway(botId: string): boolean;
   language(): string | undefined;
   botChanged(bot: BotRecord): void;
 }
@@ -247,7 +248,7 @@ export function startComputers(deps: ComputersDeps) {
   let settling: Promise<void> | null = null;
   const sandboxPlan = (computerId: string, botId: string): SandboxPlan => {
     const bot = deps.store.bot(botId);
-    if (!bot) return "remove";
+    if (!bot) return deps.movedAway(botId) ? "leave" : "remove";
     if (bot.movedTo) return "leave";
     const onCloud = bot.computer === undefined || bot.computer === "cloud";
     const onThisE2b = onCloud && (!bot.vpsAlias || bot.vpsAlias === aliasOf({ id: computerId, kind: "e2b" }));

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -54,9 +54,10 @@ async function busyBot(name: string, fileBytes: number, routineAt: number) {
   const folder = join(laptopC.dataDir, "workspaces", bot.id, "notes");
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, "plan.txt"), "dig, plant, water\n");
-  writeFileSync(join(folder, "photos.bin"), randomBytes(fileBytes));
+  const photos = randomBytes(fileBytes);
+  writeFileSync(join(folder, "photos.bin"), photos);
   const routine = (await api(laptopC, "POST", "/api/routines", { name: `${name} reminder`, prompt: "Say good morning.", botId: bot.id, schedule: { type: "once", at: routineAt } })).body.routine;
-  return { ...bot, routine, said: await lines(laptopC, bot.threadId) };
+  return { ...bot, routine, photos, said: await lines(laptopC, bot.threadId) };
 }
 
 beforeAll(async () => {
@@ -88,15 +89,14 @@ describe("moving a bot to another device", () => {
     expect((await lines(desktopF, bot.threadId)).map((line) => line.text)).toEqual(bot.said.map((line) => line.text));
     expect(await memory(desktopF, bot.id, "MEMORY.md")).toContain("green tea");
     expect(await memory(desktopF, bot.id, "memory/projects.md")).toContain("garden plan");
-    for (const name of ["plan.txt", "photos.bin"]) {
-      expect(readFileSync(join(desktopF.dataDir, "workspaces", bot.id, "notes", name)).equals(readFileSync(join(laptopC.dataDir, "workspaces", bot.id, "notes", name)))).toBe(true);
-    }
+    expect(readFileSync(join(desktopF.dataDir, "workspaces", bot.id, "notes", "plan.txt"), "utf8")).toBe("dig, plant, water\n");
+    expect(readFileSync(join(desktopF.dataDir, "workspaces", bot.id, "notes", "photos.bin")).equals(bot.photos)).toBe(true);
     expect((await routinesOn(desktopF)).routines.find((routine) => routine.id === bot.routine.id)).toMatchObject({ enabled: true, nextRunAt: at, botId: bot.id });
 
-    const left = await botOn(laptopC, bot.id, OWN_ONLY);
-    expect(left).toMatchObject({ hidden: true, movedTo: { state: "moved", team: { id: desktopF.id } } });
+    expect(await botOn(laptopC, bot.id, OWN_ONLY)).toBeUndefined();
+    expect(existsSync(join(laptopC.dataDir, "workspaces", bot.id))).toBe(false);
     expect((await routinesOn(laptopC)).routines.some((routine) => routine.botId === bot.id)).toBe(false);
-    expect((await api(laptopC, "POST", `/api/bots/${bot.id}/messages`, { text: "are you still here?" }, OWN_ONLY)).status).toBe(409);
+    expect(await api(laptopC, "POST", `/api/bots/${bot.id}/messages`, { text: "are you still here?" }, OWN_ONLY)).toEqual({ status: 409, body: { error: "Scout lives on desktop-f now." } });
     const listed = await until(10_000, () => botsOn(laptopC, bot.id), (shown) => shown.length === 1 && shown[0].movedTo === undefined);
     expect(listed).toMatchObject([{ name: "Scout", deviceOffline: false }]);
     expect(listed[0].movedTo).toBeUndefined();
@@ -123,19 +123,15 @@ describe("moving a bot to another device", () => {
     }
   }, 120_000);
 
-  it("shows the bot in the app of the device it left as the other device lists it, never as archived or moved away", async () => {
+  it("shows the bot in the app of the device it left as the other device lists it, never as archived, moved away or deleted", async () => {
     const bot = (await api(laptopC, "POST", "/api/bots", { name: "Robin" })).body.bot as { id: string };
-    expect((await api(laptopC, "POST", `/api/device-moves/${bot.id}`, { deviceId: desktopF.id })).status).toBe(202);
-    expect(await until(60_000, () => move(bot.id), (view) => view?.state !== "moving")).toEqual({ state: "moved", device: { id: desktopF.id, name: "desktop-f" } });
-    await until(10_000, () => botsOn(laptopC, bot.id), (shown) => shown.length === 1 && shown[0].movedTo === undefined);
     const live = await openSse(`${laptopC.url}/api/events`);
     try {
-      expect((await api(laptopC, "PATCH", `/api/bots/${bot.id}`, { color: "teal" }, OWN_ONLY)).status).toBe(200);
-      const later = (await api(laptopC, "POST", "/api/bots", { name: "Later" })).body.bot as { id: string };
-      await live.until((frame) => frame.kind === "bot" && frame.bot?.id === later.id && !frame.bot.fromIndex, 20_000);
-      const frames = live.frames.filter((frame) => frame.kind === "bot" && frame.bot?.id === bot.id);
-      expect(frames.length, "the change on the device it left still reaches its app").toBeGreaterThan(0);
-      expect(frames.filter((frame) => frame.bot.hidden || frame.bot.movedTo || !frame.bot.fromIndex)).toEqual([]);
+      expect((await api(laptopC, "POST", `/api/device-moves/${bot.id}`, { deviceId: desktopF.id })).status).toBe(202);
+      expect(await until(60_000, () => move(bot.id), (view) => view?.state !== "moving")).toEqual({ state: "moved", device: { id: desktopF.id, name: "desktop-f" } });
+      await live.until((frame) => frame.kind === "bot" && frame.bot?.id === bot.id && frame.bot.fromIndex, 20_000);
+      expect(live.frames.filter((frame) => (frame.kind === "bot.deleted" && frame.botId === bot.id)
+        || (frame.kind === "bot" && frame.bot?.id === bot.id && (frame.bot.hidden || frame.bot.movedTo?.state === "moved")))).toEqual([]);
     } finally {
       live.close();
     }

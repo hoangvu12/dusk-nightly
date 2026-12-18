@@ -9,6 +9,7 @@ import { text } from "node:stream/consumers";
 import { ATTACHMENTS_DIR, FILE_MIMES, imageMimeOf } from "../attachments.ts";
 import { onJsonBody } from "../harness/http.ts";
 import { runsOn } from "../bot-moves.ts";
+import { livesOn, type MovedOut } from "../device-move/moved-out.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
 import { PASS, type RouteContext, type RouteHandler } from "../routes/table.ts";
 import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
@@ -63,11 +64,12 @@ function rawBody(req: IncomingMessage): Promise<Buffer> {
 
 export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payload: Record<string, unknown>, options?: { adminOnly?: boolean }) => void; here: (botId: string) => boolean;
   store: Pick<Store, "bots" | "reorderBots" | "onChange">; own: Loopback; home(): string | null; chosenHome(): string | null;
-  hostedHere: HostedHere; localBot(id: string): object | null }):
+  hostedHere: HostedHere; localBot(id: string): object | null; movedOut(botId: string): MovedOut | null }):
   { routes: RouteHandler; index: HomeIndex; botsElsewhere(): BotRow[]; shapeFrame(payload: Record<string, unknown>): Record<string, unknown> | null } {
   const { link, broadcast, here, store, hostedHere } = deps;
   const onlineOthers = () => new Set(link.devices().filter((device) => !device.self && device.online).map((device) => device.id));
   const isOnline = (deviceId: string) => onlineOthers().has(deviceId);
+  const movedAway = (botId: string) => (store.bots.some((bot) => bot.id === botId) ? null : deps.movedOut(botId));
   let shownOnline = new Set<string>();
   const following = new Set<string>();
   const owners = { bots: new Map<string, string>(), groups: new Map<string, string>(), threads: new Map<string, string>() };
@@ -119,7 +121,6 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
 
   const shown = ({ owner, ...row }: ListedRow): Wire => ({ ...elsewhere(row, owner), chiefOfStaff: undefined, deviceOffline: !isOnline(owner), fromIndex: true });
   const remoteBots = (view: IndexView | null) => (view?.bots ?? []).filter((row) => row.owner !== link.id && !here(row.id));
-  const listedElsewhere = (view: IndexView | null) => remoteBots(view).filter((row) => row.movedTo?.state !== "moved");
   const remoteGroups = (view: IndexView | null) => (view?.groups ?? []).filter((row) => row.owner !== link.id);
   const inOrder = <T extends { id: string }>(bots: readonly T[], view: IndexView | null) => reorderStable(bots, view?.order ?? []);
   const everyBot = (view: IndexView | null) => inOrder([...store.bots.filter((bot) => here(bot.id)), ...remoteBots(view)].map(({ id }) => ({ id })), view);
@@ -211,6 +212,8 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
       broadcast({ ...payload, bot: { ...elsewhere(bot, deviceId), chiefOfStaff: undefined, deviceOffline: false }, [RELAYED_FIELD]: deviceId });
       return;
     }
+    const listedOwner = kind === "bot.deleted" ? owners.bots.get(String(payload.botId)) : undefined;
+    if (listedOwner && listedOwner !== deviceId) return;
     if (kind === "group") owners.groups.set((payload.group as Wire).id, deviceId);
     const hostedThere = typeof payload.threadId === "string" && hostedRows.get(payload.threadId)?.owner === deviceId;
     const about = typeof payload.botId === "string" ? payload.botId : typeof payload.threadId === "string" ? threadBots.get(payload.threadId) : undefined;
@@ -325,7 +328,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
       const chat = body as Chat;
       if (!Array.isArray(chat?.bots)) return body;
       const emptyTranscript = { messages: [], hasMore: false, activeLeafId: null };
-      const bots = listedElsewhere(view).map((row) => ({ ...shown(row), ...emptyTranscript }));
+      const bots = remoteBots(view).map((row) => ({ ...shown(row), ...emptyTranscript }));
       const runElsewhere = new Set(bots.map((bot) => bot.id));
       return {
         ...chat,
@@ -479,19 +482,30 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
   }
 
   function shapeFrame(payload: Record<string, unknown>): Record<string, unknown> | null {
+    if (payload.kind === "bot.deleted" && !payload[RELAYED_FIELD] && movedAway(String(payload.botId))) {
+      const row = listGap() ? undefined : remoteBots(index.lastRead()).find((one) => one.id === payload.botId);
+      return row ? { kind: "bot", bot: withHosted(shown(row)), [RELAYED_FIELD]: row.owner } : null;
+    }
     if (payload.kind !== "bot") return payload;
     const bot = payload.bot as Wire;
     if (payload[RELAYED_FIELD] || here(bot.id)) return { ...payload, bot: withHosted(bot) };
     if (hostedHere.hosts(bot.id)) return null;
-    const row = listGap() ? undefined : listedElsewhere(index.lastRead()).find((one) => one.id === bot.id);
+    const row = listGap() ? undefined : remoteBots(index.lastRead()).find((one) => one.id === bot.id);
     return row ? { kind: "bot", bot: withHosted(shown(row)), [RELAYED_FIELD]: row.owner } : { ...payload, bot: withHosted(bot) };
+  }
+
+  function livesElsewhere({ res, path, json }: RouteContext): typeof PASS | void {
+    const botId = /^\/api\/bots\/([^/]+)/.exec(path)?.[1];
+    const entry = botId ? movedAway(decodeURIComponent(botId)) : null;
+    if (!entry) return PASS;
+    return json(res, 409, { error: livesOn(entry, link.devices().find((device) => device.id === entry.to)?.name ?? entry.to) });
   }
 
   const routes: RouteHandler = async (ctx) => {
     const { req, path, method, auth } = ctx;
     if (!path.startsWith("/api/") || !ownerOrAdmin(auth)) return PASS;
     if (!req.headers[THREAD_ROUTED_HEADER] && (await routeByThread(ctx)) !== PASS) return;
-    if (req.headers[OWN_ONLY_HEADER]) return PASS;
+    if (req.headers[OWN_ONLY_HEADER]) return livesElsewhere(ctx);
     const stored = /^\/api\/attachments\/([\w.-]+)$/.exec(path)?.[1];
     if (stored && (method === "GET" || method === "HEAD") && !existsSync(join(ATTACHMENTS_DIR, stored))) return fromHolder(stored, ctx);
     const uploading = method === "POST" && (path === "/api/attachments" || path === "/api/files");
@@ -502,7 +516,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     const owned = /^\/api\/(bots|groups|threads)\/([^/]+)/.exec(path);
     const id = owned ? decodeURIComponent(owned[2]!) : undefined;
     const runsHere = id !== undefined && here(owned![1] === "threads" ? threadBots.get(id) ?? id : id);
-    const deviceId = (owned && !runsHere ? owners[owned[1] as keyof typeof owners].get(id!) : undefined) ?? ctx.url.searchParams.get(ON_DEVICE_PARAM);
+    const deviceId = (owned && !runsHere ? owners[owned[1] as keyof typeof owners].get(id!) ?? (owned[1] === "bots" ? movedAway(id!)?.to : undefined) : undefined) ?? ctx.url.searchParams.get(ON_DEVICE_PARAM);
     if (deviceId && deviceId !== link.id) return forward(deviceId, ctx);
     const lineDevice = inboxLines.get(/^\/api\/inbox\/([\w-]+)\/(?:read|done)$/.exec(path)?.[1] ?? "");
     if (lineDevice && method === "POST") return markLine(lineDevice, ctx);
@@ -517,5 +531,5 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     if (path === "/api/needs-you" || path === "/api/today") return needsYou(ctx);
     return PASS;
   };
-  return { routes, index, shapeFrame, botsElsewhere: () => (listGap() ? [] : listedElsewhere(index.lastRead())) };
+  return { routes, index, shapeFrame, botsElsewhere: () => (listGap() ? [] : remoteBots(index.lastRead())) };
 }

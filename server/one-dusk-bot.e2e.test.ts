@@ -150,6 +150,6 @@ describe("one dusk bot, on Home", () => {
       expect(await texts(server, homeDusk, ownThread)).toContain(homeChat);
       expect(await texts(server, homeDusk, oldThread)).toContain(OLD_CHAT);
     }
-    expect((await ownRecords(home)).find((bot) => bot.id === homeDusk)).toMatchObject({ movedTo: { state: "moved", team: { id: laptopC.id } } });
+    expect((await ownRecords(home)).find((bot) => bot.id === homeDusk)).toBeUndefined();
   }, 180_000);
 });

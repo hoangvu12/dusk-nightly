@@ -318,8 +318,8 @@ describe("a bot's thread on another device", () => {
     expect((await fetch(route, { method: "POST", ...json({ deviceId: serverA.id }) })).status).toBe(202);
     await expect.poll(async () => ((await (await fetch(route)).json()) as { move: { state: string } }).move.state, { timeout: 60_000 }).toBe("moved");
     writeFileSync(files().release, "");
-    expect(await serverAResult("Late garden note")).toContain("Not saved: desktop-d refused it: Travelling lives in server-a now. Put this in your result instead.");
-    await expect.poll(async () => (await rows(threadId)).map((line) => line.tool), { timeout: 15_000 }).toContainEqual({ name: expect.stringContaining("Travelling lives in server-a now"), ok: false });
+    expect(await serverAResult("Late garden note")).toContain("Not saved: desktop-d refused it: Travelling lives on server-a now. Put this in your result instead.");
+    await expect.poll(async () => (await rows(threadId)).map((line) => line.tool), { timeout: 15_000 }).toContainEqual({ name: expect.stringContaining("Travelling lives on server-a now"), ok: false });
     rmSync(files().release, { force: true });
   }, 120_000);
 
