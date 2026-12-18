@@ -104,7 +104,7 @@ describe("assignment_control cancel", () => {
     expect(control.cancel(lead, { id: "work-1", reason: "Run fewer" }).text).toContain("Nothing comes back from it.");
     expect(control.cancel(lead, { id: "work-2" }).text).toContain("@Coder, which handed it out, hears it was stopped.");
     expect(calls.cancel).toEqual([["work-1", "Run fewer", true], ["work-2", "Cancelled by @Lead", false]]);
-    expect(calls.told).toEqual(["work-1:Run fewer", "work-2:Cancelled by @Lead"]);
+    expect(calls.told).toEqual(["work-1:Run fewer", "work-2:undefined"]);
     expect(control.cancel(lead, { id: "work-6" }).text).toContain("keeps its result");
     expect(calls.cancel).toHaveLength(2);
   });

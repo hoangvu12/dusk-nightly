@@ -33,7 +33,7 @@ export interface AssignmentControlDeps {
   steer(sender: BotRecord, senderThreadId: string, node: HandoffView, message: string): Promise<boolean>;
   restart(id: string, note: string): boolean;
   cancel(id: string, reason: string, byItsRequester: boolean): void;
-  told(node: HandoffView, sender: BotRecord, reason: string): void;
+  told(node: HandoffView, sender: BotRecord, reason: string | undefined): void;
 }
 
 type Asker = { sender: BotRecord; threadId: string };
@@ -149,9 +149,9 @@ export function createAssignmentControl(deps: AssignmentControlDeps) {
     const { node, by, helper } = found;
     const who = `@${peerName(helper)}`;
     if (SETTLED.has(node.status)) return { status: 200, text: `${node.id} (${who}) already ${node.status}: it keeps its result, and there is nothing to stop.` };
-    const reason = input.reason?.trim() || `Cancelled by @${peerName(asker.sender.name)}`;
-    deps.cancel(node.id, reason, by === "requester");
-    deps.told(node, asker.sender, reason);
+    const given = input.reason?.trim() || undefined;
+    deps.cancel(node.id, given ?? `Cancelled by @${peerName(asker.sender.name)}`, by === "requester");
+    deps.told(node, asker.sender, given);
     const parent = node.parentId ? deps.node(node.parentId) : undefined;
     const after = by === "requester" ? "Nothing comes back from it." : `@${peerName(deps.bot(parent?.botId ?? "")?.name ?? "its requester")}, which handed it out, hears it was stopped.`;
     return { status: 200, text: `Cancelled ${node.id} (${who}): its running and queued turns and its own hand-offs are stopped, and it was told why. ${after}` };
