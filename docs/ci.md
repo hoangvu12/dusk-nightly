@@ -359,6 +359,12 @@ that passed is still seen. Fix the test, then delete its entry;
 `scripts/testing/ci-retry-list.test.ts` fails on an entry whose test no longer
 exists, and on an entry past its `expires` date, so the list cannot grow
 forever: fix the test, or renew the entry with new evidence and new dates.
+New entries get 60 days. To find candidates, run
+`node scripts/testing/ci-retry-candidates.mjs --repo <owner/repo> --since <date> --until <date>`
+(read-only, through `gh api`): it reads every rerun's earlier attempts and
+lists the tests that failed and then passed on a later attempt of the same
+commit, apart from cancelled runs, summary gates and setup failures, and
+proposes entries for the unlisted ones seen on at least two commits.
 
 Windows runners run the suite about 1.45x slower than Linux. Every test and
 hook timeout doubles there (`server/testing/host-timeout.ts`): the defaults in
