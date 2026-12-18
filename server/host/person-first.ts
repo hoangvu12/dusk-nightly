@@ -63,6 +63,10 @@ function toolLabel(event: Extract<RuntimeEvent, { type: "item.started" }>): stri
   return summary ? `${title}: ${summary}` : title;
 }
 
+function botsOwnCallId(event: Extract<RuntimeEvent, { type: "item.started" }>): string | null {
+  return event.itemType === "tool" && !event.subagentId ? event.itemId || null : null;
+}
+
 export function createPersonFirst(deps: PersonFirstDeps) {
   const firstMs = Math.max(500, deps.firstMs ?? PERSON_FIRST_MS);
   const now = deps.now ?? Date.now;
@@ -143,11 +147,13 @@ export function createPersonFirst(deps: PersonFirstDeps) {
         case "turn.completed":
           forget(threadId);
           return;
-        case "item.started":
-          if (event.itemType !== "tool" || !event.itemId) return;
-          watchOf(threadId).tools.set(event.itemId, { at: now(), label: toolLabel(event) });
+        case "item.started": {
+          const callId = botsOwnCallId(event);
+          if (!callId) return;
+          watchOf(threadId).tools.set(callId, { at: now(), label: toolLabel(event) });
           check(threadId);
           return;
+        }
         case "item.completed": {
           if (event.itemType === "assistant_text") {
             if (!event.synthetic) answered(threadId);

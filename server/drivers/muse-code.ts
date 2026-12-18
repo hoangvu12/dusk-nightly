@@ -445,7 +445,8 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
           } else if (item.kind === "reasoning") {
             if (!seen) emit({ type: "item.started", threadId, turnId: active.turnId, itemId: item.itemId, itemType: "reasoning" });
           } else if (TOOL_KINDS.has(item.kind)) {
-            if (!seen) emit({ type: "item.started", threadId, turnId: active.turnId, itemId: item.itemId, itemType: "tool", ...museToolStart(item) });
+            if (!seen) emit({ type: "item.started", threadId, turnId: active.turnId, itemId: item.itemId, itemType: "tool", ...museToolStart(item),
+              ...(item.kind === "subagent" ? { subagentId: item.itemId } : {}) });
             if (!isRunning(item.status) && (!seen || isRunning(seen.status))) {
               emit({ type: "item.completed", threadId, turnId: active.turnId, itemId: item.itemId, itemType: "tool", ...museToolOutput(item) });
             }

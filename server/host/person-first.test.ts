@@ -42,7 +42,8 @@ function harness(options: { waiting?: () => boolean } = {}) {
       await Promise.resolve();
     },
     turnStarted: () => emit({ ...base, type: "turn.started" }),
-    toolStarted: (itemId: string, summary = "gh run view 42; sleep 30") => emit({ ...base, type: "item.started", itemType: "tool", itemId, title: "Bash", summary }),
+    toolStarted: (itemId: string, summary = "gh run view 42; sleep 30", subagentId?: string) =>
+      emit({ ...base, type: "item.started", itemType: "tool", itemId, title: "Bash", summary, ...(subagentId ? { subagentId } : {}) }),
     toolDone: (itemId: string) => emit({ ...base, type: "item.completed", itemType: "tool", itemId, ok: true }),
     said: (delta: string) => emit({ ...base, type: "content.delta", streamKind: "assistant_text", delta }),
     turnCompleted: () => emit({ ...base, type: "turn.completed", ok: true, stopReason: "end_turn", cost: null }),
@@ -124,6 +125,20 @@ describe("the person's message goes first", () => {
     waiting = false;
     await h.advance(10_000);
     expect(h.stops).toHaveLength(1);
+  });
+
+  it("leaves a subagent working past its minute alone, but still stops the bot's own long call beside it", async () => {
+    const h = harness();
+    h.turnStarted();
+    h.toolStarted("research", "", "research");
+    h.toolStarted("inside", "curl example.test", "research");
+    await h.advance(5 * MIN);
+    h.first.wait(T, h.steered());
+    await h.advance(10 * MIN);
+    expect(h.stops).toEqual([]);
+    h.toolStarted("poll");
+    await h.advance(PERSON_FIRST_MS);
+    expect(h.stops).toEqual([stoppedLine(PERSON_FIRST_MS)]);
   });
 
   it("only stops for a message already in the queue: the queue runs it next", async () => {

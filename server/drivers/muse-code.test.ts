@@ -133,6 +133,12 @@ input.on("line", (line) => {
   send({ id, result: { commandId: params.commandId } });
   if (method !== "turn/start" || FAKE_MUSE_TURN === "hang") return;
   const { sessionId, commandId: turnId } = params;
+  if (FAKE_MUSE_TURN === "subagent") {
+    for (const item of [{ itemId: "a1", kind: "subagent", objective: "Review the diff" }, { itemId: "c1", kind: "toolCall", tool: "bash", args: "{}" }]) {
+      send({ method: "item/started", params: { sessionId, item: { ...item, status: "inProgress", turnId } } });
+      send({ method: "item/completed", params: { sessionId, item: { ...item, status: "completed", turnId } } });
+    }
+  }
   send({ method: "item/completed", params: { sessionId, item: { itemId: "m1", kind: "agentMessage", status: "completed", turnId, text: "hello" } } });
   send({ method: "turn/completed", params: { sessionId, turnId, terminal: "completed" } });
 });
@@ -189,6 +195,28 @@ describe("Muse Code's process", () => {
       await instance.dispose();
     }
     expect(engine!.exitCode !== null || engine!.signalCode !== null).toBe(true);
+  }, 20_000);
+
+  it.skipIf(process.platform === "win32")("marks a Muse agent's call as that subagent's, and a plain call as the bot's own", async () => {
+    const { cli } = fakeMuse();
+    vi.stubEnv("FAKE_MUSE_TURN", "subagent");
+    const instance = await MuseCodeDriver.create({ instanceId: "museCode", displayName: "Muse Code", enabled: true,
+      environment: { HOME: root }, config: MuseCodeDriver.decodeConfig({ cli }) });
+    try {
+      const started: RuntimeEvent[] = [];
+      const completed = new Promise<void>((resolve) => instance.adapter.onEvent((event) => {
+        if (event.type === "item.started") started.push(event);
+        if (event.type === "turn.completed") resolve();
+      }));
+      await instance.adapter.sendTurn({ threadId: "t-review", text: "Review it", cwd: root });
+      await completed;
+      expect(started.map(({ itemId, subagentId }) => ({ itemId, subagentId }))).toEqual([
+        { itemId: "a1", subagentId: "a1" },
+        { itemId: "c1", subagentId: undefined },
+      ]);
+    } finally {
+      await instance.dispose();
+    }
   }, 20_000);
 
   it.skipIf(process.platform === "win32")("writes background text as a hidden turn in an empty folder and ends its host", async () => {
