@@ -35,6 +35,10 @@ runs:
         node-version: 24
         cache: pnpm
         cache-dependency-path: src/pnpm-lock.yaml
+    - name: CPU
+      shell: bash
+      run: |
+        echo "CPU: $(node -p 'const os = require("os"); `${os.cpus()[0].model.trim()}, ${os.availableParallelism()} cores`')" | tee -a "$GITHUB_STEP_SUMMARY"
     - if: inputs.install == 'true'
       shell: bash
       working-directory: src
