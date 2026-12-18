@@ -74,7 +74,7 @@ describe("GroupView: computer/browser session visibility", () => {
   it("drops a screen message with no image, same as ChatView", () => {
     const markup = render([bot()], group({
       messages: [{ id: "shot", role: "bot", kind: "screen", at: 1, from: { botId: "aleta", name: "Aleta", color: "green" } }] as Message[],
-    }));
+    }), TOOL_CALLS_SHOWN);
     expect(markup).not.toContain("/messages/shot/image");
   });
 
