@@ -1,0 +1,161 @@
+From 683c581a2dd24b835fdb41a0a09ae7e8fe878c25 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 08:55:36 +0000
+Subject: [PATCH] A bot on another Device no longer takes dusk down when the
+ app leaves it mid-request: an answer arriving for a closed request is dropped
+ instead of piped (Node 24 threw ERR_STREAM_UNABLE_TO_PIPE, uncaught on the
+ answering Device and rewritten into ERR_HTTP_HEADERS_SENT on the forwarding
+ one), and an error after the headers are out is logged once and the response
+ destroyed
+
+---
+ server/device-bots.e2e.test.ts | 24 ++++++++++++++++++++++++
+ server/device-bots/routes.ts   | 11 +++++------
+ server/device-bots/serve.ts    | 13 ++++++-------
+ server/index.ts                |  1 +
+ 4 files changed, 36 insertions(+), 13 deletions(-)
+
+diff --git a/server/device-bots.e2e.test.ts b/server/device-bots.e2e.test.ts
+index 7e24e149fc7988a69572056d610536cc24fdfc58..37bb2ad8068a1531135b9ffb7b76af0361ac6968 100644
+--- a/server/device-bots.e2e.test.ts
++++ b/server/device-bots.e2e.test.ts
+@@ -1,10 +1,13 @@
+ import { randomUUID } from "node:crypto";
+ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
++import type { OutgoingHttpHeaders } from "node:http";
++import { connect, type TcpNetConnectOpts } from "node:net";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+ 
+ import { runControlDusk } from "../scripts/control-dusk.ts";
++import { APP_STREAM, appStreamRequest } from "./device-bots/serve.ts";
+ import { removeTempDir } from "./testing/cleanup.ts";
+ import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ import type { RestartableServer } from "./testing/restartable-server.ts";
+@@ -38,6 +41,12 @@ async function newBot(server: RestartableServer, name: string, section?: string)
+   const { id } = (await runControlDusk(["new-bot", "--name", name, ...(section ? ["--section", section] : []), "--url", server.url]) as { bot: { id: string } }).bot;
+   return { id, threadId: (await bot(server, id))!.threadId };
+ }
++async function askThenLeave(to: TcpNetConnectOpts, method: string, path: string, headers: OutgoingHttpHeaders): Promise<void> {
++  const lines = Object.entries({ host: to.host, ...headers }).map(([name, value]) => `${name}: ${value}\r\n`).join("");
++  const socket = connect(to, () => socket.end(`${method} ${path} HTTP/1.1\r\n${lines}\r\n`));
++  await new Promise((resolve) => socket.on("error", () => {}).on("close", resolve).resume());
++}
++
+ beforeAll(async () => {
+   gates = mkdtempSync(join(tmpdir(), "dusk-device-bots-"));
+   release = join(gates, "release");
+@@ -139,6 +148,21 @@ describe("one bot list across Devices", () => {
+     }
+   }, 60_000);
+ 
++  it("keeps desktop-d answering after the app leaves a bot on the other Device while desktop-d is still asking that Device for the bot's computer", async () => {
++    const computer = `/api/bots/${scout.id}/computer`;
++    await askThenLeave({ host: "127.0.0.1", port: desktopD.port }, "GET", computer, {});
++    expect((await api(desktopD, "GET", computer)).status).toBe(200);
++    expect((await api(desktopD, "GET", "/api/health")).status).toBe(200);
++  });
++
++  it("keeps server-a answering after desktop-d drops its link request for the bot's computer before server-a has the answer", async () => {
++    const computer = `/api/bots/${scout.id}/computer`;
++    await askThenLeave({ host: serverA.address, port: linked.linkPort, localAddress: desktopD.address }, "POST", `/link/${APP_STREAM}`,
++      { ...appStreamRequest("GET", computer, {}), "x-dusk-device": desktopD.id, "content-length": "0" });
++    expect((await api(desktopD, "GET", computer)).status).toBe(200);
++    expect((await api(serverA, "GET", "/api/health")).status).toBe(200);
++  });
++
+   it("keeps a stopped Device's bots listed as offline, across a restart of desktop-d, and brings them back", async () => {
+     const live = await openSse(`${desktopD.url}/api/events`);
+     await serverA.stop();
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+index 91a111b13471a77d70ec30a7692d0e1da9a49f13..d0dccfa7944966e712864fd5c36ed76b83265bb2 100644
+--- a/server/device-bots/routes.ts
++++ b/server/device-bots/routes.ts
+@@ -3,7 +3,7 @@ import type { IncomingMessage } from "node:http";
+ import { createReadStream, existsSync } from "node:fs";
+ import { open } from "node:fs/promises";
+ import { basename, dirname, extname, join } from "node:path";
+-import { pipeline, Readable } from "node:stream";
++import { Readable } from "node:stream";
+ import { text } from "node:stream/consumers";
+ 
+ import { ATTACHMENTS_DIR, FILE_MIMES, imageMimeOf } from "../attachments.ts";
+@@ -18,7 +18,7 @@ import type { SharedListGap } from "../../shared/home.ts";
+ import { startHomeIndex, type HomeIndex } from "../home-index/device.ts";
+ import { botRow, groupRow, type BotRow, type IndexView, type ListedRow, type OwnRows, type ThreadRow } from "../home-index/rows.ts";
+ import type { Store, StoreChange } from "../store.ts";
+-import { APP_STREAM, appEvents, appRequest, appStreamRequest, endToEnd, ownRequest, OWN_ONLY_HEADER, RELAYED_FIELD, THREAD_ROUTED_HEADER, type Loopback } from "./serve.ts";
++import { APP_STREAM, appEvents, appRequest, appStreamRequest, ownRequest, OWN_ONLY_HEADER, RELAYED_FIELD, relayAnswer, THREAD_ROUTED_HEADER, type Loopback } from "./serve.ts";
+ 
+ type Wire = Record<string, unknown> & { id: string };
+ interface Chat { bots?: Wire[]; groups?: Wire[]; sections?: string[] }
+@@ -285,9 +285,9 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+       const sent = raw && message ? await withAttachmentsThere(deviceId, raw) : raw;
+       const body = sent ? Readable.from(sent) : hasBody ? req : undefined;
+       const answer = await sendStream(deviceId, method, `${url.pathname}${url.search}`, sent ? { ...req.headers, "content-length": String(sent.length) } : req.headers, body);
+-      res.writeHead(answer.statusCode ?? 502, endToEnd(answer));
+-      pipeline(answer, res, () => {});
++      relayAnswer(answer, res);
+     } catch (error) {
++      if (res.headersSent) throw error;
+       if (req.destroyed && !req.complete) return void res.destroy();
+       const status = Number(Reflect.get(Object(error), "status")) || 502;
+       if (status >= 502) heardFrom(deviceId, false);
+@@ -400,8 +400,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     for (const entry of answers) if (entry && entry !== found) entry.answer.resume();
+     if (!found) return PASS;
+     holders.set(name, found.deviceId);
+-    res.writeHead(found.answer.statusCode ?? 502, endToEnd(found.answer));
+-    pipeline(found.answer, res, () => {});
++    relayAnswer(found.answer, res);
+   }
+ 
+   function hostOf(botId: string, threadId: string): string | undefined {
+diff --git a/server/device-bots/serve.ts b/server/device-bots/serve.ts
+index 50f5bf3fe5e7afe3bc321132bdb964919d6d72e9..f6d3d24c260376d79640ad29f0d5c02f1577f2b3 100644
+--- a/server/device-bots/serve.ts
++++ b/server/device-bots/serve.ts
+@@ -1,4 +1,4 @@
+-import { request, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders } from "node:http";
++import { request, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
+ import { randomUUID } from "node:crypto";
+ import { pipeline } from "node:stream";
+ import { z } from "zod";
+@@ -46,8 +46,10 @@ export function appStreamRequest(method: string, path: string, from: IncomingHtt
+   return { [METHOD_HEADER]: method, [PATH_HEADER]: path, ...(from["content-type"] ? { "content-type": from["content-type"] } : {}), ...passedOn(from) };
+ }
+ 
+-export function endToEnd(answer: IncomingMessage): OutgoingHttpHeaders {
+-  return Object.fromEntries(Object.entries(answer.headers).filter(([name]) => !HOP_BY_HOP.has(name)));
++export function relayAnswer(answer: IncomingMessage, res: ServerResponse): void {
++  if (res.destroyed) return void answer.destroy();
++  res.writeHead(answer.statusCode ?? 502, Object.fromEntries(Object.entries(answer.headers).filter(([name]) => !HOP_BY_HOP.has(name))));
++  pipeline(answer, res, () => {});
+ }
+ 
+ function ownStream(own: Loopback): RawHandler {
+@@ -60,10 +62,7 @@ function ownStream(own: Loopback): RawHandler {
+       return res.end(JSON.stringify({ error: "Send the method and an /api/ path." }));
+     }
+     const type = req.headers["content-type"];
+-    const out = request({ host: "127.0.0.1", port: own.port, path, method, headers: { ...headersFor(own, type), ...passedOn(req.headers) } }, (answer) => {
+-      res.writeHead(answer.statusCode ?? 502, endToEnd(answer));
+-      pipeline(answer, res, () => {});
+-    });
++    const out = request({ host: "127.0.0.1", port: own.port, path, method, headers: { ...headersFor(own, type), ...passedOn(req.headers) } }, (answer) => relayAnswer(answer, res));
+     out.on("error", () => {
+       if (res.headersSent) return res.destroy();
+       res.writeHead(502, { "content-type": "application/json" });
+diff --git a/server/index.ts b/server/index.ts
+index 53879ac44bb738e4ce9675460e2786f16b467850..41c776f2e8cbb99a8241f695bdf4dfbb99d6bbee 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -16692,6 +16692,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+ 
+     return json(res, 404, { error: `no route: ${method} ${path}` });
+   } catch (e) {
++    if (res.headersSent) { console.error(`error after answering ${method} ${path}:`, e); return void res.destroy(); }
+     if (isDiskFull(e)) return json(res, 507, { error: "The disk is full, so this could not be saved. Free up some space, then try again.", code: "disk_full" });
+     const status = (e as any)?.status ?? 500;
+     if ((e as { status?: unknown })?.status === undefined) console.error(`unhandled error on ${method} ${path}:`, e);

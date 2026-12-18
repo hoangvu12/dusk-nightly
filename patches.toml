@@ -987,3 +987,39 @@ file = "patches/0243-chief-and-teammate-e2e-tests-follow-one-pointer-wake-per-he
 [[patch]]
 name = "test-the-moderation-scan-bound-allows-shared-ci-runners-10-s"
 file = "patches/0244-test-the-moderation-scan-bound-allows-shared-ci-runners-10-s.patch"
+
+[[patch]]
+name = "test-the-e2b-move-test-waits-for-laptop-c-s-desktop-commands"
+file = "patches/0245-test-the-e2b-move-test-waits-for-laptop-c-s-desktop-commands.patch"
+
+[[patch]]
+name = "a-bot-on-another-device-no-longer-takes-dusk-down-when-the-a"
+file = "patches/0246-a-bot-on-another-device-no-longer-takes-dusk-down-when-the-a.patch"
+
+[[patch]]
+name = "a-teammate-s-result-from-another-device-shows-in-the-asking"
+file = "patches/0247-a-teammate-s-result-from-another-device-shows-in-the-asking.patch"
+
+[[patch]]
+name = "a-bot-whose-person-has-other-devices-is-told-at-the-agents-s"
+file = "patches/0248-a-bot-whose-person-has-other-devices-is-told-at-the-agents-s.patch"
+
+[[patch]]
+name = "a-bot-moved-between-two-devices-stays-in-a-third-device-s-si"
+file = "patches/0249-a-bot-moved-between-two-devices-stays-in-a-third-device-s-si.patch"
+
+[[patch]]
+name = "a-grok-bot-marketplace-recipe-becomes-a-one-bot-package-prof"
+file = "patches/0250-a-grok-bot-marketplace-recipe-becomes-a-one-bot-package-prof.patch"
+
+[[patch]]
+name = "post-api-team-library-grok-previews-a-marketplace-bot-signed"
+file = "patches/0251-post-api-team-library-grok-previews-a-marketplace-bot-signed.patch"
+
+[[patch]]
+name = "templates-import-takes-one-link-github-as-before-or-a-grok-b"
+file = "patches/0252-templates-import-takes-one-link-github-as-before-or-a-grok-b.patch"
+
+[[patch]]
+name = "a-grok-bot-marketplace-import-gives-the-bot-its-recipe-descr"
+file = "patches/0253-a-grok-bot-marketplace-import-gives-the-bot-its-recipe-descr.patch"

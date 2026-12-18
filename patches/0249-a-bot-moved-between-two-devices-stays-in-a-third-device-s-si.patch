@@ -1,0 +1,164 @@
+From 493556b5c0059c3a7921e3b5ca9cd27ff742c188 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 08:16:15 +0000
+Subject: [PATCH] A bot moved between two devices stays in a third device's
+ sidebar: that device no longer passes on the old device's frames for a bot it
+ moved away (hidden, moved to another device), and an Index row or frame
+ without movedTo clears the move in the app
+
+---
+ server/bot-moves.ts                |  3 +++
+ server/device-bots/routes.ts       |  7 ++++---
+ server/device-move.e2e.test.ts     | 21 +++++++++++++++++++--
+ server/device-move/device-moves.ts |  4 ++--
+ src/state/store.test.ts            |  6 ++++++
+ src/state/store.tsx                |  2 +-
+ 6 files changed, 35 insertions(+), 8 deletions(-)
+
+diff --git a/server/bot-moves.ts b/server/bot-moves.ts
+index 351b447c169363668d29d41803dec20d40665d33..1d44d711979ba781ecdad9e29a23c4a37a654042 100644
+--- a/server/bot-moves.ts
++++ b/server/bot-moves.ts
+@@ -37,6 +37,9 @@ export function assertBotHere(bot: Pick<BotRecord, "name" | "movedTo"> | null |
+   if (said) throw Object.assign(new Error(said), { status: 409, code: "moved" });
+ }
+ 
++export const runsOn = (bot: Pick<BotRecord, "movedTo">, deviceId: string): boolean =>
++  bot.movedTo?.state !== "moved" && bot.movedTo?.team.id !== deviceId;
++
+ export function createBotMoves(deps: BotMovesDeps) {
+   const now = deps.now ?? Date.now;
+   const automations = (botId: string) => [
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+index d0dccfa7944966e712864fd5c36ed76b83265bb2..93cf2a19d366fc1cafa86c18de4e218648681bf2 100644
+--- a/server/device-bots/routes.ts
++++ b/server/device-bots/routes.ts
+@@ -8,6 +8,7 @@ import { text } from "node:stream/consumers";
+ 
+ import { ATTACHMENTS_DIR, FILE_MIMES, imageMimeOf } from "../attachments.ts";
+ import { onJsonBody } from "../harness/http.ts";
++import { runsOn } from "../bot-moves.ts";
+ import { ownerOrAdmin } from "../request-auth.ts";
+ import { PASS, type RouteContext, type RouteHandler } from "../routes/table.ts";
+ import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
+@@ -17,7 +18,7 @@ import { ON_DEVICE_PARAM, UPLOAD_THREAD_PARAM } from "../../shared/device-link.t
+ import type { SharedListGap } from "../../shared/home.ts";
+ import { startHomeIndex, type HomeIndex } from "../home-index/device.ts";
+ import { botRow, groupRow, type BotRow, type IndexView, type ListedRow, type OwnRows, type ThreadRow } from "../home-index/rows.ts";
+-import type { Store, StoreChange } from "../store.ts";
++import type { BotRecord, Store, StoreChange } from "../store.ts";
+ import { APP_STREAM, appEvents, appRequest, appStreamRequest, ownRequest, OWN_ONLY_HEADER, RELAYED_FIELD, relayAnswer, THREAD_ROUTED_HEADER, type Loopback } from "./serve.ts";
+ 
+ type Wire = Record<string, unknown> & { id: string };
+@@ -190,8 +191,8 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     const kind = String(payload.kind);
+     if (!RELAYED_KINDS.has(kind) || listGap()) return;
+     if (kind === "bot") {
+-      const bot = payload.bot as Wire;
+-      if (here(bot.id)) return;
++      const bot = payload.bot as Wire & Pick<BotRecord, "movedTo">;
++      if (here(bot.id) || !runsOn(bot, deviceId)) return;
+       owners.bots.set(bot.id, deviceId);
+       for (const id of threadIds(bot)) { owners.threads.set(id, deviceId); threadBots.set(id, bot.id); }
+       broadcast({ ...payload, bot: { ...elsewhere(bot, deviceId), chiefOfStaff: undefined, deviceOffline: false }, [RELAYED_FIELD]: deviceId });
+diff --git a/server/device-move.e2e.test.ts b/server/device-move.e2e.test.ts
+index cd15d1a2f22b10a3a2cf08cd69acea7a1599322e..82654888920a2b49e57a348ab1f83189f00a3cf5 100644
+--- a/server/device-move.e2e.test.ts
++++ b/server/device-move.e2e.test.ts
+@@ -8,6 +8,7 @@ import type { DevicesView } from "../shared/device-link.ts";
+ import { OWN_ONLY_HEADER } from "./device-bots/serve.ts";
+ import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
+ import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { openSse } from "./testing/sse.ts";
+ 
+ const turns = mkdtempSync(join(tmpdir(), "dusk-device-move-"));
+ const TOOL_CALLS_END_ONCE_THIS_EXISTS = join(turns, "release");
+@@ -16,6 +17,7 @@ const ENGINE = { FAKE_CLAUDE_TOOL_CALLS: JSON.stringify([{ name: "Bash", input:
+ let linked: LinkedServers;
+ let laptopC: LinkedServer;
+ let station: LinkedServer;
++let watcher: LinkedServer;
+ 
+ const OWN_ONLY = { [OWN_ONLY_HEADER]: "1" };
+ 
+@@ -59,8 +61,8 @@ async function busyBot(name: string, fileBytes: number, routineAt: number) {
+ beforeAll(async () => {
+   writeFileSync(TOOL_CALLS_END_ONCE_THIS_EXISTS, "");
+   Object.assign(process.env, ENGINE);
+-  linked = await launchLinkedServers(["laptop-c", "station"]);
+-  [laptopC, station] = linked.servers as [LinkedServer, LinkedServer];
++  linked = await launchLinkedServers(["laptop-c", "station", "desktop-e"]);
++  [laptopC, station, watcher] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
+ }, 120_000);
+ 
+ afterAll(async () => {
+@@ -105,6 +107,21 @@ describe("moving a bot to another device", () => {
+     expect((await routinesOn(laptopC)).runs.some((run) => run.routineId === bot.routine.id)).toBe(false);
+   }, 240_000);
+ 
++  it("keeps the bot shown on a third device, which never hears it was moved away or hidden", async () => {
++    const bot = (await api(laptopC, "POST", "/api/bots", { name: "Scout" })).body.bot as { id: string };
++    await until(10_000, () => botsOn(watcher, bot.id), (shown) => shown.length === 1);
++    const live = await openSse(`${watcher.url}/api/events`);
++    try {
++      expect((await api(laptopC, "POST", `/api/device-moves/${bot.id}`, { deviceId: station.id })).status).toBe(202);
++      expect(await until(60_000, () => move(bot.id), (view) => view?.state !== "moving")).toEqual({ state: "moved", device: { id: station.id, name: "station" } });
++      const later = (await api(laptopC, "POST", "/api/bots", { name: "Later" })).body.bot as { id: string };
++      await live.until((frame) => frame.kind === "bot" && frame.bot?.id === later.id && !frame.bot.fromIndex, 20_000);
++      expect(live.frames.filter((frame) => frame.kind === "bot" && frame.bot?.id === bot.id && (frame.bot.hidden || frame.bot.movedTo?.state === "moved"))).toEqual([]);
++    } finally {
++      live.close();
++    }
++  }, 120_000);
++
+   it("leaves the bot working where it was, with everything it had, when the other device stops mid-move", async () => {
+     const bot = await busyBot("Wren", 1_500_000, Date.now() + 3_600_000);
+     rmSync(TOOL_CALLS_END_ONCE_THIS_EXISTS);
+diff --git a/server/device-move/device-moves.ts b/server/device-move/device-moves.ts
+index 2183289ea42e87129bc466a913b61eed03da9bae..0004df0002c3aa06742c0828bc3b43b200b27001 100644
+--- a/server/device-move/device-moves.ts
++++ b/server/device-move/device-moves.ts
+@@ -1,3 +1,4 @@
++import { runsOn } from "../bot-moves.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import type { Store } from "../store.ts";
+ import { startReceiving, type ReceiveDeps } from "./receive.ts";
+@@ -13,7 +14,6 @@ export function createDeviceMoves(deps: Omit<SendDeps, "link"> & Omit<ReceiveDep
+ export function botRunsHere(store: Pick<Store, "ownBot">, deviceId: string): (botId: string) => boolean {
+   return (botId) => {
+     const bot = store.ownBot(botId);
+-    if (!bot) return false;
+-    return bot.movedTo?.state !== "moved" && bot.movedTo?.team.id !== deviceId;
++    return Boolean(bot && runsOn(bot, deviceId));
+   };
+ }
+diff --git a/src/state/store.test.ts b/src/state/store.test.ts
+index 28eba4143a88e9cd459b0f769dc6445c401db89c..04f1dcc15c0d5440175858d634591920cd69242a 100644
+--- a/src/state/store.test.ts
++++ b/src/state/store.test.ts
+@@ -189,6 +189,12 @@ describe("independent bot threads", () => {
+     expect(open.bots[0]?.onlyPeopleAdded).toBeUndefined();
+   });
+ 
++  it("an Index row without movedTo clears the move once the bot has arrived on the other device", () => {
++    const moving = reducer(start(), { type: "botPatched", bot: { ...bot, fromIndex: true, movedTo: { team: { id: "device-b", name: "Device B" }, state: "moving", at: 1 } } });
++    const arrived = reducer(moving, { type: "botPatched", bot: { ...bot, fromIndex: true } });
++    expect(arrived.bots[0]?.movedTo).toBeUndefined();
++  });
++
+   it("keeps background bot frames from switching the visible transcript or clearing unread", () => {
+     const patched = reducer(start(), { type: "botPatched", bot: { ...bot, threadId: "second", messages: [], activeLeafId: "other" } });
+     expect(patched.bots[0]?.threadId).toBe("first");
+diff --git a/src/state/store.tsx b/src/state/store.tsx
+index 91d5888237c10e8a2f37aa394950c4187ebdd998..159279f5752ccabe319678fd034e41a3a64dda2d 100644
+--- a/src/state/store.tsx
++++ b/src/state/store.tsx
+@@ -1252,7 +1252,7 @@ export function reducer(state: AppState, action: Action): AppState {
+         awaitingThreadSnapshot: switchedThread || b.awaitingThreadSnapshot,
+         // Complete frames omit cleared optional fields; copy them so the spread cannot keep stale values.
+         ...clearableSettings(action.bot, b),
+-        section: action.bot.section,
++        section: action.bot.section, movedTo: action.bot.movedTo,
+         tasks: action.bot.tasks ? mergeTaskStamps(b.tasks, action.bot.fromIndex ? withTaskSettings(b.tasks, action.bot.tasks) : action.bot.tasks) : b.tasks,
+         // Old approvals must never be sent to the replacement thread while its transcript loads.
+         messages: switchedThread ? [] : b.messages,
