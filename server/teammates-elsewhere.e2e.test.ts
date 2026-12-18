@@ -141,6 +141,26 @@ describe("teammates on another Device", () => {
     expect(replayed).not.toContain("Teammate result withheld");
   }, 240_000);
 
+  it("closes the work thread it opened on the other Device once that work's result is back", async () => {
+    script(serverB, archivist, { key: "tally", match: ["Tally the shelf 7e1f."], reply: "The shelf holds 9 boxes 2d6a." });
+    script(serverA, planner,
+      { key: "tally-hand", match: ["Get the shelf tallied 4c0b"], steps: [{ arguments: { bot_ids: [archivist.id], message: "Tally the shelf 7e1f." } }], reply: "Handed over." },
+      { key: "tally-back", match: ["The shelf holds 9 boxes 2d6a."], reply: "Archivist tallied 9 boxes." });
+    const handed = JSON.parse(replies(await say(serverA, planner, "Get the shelf tallied 4c0b", "tally-hand"))[0]!.text) as { receipts: Array<{ threadId: string }> };
+    const { threadId } = handed.receipts[0]!;
+    type Task = { threadId: string; openedBy?: { kind?: string; botId: string }; closedBy?: { botId: string; name: string } };
+    const workThread = async () => ((await listed(serverB, archivist.id)) as Bot & { tasks: Task[] }).tasks.find((task) => task.threadId === threadId);
+    expect(await workThread()).toMatchObject({ openedBy: { kind: "work", botId: planner.id } });
+
+    await vi.waitFor(() => { if (!turn(serverA, "tally-back")) throw new Error("the Planner was not resumed with the tally"); }, POLL);
+    const closed = await vi.waitFor(async () => {
+      const task = await workThread();
+      if (!task?.closedBy) throw new Error("the work thread on server-b is still open");
+      return task;
+    }, POLL);
+    expect(closed.closedBy).toMatchObject({ botId: planner.id, name: "Planner" });
+  }, 120_000);
+
   it("answers the question its work there waits on, and that work carries on with the answer in its thread", async () => {
     const gate = `${serverB.planPath}.asked`;
     script(serverB, archivist,

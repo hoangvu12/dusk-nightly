@@ -36,6 +36,7 @@ export const teammateState = linkRoute("teammate-state",
   z.union([z.object({ state: z.literal("running") }), outcome.extend({ state: z.literal("done") })]));
 export const teammateStop = linkRoute("teammate-stop", z.object({ nodeId: z.string().min(1) }), z.object({}));
 export const teammateAnswered = linkRoute("teammate-answered", z.object({ nodeId: z.string().min(1), answer: z.string() }), z.object({}));
+export const teammateClose = linkRoute("teammate-close", z.object({ nodeId: z.string().min(1), by: z.object({ botId: z.string().min(1), name: z.string() }) }), z.object({}));
 
 const savedRun = z.object({
   nodeId: z.string(), caller: z.string(), botId: z.string(), threadId: z.string(), since: z.string().optional(),
@@ -57,7 +58,7 @@ export interface TeammatesDeps {
   dataDir: string;
   link: DeviceLink;
   rows(): BotRow[];
-  store: Pick<Store, "ownBot" | "taskByThread" | "createTask" | "workThread" | "activePath" | "messagesFor" | "patchMessage" | "onChange">;
+  store: Pick<Store, "ownBot" | "taskByThread" | "createTask" | "workThread" | "activePath" | "messagesFor" | "patchMessage" | "onChange" | "setTaskClosedBy">;
   start(botId: string, threadId: string, text: string, origin: WorkOrigin, asker: { botId: string; name: string }): Promise<Opened>;
   unsettled(botId: string, threadId: string): boolean;
   stop(botId: string, threadId: string): Promise<void>;
@@ -205,6 +206,15 @@ export function createTeammates(deps: TeammatesDeps) {
     return {};
   });
 
+  link.handle(teammateClose, async ({ nodeId, by }, caller) => {
+    const record = handedBy(nodeId, caller.id);
+    const task = store.taskByThread(record.botId, record.threadId);
+    if (task && !task.closedBy && task.openedBy?.kind === "work" && task.openedBy.botId === by.botId && !deps.unsettled(record.botId, record.threadId)) {
+      store.setTaskClosedBy(record.botId, record.threadId, { ...by, at: Date.now() });
+    }
+    return {};
+  });
+
   link.handle(teammateAnswered, async ({ nodeId, answer }, caller) => {
     if (!deps.answered(nodeId, answer, caller.id)) throw new DeviceLinkError(404, "No work handed from here waits on that question.");
     return {};
@@ -223,7 +233,9 @@ export function createTeammates(deps: TeammatesDeps) {
     }
   });
 
-  return { elsewhere, row, offline, open, run, level: (threadId: string) => levels.get(threadId) };
+  const close = (to: Teammate, nodeId: string, by: BotRecord) => link.call(to.owner, teammateClose, { nodeId, by: { botId: by.id, name: by.name } });
+
+  return { elsewhere, row, offline, open, run, close, level: (threadId: string) => levels.get(threadId) };
 }
 
 export type Teammates = ReturnType<typeof createTeammates>;

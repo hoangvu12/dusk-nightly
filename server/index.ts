@@ -4198,9 +4198,10 @@ const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoor
         const source = store.bot(parent.botId);
         if (source) markTaskContextExternallyUpdated(source, parent.threadId);
       }
-      const childTask = store.taskByThread(child.botId, child.threadId);
-      if (!child.groupId && child.status === "completed" && !problem && !childTask?.closedBy && !coordinator.activeDirect(child.threadId)
-        && childTask?.openedBy?.kind === "work" && childTask.openedBy.botId === parent.botId) {
+      const childTask = store.taskByThread(child.botId, child.threadId), requester = store.bot(parent.botId);
+      const settled = !child.groupId && child.status === "completed" && !problem && !coordinator.activeDirect(child.threadId);
+      if (settled && away && requester) void teammates.close(away, child.id, requester).catch(() => {});
+      else if (settled && !childTask?.closedBy && childTask?.openedBy?.kind === "work" && childTask.openedBy.botId === parent.botId) {
         store.setTaskClosedBy(child.botId, child.threadId,
           { botId: parent.botId, name: store.bot(parent.botId)?.name ?? childTask.openedBy.name, at: Date.now() });
       }
