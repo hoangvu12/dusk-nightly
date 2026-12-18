@@ -88,4 +88,13 @@ describe("TurnGates: claims", () => {
     gates.ran("sheets_create", "{}", true, '{"id":"s1"}');
     expect(gates.gate("Made the log sheet and forwarded the receipt to Penny.")).toContain("sent");
   });
+
+  it("tells a turn relaying an earlier send only that this turn made none, and to check that send instead of redoing it", () => {
+    const gates = new TurnGates();
+    gates.mount(["gmail_send"]);
+    const note = gates.gate("The invoice was sent to Rosa.");
+    expect(note).toContain("no tool call in this turn did that");
+    expect(note).not.toMatch(/did not happen|nothing outside this chat changed/);
+    expect(note).toContain("If an earlier turn, a teammate or a routine did it, check its result");
+  });
 });

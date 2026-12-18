@@ -140,7 +140,7 @@ describe("TurnGates", () => {
     expect(recap.gate("Yes, all the orders are posted and there are none left to do.")).toBeNull();
     const asked = new TurnGates();
     asked.mount(["x_post", "x_search"]);
-    expect(asked.gate("Yes, all the orders are posted and there are none left to do.")).toMatch(/did not happen/);
+    expect(asked.gate("Yes, all the orders are posted and there are none left to do.")).toMatch(/no tool call in this turn/);
   });
 
   it("tracks the turn's calls: a bare ok after a change needs a look, a lookup after it clears that, a wait makes a promise good", () => {
