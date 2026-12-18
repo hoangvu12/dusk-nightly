@@ -104,7 +104,7 @@ it("hands threads the work worth handing off and keeps a first ask going when a 
 
 it("keeps every ask on its own list until its result reached them, and acts on a go-ahead without skipping a draft, a card or a no", () => {
   for (const habits of both) {
-    expect(habits).toContain("put each on your own list before you start");
+    expect(habits).toContain("list each before you start");
     expect(habits).toContain("An item is done only once its result reached them or it waits on something named");
     expect(habits).toContain("At the start of every turn or wake, read the list first");
     expect(habits).toContain("An item they stopped or replaced comes off the list.");

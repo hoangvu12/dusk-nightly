@@ -33,7 +33,7 @@ export const DEVICE_TOOL_DEFINITIONS = [
   {
     name: RUN_COMMAND_TOOL,
     description:
-      "Run a shell command on one of the person's Devices (their computers running dusk bot) and get its exit code and output. It runs from the home folder in that Device's shell: PowerShell on Windows, the login shell elsewhere. Past timeout_seconds it is stopped with everything it started. A nonzero exit or a timeout is an error result. stdout and stderr each keep about their first 30,000 characters, so send big output to a file and read the part you need. A Device the person names (\"my PC\", \"Laptop\") is that computer of theirs (list_devices), not the one you work on: run it there with device, not select_computer.",
+      "Run a shell command on one of the person's Devices (their computers running dusk bot) and get its exit code and output. It runs from the home folder in that Device's shell: PowerShell on Windows, the login shell elsewhere. Past timeout_seconds it is stopped with everything it started. Past about 30,000 characters per stream the output is cut, so send big output to a file. A Device the person names (\"my PC\", \"Laptop\") is that computer of theirs (list_devices), not the one you work on: run it there with device, not select_computer.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

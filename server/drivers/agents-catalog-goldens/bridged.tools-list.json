@@ -25,7 +25,7 @@
     },
     {
       "name": "send_message",
-      "description": "Post one chat bubble to the person: the only way your words reach them. Markdown, up to 8,000 characters.",
+      "description": "Post one chat bubble to the person in this chat: the only way your words reach them here. Markdown, up to 8,000 characters.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -35,11 +35,12 @@
           },
           "end_turn": {
             "type": "boolean",
-            "description": "true on your last bubble: your turn ends with it. Leave it off an ack or progress line."
+            "description": "true on your last bubble this turn, an ack too when you then only wait on threads, a card or a form, and last in its step; false while more follows."
           }
         },
         "required": [
-          "text"
+          "text",
+          "end_turn"
         ]
       },
       "annotations": {
@@ -214,7 +215,7 @@
     },
     {
       "name": "post_to_room",
-      "description": "Put one message into a shared room you belong to, for example when the user asks you to tell the team something. Get group_id from list_rooms. This posts and returns: no room member's turn starts, nobody replies, and nothing comes back except confirmation, so never use it to ask a question or hand out work (use coordinate_bots for those). Post once, and say it in full. Set attach_voice_note true to attach this turn's voice note. If a post is refused, do not retry it unless the refusal says how: say what you wanted to post in your reply instead.",
+      "description": "Put one message into a shared room you belong to, for example when the user asks you to tell the team something. Get group_id from list_rooms. This posts and returns: no room member's turn starts, nobody replies, and nothing comes back except confirmation, so never use it to ask a question or hand out work (use coordinate_bots for those). Post once, and say it in full. Set attach_voice_note true to attach this turn's voice note. A post refused for permission is final; fix only invalid input. Say what you wanted to post in your reply instead.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

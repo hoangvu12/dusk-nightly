@@ -190,7 +190,7 @@ describe("a bot orchestrates its workers", () => {
     it("reads the worker's messages and tool steps, and pages a long one", async () => {
       const bubbles = Array.from({ length: 5 }, (_, index) => `${"word ".repeat(1_500)}part ${index + 1}`);
       workerSays([{ key: "long", match: [`Write it all ${tag}.`], streamTools: true,
-        steps: [{ tool: "list_threads", arguments: {} }, ...bubbles.map((text) => ({ tool: "send_message", arguments: { text } }))], reply: "All written." }]);
+        steps: [{ tool: "list_threads", arguments: {} }, ...bubbles.map((text) => ({ tool: "send_message", arguments: { text, end_turn: false } }))], reply: "All written." }]);
       await quiet();
       await say(`LONG ${tag}`, [message(worker, `Write it all ${tag}.`)]);
       await expect.poll(async () => (await replies(server(), bot.id, worker)).some((text) => text.startsWith("word word")), { timeout: 60_000 }).toBe(true);

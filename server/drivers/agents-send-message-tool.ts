@@ -21,7 +21,7 @@ export const SEND_MESSAGE_TOOL_DEFINITION = {
     additionalProperties: false,
     properties: {
       text: { type: "string", minLength: 1, maxLength: SEND_MESSAGE_MAX },
-      end_turn: { type: "boolean", description: "true on your last bubble this turn, including an ack when all that follows is waiting on threads, a card or a form; false when more bubbles or work follow. Put a true send last in its step." },
+      end_turn: { type: "boolean", description: "true on your last bubble this turn, an ack too when you then only wait on threads, a card or a form, and last in its step; false while more follows." },
     },
     required: ["text", "end_turn"],
   },

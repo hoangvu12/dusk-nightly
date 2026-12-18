@@ -737,7 +737,7 @@ describe("agents-proxy MCP surface", () => {
     const coordinate = tool("coordinate_bots");
     expect(coordinate.description).toContain("The one way to hand work on");
     expect(coordinate.inputSchema.properties.consult.description).toContain("acting on nothing");
-    expect(coordinate.inputSchema.properties.reply.description).toContain("none: a one-way notice");
+    expect(coordinate.inputSchema.properties.reply.description).toContain("none: an assignment that needs no reply");
     expect(coordinate.description).toContain("Don't poll it (assignment_status, sleep, watchers).");
     expect(coordinate.description).toContain("Never resend work still open: send a change to the same teammate with its threadId as thread");
     expect(Object.keys(coordinate.inputSchema.properties)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "in_my_folder", "isolation", "reply", "consult", "done_when", "expecting", "context", "answers", "mode", "output_schema"]);

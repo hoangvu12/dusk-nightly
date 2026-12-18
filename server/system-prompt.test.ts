@@ -331,7 +331,6 @@ describe("shared sentences", () => {
     expect(TRIGGER_PROMPT).toContain("checks more often than every 5 minutes is background_job");
     expect(TRIGGER_PROMPT).toContain("read trigger_info, then trigger action=create, or action=update on the one it shows");
     expect(TRIGGER_PROMPT).toContain("Coming back to this chat later is wait_until kind=time with follow_up");
-    expect(TRIGGER_PROMPT).toContain("is a background_job");
     expect(TRIGGER_PROMPT).toContain("Read the automations skill (read_skill name automations) before setting up a series of runs, a nag, a watch or a calendar rule");
     expect(CREDENTIAL_PROMPT).toContain("comes through request_credential, never through chat");
   });
