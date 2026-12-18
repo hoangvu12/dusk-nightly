@@ -7071,30 +7071,32 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("ends a Chief of Staff's team section at the roster, in the preview and in a real turn", async () => {
+  it("lists no teammates in a Chief of Staff's team section, in the preview and in a real turn", async () => {
+    const teammate = (await api("POST", "/api/bots", { name: "Roster Mate", section: "Roster end" })).body.bot;
     const bot = (await api("POST", "/api/bots", { name: "Atlas", section: "Roster end" })).body.bot;
     try {
       expect((await api("PATCH", `/api/bots/${bot.id}`, {
         chiefOfStaff: true,
         modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
       })).status).toBe(200);
-      const roster = "Your team:\n- ";
 
       const sections = (await api("GET", `/api/bots/${bot.id}/system-prompt`)).body.sections as Array<{ id: string; text: string }>;
       const team = sections.find((section) => section.id === "coordination")?.text ?? "";
       expect(team).toContain("Chief of Staff: their one point of contact.");
       expect(team).not.toMatch(/department/i);
-      expect(team).toContain(roster);
-      expect(team.split("\n").at(-1)).toMatch(/^- /);
+      expect(team).not.toContain(teammate.name);
+      expect(team.split("\n").filter((line) => line.startsWith("- "))).toEqual([]);
 
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "hello" })).status).toBe(202);
       const system = (await readJsonFileWhenReady<{ systemPrompt: string }>(fakeClaudeDump, 15_000)).systemPrompt;
-      expect(system).toContain(roster);
+      expect(system).toContain(team);
+      expect(system).not.toContain(teammate.name);
       expect(system).not.toContain("DUSK STATUS");
     } finally {
       await api("POST", `/api/bots/${bot.id}/interrupt`);
       await api("DELETE", `/api/bots/${bot.id}`);
+      await api("DELETE", `/api/bots/${teammate.id}`);
     }
   });
 
