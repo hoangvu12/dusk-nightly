@@ -122,6 +122,24 @@ describe("moving a bot to another device", () => {
     }
   }, 120_000);
 
+  it("shows the bot in the app of the device it left as the other device lists it, never as archived or moved away", async () => {
+    const bot = (await api(laptopC, "POST", "/api/bots", { name: "Robin" })).body.bot as { id: string };
+    expect((await api(laptopC, "POST", `/api/device-moves/${bot.id}`, { deviceId: desktopF.id })).status).toBe(202);
+    expect(await until(60_000, () => move(bot.id), (view) => view?.state !== "moving")).toEqual({ state: "moved", device: { id: desktopF.id, name: "desktop-f" } });
+    await until(10_000, () => botsOn(laptopC, bot.id), (shown) => shown.length === 1 && shown[0].movedTo === undefined);
+    const live = await openSse(`${laptopC.url}/api/events`);
+    try {
+      expect((await api(laptopC, "PATCH", `/api/bots/${bot.id}`, { color: "teal" }, OWN_ONLY)).status).toBe(200);
+      const later = (await api(laptopC, "POST", "/api/bots", { name: "Later" })).body.bot as { id: string };
+      await live.until((frame) => frame.kind === "bot" && frame.bot?.id === later.id && !frame.bot.fromIndex, 20_000);
+      const frames = live.frames.filter((frame) => frame.kind === "bot" && frame.bot?.id === bot.id);
+      expect(frames.length, "the change on the device it left still reaches its app").toBeGreaterThan(0);
+      expect(frames.filter((frame) => frame.bot.hidden || frame.bot.movedTo || !frame.bot.fromIndex)).toEqual([]);
+    } finally {
+      live.close();
+    }
+  }, 120_000);
+
   it("leaves the bot working where it was, with everything it had, when the other device stops mid-move", async () => {
     const bot = await busyBot("Wren", 1_500_000, Date.now() + 3_600_000);
     rmSync(TOOL_CALLS_END_ONCE_THIS_EXISTS);

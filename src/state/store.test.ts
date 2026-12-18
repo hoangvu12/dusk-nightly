@@ -195,6 +195,13 @@ describe("independent bot threads", () => {
     expect(arrived.bots[0]?.movedTo).toBeUndefined();
   });
 
+  it("the Index row of the device a bot moved to shows it again where it was archived as moved away", () => {
+    const left = reducer(start(), { type: "botPatched", bot: { ...bot, hidden: true, movedTo: { team: { id: "device-b", name: "Device B" }, state: "moved", at: 1 } } });
+    const listed = reducer(left, { type: "botPatched", bot: { ...bot, fromIndex: true } });
+    expect(listed.bots[0]?.hidden).toBeUndefined();
+    expect(listed.bots[0]?.movedTo).toBeUndefined();
+  });
+
   it("keeps background bot frames from switching the visible transcript or clearing unread", () => {
     const patched = reducer(start(), { type: "botPatched", bot: { ...bot, threadId: "second", messages: [], activeLeafId: "other" } });
     expect(patched.bots[0]?.threadId).toBe("first");

@@ -451,11 +451,12 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
   }
 
   function shapeFrame(payload: Record<string, unknown>): Record<string, unknown> | null {
-    if (payload.kind === "bot") {
-      const bot = payload.bot as Wire;
-      return !payload[RELAYED_FIELD] && !here(bot.id) && hostedHere.hosts(bot.id) ? null : { ...payload, bot: withHosted(bot) };
-    }
-    return payload;
+    if (payload.kind !== "bot") return payload;
+    const bot = payload.bot as Wire;
+    if (payload[RELAYED_FIELD] || here(bot.id)) return { ...payload, bot: withHosted(bot) };
+    if (hostedHere.hosts(bot.id)) return null;
+    const row = listGap() ? undefined : listedElsewhere(index.lastRead()).find((one) => one.id === bot.id);
+    return row ? { kind: "bot", bot: withHosted(shown(row)), [RELAYED_FIELD]: row.owner } : { ...payload, bot: withHosted(bot) };
   }
 
   const routes: RouteHandler = async (ctx) => {
