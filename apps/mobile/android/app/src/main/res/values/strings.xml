@@ -1,9 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">dusk bot</string>
-    <string name="title_activity_main">dusk bot</string>
-    <string name="package_name">bot.dusk.mobile</string>
-    <string name="custom_url_scheme">bot.dusk.mobile</string>
+    <string name="app_name">Dusk Nightly</string>
+    <string name="title_activity_main">Dusk Nightly</string>
+    <string name="package_name">bot.dusk.mobile.nightly</string>
+    <string name="custom_url_scheme">bot.dusk.mobile.nightly</string>
     <string name="notification_channel_messages">Messages</string>
     <string name="notification_new_message">New message</string>
     <string name="notification_you">You</string>

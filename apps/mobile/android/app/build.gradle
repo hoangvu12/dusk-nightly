@@ -15,7 +15,7 @@ android {
     namespace = "bot.dusk.mobile"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "bot.dusk.mobile"
+        applicationId "bot.dusk.mobile.nightly"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // every Play upload needs a higher versionCode: DUSK_ANDROID_VERSION_CODE=2 scripts/build-android-release.sh

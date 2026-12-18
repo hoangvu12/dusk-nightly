@@ -6,7 +6,7 @@
 set -uo pipefail
 apk="$1"
 out="$2"
-pkg=bot.dusk.mobile
+pkg=bot.dusk.mobile.nightly
 mkdir -p "$out"
 summary="$out/summary.txt"
 : > "$summary"
@@ -33,7 +33,7 @@ try:
 except Exception:
     sys.exit(0)
 for node in root.iter("node"):
-    if node.get("package") != "bot.dusk.mobile" or node.get("clickable") != "true":
+    if node.get("package") != "bot.dusk.mobile.nightly" or node.get("clickable") != "true":
         continue
     label = (node.get("text") or node.get("content-desc") or "").strip()
     if not label:

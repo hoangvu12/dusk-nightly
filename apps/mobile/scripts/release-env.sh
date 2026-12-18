@@ -23,6 +23,6 @@ dusk_google_services() {
   local src="${DUSK_ANDROID_GOOGLE_SERVICES:-$HOME/.config/duskbot/google-services.json}"
   local dest="$1/android/app/google-services.json"
   [ -f "$src" ] || { echo "error: no $src, so the build would have no push (docs/phone-push.md, Android)" >&2; return 1; }
-  grep -q '"package_name": *"bot.dusk.mobile"' "$src" || { echo "error: $src has no client for bot.dusk.mobile" >&2; return 1; }
+  grep -q '"package_name": *"bot.dusk.mobile.nightly"' "$src" || { echo "error: $src has no client for bot.dusk.mobile.nightly" >&2; return 1; }
   install -m 644 "$src" "$dest"
 }
