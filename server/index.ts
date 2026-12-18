@@ -8511,7 +8511,7 @@ const introNow = () => {
 
 /** A bot just made writes its first message as a turn on its own engine, model and full instructions; with no engine
  * to answer, it says the fixed hello. Never blocks the caller past the turn's start. */
-async function introduceBot(botId: string, opts: { template?: string; origin?: "import"; madeBy?: string; trigger: UsageTrigger }): Promise<"started" | "fallback" | "skipped"> {
+async function introduceBot(botId: string, opts: { template?: string; origin?: "import"; skill?: string; madeBy?: string; trigger: UsageTrigger }): Promise<"started" | "fallback" | "skipped"> {
   const bot = store.bot(botId);
   if (!bot) return "skipped";
   const threadId = bot.threadId;
@@ -8534,7 +8534,9 @@ async function introduceBot(botId: string, opts: { template?: string; origin?: "
     return "skipped";
   }
   const at = introNow();
-  const prompt = introPrompt({
+  const command = opts.skill ? `/${opts.skill}` : null;
+  const skillTurn = command && skillsHost.expandSkillCommand(current, threadId, command, instance, [], true);
+  const prompt = skillTurn && skillTurn !== command ? skillTurn : introPrompt({
     name: introName(current.name),
     moment: introMoment(at, personTimeZone(proactive.brief.timeZone())),
     style: talkingStyleOf(cfg.talkingStyle), voice: botVoice(current),
@@ -13511,6 +13513,11 @@ ROUTES.push(createTeamRoutes({
   defaultsPresetFor,
   packageImportDeps,
   threadShown,
+  personTimeZone: () => personTimeZone(proactive.brief.timeZone()),
+  scheduleWriter: () => {
+    const writer = store.bots.filter((bot) => !bot.hidden).map((bot) => sideJobs.text("import-schedule", bot.id)).find(Boolean);
+    return writer ? (prompt) => writer.generateText(prompt, { timeoutMs: 30_000 }) : null;
+  },
   ...skillExport(skillsHost),
 }));
 ROUTES.push(createBrowserSiteRoutes({

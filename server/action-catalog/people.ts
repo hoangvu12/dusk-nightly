@@ -18,6 +18,7 @@ export const PEOPLE: readonly Action[] = [
   action("team-library.team", "GET /api/team-library/teams/:id", "Preview a ready-made team", {}, { risk: "everyday" }),
   action("team.import-library", "POST /api/teams/import", "Add a ready-made team or bot", { mode: z.literal("add"), team: z.string().optional(), bot: z.string().optional() }, { risk: "everyday", query: ["mode"] }),
   action("team-library.github", "POST /api/team-library/github", "Load a team from a GitHub link", { url: z.string() }, { risk: "approval" }),
+  action("team-library.grok", "POST /api/team-library/grok", "Preview a Grok Bot from its marketplace link", { url: z.string() }, { risk: "approval" }),
   action("team.import-file", "POST /api/teams/import", "Import a team or bot package file", { mode: z.literal("add"), visibility: z.string().optional(), package: z.unknown() }, { risk: "approval", query: ["mode", "visibility"] }),
   action("team.import-backup", "POST /api/teams/import", "Restore bots from a team backup", { mode: z.literal("add"), backup: z.unknown() }, { risk: "approval", query: ["mode"] }),
   action("team.scout", "GET /api/teams/scout", "Suggest a team for a project folder", { cwd: z.string() }, { risk: "everyday" }),

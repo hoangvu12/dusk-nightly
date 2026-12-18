@@ -29,6 +29,8 @@ import type { RoutineManager } from "../routines.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
 import { createTeamBackup, importTeamBackup } from "../team-backup.ts";
 import { fetchGithubTeam, fetchLibraryTeam, fetchTeamCatalog } from "../team-library.ts";
+import { GrokMarketplaceError, grokMarketplaceImport, type ScheduleWriter } from "../grok-marketplace.ts";
+import type { GrokImportReply } from "../../shared/grok-marketplace.ts";
 import { createTeamManifest, parseTeamManifest } from "../team-manifest.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -51,6 +53,8 @@ export interface TeamRouteDeps {
   collectExportSkills(bots: readonly BotRecord[], names: readonly string[]): ReadonlyMap<string, readonly ExportablePackageSkill[]>;
   /** On a Team Cloud: false for someone else's private chat, which a team backup never carries. */
   threadShown?(auth: RequestAuth): (threadId: string) => boolean;
+  personTimeZone(): string;
+  scheduleWriter(): ScheduleWriter | null;
 }
 
 export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
@@ -167,6 +171,18 @@ export function createTeamRoutes(deps: TeamRouteDeps): RouteHandler {
       } catch (error) {
         const status = (error as { status?: number }).status === 404 ? 404 : 400;
         return json(res, status, { error: error instanceof Error ? error.message : "The GitHub team could not be loaded" });
+      }
+    }
+    if (method === "POST" && path === "/api/team-library/grok") {
+      const body = await readBody(req);
+      if (typeof body.url !== "string" || !body.url.trim()) return json(res, 400, { error: "A Grok Bot link is required" });
+      try {
+        const { document, review } = await grokMarketplaceImport(body.url, { timeZone: deps.personTimeZone(), write: deps.scheduleWriter() });
+        return json(res, 200, { document, grok: review } satisfies GrokImportReply);
+      } catch (error) {
+        if (!(error instanceof GrokMarketplaceError)) throw error;
+        const status = { bad_link: 400, not_listed: 404, too_large: 413, changed: 502, unavailable: 502 }[error.code];
+        return json(res, status, { error: error.message, code: error.code });
       }
     }
     if (method === "GET" && path === "/api/teams/scout") {

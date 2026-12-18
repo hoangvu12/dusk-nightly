@@ -8,6 +8,7 @@ import { isPersistentQuestionCard } from "../../shared/ask-question.ts";
 import { normalizeReaction, reactionAnswer } from "../../shared/reactions.ts";
 import type { WidgetAction } from "../../shared/widget.ts";
 import { parseFollowUp } from "../../shared/follow-up.ts";
+import { isSkillName } from "../../shared/skill-md.ts";
 import { compactFocus, COMPACT_FOCUS_MAX, nothingNewToCompact, parseChatCommand } from "../../shared/chat-commands.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
 import { admit } from "../admission.ts";
@@ -88,7 +89,7 @@ export interface BotMessageRouteDeps {
   }): Promise<Message>;
   usageTriggerFor(auth: RequestAuth): UsageTrigger;
   /** A bot just made writes its first message; `template` is the ready-made bot it came from. */
-  introduceBot(botId: string, opts: { template?: string; origin?: "import"; trigger: UsageTrigger }): Promise<"started" | "fallback" | "skipped">;
+  introduceBot(botId: string, opts: { template?: string; origin?: "import"; skill?: string; trigger: UsageTrigger }): Promise<"started" | "fallback" | "skipped">;
   messageSender(auth: RequestAuth): ResolvedSender | undefined;
   cloudGuestSendRefusal(auth: RequestAuth, threadId: string): string | null;
   cloudThreadRefusal(auth: RequestAuth, threadId: string): string | null;
@@ -538,9 +539,10 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (!bot || bot.hidden) return json(res, 404, { error: "no such bot" });
       const notYours = cloudThreadRefusal(auth, bot.threadId);
       if (notYours) return json(res, 403, { error: notYours });
-      const body = await readBody(req).catch(() => null) as { template?: unknown; origin?: unknown } | null;
+      const body = await readBody(req).catch(() => null) as { template?: unknown; origin?: unknown; skill?: unknown } | null;
       const template = typeof body?.template === "string" ? body.template.slice(0, 80) : undefined;
-      const outcome = await introduceBot(bot.id, { ...(template ? { template } : {}), ...(body?.origin === "import" ? { origin: "import" as const } : {}), trigger: usageTriggerFor(auth) });
+      const skill = typeof body?.skill === "string" && isSkillName(body.skill) ? body.skill : undefined;
+      const outcome = await introduceBot(bot.id, { ...(template ? { template } : {}), ...(body?.origin === "import" ? { origin: "import" as const } : {}), ...(skill ? { skill } : {}), trigger: usageTriggerFor(auth) });
       if (outcome === "skipped") return json(res, 200, { skipped: true });
       return json(res, outcome === "started" ? 202 : 201, { ok: true, threadId: bot.threadId });
     }

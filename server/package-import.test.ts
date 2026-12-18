@@ -217,6 +217,26 @@ describe("importing a whole team", () => {
     expect(result.skipped).toContainEqual({ part: "routines[daily-digest].timeoutMinutes", reason: "run_limit_adjusted" });
   });
 
+  it("adds a Grok Bot marketplace bot as its preview showed it: soul, skills, memory, routines paused on their schedules", async () => {
+    const app = await installation();
+    const { grokMarketplacePackage, grokRecipeSchema } = await import("../shared/grok-marketplace.ts");
+    const source = grokRecipeSchema.parse(JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "grok-marketplace", "bot-builder.json"), "utf8")));
+    const { document } = grokMarketplacePackage(source, { slug: "bot-builder", name: "bot builder", shareId: "SyntheticShareId00002", creator: { name: "Example Creator" } }, {
+      timeZone: "Asia/Tokyo", cronByRoutineIndex: [{ expression: "44 8 * * 1-5", timing: "text" }, null],
+    });
+    const result = app.importer.importPackageDocument(app.parsePackageDocument(JSON.parse(JSON.stringify(document))), { trust: "file", mode: "add" }, app.deps);
+    if (result.alreadyAdded) throw new Error("unexpected");
+    const bot = app.store.bot(result.bots[0]!.id)!;
+    expect(bot).toMatchObject({ name: "bot builder", title: "bot designer", color: "pink" });
+    expect(app.skills.listSkills(bot.id).map((skill) => skill.name).sort()).toEqual(["design-a-bot", "quick-setup", "routine-check"]);
+    expect(app.workspace.readMemoryRaw(bot.id)).toContain(source.memory[0]!.content);
+    expect(app.workspace.readMemoryTopic(bot.id, "grok-bot-log.md")).toContain(source.memory[3]!.content);
+    expect(result.routines.map((routine) => [routine.enabled, routine.schedule])).toEqual([
+      [false, { type: "cron", expression: "44 8 * * 1-5", timeZone: "Asia/Tokyo" }],
+      [false, { type: "cron", expression: "0 9 * * *", timeZone: "Asia/Tokyo" }],
+    ]);
+  });
+
   it("switches skills on and stamps provenance only for the organization channel, once", async () => {
     const app = await installation();
     const document = app.parsePackageDocument({ ...fixture("full-team.v2.json") }, { trust: "org" });
