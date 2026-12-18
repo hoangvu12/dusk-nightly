@@ -12,10 +12,12 @@ import { runsOn } from "../bot-moves.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
 import { PASS, type RouteContext, type RouteHandler } from "../routes/table.ts";
 import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
+import { notifyPhones, phoneFrame } from "../mobile/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
 import { reorderStable } from "../../shared/bot-order.ts";
 import { ON_DEVICE_PARAM, UPLOAD_THREAD_PARAM } from "../../shared/device-link.ts";
 import type { SharedListGap } from "../../shared/home.ts";
+import type { NotificationLogEntry } from "../../shared/notification.ts";
 import { startHomeIndex, type HomeIndex } from "../home-index/device.ts";
 import { botRow, groupRow, type BotRow, type IndexView, type ListedRow, type OwnRows, type ThreadRow } from "../home-index/rows.ts";
 import type { BotRecord, Store, StoreChange } from "../store.ts";
@@ -24,11 +26,12 @@ import { APP_STREAM, appEvents, appRequest, appStreamRequest, ownRequest, OWN_ON
 type Wire = Record<string, unknown> & { id: string };
 interface Chat { bots?: Wire[]; groups?: Wire[]; sections?: string[] }
 
-const RELAYED_KINDS = new Set(["message", "message.patch", "thread", "runtime", "bot", "bot.deleted", "group", "group.deleted", "computer-control"]);
+const RELAYED_KINDS = new Set(["message", "message.patch", "thread", "runtime", "bot", "bot.deleted", "group", "group.deleted", "computer-control", "notifications.read"]);
 const SNAPSHOT_MS = 4_000;
 const POLL_WAIT_MS = 15_000;
 const RETRY_MS = 2_000;
 const REWRITE_MS = 30_000;
+const KNOWN_NOTIFICATIONS = 2_000;
 const INDEXED_CHANGES = new Set<StoreChange["type"]>(["bot", "bot.deleted", "group", "group.deleted", "thread.deleted"]);
 const JSON_BODY_BYTES = 1_000_000;
 const ATTACHED = /<attached-(?:image|file) path="([^"]+)" name="([^"]*)"/g;
@@ -58,7 +61,7 @@ function rawBody(req: IncomingMessage): Promise<Buffer> {
   });
 }
 
-export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payload: Record<string, unknown>) => void; here: (botId: string) => boolean;
+export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payload: Record<string, unknown>, options?: { adminOnly?: boolean }) => void; here: (botId: string) => boolean;
   store: Pick<Store, "bots" | "reorderBots" | "onChange">; own: Loopback; home(): string | null; chosenHome(): string | null;
   hostedHere: HostedHere; localBot(id: string): object | null }):
   { routes: RouteHandler; index: HomeIndex; botsElsewhere(): BotRow[]; shapeFrame(payload: Record<string, unknown>): Record<string, unknown> | null } {
@@ -70,6 +73,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
   const owners = { bots: new Map<string, string>(), groups: new Map<string, string>(), threads: new Map<string, string>() };
   const threadBots = new Map<string, string>();
   const inboxLines = new Map<string, string>();
+  const notificationOwners = new Map<string, string>();
   const holders = new Map<string, string>();
   const hostedRows = new Map<string, ThreadRow>();
   const hostedTasks = new Map<string, Task[]>();
@@ -187,9 +191,25 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     return JSON.parse(answer.bytes.toString("utf8")) as T;
   }
 
+  function ownedNotification(id: string, deviceId: string): void {
+    notificationOwners.delete(id);
+    notificationOwners.set(id, deviceId);
+    if (notificationOwners.size > KNOWN_NOTIFICATIONS) notificationOwners.delete(notificationOwners.keys().next().value!);
+  }
+
+  function relayNotify(deviceId: string, { pushedTo, phones: _theirPhones, ...frame }: Record<string, unknown>): void {
+    const notification = frame.notification as NotificationLogEntry;
+    ownedNotification(notification.id, deviceId);
+    const pushesHere = deps.home() === link.id;
+    broadcast({ ...frame, ...(pushesHere ? phoneFrame(notification, { adminOnly: true }) : {}), [RELAYED_FIELD]: deviceId }, { adminOnly: true });
+    if (pushesHere) notifyPhones(notification, { adminOnly: true, relayedPushedTo: Array.isArray(pushedTo) ? pushedTo : [] });
+  }
+
   function relay(deviceId: string, payload: Record<string, unknown>): void {
     const kind = String(payload.kind);
-    if (!RELAYED_KINDS.has(kind) || listGap()) return;
+    if (listGap()) return;
+    if (kind === "notify") return relayNotify(deviceId, payload);
+    if (!RELAYED_KINDS.has(kind)) return;
     if (kind === "bot") {
       const bot = payload.bot as Wire & Pick<BotRecord, "movedTo">;
       if (here(bot.id) || !runsOn(bot, deviceId)) return;
@@ -357,6 +377,21 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     return PASS;
   }
 
+  async function notifications({ url, res }: RouteContext): Promise<typeof PASS> {
+    const answers = await fromOthers<{ notifications?: NotificationLogEntry[] }>(url.pathname);
+    const theirs = [...answers].flatMap(([deviceId, view]) => (view.notifications ?? []).map((entry) => { ownedNotification(entry.id, deviceId); return entry; }));
+    onJsonBody(res, (body) => {
+      const view = body as { notifications?: NotificationLogEntry[] };
+      return Array.isArray(view.notifications) ? { ...view, notifications: [...view.notifications, ...theirs].sort((a, b) => b.at - a.at) } : body;
+    });
+    return PASS;
+  }
+
+  async function readAllElsewhere(path: string): Promise<typeof PASS> {
+    await Promise.all([...online].map((deviceId) => ask(deviceId, "POST", path).catch(() => null)));
+    return PASS;
+  }
+
   async function markLine(deviceId: string, { res, path, json }: RouteContext): Promise<void> {
     const answer = await ask(deviceId, "POST", path).catch(() => null);
     if (!answer) return json(res, 502, { error: "That device did not answer." });
@@ -478,10 +513,14 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
     if (deviceId && deviceId !== link.id) return forward(deviceId, ctx);
     const lineDevice = inboxLines.get(/^\/api\/inbox\/([\w-]+)\/(?:read|done)$/.exec(path)?.[1] ?? "");
     if (lineDevice && method === "POST") return markLine(lineDevice, ctx);
+    const notificationDevice = notificationOwners.get(/^\/api\/notifications\/([\w-]+)\/read$/.exec(path)?.[1] ?? "");
+    if (notificationDevice && method === "POST") return forward(notificationDevice, ctx);
+    if (path === "/api/notifications/read-all" && method === "POST") return readAllElsewhere(path);
     if (method !== "GET") return PASS;
     if (path === "/api/bots") return mergedChat(ctx);
     if (path === "/api/transcripts") return transcripts(ctx);
     if (path === "/api/inbox" || path === "/api/inbox/count") return inbox(ctx);
+    if (path === "/api/notifications") return notifications(ctx);
     if (path === "/api/needs-you" || path === "/api/today") return needsYou(ctx);
     return PASS;
   };

@@ -5,7 +5,7 @@ import { createDeviceBotRoutes, type HostedHere } from "./routes.ts";
 import { serveOwnApp } from "./serve.ts";
 
 export function startDeviceBots(deps: { link: DeviceLink; port: number; ownerToken: () => string | undefined;
-  broadcast: (payload: Record<string, unknown>) => void; here: (botId: string) => boolean; store: Pick<Store, "bots" | "reorderBots" | "onChange">; chosenHome(): string | null;
+  broadcast: (payload: Record<string, unknown>, options?: { adminOnly?: boolean }) => void; here: (botId: string) => boolean; store: Pick<Store, "bots" | "reorderBots" | "onChange">; chosenHome(): string | null;
   hostedHere: HostedHere; localBot(id: string): object | null }): ReturnType<typeof createDeviceBotRoutes> {
   const own = { port: deps.port, ownerToken: deps.ownerToken };
   serveOwnApp(deps.link, own);

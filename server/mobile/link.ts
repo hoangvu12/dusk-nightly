@@ -39,6 +39,7 @@ import { postLookup } from "./lookup.ts";
 import { createDesktopHolds, type HeldPush } from "./desktop-holds.ts";
 import { createDesktopPresence, createPhonePresence } from "./presence.ts";
 import { createPushSender, pushRelayBase, READ_KIND, type PushMessage, type PushSender } from "./push.ts";
+import { pushDigest, reportPushedTo, type NotifyPhonesOptions } from "./pushed-to.ts";
 import { createTurnActivities, sealToPhone } from "./turn-activity.ts";
 import { PUSH_PREVIEW_SEAL, type TurnActivityAttributes, type TurnActivityEvent } from "../../shared/phone-activity.ts";
 
@@ -153,7 +154,7 @@ export function phoneFrame(notification: Pick<NotificationLogEntry, "threadId" |
   return Object.keys(phones).length ? { phones } : {};
 }
 
-let activeNotify: ((notification: NotificationLogEntry, options: { adminOnly?: boolean; person?: string }) => void) | null = null;
+let activeNotify: ((notification: NotificationLogEntry, options: NotifyPhonesOptions) => void) | null = null;
 let activeRead: ((ids: readonly string[]) => void) | null = null;
 let activeTurnActivity: ((threadId: string, event: TurnActivityEvent, context: { attributes?: TurnActivityAttributes; reply?: string }) => void) | null = null;
 
@@ -163,7 +164,7 @@ export function turnActivityToPhones(threadId: string, event: TurnActivityEvent,
 }
 
 /** the event stream's `notify` frames, fanned out to registered phones; a no-op until a workspace link exists */
-export function notifyPhones(notification: unknown, options: { adminOnly?: boolean; person?: string } = {}): void {
+export function notifyPhones(notification: unknown, options: NotifyPhonesOptions = {}): void {
   const entry = notification as NotificationLogEntry | null;
   if (activeNotify && entry && typeof entry.id === "string" && typeof entry.threadId === "string") activeNotify(entry, options);
 }
@@ -695,18 +696,24 @@ export function createMobileLink(deps: MobileLinkDeps) {
     return { relay: status?.relay ?? null, results };
   }
 
-  async function notify(notification: NotificationLogEntry, options: { adminOnly?: boolean; person?: string } = {}) {
+  function pushTargets(adminOnly: boolean) {
+    const sessions = new Map(deps.sessions.list().map((session) => [session.id, session]));
+    return devices.flatMap((device) => {
+      const session = sessions.get(device.sessionId);
+      return device.push && session && (!adminOnly || session.scopes.includes("admin")) ? [{ device, push: device.push, session }] : [];
+    });
+  }
+
+  async function notify(notification: NotificationLogEntry, options: NotifyPhonesOptions = {}) {
     if (options.person || notification.forPerson || pushed.has(notification.id)) return;
     pushed.add(notification.id);
     if (pushed.size > 500) pushed.delete(pushed.values().next().value!);
-    const targets = devices.filter((device) => device.push);
+    const elsewhere = new Set(options.relayedPushedTo);
+    const targets = pushTargets(options.adminOnly === true).filter((target) => !elsewhere.has(pushDigest(target.push)));
     if (!targets.length) return;
-    const sessions = new Map(deps.sessions.list().map((session) => [session.id, session]));
     const message = pushMessageOf(notification);
     const preview = pushPreview(notification);
-    await Promise.all(targets.map((device) => {
-      const session = sessions.get(device.sessionId);
-      if (!session || (options.adminOnly && !session.scopes.includes("admin")) || !device.push) return;
+    await Promise.all(targets.map(({ device, session }) => {
       if (presence.viewing(device.id, message.threadId)) return unlessCheckedIn(device, message, preview);
       // the person's desktop holds its banner the grace out while this phone is open, then says whether it showed it
       const desktopWaits = answering(device) && desktops.anyHere(sessionPerson(session));
@@ -787,6 +794,8 @@ export function createMobileLink(deps: MobileLinkDeps) {
   activeTurnActivity = (threadId, event, context) => activities.event(threadId, event, context);
   activeRead = read;
   activePhones = phones;
+  reportPushedTo((adminOnly) => pushTargets(adminOnly)
+    .filter((target) => push.delivers?.(target.push.service) ?? push.configured.includes(target.push.service)).map((target) => pushDigest(target.push)));
   restore();
 
   return {
