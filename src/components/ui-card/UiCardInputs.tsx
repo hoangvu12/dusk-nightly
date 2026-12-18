@@ -58,7 +58,7 @@ function NumberStepper({ id, label, value, min, max, step, disabled, set }: {
     if (fits(next)) set(next);
   };
   return (
-    <div role="group" aria-label={label} className={cn("inline-flex h-10 shrink-0 items-center gap-0.5 self-start rounded-[10px] bg-ink/[0.04] px-1.5 transition-[background-color] duration-150", disabled ? "opacity-60" : "hover:bg-ink/[0.06]")}>
+    <div role="group" aria-label={label} className={cn("inline-flex h-10 shrink-0 items-center gap-0.5 self-start pointer-coarse:h-11 rounded-[10px] bg-ink/[0.04] px-1.5 transition-[background-color] duration-150", disabled ? "opacity-60" : "hover:bg-ink/[0.06]")}>
       <button type="button" aria-label={t("uiCard.fewer")} disabled={disabled || !fits(value - step)} onClick={() => by(-step)} className={cn(WIDGET_FIELD_ACTION, "disabled:cursor-not-allowed disabled:opacity-40")}>
         <Minus aria-hidden="true" size={14} />
       </button>
@@ -80,7 +80,7 @@ function NumberStepper({ id, label, value, min, max, step, disabled, set }: {
           event.preventDefault();
           by(event.key === "ArrowUp" ? step : -step);
         }}
-        className="h-7 w-9 rounded-md bg-transparent text-center text-[14px] font-medium tabular-nums text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed"
+        className="h-7 w-9 rounded-md bg-transparent pointer-coarse:h-11 pointer-coarse:w-11 text-center text-[14px] font-medium tabular-nums text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed"
       />
       <button type="button" aria-label={t("uiCard.more")} disabled={disabled || !fits(value + step)} onClick={() => by(step)} className={cn(WIDGET_FIELD_ACTION, "disabled:cursor-not-allowed disabled:opacity-40")}>
         <Plus aria-hidden="true" size={14} />
@@ -200,7 +200,7 @@ export function UiCardInput({ component, scope, at, style }: { component: UiComp
             value={value}
             disabled={locked}
             onChange={(event) => enter(Number(event.target.value))}
-            className="h-5 w-full cursor-pointer rounded-full pointer-coarse:h-6 accent-(--color-ink) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-45"
+            className="h-5 w-full cursor-pointer rounded-full pointer-coarse:h-11 accent-(--color-ink) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-45"
           />
         </>,
         "flex min-w-0 flex-col gap-1",

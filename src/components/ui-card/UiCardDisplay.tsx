@@ -225,7 +225,7 @@ export function UiAudioPlayer({ component, style }: { component: UiComponent; st
             onChange={(event) => {
               if (media.ref.current) media.ref.current.currentTime = Number(event.currentTarget.value);
             }}
-            className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0 pointer-coarse:-inset-y-1.5 pointer-coarse:h-auto disabled:cursor-default"
           />
         </span>
       )}

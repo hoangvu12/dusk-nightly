@@ -142,8 +142,8 @@ html[data-mobile-app] [data-selectable] :is(button, [role="button"]) { -webkit-u
    their centre without changing how they look; in the base layer, so a control placed with a position utility keeps it */
 @layer base {
   @media (pointer: coarse) {
-    .dusk-mobile :where(button, a[href], [role="button"], [role="switch"]):not([class*="after:"]) { position: relative; }
-    .dusk-mobile :where(button, a[href], [role="button"], [role="switch"]):not([class*="after:"])::after {
+    .dusk-mobile :where(button, a[href], [role="button"], [role="switch"], [data-ui-card] input.sr-only + label):not([class*="after:"]) { position: relative; }
+    .dusk-mobile :where(button, a[href], [role="button"], [role="switch"], [data-ui-card] input.sr-only + label):not([class*="after:"])::after {
       content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
     }
   }
@@ -555,9 +555,10 @@ html[data-native-glass-composer] .dusk-mobile [data-mobile-chat] [data-tour="com
 
 /* a touch screen always shows a code block's copy key (top right), so the code starts below it instead of under it;
    inline code that wraps keeps its padding and corners on every line */
-.dusk-mobile [data-mobile-chat] [data-chat-bubble] .chat-code-block[data-lang] pre { padding-top: 36px; }
-.dusk-mobile [data-mobile-chat] [data-chat-bubble] .chat-code-block:not([data-lang]) pre { padding-top: 44px; }
+.dusk-mobile [data-mobile-chat] :is([data-chat-bubble], [data-ui-card]) .chat-code-block[data-lang] pre { padding-top: 36px; }
+.dusk-mobile [data-mobile-chat] :is([data-chat-bubble], [data-ui-card]) .chat-code-block:not([data-lang]) pre { padding-top: 44px; }
 .dusk-mobile [data-mobile-chat] [data-chat-bubble] .chat-md code.ui-code-chip { -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.dusk-mobile [data-mobile-chat] [data-media-reactions] > [role="group"] { inset-inline-end: 0; }
 
 /* the shared desktop switch (a bot's own colour, 32 by 20) takes the phone's one switch: 51 by 31, ink when on */
 .dusk-mobile [data-ui-toggle] { width: 51px; height: 31px; }
