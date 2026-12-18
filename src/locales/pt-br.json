@@ -237,6 +237,8 @@
   "threads.subagent.running": "O subagente está trabalhando. Você pode acompanhar, mas não escrever aqui.",
   "threads.subagent.done": "O subagente terminou. Você pode ler o trabalho dele, mas não escrever aqui.",
   "threads.subagent.failed": "O subagente parou antes de terminar. Você pode ler o trabalho dele, mas não escrever aqui.",
+  "startedWork.title": "Subagentes",
+  "startedWork.finished": "{count} concluídos",
   "server.rooms.held": "{bot} está em pausa (parado por você). Mencione-o com @ ou digite “resume”",
   "server.rooms.finishedNoSummary": "{bot} terminou sem um resumo",
   "server.rooms.finishedNoSummaryAsking": "{bot} terminou sem um resumo; pedindo um resultado curto",

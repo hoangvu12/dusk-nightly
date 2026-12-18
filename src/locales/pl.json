@@ -245,6 +245,8 @@
   "threads.subagent.running": "Subagent pracuje. Możesz patrzeć, ale nie możesz tu pisać.",
   "threads.subagent.done": "Subagent skończył. Możesz przeczytać jego pracę, ale nie możesz tu pisać.",
   "threads.subagent.failed": "Subagent zatrzymał się przed końcem. Możesz przeczytać jego pracę, ale nie możesz tu pisać.",
+  "startedWork.title": "Subagenci",
+  "startedWork.finished": "Ukończone: {count}",
   "server.rooms.held": "{bot} jest wstrzymany (zatrzymany przez ciebie). Wspomnij go przez @ albo napisz „resume”",
   "server.rooms.finishedNoSummary": "{bot} skończył bez podsumowania",
   "server.rooms.finishedNoSummaryAsking": "{bot} skończył bez podsumowania; proszę o krótki wynik",

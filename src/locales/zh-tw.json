@@ -271,6 +271,8 @@
   "threads.subagent.running": "子代理正在工作。你可以觀看，但不能在這裡輸入。",
   "threads.subagent.done": "子代理已完成。你可以閱讀它的工作內容，但不能在這裡輸入。",
   "threads.subagent.failed": "子代理提前停止了。你可以閱讀它的工作內容，但不能在這裡輸入。",
+  "startedWork.title": "子代理",
+  "startedWork.finished": "{count} 個已完成",
   "server.rooms.held": "{bot} 已暫停（由你停止）。用 @ 提及它，或輸入「resume」",
   "server.rooms.finishedNoSummary": "{bot} 結束了，但沒有摘要",
   "server.rooms.finishedNoSummaryAsking": "{bot} 結束了，但沒有摘要；正在請它給出簡短結果",

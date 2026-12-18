@@ -245,6 +245,8 @@
   "threads.subagent.running": "Субагент работает. Можно смотреть, но писать здесь нельзя.",
   "threads.subagent.done": "Субагент закончил. Его работу можно читать, но писать здесь нельзя.",
   "threads.subagent.failed": "Субагент остановился раньше времени. Его работу можно читать, но писать здесь нельзя.",
+  "startedWork.title": "Субагенты",
+  "startedWork.finished": "Завершено: {count}",
   "server.rooms.held": "{bot} приостановлен (вы его остановили). Упомяните его через @ или напишите «resume»",
   "server.rooms.finishedNoSummary": "{bot} закончил без итога",
   "server.rooms.finishedNoSummaryAsking": "{bot} закончил без итога, прошу краткий результат",

@@ -239,6 +239,8 @@
   "threads.subagent.running": "Alt ajan çalışıyor. İzleyebilirsin ama buraya yazamazsın.",
   "threads.subagent.done": "Alt ajan bitirdi. Çalışmasını okuyabilirsin ama buraya yazamazsın.",
   "threads.subagent.failed": "Alt ajan erken durdu. Çalışmasını okuyabilirsin ama buraya yazamazsın.",
+  "startedWork.title": "Alt ajanlar",
+  "startedWork.finished": "{count} bitti",
   "server.rooms.held": "{bot} beklemede (siz durdurdunuz). @ ile ondan bahsedin veya “resume” yazın",
   "server.rooms.finishedNoSummary": "{bot} özet olmadan bitirdi",
   "server.rooms.finishedNoSummaryAsking": "{bot} özet olmadan bitirdi; kısa bir sonuç isteniyor",

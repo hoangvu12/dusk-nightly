@@ -239,6 +239,8 @@
   "threads.subagent.running": "Tác tử phụ đang làm việc. Bạn có thể xem nhưng không thể viết ở đây.",
   "threads.subagent.done": "Tác tử phụ đã xong. Bạn có thể đọc công việc của nó nhưng không thể viết ở đây.",
   "threads.subagent.failed": "Tác tử phụ đã dừng giữa chừng. Bạn có thể đọc công việc của nó nhưng không thể viết ở đây.",
+  "startedWork.title": "Tác tử phụ",
+  "startedWork.finished": "{count} đã xong",
   "server.rooms.held": "{bot} đang tạm dừng (do bạn dừng). Hãy nhắc bằng @ hoặc gõ “resume”",
   "server.rooms.finishedNoSummary": "{bot} đã xong mà không có tóm tắt",
   "server.rooms.finishedNoSummaryAsking": "{bot} đã xong mà không có tóm tắt; đang xin một kết quả ngắn",
