@@ -77,24 +77,24 @@ const FULL = "skills+voice+x+team";
  * either: lock a saving in by lowering the number. A Chief's list is longer
  * than another bot's only by the Chief-only names in find_tool's description. */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 9120,
-  "voice": 9898,
-  "skills": 9147,
-  "skills+voice": 9925,
-  "non-chief": 9034,
-  "voice+non-chief": 9812,
-  "skills+non-chief": 9061,
-  "skills+voice+non-chief": 9839,
-  "skills+voice+cloud-home": 9916,
-  "skills+voice+non-chief+cloud-home": 9830,
-  "skills+voice+x": 11088,
-  "skills+voice+x+team": 11100,
-  "default+legacy-switches": 9120,
-  "default+dusk": 9172,
-  "skills+voice+dusk": 9977,
-  "default+no-computer-pick": 9103,
-  "default+room": 8934,
-  "non-chief+room": 8848,
+  "default": 11586,
+  "voice": 12364,
+  "skills": 11613,
+  "skills+voice": 12391,
+  "non-chief": 11500,
+  "voice+non-chief": 12278,
+  "skills+non-chief": 11527,
+  "skills+voice+non-chief": 12305,
+  "skills+voice+cloud-home": 12382,
+  "skills+voice+non-chief+cloud-home": 12296,
+  "skills+voice+x": 13554,
+  "skills+voice+x+team": 13554,
+  "default+legacy-switches": 11586,
+  "default+dusk": 11638,
+  "skills+voice+dusk": 12443,
+  "default+no-computer-pick": 11569,
+  "default+room": 11400,
+  "non-chief+room": 11314,
 };
 
 type RpcAnswer = { id: number; result?: { tools?: unknown[]; content?: Array<{ text: string }>; isError?: boolean }; error?: { code: number; message: string } };
@@ -262,11 +262,11 @@ describe("agents proxy tools/list golden with the tool bridge on", () => {
 
   it("keeps the same hot tools whatever the role and features, plus voice notes for a bot with a voice", () => {
     const hotOf = (name: string) => toolsOf(wires[name]!).slice(0, -2).map((tool) => tool.name);
-    const base = ["set_status", "send_message", "publish_page", "confirm_purchase", "post_to_room", "request_credential", "use_secret"];
+    const hot = (voice: boolean) => ["set_status", "send_message", "assignment_status", "list_bots", "list_threads", "publish_page", "confirm_purchase", "post_to_room", "request_credential", "use_secret", ...(voice ? ["send_voice_note"] : []), "list_devices"];
     for (const name of Object.keys(PROFILES)) {
       // share_artifact changes who can open an artifact: the host counts it as outbound, so it is always listed
       expect(hotOf(name).includes("share_artifact"), name).toBe(PROFILES[name]!.DUSK_ARTIFACTS === "1");
-      expect(hotOf(name).filter((tool) => tool !== "share_artifact"), name).toEqual(PROFILES[name]!.DUSK_VOICE_NOTES === "1" ? [...base, "send_voice_note"] : base);
+      expect(hotOf(name).filter((tool) => tool !== "share_artifact"), name).toEqual(hot(PROFILES[name]!.DUSK_VOICE_NOTES === "1"));
     }
   });
 

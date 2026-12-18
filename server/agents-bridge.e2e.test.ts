@@ -93,7 +93,7 @@ it("keeps a turn on the whole catalog until the switch is on, then mounts the br
       const listed = (await ask("tools/list")).result!.tools! as Array<BridgeTool & { _meta?: Record<string, unknown> }>;
       // a Claude turn loads only the hot tools up front; the rest are found through tool search
       const upFront = listed.filter((tool) => tool._meta?.["anthropic/alwaysLoad"] !== false).map((tool) => tool.name);
-      expect(upFront).toEqual(["set_status", "send_message", "request_credential", "use_secret"]);
+      expect(upFront).toEqual(["set_status", "send_message", "assignment_status", "list_bots", "list_threads", "request_credential", "use_secret", "list_devices"]);
       expect(upFront).not.toContain("cancel_wait");
       whole = listed.map(({ _meta, ...tool }) => tool);
       expect(whole.map((tool) => tool.name)).toEqual(expect.arrayContaining(["coordinate_bots", "trigger", "trigger_info", "session_search"]));

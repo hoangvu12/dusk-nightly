@@ -46,6 +46,59 @@
       }
     },
     {
+      "name": "assignment_status",
+      "description": "How a hand-off you gave is going: one assignment (id from a coordinate_bots receipt, a wake or a list_threads row), or, with no id, everything this conversation still waits on. Don't call it on a running assignment before its end wakes you. Gives workState (working, waiting_for_children, result_available), hasPendingQuestion, and an ended one's full report; reading that marks it delivered. Never answer from earlier messages or your prompt.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Omit to list everything still waited on."
+          },
+          "wait_ms": {
+            "type": "integer",
+            "description": "Only for a standing external runtime: hold the answer up to this many milliseconds (at most 240000) for the assignment to settle. Omit inside a turn."
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_bots",
+      "description": "Every other bot you can contact: id, model, Device, status, and whether it is the Chief of Staff. Use it for ids before coordinate_bots and to say who is free. Never answer from earlier messages or your prompt.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_threads",
+      "description": "See your own threads and the threads you opened on teammates, newest first: each with its bot, title, state (running, waiting on the person, queued, idle, or closed), whether the person has unread there, and the delegation id if it was a handoff. Check it before reporting how your threads are going, never earlier messages or your prompt. Write a thread's title as #Title when you mention it. A Chief of Staff also sees threads teammates opened on each other.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "publish_page",
       "description": "Publish a page you made to a public link, only when the person asks to share or publish it: an .html file, or a folder with an index.html (static files, csv and parquet data too, up to 5 MB). Publishing the same path again, or passing page_id, updates the same link. Never publish secrets or personal details the person didn't ask to share. For a data dashboard, follow the data-dashboards skill.",
       "inputSchema": {
@@ -300,8 +353,23 @@
       }
     },
     {
+      "name": "list_devices",
+      "description": "List the person's Devices (their computers running dusk bot): each one's name, platform, and whether it is online, unreachable (with why) or offline (with when last seen), marking the one you run on. Never answer from earlier messages or your prompt.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "find_tool",
-      "description": "Find a dusk bot tool not in your tool list: say in a few words what you want to do, or give its name. Each match comes back with its description and input schema; run one with use_tool. Tools reached this way: tool_result_read, list_room_targets, coordinate_bots, submit_output, assignment_status, assignment_control, list_bots, usage_limits, checklist, react, create_document, update_document, list_documents, create_artifact, update_artifact, list_artifacts, list_rooms, select_computer, list_threads, close_thread, start_thread, message_thread, read_thread, stop_thread, list_engines, list_models, vm_exec, attach_file, show_widget, show_html, unpublish_page, show_ui, show_products, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, request_sign_in, fill_login, web_search_many, x_search, research_search, research_endpoint, research_call, decide, extract, message_person, report_bug, app_settings, manage_dusk, dusk_action, manage_bot_skills, connect_ai_key, chat_app_bots, list_devices, run_command, memory_update, retry_thread, memory_log, session_search, trigger_info, trigger, delete_trigger, wait_until, list_waits, cancel_wait, background_job, propose_profile, propose_model, read_skill, skills_list, skill_manage, mcp_server.",
+      "description": "Find a dusk bot tool not in your tool list: say in a few words what you want to do, or give its name. Each match comes back with its description and input schema; run one with use_tool. Tools reached this way: tool_result_read, list_room_targets, coordinate_bots, submit_output, assignment_control, usage_limits, checklist, react, create_document, update_document, list_documents, create_artifact, update_artifact, list_artifacts, list_rooms, select_computer, close_thread, start_thread, message_thread, read_thread, stop_thread, list_engines, list_models, vm_exec, attach_file, show_widget, show_html, unpublish_page, show_ui, show_products, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, request_sign_in, fill_login, web_search_many, x_search, research_search, research_endpoint, research_call, decide, extract, message_person, report_bug, app_settings, manage_dusk, dusk_action, manage_bot_skills, connect_ai_key, chat_app_bots, run_command, memory_update, retry_thread, memory_log, session_search, trigger_info, trigger, delete_trigger, wait_until, list_waits, cancel_wait, background_job, propose_profile, propose_model, read_skill, skills_list, skill_manage, mcp_server.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

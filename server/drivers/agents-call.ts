@@ -365,7 +365,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       return `- ${b.name}${role}${about} [id: ${b.id}${b.model ? `, model: ${b.model}` : ""}${r.device ? `, on ${b.device ?? r.device}` : ""}${b.chiefOfStaff === true ? ", Chief of Staff" : ""}${b.runsCommands === false ? ", cannot run code or commands (no computer)" : ""}${state ? `, ${state}` : ""}]`;
     });
     return {
-      text: `Bots you can reach (you can contact any of them):\n${lines.join("\n")}\n\nUse coordinate_bots for concrete work or, with consult: true, for advice, then continue other work and end your turn when none is left. Busy teammates queue, and each one's end wakes you.`,
+      text: `Bots you can reach (you can contact any of them):\n${lines.join("\n")}`,
     };
   }
   if (name === "list_rooms") {

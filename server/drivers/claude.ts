@@ -19,7 +19,7 @@ import { botSettingsFor, userInstructionsFor, userSettingsFor, withBotSettings }
 import { claudeBilling, claudeCallUsage } from "./claude-billing.ts";
 import { claudeAuthFailure, claudeAuthRecovery } from "./claude-auth-recovery.ts";
 import { claudeModelExtras } from "./claude-model-extras.ts";
-import { AGENTS_DEFERRED_NOTE, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { AGENTS_DEFER_ENV } from "./agents-mcp-env.ts"; import { unusableBuiltIns } from "./claude-unusable-tools.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts";
+import { claudeToolSearchSetting } from "./claude-tool-search.ts"; import { AGENTS_DEFER_ENV } from "./agents-mcp-env.ts"; import { unusableBuiltIns } from "./claude-unusable-tools.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts";
 import { cliExitCode } from "../../shared/usage-signals.ts";
 import { claudeElicitations } from "./claude-elicitation.ts";
 import { canUseToolResponse, sessionQuestionsMcp, type PersonAnswer, type PersonAsk } from "./claude-asks.ts";
@@ -1124,7 +1124,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // A new process gets the stable half only; the volatile half rides its first message, so a relaunch reuses the cached prefix.
       const halves = promptHalves(turn);
       const stableSystem = halves.stable ?? turn.system;
-      const launchSystem = [stableSystem && mcpServers.agents && toolSearch === "true" ? `${stableSystem}\n\n${AGENTS_DEFERRED_NOTE}` : stableSystem, userInstructions].filter(Boolean).join("\n\n");
+      const launchSystem = [stableSystem, userInstructions].filter(Boolean).join("\n\n");
 
       // Until sessions.set() below, this turn owns every launch resource and must release it on failure.
       const cleanupUnownedLaunch = () => {

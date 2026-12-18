@@ -22,7 +22,7 @@ describe("the agents server's settings", () => {
     const deferred = agentsToolList({ ...env, [AGENTS_DEFER_ENV]: "1" }).listed;
     expect(deferred.map((tool) => tool.name)).toEqual(plain.map((tool) => tool.name));
     const up = deferred.filter((tool) => meta(tool) !== false).map((tool) => tool.name);
-    expect(up).toEqual(["set_status", "send_message", "request_credential", "use_secret"]);
+    expect(up).toEqual(["set_status", "send_message", "assignment_status", "list_bots", "list_threads", "request_credential", "use_secret", "list_devices"]);
     for (const name of up) expect(BRIDGE_HOT_TOOL_NAMES.has(name), name).toBe(true);
     expect(meta(deferred.find((tool) => tool.name === "trigger")!), "a reminder loads through tool search").toBe(false);
     expect(meta(deferred.find((tool) => tool.name === "cancel_wait")!), "cancelling a wait loads through tool search").toBe(false);

@@ -9,6 +9,7 @@ import { roomRetryRequest } from "../src/lib/room-retry.ts";
 
 const CANCELLED = "The request was cancelled by the client.";
 const PARTIAL = "Partial answer before the stop.";
+const UNLISTED_HARMLESS_READ = "list_rooms";
 
 type ChatMessage = { role: string; content?: unknown; tool_call_id?: string };
 type ChatRequest = { messages: ChatMessage[]; tools?: Array<{ function: { name: string } }> };
@@ -50,9 +51,7 @@ it("says in words that a turn nobody stopped was cut off, and retries the room r
         res.end(`data: ${JSON.stringify({ error: { message: CANCELLED } })}\n\n`);
         return;
       }
-      // A harmless read of the harness's own team list, reached through tool search as list_bots is not listed up front:
-      // like every agents tool it asks nothing, and the turn goes on.
-      res.end(frame({ content: PARTIAL, tool_calls: [{ index: 0, id: "look-1", type: "function", function: { name: "agents_use_tool", arguments: JSON.stringify({ name: "list_bots" }) } }] }, "tool_calls") + "data: [DONE]\n\n");
+      res.end(frame({ content: PARTIAL, tool_calls: [{ index: 0, id: "look-1", type: "function", function: { name: "agents_use_tool", arguments: JSON.stringify({ name: UNLISTED_HARMLESS_READ }) } }] }, "tool_calls") + "data: [DONE]\n\n");
       return;
     }
     res.end(frame({ content: "Done." }, "stop") + "data: [DONE]\n\n");

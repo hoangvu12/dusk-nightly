@@ -30,15 +30,10 @@ export interface BridgeAnswer {
 /** What one bridge call comes to: the tool to run, or the answer to give. */
 export type BridgeRoute = { name: string; arguments: Json } | { answer: BridgeAnswer };
 
-/** The tools that stay listed: the status line and a mid-turn message, which nearly every work turn uses, and
- * request_credential and use_secret, without which a bot asks for a secret in the chat. Every tool the host counts as
- * outbound is listed as well on a bridged turn (calledByItsOwnName). */
-export const BRIDGE_HOT_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "set_status",
-  "send_message",
-  "request_credential",
-  "use_secret",
-]);
+const EVERY_TURN_TOOLS = ["set_status", "send_message"];
+const SECRET_TOOLS = ["request_credential", "use_secret"];
+const FACT_READ_TOOLS = ["list_bots", "list_devices", "assignment_status", "list_threads"];
+export const BRIDGE_HOT_TOOL_NAMES: ReadonlySet<string> = new Set([...EVERY_TURN_TOOLS, ...SECRET_TOOLS, ...FACT_READ_TOOLS]);
 
 /** A listed tool bigger than this goes in short: the lead of its description and of each field's, with every type,
  * enum, limit and required field kept; find_tool gives the whole of it. */

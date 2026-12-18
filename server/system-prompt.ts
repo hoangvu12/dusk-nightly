@@ -51,7 +51,10 @@ export function teamAvailabilityPart(team: readonly RosterMember[]): PromptPart 
 export const AGENTS_TOOL_BRIDGE_PROMPT =
   " If find_tool and use_tool are in your tool list, your other dusk bot tools are reached through them: for a tool named in these instructions, a tool's description or a tool's result that is not itself in your tool list, call find_tool with a few words about what you need or with the tool's name, which returns its description and exact input schema, then run it with use_tool, giving its name and its arguments; find_tool's own description lists the tools reached this way, and they do exactly what they would if called directly. A tool that is in your tool list is always called directly.";
 
-/** `agents` is the turn's agents integration, if any; only a turn asked to bridge is told about the bridge. */
+export const AGENTS_TOOL_MAP =
+  "\n\nAsk a tool each time, never earlier messages or this prompt, for: bots, list_bots; Devices, list_devices; hand-offs, assignment_status; threads, list_threads, read_thread; automations, trigger_info; past chats, and anything in memory not already loaded, session_search.";
+
+export const AGENTS_TOOL_SEARCH_PROMPT = " Search your tools for one not listed.";
 
 /** Fixed text in the stable half, so it changes the cached prefix only when the setting flips. */
 export const CONVERSATIONAL_STYLE_PROMPT =
@@ -81,7 +84,8 @@ export function buildSystemPrompt(
     { id: "soul", label: "Standing instructions (SOUL.md)", text: soulSystemPrompt(soul) },
     { id: "character", label: "Character", text: characterPrompt(opts?.voice ?? "open", soul) },
     // ahead of every section that names a tool
-    { id: "tool-bridge", label: "Tool search", text: agentsToolBridged(agents) ? AGENTS_TOOL_BRIDGE_PROMPT : "" },
+    { id: "tool-map", label: "Where facts come from", text: agents ? AGENTS_TOOL_MAP : "" },
+    { id: "tool-bridge", label: "Tool search", text: agentsToolBridged(agents) ? AGENTS_TOOL_BRIDGE_PROMPT : agents ? AGENTS_TOOL_SEARCH_PROMPT : "" },
     { id: "talking-style", label: "Talking style", text: talkingStylePrompt(opts?.talkingStyle) },
     { id: "reply-style", label: "Reply style", text: replyStylePrompt(opts?.replyStyle) },
     { id: "talk-habits", label: "How to text", text: TALK_HABITS_PROMPT },

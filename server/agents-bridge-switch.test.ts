@@ -35,7 +35,7 @@ import { BRIDGE_HOT_TOOL_NAMES, FIND_TOOL, USE_TOOL, agentsToolBridged } from ".
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { availableTools } from "./drivers/agents-catalog.ts";
 import { WATCHER_OPTIONS_CARD_BOT_ID } from "../shared/options-card.ts";
-import { AGENTS_TOOL_BRIDGE_PROMPT, buildSystemPrompt, type PromptPart } from "./system-prompt.ts";
+import { AGENTS_TOOL_BRIDGE_PROMPT, AGENTS_TOOL_MAP, AGENTS_TOOL_SEARCH_PROMPT, buildSystemPrompt, type PromptPart } from "./system-prompt.ts";
 
 const ON = { features: { agentsToolBridge: true } };
 // Every folder a decision below reads is one of these: never the machine's
@@ -785,26 +785,27 @@ describe("the prompt of a bridged turn", () => {
   const bridged = { env: { DUSK_AGENTS_TOOL_BRIDGE: "1", DUSK_BOT_ID: "bot-1" } };
 
   it("is unchanged, to the byte, without the bridge", () => {
-    const plain = buildSystemPrompt("You are Kiwi.", "Be brief.", parts);
-    expect(buildSystemPrompt("You are Kiwi.", "Be brief.", parts, undefined)).toEqual(plain);
-    expect(buildSystemPrompt("You are Kiwi.", "Be brief.", parts, { env: { DUSK_AGENTS_TOOL_BRIDGE: "0" } })).toEqual(plain);
+    const toolless = buildSystemPrompt("You are Kiwi.", "Be brief.", parts);
+    expect(buildSystemPrompt("You are Kiwi.", "Be brief.", parts, undefined)).toEqual(toolless);
+    expect(toolless.sections.map((section) => section.id)).toEqual(["persona", "soul", "character", "talking-style", "talk-habits", "reply-habits", "routine", "memory", "credential"]);
+    const plain = buildSystemPrompt("You are Kiwi.", "Be brief.", parts, { env: { DUSK_AGENTS_TOOL_BRIDGE: "0" } });
     expect(buildSystemPrompt("You are Kiwi.", "Be brief.", parts, { env: {} })).toEqual(plain);
     expect(buildSystemPrompt("You are Kiwi.", "Be brief.", parts, {})).toEqual(plain);
     expect(plain.text).not.toContain(FIND_TOOL);
-    expect(plain.sections.map((section) => section.id)).toEqual(["persona", "soul", "character", "talking-style", "talk-habits", "reply-habits", "routine", "memory", "credential"]);
+    expect(plain.sections.map((section) => section.id)).toEqual(["persona", "soul", "character", "tool-map", "tool-bridge", "talking-style", "talk-habits", "reply-habits", "routine", "memory", "credential"]);
   });
 
   it("has the section only when this turn was asked to bridge, once, right after the soul", () => {
     const built = buildSystemPrompt("You are Kiwi.", "Be brief.", parts, bridged);
-    expect(built.sections.map((section) => section.id)).toEqual(["persona", "soul", "character", "tool-bridge", "talking-style", "talk-habits", "reply-habits", "routine", "memory", "credential"]);
+    expect(built.sections.map((section) => section.id)).toEqual(["persona", "soul", "character", "tool-map", "tool-bridge", "talking-style", "talk-habits", "reply-habits", "routine", "memory", "credential"]);
     const section = built.sections.find((entry) => entry.id === "tool-bridge")!;
     expect(section.text).toBe(AGENTS_TOOL_BRIDGE_PROMPT);
     expect(section.bytes).toBe(Buffer.byteLength(AGENTS_TOOL_BRIDGE_PROMPT, "utf8"));
     expect(built.text.split(AGENTS_TOOL_BRIDGE_PROMPT)).toHaveLength(2);
     // every other section is exactly what it was
-    const plain = buildSystemPrompt("You are Kiwi.", "Be brief.", parts);
-    expect(built.sections.filter((entry) => entry.id !== "tool-bridge")).toEqual(plain.sections);
-    expect(built.text.replace(AGENTS_TOOL_BRIDGE_PROMPT, "")).toBe(plain.text);
+    const plain = buildSystemPrompt("You are Kiwi.", "Be brief.", parts, {});
+    expect(built.sections.filter((entry) => entry.id !== "tool-bridge")).toEqual(plain.sections.filter((entry) => entry.id !== "tool-bridge"));
+    expect(built.text.replace(AGENTS_TOOL_BRIDGE_PROMPT, "")).toBe(plain.text.replace(AGENTS_TOOL_SEARCH_PROMPT, ""));
     // the decision's own output is what switches it: off for an engine or a bot that is turned down
     for (const [agents, has] of [
       [{ env: agentsToolBridgeEnv(ON, bot, CLAUDE, {}) }, true],
@@ -812,7 +813,30 @@ describe("the prompt of a bridged turn", () => {
       [{ env: agentsToolBridgeEnv(ON, { toolScope: { deny: ["mcp:agents:vm_exec"] } }, CLAUDE, {}) }, false],
       [{ env: agentsToolBridgeEnv({}, bot, CLAUDE, {}) }, false],
     ] as const) {
-      expect(buildSystemPrompt("You are Kiwi.", "", parts, agents).sections.some((entry) => entry.id === "tool-bridge")).toBe(has);
+      expect(buildSystemPrompt("You are Kiwi.", "", parts, agents).text.includes(AGENTS_TOOL_BRIDGE_PROMPT)).toBe(has);
+    }
+  });
+
+  it("tells every engine where facts come from, with its own way to reach a tool it was not given", () => {
+    for (const [engine, search] of [
+      [{ driverKind: "claudeAgent" }, AGENTS_TOOL_SEARCH_PROMPT],
+      [{ driverKind: "codex" }, AGENTS_TOOL_SEARCH_PROMPT],
+      [{ driverKind: "codex", config: { authMode: "chatgpt-plan" } }, AGENTS_TOOL_BRIDGE_PROMPT],
+      [{ driverKind: "piAgent" }, AGENTS_TOOL_BRIDGE_PROMPT],
+      [{ driverKind: "openai-compat" }, AGENTS_TOOL_BRIDGE_PROMPT],
+    ] as const) {
+      const prompt = buildSystemPrompt("You are Kiwi.", "", parts, { env: agentsToolBridgeEnv({}, bot, engine, {}) });
+      expect(prompt.stable.split(AGENTS_TOOL_MAP), engine.driverKind).toHaveLength(2);
+      expect(prompt.stable, engine.driverKind).toContain(search);
+    }
+  });
+
+  it("names in its map only tools every bot with dusk bot tools has", () => {
+    const named = AGENTS_TOOL_MAP.match(/\b[a-z]+(?:_[a-z]+)+\b/g)!;
+    expect(named).toEqual(expect.arrayContaining(["list_bots", "list_devices", "assignment_status", "list_threads", "read_thread", "trigger_info", "session_search"]));
+    for (const profile of [{}, { chief: true }, { room: true }, { cloudHome: true }, { memoryEnabled: false }, { devices: true }]) {
+      const tools = new Set(availableTools({ skillAuthoring: false, voiceNotes: false, cloudHome: false, chief: false, botId: "bot-1", ...profile }).map((tool) => tool.name));
+      expect(named.filter((name) => !tools.has(name)), JSON.stringify(profile)).toEqual([]);
     }
   });
 

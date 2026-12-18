@@ -21,7 +21,7 @@ const WORKER_THREAD_TOOLS = [
   },
   {
     name: READ_THREAD_TOOL,
-    description: "See what a worker thread you started (or one those started) has done so far, on any device: its replies and tool steps, oldest first, at most 16,000 characters a page. since, an id from an earlier call, gives only what came after it; offset, as a page's notice says, the next page. It changes nothing.",
+    description: "See what a worker thread you started (or one those started) has done so far, on any device: its replies and tool steps, oldest first, at most 16,000 characters a page. Never answer from earlier messages or your prompt.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

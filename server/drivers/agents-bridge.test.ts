@@ -76,16 +76,20 @@ describe("what a bridged turn is listed", () => {
     const smallest = [
       "set_status",
       "send_message",
+      "assignment_status",
+      "list_bots",
+      "list_threads",
       "publish_page",
       "confirm_purchase",
       "post_to_room",
       "request_credential",
       "use_secret",
+      "list_devices",
       FIND_TOOL,
       USE_TOOL,
     ];
     expect(names(bridgeFor().listed)).toEqual(smallest);
-    expect(names(bridgeFor({ ...FULL_CHIEF, botId: WATCHER_OPTIONS_CARD_BOT_ID }).listed)).toEqual([...smallest.slice(0, 7), "send_voice_note", FIND_TOOL, USE_TOOL]);
+    expect(names(bridgeFor({ ...FULL_CHIEF, botId: WATCHER_OPTIONS_CARD_BOT_ID }).listed)).toEqual([...smallest.slice(0, 10), "send_voice_note", ...smallest.slice(10)]);
   });
 
   it("names every hot tool the catalog really has, so a renamed tool cannot fall out of the list unnoticed", () => {
@@ -95,7 +99,7 @@ describe("what a bridged turn is listed", () => {
       const tools = availableTools(turn);
       const hot = createToolBridge(tools as BridgeTool[]).listed.length - 2;
       expect(hot, name).toBeGreaterThanOrEqual(BRIDGE_HOT_TOOL_NAMES.size);
-      expect(hot, name).toBeLessThanOrEqual(8);
+      expect(hot, name).toBeLessThanOrEqual(12);
       expect(hot, name).toBeLessThan(tools.length / 2);
     }
   });
@@ -233,7 +237,6 @@ describe("find_tool", () => {
     ["switch this bot to a different model", "propose_model"],
     ["run a shell command in the VM", "vm_exec"],
     ["add an MCP server", "mcp_server"],
-    ["see how the threads I opened are going", "list_threads"],
     ["write a line to today's log", "memory_log"],
     ["save this procedure as a reusable skill", "skill_manage"],
     ["create a new specialist bot", "create_bot"],
@@ -247,7 +250,6 @@ describe("find_tool", () => {
 
   it.each([
     // each of these lands second, behind a tool that does nearly the same
-    ["check how a hand-off is going", "assignment_status"],
     ["read the whole message from an old conversation", "session_search"],
     ["make a new room", "manage_room"],
     ["delete a teammate", "propose_bot_deletion"],

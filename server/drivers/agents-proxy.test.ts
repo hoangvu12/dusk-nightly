@@ -890,7 +890,7 @@ describe("agents-proxy MCP surface", () => {
     const text = res.result.content[0].text;
     expect(text).toContain("Helper");
     expect(text).toContain("bot-helper");
-    expect(text).toContain("Use coordinate_bots for concrete work or, with consult: true, for advice, then continue other work and end your turn when none is left.");
+    expect(text).not.toContain("coordinate_bots");
     expect(text).not.toMatch(/\b(delegate_bot|ask_bot)\b/);
     expect(lastAuth).toBe(`Bearer ${TOKEN}`);
   });
@@ -2256,7 +2256,7 @@ describe("standing external runtime", () => {
     }
     expect(JSON.stringify(list.result.tools)).not.toMatch(/Brief synchronous consultation|BLOCKING status tool|same turn as delegate_bot/);
     const roster = (await externalCall("list_bots", {})).result.content[0].text;
-    expect(roster).toContain("Use coordinate_bots for concrete work");
+    expect(roster).toContain("bot-helper");
     expect(roster).not.toMatch(/\b(delegate_bot|ask_bot)\b/);
   });
 
@@ -2522,7 +2522,7 @@ describe("tool bridge", () => {
   /** The main child's switches: a Chief with skills. */
   const CHIEF = { DUSK_SKILL_AUTHORING_ENABLED: "1", DUSK_CHIEF_OF_STAFF: "1", DUSK_COMPUTER_SELECTION: "1" };
   const CHIEF_ONLY = ["list_team_setup", "propose_team_setup", "propose_bot_deletion", "manage_room", "retry_thread"];
-  const HOT = ["set_status", "send_message", "publish_page", "confirm_purchase", "post_to_room", "request_credential", "use_secret"];
+  const HOT = ["set_status", "send_message", "assignment_status", "list_bots", "list_threads", "publish_page", "confirm_purchase", "post_to_room", "request_credential", "use_secret", "list_devices"];
   let chief: Rpc;
   let plain: Rpc;
   let off: Rpc;
