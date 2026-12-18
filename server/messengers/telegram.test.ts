@@ -210,6 +210,23 @@ describe("Telegram chat channel", () => {
     ]);
   });
 
+  it("posts each message of a turn once, in order: the ack as it lands, then the answer", async () => {
+    const f = await claimed();
+    f.fake.message({ from: OWNER, text: "how big is the backup?" });
+    const turn = await until(() => f.sent[0]);
+    const texts = () => f.fake.sent("sendMessage").map((call) => String(call.params.text)).filter((text) => !text.startsWith("Connected."));
+
+    f.reply(turn.threadId, "Checking now", { turnTerminal: undefined } as Partial<Message>);
+    await until(() => texts().includes("Checking now"));
+    f.reply(turn.threadId, "It's 4.2 GB.");
+    await until(() => texts().includes("It's 4.2 GB."));
+    f.fake.message({ from: OWNER, text: "and yesterday's?" });
+    await until(() => f.sent[1]);
+    f.reply(turn.threadId, "3.9 GB.");
+    await until(() => texts().includes("3.9 GB."));
+    expect(texts()).toEqual(["Checking now", "It's 4.2 GB.", "3.9 GB."]);
+  });
+
   it("says when /compact has nothing to compact or the bot is mid-reply", async () => {
     const f = await claimed();
     f.fake.message({ from: OWNER, text: "/compact" });

@@ -124,6 +124,8 @@ export function createMessengerBridge(deps: MessengerBridgeDeps) {
   const log = deps.log ?? (() => {});
   const seen = new Set<string>();
   const posted = new Set<string>();
+  const relayed = new Set<string>();
+  const sending = new Map<string, Promise<void>>();
   const settling = new Map<string, { cancel(): void }>();
   const typing = new Map<string, { cancel(): void }>();
   const inbound = new Map<string, Promise<void>>();
@@ -197,6 +199,18 @@ export function createMessengerBridge(deps: MessengerBridgeDeps) {
     }
   }
 
+  function relay(p: MessengerPending, messages: readonly Message[]): void {
+    for (const message of messages) {
+      if (message.role !== "bot" || message.kind !== "text" || !message.text?.trim() || relayed.has(message.id)) continue;
+      relayed.add(message.id);
+      if (relayed.size > 2000) relayed.delete(relayed.values().next().value!);
+      const key = typingKey(p);
+      const next = (sending.get(key) ?? Promise.resolve()).then(() => post(p, message.text!, []));
+      sending.set(key, next);
+      void next.finally(() => { if (sending.get(key) === next) sending.delete(key); });
+    }
+  }
+
   function result(p: MessengerPending) {
     const messages = deps.messages(p.threadId);
     const index = messages.findIndex((m) => m.role === "user" && m.sendId === p.sendId);
@@ -227,8 +241,10 @@ export function createMessengerBridge(deps: MessengerBridgeDeps) {
       if (posted.size > 2000) posted.delete(posted.values().next().value!);
       const { p, terminal, later } = newest;
       const end = terminal ? later.findIndex((m) => m.id === terminal.id) + 1 : later.length;
+      relay(p, later.slice(0, end));
+      await sending.get(typingKey(p));
       const attachments = later.slice(0, end).filter((m) => m.role === "bot").flatMap((m) => m.attachments ?? []);
-      const text = terminal ? terminal.text ?? "" : later.some((m) => m.turnSucceeded === false) ? TURN_FAILED : "";
+      const text = !terminal && later.some((m) => m.turnSucceeded === false) ? TURN_FAILED : "";
       await post(p, text, attachments);
     }
   }
@@ -240,6 +256,7 @@ export function createMessengerBridge(deps: MessengerBridgeDeps) {
       const r = result(p);
       if (!r) continue;
       if (r.user.requestCancelled) { drop([p]); continue; }
+      relay(p, r.later);
       // a question card outlives its turn, so cards are offered whether or not the turn is still running
       const offerable = p.owner ? r.later.filter((m) => cardChoices(m.card)) : [];
       for (const m of offerable) void offer(p, m);
