@@ -824,7 +824,7 @@ describe("limits counted per turn on a bearer that outlives the turn", () => {
     expect(next.status, JSON.stringify(next.body)).toBe(201);
   }, 120_000);
 
-  it("refuses to read an assignment's status in the turn that handed it out, and answers in the next", async () => {
+  it("reads an assignment's status in the turn that handed it out, and in the next", async () => {
     const from = await makeBot("Turn Delegator", "Turn delegations");
     const to = await makeBot("Turn Delegate", "Turn delegations");
     const token = await startTurn(from.id, from.threadId);
@@ -836,8 +836,8 @@ describe("limits counted per turn on a bearer that outlives the turn", () => {
     const requestId = str(field(receipts[0] as Record<string, unknown>, "requestId"));
     expect(requestId).not.toBe("");
     const early = await asTurn(token, "GET", `/api/internal/assignment-status?id=${requestId}`);
-    expect(early.status).toBe(409);
-    expect(str(early.body.error)).toContain(`Assignment ${requestId} was handed out during this turn`);
+    expect(early.status, JSON.stringify(early.body)).toBe(200);
+    expect(field(early.body, "assignment", "id")).toBe(requestId);
 
     expect(await startTurn(from.id, from.threadId)).toBe(token);
     const later = await asTurn(token, "GET", `/api/internal/assignment-status?id=${requestId}`);

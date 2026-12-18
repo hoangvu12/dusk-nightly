@@ -21,7 +21,7 @@ const JOINED = "Another teammate asked this a moment ago, so it was answered onc
 const DONE = "Bolt estimates about 15 working days.";
 
 type Bot = { id: string; name: string; threadId: string; tasks?: Array<{ threadId: string; title: string; busy?: boolean }> };
-type Turn = { botId: string; turnIndex: number; system: string; prompt: unknown };
+type Turn = { botId: string; turnIndex: number; system: string; prompt: unknown; reads?: string[] };
 
 let fx: CloudSendFixture, team: CloudTeamFixture;
 let olive = "", bob = "";
@@ -71,6 +71,7 @@ beforeAll(async () => {
         { arguments: { bot_ids: ["Quill"], message: "Get Bolt's estimate for the database migration too.", reason: "Bob asked Quill to look into it" } },
       ], reply: "Asked Bolt and Quill." },
       { reply: DONE },
+      { reply: DONE },
     ] },
     [quill.id]: { turns: [
       { steps: [{ arguments: { bot_ids: ["Bolt"], message: ASKED_AGAIN, consult: true, reason: "Scout asked for Bolt's estimate" } }], reply: "Asked Bolt." },
@@ -104,13 +105,16 @@ it("answers the same question from two of Bob's teammates once, and Olive's, whi
   writeFileSync(boltGo(), "go");
   await expect.poll(async () => (await messages(bob, bobChat)).some((message) => message.text === DONE), { timeout: 90_000 }).toBe(true);
   await expect.poll(async () => (await messages(olive, oliveChat)).some((message) => message.text === "Bolt answered."), { timeout: 90_000 }).toBe(true);
+  await expect.poll(() => turns().some((turn) => turn.botId === quill.id && turn.turnIndex === 1), { timeout: 20_000 }).toBe(true);
   await expect.poll(settled, { timeout: 20_000 }).toBe(true);
 
   expect(boltRuns(), "Bolt worked out the estimate once for Bob and once for Olive").toBe(2);
-  const quillResumed = JSON.stringify(turns().find((turn) => turn.botId === quill.id && turn.turnIndex === 1)!.prompt);
+  const woken = (bot: Bot) => turns().find((turn) => turn.botId === bot.id && turn.turnIndex === 1)!;
+  expect(JSON.stringify(woken(quill).prompt)).toContain("@Bolt finished assignment ");
+  const quillResumed = JSON.stringify(woken(quill).reads);
   expect(quillResumed).toContain(JOINED);
   expect(quillResumed).toContain(ANSWER);
-  const pipResumed = JSON.stringify(turns().find((turn) => turn.botId === pip.id && turn.turnIndex === 1)!.prompt);
+  const pipResumed = JSON.stringify(woken(pip).reads);
   expect(pipResumed).toContain(ANSWER);
   expect(pipResumed).not.toContain(JOINED);
   expect(await joinedNotes(bob)).toBe(1);
