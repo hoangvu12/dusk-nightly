@@ -258,7 +258,8 @@ jobs:
           if-no-files-found: error
 
   # Upstream's release.yml "Android APK builds", signed with our key when the run
-  # publishes and with a throwaway key and a stand-in Firebase file otherwise.
+  # publishes and with a throwaway key otherwise. Both use upstream's stand-in
+  # Firebase file: the nightly app has no push while it is closed.
   # versionCode is the nightly stamp in minutes since 2026-01-01T00:00Z (UTC):
   # it goes up with every nightly and stays under Android's 2,100,000,000.
   android:
@@ -296,7 +297,6 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
         run: |
           stamp=${VERSION##*.}
           code=$(( ($(date -u -d "${stamp:0:4}-${stamp:4:2}-${stamp:6:2}T${stamp:8:2}:${stamp:10:2}:00Z" +%s) - $(date -u -d 2026-01-01T00:00:00Z +%s)) / 60 ))
@@ -304,23 +304,22 @@ jobs:
           export DUSK_ANDROID_KEYSTORE="$RUNNER_TEMP/android.keystore" DUSK_ANDROID_GOOGLE_SERVICES="$RUNNER_TEMP/google-services.json"
           export DUSK_ANDROID_APK_OUT="$RUNNER_TEMP/apk"
           if [ "$RELEASE" = true ]; then
-            for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD ANDROID_GOOGLE_SERVICES_JSON; do
-              [ -n "${!name}" ] || { echo "::error::the $name secret is not set; a published APK must carry our key and Firebase project"; exit 1; }
+            for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+              [ -n "${!name}" ] || { echo "::error::the $name secret is not set; a published APK must be signed with our key"; exit 1; }
             done
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$DUSK_ANDROID_KEYSTORE"
-            printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON" > "$DUSK_ANDROID_GOOGLE_SERVICES"
             export DUSK_ANDROID_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" DUSK_ANDROID_KEY_ALIAS="$ANDROID_KEY_ALIAS" DUSK_ANDROID_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
           else
             export DUSK_ANDROID_KEYSTORE_PASSWORD="check-$GITHUB_RUN_ID" DUSK_ANDROID_KEY_PASSWORD="check-$GITHUB_RUN_ID" DUSK_ANDROID_KEY_ALIAS=check
             keytool -genkeypair -keystore "$DUSK_ANDROID_KEYSTORE" -alias check -keyalg RSA -keysize 2048 -validity 2 \
               -storepass "$DUSK_ANDROID_KEYSTORE_PASSWORD" -keypass "$DUSK_ANDROID_KEY_PASSWORD" -dname "CN=dusk nightly check" > /dev/null
-            cat > "$DUSK_ANDROID_GOOGLE_SERVICES" <<JSON
-          {"project_info":{"project_number":"000000000000","project_id":"dusk-nightly-check","storage_bucket":"dusk-nightly-check.appspot.com"},
+          fi
+          cat > "$DUSK_ANDROID_GOOGLE_SERVICES" <<JSON
+          {"project_info":{"project_number":"000000000000","project_id":"dusk-nightly-no-push","storage_bucket":"dusk-nightly-no-push.appspot.com"},
            "client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000000","android_client_info":{"package_name": "$APP_ID"}},
-           "oauth_client":[],"api_key":[{"current_key":"nightly-check"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],
+           "oauth_client":[],"api_key":[{"current_key":"no-push"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],
            "configuration_version":"1"}
           JSON
-          fi
           apps/mobile/scripts/build-android-apk.sh || {
             echo "::warning::the APK build failed once (Maven Central answers runners with 429 now and then); retrying in 60 s"
             sleep 60
