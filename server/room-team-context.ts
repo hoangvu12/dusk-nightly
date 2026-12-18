@@ -19,9 +19,12 @@ export function teammatesNote(members: readonly Member[], selfId: string): strin
   return ["What your teammates here do (leave a part to the one it fits; take it on yourself only when it's yours or nobody else's):", ...lines].join("\n");
 }
 
-export type InHand = { botName: string; task: string; state: "queued" | "running" | "waiting" };
+export type InHand = { botName: string; task: string; state: "starting" | "behind-computer" | "behind-own-work" | "behind-room-turn" | "running" | "asking" | "delegating" };
 
-const STATE_WORDS: Record<InHand["state"], string> = { queued: "about to start", running: "working on it", waiting: "waiting on an answer" };
+const STATE_WORDS: Record<InHand["state"], string> = {
+  starting: "starting now", "behind-computer": "queued for the computer it needs, which another turn is using", "behind-own-work": "queued until its work elsewhere ends",
+  "behind-room-turn": "queued until the turn running in this room ends", running: "working on it", asking: "waiting on an answer", delegating: "waiting on work it handed out",
+};
 
 /** Work teammates were handed in this conversation and have not reported on yet. */
 export function workInProgressNote(rows: readonly InHand[]): string {

@@ -34,7 +34,7 @@ it("answers an external caller's long ask at once and lets it poll the slow peer
     const asked = await api("POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "Only this long question.", consult: true }, true);
     // Immediate: the peer's turn is held open by the gate the whole time.
     expect(Date.now() - started).toBeLessThan(10_000);
-    expect(asked).toMatchObject({ rootId: expect.any(String), receipts: [{ botId: peer.id, outcome: "queued", requestId: expect.any(String) }] });
+    expect(asked).toMatchObject({ rootId: expect.any(String), receipts: [{ botId: peer.id, outcome: "started", requestId: expect.any(String) }] });
     expect(asked.deprecation).toBeUndefined();
     expect(asked.text).toBeUndefined();
     expect(asked.timeout).toBeUndefined();

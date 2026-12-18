@@ -191,7 +191,7 @@ describe("peer allow-list", () => {
       expect(await peerNames(clive.id, token)).toEqual(["Engineer"]);
       const outcome = await api("POST", "/api/internal/coordinate-bots", { botIds: [specialist.id], message: "Review this small test plan", consult: true }, { authorization: `Bearer ${token}` });
       expect(outcome.status, JSON.stringify(outcome.body)).toBe(200);
-      expect(outcome.body.receipts).toEqual([expect.objectContaining({ botId: specialist.id, outcome: "queued" })]);
+      expect(outcome.body.receipts).toEqual([expect.objectContaining({ botId: specialist.id, outcome: "started" })]);
       await expect.poll(() => botBusy(specialist.id), { timeout: 15_000 }).toBe(false);
       await api("PATCH", `/api/bots/${clive.id}`, { chiefOfStaff: true });
       expect((await setupScope(token)).bots).toContain(specialist.id);
@@ -288,7 +288,7 @@ describe("peer allow-list", () => {
         { authorization: `Bearer ${token}` },
       );
       expect(allowedDelegation.status, JSON.stringify(allowedDelegation.body)).toBe(200);
-      expect(allowedDelegation.body.receipts).toEqual([expect.objectContaining({ botId: quill.id, outcome: "queued" })]);
+      expect(allowedDelegation.body.receipts).toEqual([expect.objectContaining({ botId: quill.id, outcome: "started" })]);
     } finally {
       for (const bot of [asker, quill, patch]) {
         await api("POST", `/api/bots/${bot.id}/interrupt`, {}).catch(() => undefined);

@@ -104,7 +104,7 @@ describe("teammates on another Device", () => {
 
     const handed = await say(serverA, planner, "Hand the ledger over 2b7e", "hand");
     const receipt = JSON.parse(replies(handed)[0]!.text) as { receipts: Array<{ threadId: string; requestId: string; outcome: string; detail: string }> };
-    expect(receipt.receipts[0]).toMatchObject({ outcome: "queued", detail: expect.stringContaining("on server-b") });
+    expect(receipt.receipts[0]).toMatchObject({ outcome: "started", detail: expect.stringContaining("on server-b; Archivist starts it there now") });
     const { threadId, requestId } = receipt.receipts[0]!;
 
     await vi.waitFor(() => { if (!turn(serverB, "count")) throw new Error("the Archivist has not run on server-b"); }, POLL);

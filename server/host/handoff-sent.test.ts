@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { outsideRoomNote, sentRow } from "./handoff-sent.ts";
+import { awayStart, outsideRoomNote, sentRow } from "./handoff-sent.ts";
 
 const sender = { id: "chief", name: "Chief", color: "blue" };
 const recipient = { id: "buyer", name: "Buyer Research", color: "green" };
@@ -44,5 +44,14 @@ describe("outsideRoomNote", () => {
     expect(outsideRoomNote({ ...sales, here: false }, "direct")).toBe("it isn't in Sales, so it got this directly: ");
     expect(outsideRoomNote(sales, "room")).toBe("");
     expect(outsideRoomNote(undefined, "direct")).toBe("");
+  });
+});
+
+describe("awayStart", () => {
+  it("says what the other device found in the teammate's thread, and claims nothing when it did not say", () => {
+    expect(awayStart("Scout", "idle")).toBe("Scout starts it there now");
+    expect(awayStart("Scout", "busy")).toBe("it runs there as Scout after the work still going in that thread");
+    expect(awayStart("Scout", "full")).toBe("it runs there as Scout once Scout is free of its other work there");
+    expect(awayStart("Scout", undefined)).toBe("it runs there as Scout");
   });
 });

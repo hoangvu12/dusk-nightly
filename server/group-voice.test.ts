@@ -72,6 +72,8 @@ describe("the room's talk rules", () => {
     expect(workInProgressNote([])).toBe("");
     expect(workInProgressNote([{ botName: "Ben", task: "Pull last month's\nexport numbers", state: "running" }]))
       .toContain('- Ben (working on it): "Pull last month\'s export numbers"');
+    expect(workInProgressNote([{ botName: "Ben", task: "Chart it", state: "behind-room-turn" }, { botName: "Ana", task: "Draft it", state: "starting" }]))
+      .toContain('- Ben (queued until the turn running in this room ends): "Chart it"\n- Ana (starting now): "Draft it"');
   });
 
   it("rides with the talking style in every turn's prompt, for every style", () => {

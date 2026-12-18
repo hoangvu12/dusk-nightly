@@ -25,9 +25,12 @@ const carried = z.object({ depth: z.number().int().min(0), requests: z.number().
 const NOTHING_CARRIED = { depth: 0, requests: 0 };
 const outcome = z.object({ ok: z.boolean(), result: z.string() });
 
+const REMOTE_THREAD = ["idle", "busy", "full"] as const;
+export type RemoteThread = typeof REMOTE_THREAD[number];
+
 export const teammateOpen = linkRoute("teammate-open",
   z.object({ botId: z.string().min(1), from: asker, thread: z.string().min(1), title: z.string().optional(), notice: z.boolean() }),
-  z.object({ threadId: z.string(), title: z.string(), level: z.enum(APPROVAL_MODES) }));
+  z.object({ threadId: z.string(), title: z.string(), level: z.enum(APPROVAL_MODES), thread: z.enum(REMOTE_THREAD).optional() }));
 export const teammateRun = linkRoute("teammate-run",
   z.object({ nodeId: z.string().min(1), botId: z.string().min(1), threadId: z.string().min(1), from: asker, text: z.string().min(1), answer: z.string().optional(), origin: workOriginSchema, carried: carried.optional() }),
   z.object({}));
@@ -61,6 +64,7 @@ export interface TeammatesDeps {
   store: Pick<Store, "ownBot" | "taskByThread" | "createTask" | "workThread" | "activePath" | "messagesFor" | "patchMessage" | "onChange" | "setTaskClosedBy">;
   start(botId: string, threadId: string, text: string, origin: WorkOrigin, asker: { botId: string; name: string }): Promise<Opened>;
   unsettled(botId: string, threadId: string): boolean;
+  canStart(botId: string, threadId: string): boolean;
   stop(botId: string, threadId: string): Promise<void>;
   answered(nodeId: string, answer: string, deviceId: string): boolean;
 }
@@ -98,7 +102,7 @@ export function createTeammates(deps: TeammatesDeps) {
     return new Error(deviceOf(to.owner)?.online ? `${to.device} did not answer, so nothing was sent to ${to.name}.` : offline(to));
   }
 
-  async function open(to: Teammate, from: BotRecord, fromThreadId: string, thread: string, title: string | undefined, notice: boolean): Promise<{ threadId: string; title: string }> {
+  async function open(to: Teammate, from: BotRecord, fromThreadId: string, thread: string, title: string | undefined, notice: boolean): Promise<{ threadId: string; title: string; thread?: RemoteThread }> {
     try {
       const opened = await link.call(to.owner, teammateOpen, { botId: to.id, from: askerOf(from, fromThreadId), thread, title, notice });
       levels.set(opened.threadId, opened.level);
@@ -154,7 +158,8 @@ export function createTeammates(deps: TeammatesDeps) {
       ? store.createTask(target.id, input.title || `From ${input.from.name}`, false, undefined, opened)
       : store.createTask(target.id, `@${input.from.name} · work`, false, undefined, { ...opened, kind: "work" });
     if (!task) throw new DeviceLinkError(404, `That bot is no longer on ${link.name}.`);
-    return { threadId: task.threadId, title: task.title, level: approvalModeFor(task) };
+    const thread: RemoteThread = deps.unsettled(target.id, task.threadId) ? "busy" : deps.canStart(target.id, task.threadId) ? "idle" : "full";
+    return { threadId: task.threadId, title: task.title, level: approvalModeFor(task), thread };
   });
 
   link.handle(teammateRun, async (input, caller) => {

@@ -1,8 +1,6 @@
-// Receipts for bot-to-bot sends: queued (not started), injected (the recipient's turn started with it) or failed. Never report a delivery that did not happen.
-
 import { clip, peerName } from "./peer-roster.ts";
 
-export type PeerDeliveryOutcome = "queued" | "injected" | "failed";
+export type PeerDeliveryOutcome = "queued" | "started" | "injected" | "failed";
 
 export interface PeerDeliveryReceipt {
   botId: string;

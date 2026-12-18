@@ -302,7 +302,7 @@ import { computerEngineMoveText, removedComputerInstanceIds, writeComputerEngine
 import { cancelPeerApprovalsFor, cancelPeerApprovalsForThread, dismissStalePeerCards, peerApprovalFailure, peerReviewRequired as peerReviewNeeded, requestPeerApproval, resolvePeerComms, type ApprovalBus } from "./peer-approval.ts";
 import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "./peer-delivery.ts";
 import { createRoomAccess, PRIVATE_CHAT_ROOM_WRITE } from "./host/room-access.ts";
-import { outsideRoomNote, sentRow, teammateResultRow } from "./host/handoff-sent.ts";
+import { awayStart, outsideRoomNote, sentRow, startedOrWaiting, teammateResultRow } from "./host/handoff-sent.ts";
 import { createSubagentViews } from "./host/subagent-views.ts";
 import { createWebhookRoomPost } from "./host/webhook-room-deps.ts";
 import { createRoomJobs, parallelRoomJobsEnabled, type RoomRoundLine } from "./host/room-jobs.ts";
@@ -10735,8 +10735,9 @@ function inHandFor(groupId: string, threadId: string, selfId: string): InHand[] 
   return coordinator.active().flatMap((node) => {
     if (node.groupId !== groupId || node.threadId !== threadId || !node.parentId || node.botId === selfId) return [];
     if (node.status !== "queued" && node.status !== "running" && node.status !== "waiting") return [];
-    const name = store.bot(node.botId)?.name;
-    return name ? [{ botName: name, task: node.text, state: node.status }] : [];
+    const name = store.bot(node.botId)?.name, state = node.status === "running" ? "running" as const : node.status === "waiting" ? node.question ? "asking" as const : "delegating" as const
+      : queuedDeps.waitsForComputer(node) ? "behind-computer" as const : store.bot(node.botId)?.busy ? "behind-own-work" as const : groupThreadIsWorking(groupId, threadId) ? "behind-room-turn" as const : "starting" as const;
+    return name ? [{ botName: name, task: node.text, state }] : [];
   });
 }
 
@@ -13307,7 +13308,7 @@ const workerBatches = createWorkerBatches({ startQueuedTurns: drainQueuedSends, 
 const teammates = createTeammates({ dataDir: DATA_DIR, link: deviceLink, rows: deviceBots.botsElsewhere, store,
   answered: (nodeId, answer, deviceId) => { const node = coordinator.node(nodeId); return node?.status === "waiting" && teammateAway(node.botId)?.owner === deviceId && coordinator.answerNode(nodeId, answer); },
   start: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, false, origin, () => {}, asker), stop: (botId, threadId) => stopThreadForPerson(botId, threadId),
-  unsettled: (botId, threadId) => threadBusy(botId, threadId) || queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId) || coordinator.awaitingAnswer(threadId) || coordinator.awaitingTeammateThreads().has(threadId) || coordinator.outstandingFor(threadId).length > 0 });
+  canStart: canAdmitDirectTurn, unsettled: (botId, threadId) => threadBusy(botId, threadId) || queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId) || coordinator.awaitingAnswer(threadId) || coordinator.awaitingTeammateThreads().has(threadId) || coordinator.outstandingFor(threadId).length > 0 });
 setInterval(() => void retireDuskBotOffHome({ store, self: deviceLink.id, chosenHome: () => home?.home() ?? null, index: deviceBots.index, keepUnder: remoteThreads.keepUnder, moveTo: deviceMoves.moveDuskTo, holdsForHome: () => home?.holdsForHome() ?? true, handOver: vault.handOverBot }), 2_000).unref();
 // `routines` is assigned at boot, so it is read per request.
 serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
@@ -15084,7 +15085,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         const reply: NonNullable<HandoffOptions["reply"]> = call.reply === "none" ? "none" : EXTERNAL ? "poll" : "resume";
         const returns = reply === "none" ? "nothing comes back from it" : reply === "poll" ? "read its result with assignment_status" : "its end wakes you";
         const inRoom = targets.filter(target => target.groupId).length, lanes = inRoom > 0 && roomJobs.useLanes(destination!, roomThreadId!, inRoom, mode);
-        const receipts: PeerDeliveryReceipt[] = [], waitingThreads = new Set<string>();
+        const receipts: PeerDeliveryReceipt[] = [], waitingThreads = new Set<string>(), startable: number[] = [];
         for (let hop = coordinator.node(internalCapability.roomHandoffId ?? generation); hop; hop = hop.parentId ? coordinator.node(hop.parentId) : undefined) waitingThreads.add(hop.threadId);
         const refused: string[] = [];
         for (const target of targets) {
@@ -15103,8 +15104,8 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
               const node = coordinator.enqueue(address, generation, internalCapability.roomHandoffId, { botId: away.id, threadId: opened.threadId }, call.message, {
                 mode, reply, thread: fresh ? "new" : "standing", approvalGranted, rework: call.rework, ...(call.doneWhen ? { doneWhen: call.doneWhen } : {}),
               });
-              receipts.push(peerDeliveryReceipt({ botId: away.id, botName: away.name, outcome: "queued", requestId: node.id, threadId: node.threadId,
-                detail: `sent to "${opened.title}" on ${away.device}; it runs there as ${away.name}, after anything still running in that thread, and ${returns}` }));
+              receipts.push(peerDeliveryReceipt({ botId: away.id, botName: away.name, outcome: opened.thread === "idle" ? "started" : "queued", requestId: node.id, threadId: node.threadId,
+                detail: `sent to "${opened.title}" on ${away.device}; ${awayStart(away.name, opened.thread)}, and ${returns}` }));
               if (!EXTERNAL) delegatedThisTurn(node.id);
               if (fresh && !EXTERNAL) internalCapability.openedThreads += 1;
               store.appendMessage(address.threadId, sentRow({ sender: internalSender, recipient: away, threadId: node.threadId, via: "direct", language: threadLanguage(address.threadId),
@@ -15153,6 +15154,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
             }
             createdThread = undefined;
             const title = via === "room" ? undefined : store.taskByThread(node.botId, node.threadId)?.title;
+            if (!lane && title) startable.push(receipts.length);
             receipts.push(peerDeliveryReceipt({
               botId: node.botId,
               botName: recipient.name,
@@ -15160,7 +15162,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
               detail: lane
                 ? `runs in its own thread "${lane.title}", in parallel with the other room jobs; its result posts in this room and ${returns}`
                 : title
-                  ? `${outsideRoomNote(addressedRoom, via)}sent to "${title}"${worktree ? ` in a new git worktree at ${worktree.cwd} on branch ${worktree.branch}, from commit ${worktree.commit}` : ""}; it runs after anything still running there`
+                  ? `${outsideRoomNote(addressedRoom, via)}sent to "${title}"${worktree ? ` in a new git worktree at ${worktree.cwd} on branch ${worktree.branch}, from commit ${worktree.commit}` : ""}`
                   : "handed to the coordinator; the teammate's turn has not started yet",
               requestId: node.id,
               ...(via === "room" ? {} : { threadId: node.threadId }),
@@ -15178,6 +15180,8 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
             receipts.push(peerDeliveryReceipt({ botId: target.botId, ...(current && !current.hidden ? { botName: current.name } : {}), outcome: "failed", detail: said }));
           }
         }
+        if (startable.length) coordinator.tick();
+        for (const at of startable) receipts[at] = startedOrWaiting(receipts[at]!, coordinator.node(receipts[at]!.requestId!), queuedStatus);
         const sent = refused.length < receipts.length;
         const lead = destination && sent ? roomJobs.describeRoomJobs(destination, roomThreadId!, receipts,
           { senderId: internalSender.id, returns, lanes, awaited: reply !== "none" }) : "";

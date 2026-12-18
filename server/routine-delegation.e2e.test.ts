@@ -62,10 +62,10 @@ describe("routine delegation through the isolated harness", () => {
     await expect.poll(async () => (await runState(run.id))?.status, { timeout: 15_000 }).toBe("running");
     return await runState(run.id);
   };
-  const delegate = async (threadId: string) => {
+  const delegate = async (threadId: string, outcome: "queued" | "started" = "started") => {
     const result = await api("POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "Produce the fixture report." }, await token(threadId));
     expect(result.receipts).toHaveLength(1);
-    expect(result.receipts[0]).toMatchObject({ botId: peer.id, outcome: "queued", requestId: expect.any(String) });
+    expect(result.receipts[0]).toMatchObject({ botId: peer.id, outcome, requestId: expect.any(String) });
     expect(result.message).toBe("Sent.");
     expect(result.next).toContain("Completion wakes this conversation.");
     return result;
@@ -111,7 +111,7 @@ describe("routine delegation through the isolated harness", () => {
     expect((await dump(run.threadId)).systemPrompt).toContain("Execute this routine now. These instructions already run on a schedule");
     expect((await dump(run.threadId)).systemPrompt).toContain("use coordinate_bots for required handoffs");
     expect((await dump(run.threadId)).systemPrompt).toContain("after an accepted hand-off, end this turn for automatic resumption");
-    const { receipts } = await delegate(run.threadId);
+    const { receipts } = await delegate(run.threadId, "queued");
     finish(run.threadId);
     await expect.poll(async () => (await runState(run.id))?.status, { timeout: 15_000 }).toBe("waiting");
     expect((await runState(run.id)).attention).toContain("handed on");
@@ -255,7 +255,7 @@ describe("routine delegation through the isolated harness", () => {
     await control(["send", "--bot", peer.id, "--text", "An existing task occupies the peer."]);
     await dump(peerThread);
     const run = await start();
-    const { receipts } = await delegate(run.threadId);
+    const { receipts } = await delegate(run.threadId, "queued");
     const work = await awaitPeerWork(run.threadId);
     expect(work).toMatchObject({ id: receipts[0].requestId, status: "queued" });
     // A workspace Anthropic key reaches the fixture's Claude engine, so the save rebuilds it without a credential probe.

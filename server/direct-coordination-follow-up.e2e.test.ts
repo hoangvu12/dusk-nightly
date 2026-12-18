@@ -46,7 +46,7 @@ it("sends every follow-up from the same conversation to the recipient's one chat
   for (const brief of briefs) expect(leadTurns.every((turn: any) => !turn.system.includes(brief))).toBe(true);
   const receipts = sendReceipts(f, f.chief.id);
   expect(receipts.map((receipt: any) => receipt.threadId)).toEqual([first.threadId, first.threadId, first.threadId]);
-  for (const receipt of receipts) expect(receipt.detail).toMatch(/^sent to ".+"; it runs after anything still running there$/);
+  for (const receipt of receipts) expect(receipt).toMatchObject({ outcome: "started", detail: expect.stringMatching(/^sent to ".+"; Engineering lead started it now$/) });
   const chips = (await f.messages(f.chief.activeTaskId)).filter((message: any) => message.threadRef?.threadId === first.threadId);
   expect(chips.filter((message: any) => message.tool?.name === "Sent to Engineering lead")).toHaveLength(3);
   expect((await leadTasks()).find((task: any) => task.threadId === f.lead.activeTaskId)).not.toHaveProperty("closedBy");
@@ -140,6 +140,7 @@ it("runs a teammate's work in the recipient's one chat once the person's own tur
     writeFileSync(gate, "go");
     await expect.poll(() => f.nodes().find((n: any) => n.parentId)?.status, { timeout: 15_000 }).toBe("completed");
     expect((await f.wait()).status).toBe("settled");
+    expect(sendReceipts(f, f.chief.id)).toMatchObject([{ outcome: "queued", detail: expect.stringMatching(/^sent to ".+"; waiting for an earlier turn in that thread to finish$/) }]);
     const lead = (await f.api("/api/bots")).bots.find((b: any) => b.id === f.lead.id);
     expect(lead.tasks).toHaveLength(1);
     const said = (await f.messages(f.lead.activeTaskId)).map((m: any) => m.text);

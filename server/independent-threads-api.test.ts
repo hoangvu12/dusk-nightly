@@ -137,7 +137,7 @@ describe("independent bot tasks through the isolated control surface", () => {
       botId: peer.id,
       botName: "Mailbox Peer",
       outcome: "queued",
-      detail: "sent to \"Review notes\"; it runs after anything still running there",
+      detail: expect.stringMatching(/^sent to "Review notes"; waiting for a free slot: that teammate is waiting on the person's approval in its thread ".+"; tell the person to open it$/),
       requestId: expect.any(String),
       threadId: expect.any(String),
     }]);
@@ -275,7 +275,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     const token = agentsEnv((await dump(models[0])).mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
     const delegated = await internal(token, "POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "RELEASE_CHECKS: run the release checks." });
     expect(delegated.status).toBe(200);
-    expect(delegated.body.receipts).toEqual([expect.objectContaining({ botId: peer.id, outcome: "queued", requestId: expect.any(String) })]);
+    expect(delegated.body.receipts).toEqual([expect.objectContaining({ botId: peer.id, outcome: "started", detail: expect.stringMatching(/; Delegated Peer started it now$/), requestId: expect.any(String) })]);
     const requestId = delegated.body.receipts[0].requestId as string;
     const handoff = () => readHandoffs(session.info.dataDir).find((node) => node.id === requestId);
     expect(handoff()).toMatchObject({ botId: peer.id, mode: "work", reply: "resume" });

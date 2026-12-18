@@ -192,7 +192,7 @@ posixOnly("who may answer a card on a shared workspace", () => {
     });
     const openedBody = await opened.json() as { receipts: Array<{ threadId: string; outcome: string }> };
     expect(opened.status, JSON.stringify(openedBody)).toBe(200);
-    expect(openedBody.receipts[0]).toMatchObject({ outcome: "queued", threadId: expect.any(String) });
+    expect(openedBody.receipts[0]).toMatchObject({ outcome: "started", threadId: expect.any(String) });
     const helperThreadId = openedBody.receipts[0]!.threadId;
     expect((await api("POST", `/api/threads/${opener.threadId}/respond`, { requestId: source, behavior: "allow" }, ADA)).status).toBe(200);
     const delegated = await openCard(helperThreadId);

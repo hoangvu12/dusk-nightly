@@ -1,5 +1,8 @@
+import type { HandoffView } from "../coordinator.ts";
+import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "../peer-delivery.ts";
 import { serverLine } from "../server-lines.ts";
 import type { Message } from "../store.ts";
+import type { RemoteThread } from "../teammates/teammates.ts";
 
 type Who = { id: string; name: string; color: string };
 
@@ -14,6 +17,19 @@ const roomWords = (room: AddressedRoom) => room.here ? "this room" : room.name;
 
 export function outsideRoomNote(room: AddressedRoom | undefined, via: SentVia): string {
   return room && via === "direct" ? `it isn't in ${roomWords(room)}, so it got this directly: ` : "";
+}
+
+export function startedOrWaiting(receipt: PeerDeliveryReceipt, node: HandoffView | undefined, waiting: (node: HandoffView) => string): PeerDeliveryReceipt {
+  if (node?.status === "running") return peerDeliveryReceipt({ ...receipt, outcome: "started", detail: `${receipt.detail}; ${receipt.botName ?? "the teammate"} started it now` });
+  if (node?.status === "queued") return peerDeliveryReceipt({ ...receipt, detail: `${receipt.detail}; ${waiting(node)}` });
+  return receipt;
+}
+
+export function awayStart(name: string, thread: RemoteThread | undefined): string {
+  if (thread === "idle") return `${name} starts it there now`;
+  if (thread === "busy") return `it runs there as ${name} after the work still going in that thread`;
+  if (thread === "full") return `it runs there as ${name} once ${name} is free of its other work there`;
+  return `it runs there as ${name}`;
 }
 
 /** A brief as the opened exchange shows it: its own lines, capped like a teammate's reply. */

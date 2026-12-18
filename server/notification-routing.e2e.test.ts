@@ -413,7 +413,7 @@ describe("bot-to-bot coordination is recorded, not announced", () => {
         await capability(asker.id, asker.threadId),
       );
       expect(asked.status, JSON.stringify(asked.body)).toBe(200);
-      expect(asked.body.receipts[0]).toMatchObject({ botId: peer.id, outcome: "queued" });
+      expect(asked.body.receipts[0]).toMatchObject({ botId: peer.id, outcome: "started" });
       const consult = await consultation(asked.body.receipts[0].requestId);
       expect(consult.threadId).toBe(peer.threadId);
       await expect.poll(() => handoffs().find((node) => node.id === consult.id)?.status, { timeout: 20_000 }).toBe("completed");
@@ -451,7 +451,7 @@ describe("bot-to-bot coordination is recorded, not announced", () => {
         await capability(asker.id, asker.threadId),
       );
       expect(asked.status, JSON.stringify(asked.body)).toBe(200);
-      expect(asked.body.receipts[0]).toMatchObject({ botId: peer.id, outcome: "queued" });
+      expect(asked.body.receipts[0]).toMatchObject({ botId: peer.id, outcome: "started" });
       const consult = await consultation(asked.body.receipts[0].requestId);
       expect(consult.threadId).toBe(peer.threadId);
       await expect.poll(() => handoffs().find((node) => node.id === consult.id)?.status, { timeout: 20_000 }).toBe("failed");

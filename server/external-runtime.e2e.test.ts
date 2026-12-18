@@ -128,7 +128,7 @@ describe("a bot's external runtime", () => {
       const delegated = await asRuntime("POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "Peer, take this one" });
       expect(delegated.status, JSON.stringify(delegated.body)).toBe(200);
       expect(delegated.body.receipts).toHaveLength(1);
-      expect(delegated.body.receipts[0]).toMatchObject({ botId: peer.id, outcome: "queued", requestId: expect.any(String) });
+      expect(delegated.body.receipts[0]).toMatchObject({ botId: peer.id, outcome: "started", requestId: expect.any(String) });
       expect(delegated.body.rootId).toEqual(expect.any(String));
       expect(String(delegated.body.message)).toContain("assignment_status");
       expect(delegated.body.deprecation).toBeUndefined();
