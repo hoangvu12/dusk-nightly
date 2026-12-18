@@ -423,7 +423,7 @@ describe("custom auth configs made in the Composio dashboard", () => {
 
 describe("dusk bot's managed connected apps", () => {
   const managed = {} as AppConfig;
-  const plainLine = "xero needs your own OAuth app. Add your Composio project key in Settings → API keys; dusk bot then "
+  const plainLine = "xero needs your own OAuth app. Add your Composio project key in Settings → Models → API keys; dusk bot then "
     + "uses your xero auth config from that project. Connect again.";
 
   it("answers a toolkit that needs the person's own OAuth app with one plain line instead of Composio's error", async () => {
@@ -442,7 +442,7 @@ describe("dusk bot's managed connected apps", () => {
     expect(calls.slice(before)).toEqual([]);
 
     const reply = await callTool(managed, "XERO_LIST_INVOICES");
-    expect(reply.result.content[1]!.text).toContain("dusk bot's built-in connected apps cannot use. Tell the person: add their own Composio project key in Settings → API keys");
+    expect(reply.result.content[1]!.text).toContain("dusk bot's built-in connected apps cannot use. Tell the person: add their own Composio project key in Settings → Models → API keys");
     expect(reply.result.content[1]!.text).toContain("dusk bot then picks that auth config up on its own");
     expect(calls.slice(before).some((call) => call.path.startsWith("/api/"))).toBe(false);
   });

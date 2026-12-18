@@ -24,7 +24,7 @@ export const AUTH_CONFIG_ID = /^ac_[A-Za-z0-9_-]{4,64}$/;
  * app. That config lives in their own Composio project, which the official broker's project cannot use.
  */
 export function managedCustomAuthReason(slug: string): string {
-  return `${slug} needs your own OAuth app. Add your Composio project key in Settings → API keys; dusk bot then uses your ${slug} auth config from that project. Connect again.`;
+  return `${slug} needs your own OAuth app. Add your Composio project key in Settings → Models → API keys; dusk bot then uses your ${slug} auth config from that project. Connect again.`;
 }
 
 /** The auth configs page of the person's own Composio project, where Create Auth Config sets up a toolkit Composio has no

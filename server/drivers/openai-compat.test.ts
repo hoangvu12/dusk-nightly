@@ -276,16 +276,16 @@ describe("OpenAICompatDriver", () => {
     await inst.dispose();
   });
 
-  it("sends setup to Settings → API keys instead of a terminal", async () => {
+  it("sends setup to Settings → Models → API keys instead of a terminal", async () => {
     expect(OpenAICompatDriver.install?.command).toBeUndefined();
     expect(OpenAICompatDriver.install?.settings).toBe("connections");
-    expect(OpenAICompatDriver.install?.signInCommand).toContain("Settings → API keys");
+    expect(OpenAICompatDriver.install?.signInCommand).toContain("Settings → Models → API keys");
     const inst = await OpenAICompatDriver.create({
       instanceId: "test-setup", displayName: "Router", enabled: true,
       config: { url: "https://openrouter.ai/api/v1", apiKeyEnv: "OPENAI_COMPAT_API_KEY" }, environment: {},
     });
     const snap = await inst.snapshot();
-    expect(snap).toMatchObject({ state: "unavailable", reason: expect.stringContaining("Settings → API keys") });
+    expect(snap).toMatchObject({ state: "unavailable", reason: expect.stringContaining("Settings → Models → API keys") });
     expect(JSON.stringify(snap)).not.toContain("config.json");
     await inst.dispose();
   });

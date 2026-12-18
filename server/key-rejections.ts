@@ -1,7 +1,7 @@
 // The key itself is never kept, only a hash of it beside the provider's base URL.
 import { createHash } from "node:crypto";
 
-export const KEY_REJECTED_REASON = "The provider rejected this key. Change it in Settings → API keys.";
+export const KEY_REJECTED_REASON = "The provider rejected this key. Change it in Settings → Models → API keys.";
 
 /** A refusal holds the key this long: a 401 from one route of a gateway or a provider's bad minute must not leave an AI
  * signed out for good (its turns were refused at the start, so nothing could prove the key works again). */

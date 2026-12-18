@@ -53,7 +53,7 @@ export function connectedAppsForSetup(input: {
 }
 
 const NO_APP = "so you cannot connect an app such as Gmail yourself. If the job needs one,";
-const KEY_PLACE = "Composio project key in Settings → API keys, under Self-host connected apps";
+const KEY_PLACE = "Composio project key in Settings → Models → API keys, under Apps and tools";
 
 function connectedAppsClause(apps: SetupConnectedApps): string {
   switch (apps.state) {

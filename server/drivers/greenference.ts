@@ -57,7 +57,7 @@ export const GreenferenceDriver: ProviderDriver<GreenferenceConfig> = {
   install: {
     docsUrl: "https://greenference.com/docs",
     settings: "connections",
-    signInCommand: "Save a Greenference API key in Settings → API keys, or set GREENFERENCE_API_KEY on the server.",
+    signInCommand: "Save a Greenference API key in Settings → Models → API keys, or set GREENFERENCE_API_KEY on the server.",
   },
   decodeConfig,
   defaultConfig: () => decodeConfig({}),
@@ -108,8 +108,8 @@ export const GreenferenceDriver: ProviderDriver<GreenferenceConfig> = {
       nudgeAnnouncedAction: true,
       requestBody: (model, messages, stream) => ({ model, messages, stream }),
       httpErrorLabel: "Greenference",
-      missingKeyError: "Save a Greenference API key in Settings → API keys, or set GREENFERENCE_API_KEY.",
-      unavailableReason: "No Greenference API key: open Settings → API keys.",
+      missingKeyError: "Save a Greenference API key in Settings → Models → API keys, or set GREENFERENCE_API_KEY.",
+      unavailableReason: "No Greenference API key: open Settings → Models → API keys.",
       timeoutMs: 180_000, billing: "metered", includeUsageInCompleted: true,
       nativeLog: {
         source: "greenference.chat.completions",

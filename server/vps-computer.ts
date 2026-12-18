@@ -160,8 +160,8 @@ export function vpsStartsForTurn(input: { wants: "cloud" | "vm" | "local" | "off
 }
 
 export function vpsUnavailableHint(input: { automationSource?: string; autoStartVps?: boolean; reachable?: boolean }): string {
-  if (input.automationSource) return "This scheduled run tried to start the VPS computer and could not reach it. Check the VPS connection in Settings → API keys.";
-  if (input.autoStartVps || input.reachable === false) return "Check the VPS connection in Settings → API keys.";
+  if (input.automationSource) return "This scheduled run tried to start the VPS computer and could not reach it. Check the VPS connection in Settings → Models → API keys.";
+  if (input.autoStartVps || input.reachable === false) return "Check the VPS connection in Settings → Models → API keys.";
   return input.reachable ? "Wake it from this bot's Computer tab to use it." : "";
 }
 
@@ -295,7 +295,7 @@ function emptyStatus(botId: string, alias: string | null, desktop = preferredVps
     desktop_error: null,
     ready: false,
     problem: isThisServerVps(alias) ? "Docker is not running on this server"
-      : alias ? "Docker over SSH is not reachable" : "Configure a VPS SSH alias in Settings → API keys",
+      : alias ? "Docker over SSH is not reachable" : "Configure a VPS SSH alias in Settings → Models → API keys",
     image_ref: desktop === "cua" ? VPS_IMAGE : BOT_DESKTOP_IMAGE,
     base_image_ref: BASE_IMAGE,
     driver_version: CUA_DRIVER_VERSION,
@@ -359,7 +359,7 @@ function hasNoPublishedPorts(config: {
 }
 
 function statusProblem(status: VpsComputerStatus): string | null {
-  if (!status.configured) return "Configure a VPS SSH alias in Settings → API keys";
+  if (!status.configured) return "Configure a VPS SSH alias in Settings → Models → API keys";
   if (!status.daemonUp) return "Docker over SSH could not reach the VPS; check the SSH alias and Docker on the VPS";
   if (status.outdated && !status.runsOlderVersion) return "This computer is on an older version and updates itself before its next use";
   if (!status.image && !status.runsOlderVersion) {
@@ -903,7 +903,7 @@ export async function removeManagedVpsComputer(
   cfg = snapshotVpsConfig(cfg);
   const alias = vpsSshAlias(cfg);
   if (!alias) {
-    throw Object.assign(new Error("VPS is not configured: add an SSH config alias in Settings → API keys"), { status: 409 });
+    throw Object.assign(new Error("VPS is not configured: add an SSH config alias in Settings → Models → API keys"), { status: 409 });
   }
   if (!MANAGED_VPS_CONTAINER_NAME.test(containerName)) {
     throw Object.assign(new Error("invalid managed VPS computer name"), { status: 400 });
@@ -970,7 +970,7 @@ export async function vpsComputerAction(
 ): Promise<VpsComputerStatus> {
   cfg = snapshotVpsConfig(cfg);
   const alias = vpsSshAlias(cfg);
-  if (!alias) throw Object.assign(new Error("VPS is not configured: add an SSH config alias in Settings → API keys"), { status: 409 }); const preparing = action === "provision" || action === "start" ? prepareHostForDesktop(alias) : null; if (preparing) await preparing;
+  if (!alias) throw Object.assign(new Error("VPS is not configured: add an SSH config alias in Settings → Models → API keys"), { status: 409 }); const preparing = action === "provision" || action === "start" ? prepareHostForDesktop(alias) : null; if (preparing) await preparing;
   const key = `${alias}:${vpsContainerName(botId)}`;
   const pending = action === "provision" ? pendingProvisions.get(key) : undefined;
   if (pending) return pending;

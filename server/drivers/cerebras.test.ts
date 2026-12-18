@@ -32,8 +32,8 @@ describe("Cerebras provider", () => {
     const instance = await CerebrasDriver.create({ instanceId: "empty", displayName: "Cerebras", enabled: true,
       config: CerebrasDriver.defaultConfig(), environment: {} });
     expect(await instance.snapshot()).toMatchObject({ state: "unavailable", reason: expect.stringContaining("Cerebras API key") });
-    expect((await instance.snapshot()).reason).toContain("Settings → API keys");
-    expect(CerebrasDriver.install?.signInCommand).toContain("Settings → API keys");
+    expect((await instance.snapshot()).reason).toContain("Settings → Models → API keys");
+    expect(CerebrasDriver.install?.signInCommand).toContain("Settings → Models → API keys");
     expect(fetcher).not.toHaveBeenCalled();
     await instance.dispose();
   });

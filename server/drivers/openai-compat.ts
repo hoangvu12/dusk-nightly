@@ -237,7 +237,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
   install: {
     docsUrl: "https://openrouter.ai/keys",
     settings: "connections",
-    signInCommand: "Save an OpenAI-compatible API key in Settings → API keys, or set OPENAI_COMPAT_API_KEY on the server.",
+    signInCommand: "Save an OpenAI-compatible API key in Settings → Models → API keys, or set OPENAI_COMPAT_API_KEY on the server.",
   },
   decodeConfig,
   defaultConfig: () => decodeConfig({}),
@@ -254,7 +254,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       (ownKeyVariable ? undefined : process.env[DEFAULT_KEY_ENV]) ??
       "";
     const missingKey = !ownKeyVariable || OWN_KEY_ENVS.has(config.apiKeyEnv)
-      ? "No API key: open Settings → API keys."
+      ? "No API key: open Settings → Models → API keys."
       : `no API key: set ${config.apiKeyEnv} or add it to the instance config`;
     const seeded = config.catalog === "openai" ? OPENAI_MODELS : seedFor(config.url);
     let listed: string[] | null = null;
