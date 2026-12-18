@@ -9,6 +9,10 @@ const LIST_DEVICES_TOOL = "list_devices";
 
 export const DEVICE_TOOL_NAMES: ReadonlySet<string> = new Set([RUN_COMMAND_TOOL, LIST_DEVICES_TOOL]);
 
+export const DEVICE_INSTRUCTIONS =
+  `${RUN_COMMAND_TOOL} runs a shell command on any of the person's online Devices (their computers running dusk bot) as your own shell does here, and ${LIST_DEVICES_TOOL} names them. ` +
+  "A Device the person names is reached this way, not over SSH.";
+
 export async function callDeviceTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   if (name === LIST_DEVICES_TOOL) {
     const { ok, body } = await context.client.apiResponse("/api/internal/devices");

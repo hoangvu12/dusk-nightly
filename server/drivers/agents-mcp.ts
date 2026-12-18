@@ -6,6 +6,7 @@ import { BRIDGE_HOT_TOOL_NAMES, TOOL_BRIDGE_ENV, createToolBridge } from "./agen
 import { AGENTS_DEFER_ENV } from "./agents-mcp-env.ts";
 import { availableTools, catalogProfileFromEnv } from "./agents-catalog.ts";
 import { callTool, capResult, toolCallContextFromEnv } from "./agents-call.ts";
+import { DEVICE_INSTRUCTIONS } from "./agents-device-tools.ts";
 import { sendToolReceipt } from "./agents-timing.ts";
 import type { Json } from "./agents-client.ts";
 import { fitToolListResult } from "../mcp-tool-schema.ts";
@@ -47,6 +48,7 @@ export function agentsMcp(env: NodeJS.ProcessEnv, stop?: AbortSignal): (msg: Jso
           protocolVersion: (params.protocolVersion as string) ?? "2024-11-05",
           capabilities: { tools: {} },
           serverInfo: { name: "duskbot-agents", version: "0.1.0" },
+          ...(catalogProfileFromEnv(env).devices ? { instructions: DEVICE_INSTRUCTIONS } : {}),
         });
       case "notifications/initialized":
       case "notifications/cancelled":

@@ -28,6 +28,15 @@ describe("the agents server's settings", () => {
     expect(meta(deferred.find((tool) => tool.name === "cancel_wait")!), "cancelling a wait loads through tool search").toBe(false);
   });
 
+  it("tells an engine at the handshake that run_command reaches the person's other Devices, only when they have some", async () => {
+    const env = { DUSK_BOT_ID: "b", DUSK_THREAD_ID: "t" };
+    const handshake = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "client", version: "1" } } };
+    const instructions = async (extra: Record<string, string>) =>
+      ((await agentsMcp({ ...env, ...extra })(handshake)) as { result: { instructions?: string } }).result.instructions;
+    expect(await instructions({ DUSK_DEVICES: "1" })).toMatch(/\brun_command\b.*\bDevices\b/);
+    expect(await instructions({})).toBeUndefined();
+  });
+
   it("marks listed tools always-loaded when running under the Antigravity schema profile", async () => {
     const baseEnv = { DUSK_BOT_ID: "b", DUSK_THREAD_ID: "t", DUSK_MEMORY_ENABLED: "1" };
     const plain = await agentsMcp(baseEnv)({ jsonrpc: "2.0", id: 1, method: "tools/list" }) as { result: { tools: Array<{ name: string; _meta?: Record<string, unknown> }> } };
