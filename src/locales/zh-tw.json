@@ -307,8 +307,6 @@
   "server.teammates.queuedBehind.review": "在「{title}」中排在你的審閱之後，等待 @{bot}",
   "server.teammates.recalled.one": "{bot} 從與你的私人聊天中調出了 {count} 則訊息",
   "server.teammates.recalled.many": "{bot} 從與你的私人聊天中調出了 {count} 則訊息",
-  "server.teammates.briefCovers.one": "{bot} 的近期工作摘要涵蓋與你的 {count} 個私人聊天",
-  "server.teammates.briefCovers.many": "{bot} 的近期工作摘要涵蓋與你的 {count} 個私人聊天",
   "server.teammates.closedBy": "由 @{bot} 關閉",
   "server.teammates.sendFailed": "傳送失敗：{detail}",
   "server.teammates.resultWithheld": "結果已暫扣：{problem}",

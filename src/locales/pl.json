@@ -281,8 +281,6 @@
   "server.teammates.queuedBehind.review": "W kolejce dla @{bot} po twoim przeglądzie w „{title}”",
   "server.teammates.recalled.one": "{bot} przywołał {count} wiadomość z prywatnej rozmowy z tobą",
   "server.teammates.recalled.many": "{bot} przywołał wiadomości z prywatnej rozmowy z tobą: {count}",
-  "server.teammates.briefCovers.one": "Podsumowanie ostatniej pracy bota {bot} obejmuje {count} prywatną rozmowę z tobą",
-  "server.teammates.briefCovers.many": "Podsumowanie ostatniej pracy bota {bot} obejmuje prywatne rozmowy z tobą: {count}",
   "server.teammates.closedBy": "Zamknięte przez @{bot}",
   "server.teammates.sendFailed": "Wysyłanie nie powiodło się: {detail}",
   "server.teammates.resultWithheld": "Wynik wstrzymany: {problem}",

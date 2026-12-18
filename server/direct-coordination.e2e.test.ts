@@ -93,7 +93,6 @@ it("lets a bot ask a bot in another sidebar section directly, with nothing set u
   expect((await f.cli("wait", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--timeout", "30")).status).toBe("settled");
   const asked = f.evidence().find((turn: any) => turn.botId === f.lead.id);
   expect(asked.system).toContain("You can reach every other bot on this team");
-  expect(asked.system).toContain("Clive, General assistant [Chief of Staff]");
   expect(asked.system).not.toMatch(/department/i);
   const response = asked.evidence.find((entry: any) => entry.step).response;
   expect(response.result.isError).toBeFalsy();
@@ -109,7 +108,7 @@ it.each([false, true])("starts independent work immediately and frees the Chief 
   const childGate = join(f.session.info.dataDir, "child-ready");
   f.plan[f.chief.id].gateFile = sourceGate;
   f.plan[f.chief.id].fail = fail;
-  f.plan[f.lead.id] = { gateFile: childGate, reply: "CSV export implemented and checked", expectContextIncludes: ["[LIVE TEAMMATES]", `[id: ${f.specialist.id}]`] };
+  f.plan[f.lead.id] = { gateFile: childGate, reply: "CSV export implemented and checked" };
   await f.start();
   await expect.poll(() => f.nodes().find((n: any) => n.botId === f.lead.id)?.status, { timeout: 15_000 }).toBe("running");
   expect(f.nodes().find((n: any) => n.botId === f.chief.id).status).toBe("source");

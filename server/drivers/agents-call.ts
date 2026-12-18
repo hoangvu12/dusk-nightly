@@ -12,6 +12,7 @@ import { CREDENTIAL_TARGETS, isCredentialTargetId, LOGIN_CREDENTIAL } from "../.
 import { EMAIL_CREDENTIAL } from "../../shared/email.ts";
 import { requestCustomSecret, requestEmailCard, requestLoginCard, useSecret } from "./agents-call-credentials.ts";
 
+import { isoSecond } from "../../shared/device-link.ts";
 import { peerName } from "../peer-roster.ts";
 import { callCardTool, CARD_TOOL_NAMES } from "./agents-call-cards.ts";
 import { callTriggerTool, TRIGGER_TOOL_NAMES } from "./agents-call-triggers.ts";
@@ -123,7 +124,8 @@ function assignmentLine(a: Json): string {
   const status = String(a.status ?? "unknown");
   const outcome = typeof a.outcome === "string" && a.outcome && a.outcome !== "done" && a.outcome !== status ? ` (${a.outcome})` : "";
   const detail = typeof a.outcomeDetail === "string" && a.outcomeDetail.trim() ? `: ${a.outcomeDetail.trim()}`
-    : typeof a.waiting === "string" && a.waiting ? `: ${a.waiting}` : "";
+    : typeof a.waiting === "string" && a.waiting ? `: ${a.waiting}`
+    : typeof a.asksThePerson === "string" ? `: asks the person ${JSON.stringify(a.asksThePerson)} in its thread` : "";
   const words = typeof a.unreachable === "string" ? `unreachable: ${a.unreachable}`
     : status === "needs_input" && a.asksYou === true ? "waiting on your answer to its question" : STATUS_WORDS[status] ?? status;
   return `${id} → ${who}: ${words}${outcome}${detail}${timing(a)}`;
@@ -420,7 +422,9 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       const state = threadState(thread);
       const unread = thread.unread === true ? ", unread for the person" : "";
       const handoff = typeof thread.delegationId === "string" && thread.delegationId ? ` [delegation id: ${thread.delegationId}]` : "";
-      const waiting = typeof thread.waiting === "string" && thread.waiting ? `: ${thread.waiting}` : "";
+      const asked = jsonRecord(thread.asksThePerson) ? thread.asksThePerson : undefined;
+      const waiting = typeof thread.waiting === "string" && thread.waiting ? `: ${thread.waiting}`
+        : asked ? `: asks the person ${JSON.stringify(asked.question)}, since ${isoSecond(Number(asked.since))}` : "";
       return `- #${String(thread.title)} (${where}, ${state}${waiting}${unread}) [thread id: ${String(thread.threadId)}]${handoff}`;
     });
     return { text: `Threads, newest first:\n${lines.join("\n")}${elsewhere}` };

@@ -137,7 +137,6 @@ describe("buildSystemPrompt", () => {
       { id: "recall", label: "Recall", text: " Search past sessions." },
       { id: "memory", label: "Memory", text: " Your memory: likes tea." },
       { id: "mentions", label: "Mentions", text: mentionPrompt([{ id: "b2", name: "Fig" }]) },
-      { id: "recent", label: "Recent work", text: " Your recent work: today 20:48 you said: \"done\"." },
     ]);
 
     expect(built.text).toContain("You are Kiwi.");
@@ -150,7 +149,6 @@ describe("buildSystemPrompt", () => {
     expect(REPLY_HABITS_PROMPT).toContain("in the language of their latest message, never the app's language or your own earlier lines, including a short note between steps and a message you pass on for them");
     expect(built.volatile).not.toContain("likes tea");
     expect(built.volatile).toContain("@Fig");
-    expect(built.volatile).toContain("today 20:48");
     expect(built.volatile).not.toContain("Search past sessions");
   });
 

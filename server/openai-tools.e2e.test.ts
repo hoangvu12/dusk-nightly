@@ -32,8 +32,6 @@ type ChatRequest = {
 };
 
 // The chat drivers keep the system message to the stable half of the prompt, so the provider's cached prefix survives a memory write.
-// Team availability changes whenever a teammate starts or finishes, so it must never reach the cached system message.
-const AVAILABILITY = "Team availability";
 const ANNOUNCEMENT = "I'm working in the Cua Local VM and will launch XFCE Terminal first.";
 function delivered(request: ChatRequest) {
   const system = request.messages.find((message) => message.role === "system")?.content ?? "";
@@ -183,11 +181,6 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
       const messages = await control(["messages", "--bot", bot.id, "--task", bot.activeTaskId, "--limit", "20"]);
       const first = delivered(requests[before]!);
       expectMemoryHeld(requests[before]!, "Write the verification artifact if a structured tool is requested.");
-      if (mode === "ordinary") {
-        // the earlier modes' bots are this bot's teammates
-        expect(first.system).not.toContain(AVAILABILITY);
-        expect(first.turn).toContain(AVAILABILITY);
-      }
       expect(first.all).not.toContain("update it with your file tools");
       expect(first.all).not.toContain("File locations for this bot");
       expect(first.all).not.toContain("read its exact SKILL.md path above with your file tools");
@@ -234,7 +227,6 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
         const previewText = JSON.stringify(preview.sections);
         expect(previewText).toContain("Fixture prefers concise replies.");
         expect(previewText).not.toContain("update it with your file tools");
-        if (mode === "ordinary") expect(preview.sections.find((section: any) => section.id === "availability")?.text).toContain(AVAILABILITY);
         const { group } = await api("POST", "/api/groups", {
           name: "API memory room", memberIds: [bot.id],
           setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } },

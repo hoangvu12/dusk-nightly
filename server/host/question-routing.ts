@@ -56,6 +56,9 @@ interface Waiting {
   card?: Message;
 }
 
+export type WaitingQuestion = { botId: string; bot: string; threadId: string; thread: string; question: string; since: number };
+const WAITING_SHOWN = 10;
+
 export function createQuestionRouting(deps: QuestionRoutingDeps) {
   const { store } = deps;
 
@@ -175,15 +178,13 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     return row && !personOnly(question) ? { row, question } : undefined;
   }
 
-  /** What the Chief's turns list: the questions `teammates` (those it manages) wait on the person for, in threads the Chief
-   * did not open on them and it may read (`readable`); at most ten. */
-  function waitingForPerson(chief: BotRecord, teammates: readonly BotRecord[], readable: (threadId: string) => boolean = () => true): Array<{ bot: string; threadId: string; thread: string; question: string; since: number }> {
+  function waitingForPerson(chief: BotRecord, teammates: readonly BotRecord[], readable: (threadId: string) => boolean = () => true): WaitingQuestion[] {
     return teammates.flatMap((teammate) => store.tasks(teammate.id)
       .filter((task) => task.activity === "waiting-on-you" && task.archivedAt === undefined && task.openedBy?.botId !== chief.id && readable(task.threadId))
       .flatMap((task) => {
         const asked = forPerson(teammate.id, task.threadId);
-        return asked ? [{ bot: teammate.name, threadId: task.threadId, thread: task.title, question: asked.question, since: asked.row.at }] : [];
-      })).slice(0, 10);
+        return asked ? [{ botId: teammate.id, bot: teammate.name, threadId: task.threadId, thread: task.title, question: asked.question, since: asked.row.at }] : [];
+      })).slice(0, WAITING_SHOWN);
   }
 
   /** A Chief answers, for the person, the question card `target` waits on in `threadId`: a thread the Chief did not open on

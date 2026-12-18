@@ -24,7 +24,7 @@ export const BOT_TOOL_DEFINITIONS = [
 function row(bot: Json): string {
   const title = typeof bot.title === "string" && bot.title ? ` (${peerName(bot.title)})` : "";
   const model = typeof bot.model === "string" && bot.model ? ` · model ${bot.model}` : "";
-  return `- ${peerName(String(bot.name))}${title} [id: ${String(bot.id)}] · ${String(bot.device)} · ${String(bot.state ?? "")}${model}${bot.chiefOfStaff === true ? " · Chief of Staff" : ""}${bot.runsCommands === false ? " · no computer: can't run code" : ""}`;
+  return `- ${peerName(String(bot.name))}${title} [id: ${String(bot.id)}] · ${String(bot.device)} · ${String(bot.state ?? "")}${model}${bot.chiefOfStaff === true ? " · Chief of Staff" : ""}${bot.othersTeam === true ? " · reports to someone else" : ""}${bot.runsCommands === false ? " · no computer: can't run code" : ""}`;
 }
 
 export async function callBotTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {

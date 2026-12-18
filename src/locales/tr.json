@@ -275,8 +275,6 @@
   "server.teammates.queuedBehind.review": "“{title}” içindeki incelemenizden sonra @{bot} için sırada",
   "server.teammates.recalled.one": "{bot}, sizinle özel sohbetinden {count} mesajı hatırladı",
   "server.teammates.recalled.many": "{bot}, sizinle özel sohbetinden {count} mesajı hatırladı",
-  "server.teammates.briefCovers.one": "{bot} botunun son çalışma özeti sizinle {count} özel sohbeti kapsıyor",
-  "server.teammates.briefCovers.many": "{bot} botunun son çalışma özeti sizinle {count} özel sohbeti kapsıyor",
   "server.teammates.closedBy": "@{bot} tarafından kapatıldı",
   "server.teammates.sendFailed": "Gönderilemedi: {detail}",
   "server.teammates.resultWithheld": "Sonuç bekletildi: {problem}",

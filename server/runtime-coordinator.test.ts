@@ -12,6 +12,8 @@ import { PARENT_NOT_ACTIVE } from "./runtime/runtime.ts";
 import type { Assignment, Level, Limits } from "./runtime/types.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
+const woke = (who: string, id: string) => new RegExp(`^@${who} finished assignment ${id}\\. Read it with assignment_status "${id}"\\. sent \\S+, started \\S+, ended \\S+\\.\n\nStill open: nothing else you handed on\\.$`);
+
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -222,7 +224,7 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
     const resume = w.host.runs[1]!;
     expect(resume.node).toMatchObject({ id: "gen-1", status: "running", executions: 2 });
     expect(resume.resumed).toBe(true);
-    expect(resume.text).toBe(`@builder finished assignment ${node.id}. Read it with assignment_status "${node.id}".`);
+    expect(resume.text).toMatch(woke("builder", node.id));
     const report = w.coordinator.takeReport(node.id)!;
     expect(report).toContain(`[From @builder (bot) · report on assignment ${node.id}: done · information only]`);
     expect(report).toContain('What @builder said: "Built it on branch csv-export."');
@@ -322,7 +324,7 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
     w.coordinator.tick();
     const resume = w.host.runs.at(-1)!;
     expect(resume.node.id).toBe(builderNode.id);
-    expect(resume.text).toBe(`@tester finished assignment ${testerNode.id}. Read it with assignment_status "${testerNode.id}".`);
+    expect(resume.text).toMatch(woke("tester", testerNode.id));
   });
 
   it("a result read before its wake is delivered: the requester is not woken for it", async () => {
@@ -341,7 +343,20 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
     await flush();
     w.coordinator.tick();
     expect(w.host.runs.filter(run => run.node.id === "gen-1").map(run => run.text))
-      .toEqual([`@tester finished assignment ${tested.id}. Read it with assignment_status "${tested.id}".`]);
+      .toEqual([expect.stringMatching(woke("tester", tested.id))]);
+  });
+
+  it("wakes the requester with each ended hand-off's times and a line naming what is still open", async () => {
+    const w = world((node) => node.botId === "builder" ? { ok: true, text: "Built." } : node.botId === "tester" ? "hold" : undefined);
+    const { node: built } = send(w, chief, "gen-1", undefined, builder, "Build it");
+    const { node: tested } = send(w, chief, "gen-1", undefined, tester, "Test it");
+    w.coordinator.tick(); await flush();
+    ended(w, "gen-1");
+    w.coordinator.tick();
+    const [wake, ...more] = w.host.runs.filter(run => run.node.id === "gen-1").map(run => run.text);
+    expect(more).toEqual([]);
+    expect(wake).toMatch(new RegExp(`^@builder finished assignment ${built.id}\\. Read it with assignment_status "${built.id}"\\. sent \\S+Z, started \\S+Z, ended \\S+Z\\.\n`));
+    expect(wake!.split("\n").at(-1)).toMatch(new RegExp(`^Still open: @tester assignment ${tested.id} \\(running, sent \\S+Z, started \\S+Z\\)\\. Each wakes you when it ends\\.$`));
   });
 });
 
@@ -982,7 +997,7 @@ describe("RuntimeCoordinator: modes and openers", () => {
     const resume = w.host.runs[1]!;
     expect(resume.node.id).toBe("gen-1");
     expect(resume.resumed).toBe(true);
-    expect(resume.text).toBe(`@tester finished assignment ${node.id}. Read it with assignment_status "${node.id}".`);
+    expect(resume.text).toMatch(woke("tester", node.id));
     expect(w.coordinator.takeReport(node.id)).toContain('What @tester said: "Use the staging bucket."');
     await flush();
     expect(w.coordinator.node("gen-1")?.status).toBe("completed");
@@ -1324,7 +1339,7 @@ describe("RuntimeCoordinator: every turn a root (beginTurn, endTurn, answerRoot,
     const resume = w.host.runs[2]!;
     expect(resume).toMatchObject({ node: { id: "gen-1" }, resumed: true });
     expect(resume.composed.turn).toBe("resume");
-    expect(resume.text).toBe(`@builder finished assignment ${node.id}. Read it with assignment_status "${node.id}".`);
+    expect(resume.text).toMatch(woke("builder", node.id));
     expect(w.coordinator.takeReport(node.id)).toContain('What @builder said: "builder done"');
     expect(w.coordinator.takeReport(node.id)).not.toContain("half built");
     await flush();

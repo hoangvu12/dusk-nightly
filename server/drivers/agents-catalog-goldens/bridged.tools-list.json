@@ -51,7 +51,7 @@
     },
     {
       "name": "assignment_status",
-      "description": "How a hand-off you gave is going: one assignment (id from a coordinate_bots receipt, a wake or a list_threads row), or, with no id, everything this conversation still waits on. Don't call it on a running assignment before its end wakes you. Gives workState (working, waiting_for_children, result_available), hasPendingQuestion, and an ended one's full report; reading that marks it delivered. Never answer from earlier messages or your prompt.",
+      "description": "How a hand-off you gave is going: one assignment (id from a coordinate_bots receipt, a wake or a list_threads row), or, with no id, everything this conversation still waits on. Don't call it on a running assignment before its end wakes you. Gives workState (working, waiting_for_children, result_available), hasPendingQuestion, and an ended one's full report; reading that marks it delivered.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -89,7 +89,7 @@
     },
     {
       "name": "list_threads",
-      "description": "See your own threads and the threads you opened on teammates, newest first: each with its bot, title, state (running, waiting on the person, queued, idle, or closed), whether the person has unread there, and the delegation id if it was a handoff. Check it before reporting how your threads are going, never earlier messages or your prompt. Write a thread's title as #Title when you mention it. A Chief of Staff also sees threads teammates opened on each other.",
+      "description": "Your own threads and those you opened on teammates, newest first: bot, title, state (running, waiting on the person, queued, idle, closed), unread for the person, and a handoff's delegation id. Check it before reporting how your threads are going. Write a thread's title as #Title. A Chief of Staff also sees threads teammates opened on each other, and each question a teammate it manages waits on the person for, with since when.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

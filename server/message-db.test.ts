@@ -16,8 +16,6 @@ import { closeMessageDb,
   latestPersonLineAts,
   logNotification,
   openRescueMessages,
-  latestSaidByBot,
-  latestSaidByPerson,
   markNotificationLogRead,
   markThreadNotificationLogRead,
   readMessageText,
@@ -245,43 +243,6 @@ describe("message-db", () => {
     expect(recentMessages([], { since: 0 })).toEqual([]);
   });
 
-  it("latestSaidByBot: one line per thread, the bot's own words only, inside the window", () => {
-    const now = Date.UTC(2026, 8, 16, 12);
-    const hour = 3_600_000;
-    insertMessage("dm", msg("d1", "I started the invoice run", { role: "bot", at: now - 3 * hour }));
-    insertMessage("dm", msg("d2", "Sent the three flagged invoices.\n\nAnything else?", { role: "bot", at: now - hour }));
-    insertMessage("dm", msg("d3", "thanks", { role: "user", at: now - hour + 1 }));
-    insertMessage("room", msg("r1", "I can take the deploy", { role: "bot", at: now - 2 * hour, from: { botId: "me", name: "Me", color: "#000" } }));
-    insertMessage("room", msg("r2", "and I'll review it", { role: "bot", at: now - 30 * 60_000, from: { botId: "them", name: "Them", color: "#111" } }));
-    insertMessage("stale", msg("s1", "last week's summary", { role: "bot", at: now - 72 * hour }));
-    insertMessage("dm", { ...msg("chip", "ran tests", { at: now }), role: "bot", kind: "activity" });
-
-    const latest = latestSaidByBot(["dm", "room", "stale", "not-mine"], "me", now - 48 * hour);
-    expect(latest).toEqual([
-      { threadId: "dm", messageId: "d2", at: now - hour, head: "Sent the three flagged invoices. Anything else?" },
-      { threadId: "room", messageId: "r1", at: now - 2 * hour, head: "I can take the deploy" },
-    ]);
-    expect(latestSaidByBot(["dm", "room"], "me", now - 48 * hour, 1).map((row) => row.threadId)).toEqual(["dm"]);
-    expect(latestSaidByBot([], "me", 0)).toEqual([]);
-  });
-
-  it("latestSaidByPerson: one line per thread, the person's own typed words only, inside the window", () => {
-    const now = Date.UTC(2026, 8, 16, 12);
-    const hour = 3_600_000;
-    insertMessage("p-dm", msg("p1", "the cap is ₹42,000", { role: "user", at: now - 2 * hour }));
-    insertMessage("p-dm", msg("p2", "Noted.", { role: "bot", at: now - hour }));
-    insertMessage("p-handoff", { ...msg("p3", "Planner asks: total the invoices", { role: "user", at: now - hour }), peerAsk: { id: "x", name: "Planner" } } as never);
-    insertMessage("p-api", { ...msg("p4", "from the API", { role: "user", at: now - hour }), via: "api" } as never);
-    insertMessage("p-room", msg("p5", "Team decision: Goa", { role: "user", at: now - 3 * hour }));
-    insertMessage("p-stale", msg("p6", "old news", { role: "user", at: now - 72 * hour }));
-
-    expect(latestSaidByPerson(["p-dm", "p-handoff", "p-api", "p-room", "p-stale"], now - 48 * hour)).toEqual([
-      { threadId: "p-dm", messageId: "p1", at: now - 2 * hour, head: "the cap is ₹42,000" },
-      { threadId: "p-room", messageId: "p5", at: now - 3 * hour, head: "Team decision: Goa" },
-    ]);
-    expect(latestSaidByPerson([], 0)).toEqual([]);
-  });
-
   it("recall names the bot behind a line another bot delivered with ask_bot", () => {
     // The provenance note is longer than the snippet window, so a body match comes back without it.
     const relayed = withPeerProvenance(
@@ -487,18 +448,7 @@ describe("messages_thread_at", () => {
       .map((row) => String((row as { detail: string }).detail))
       .join("\n");
     try {
-      // Same statements as latestSaidByBot and latestMessageAts.
-      const said = planOf(
-        "SELECT thread_id, id, at, head FROM (" +
-          "SELECT m.thread_id, m.id, m.at, substr(m.text, 1, 400) AS head, " +
-          "ROW_NUMBER() OVER (PARTITION BY m.thread_id ORDER BY m.at DESC) AS rn " +
-          "FROM messages m " +
-          "WHERE m.kind = 'text' AND m.role = 'bot' AND m.text IS NOT NULL AND m.at >= ? AND m.thread_id IN (?, ?) " +
-          "AND (json_extract(m.json, '$.from.botId') IS NULL OR json_extract(m.json, '$.from.botId') = ?)" +
-          ") WHERE rn = 1 ORDER BY at DESC LIMIT ?",
-      );
       const ats = planOf("SELECT thread_id, MAX(at) AS at FROM messages WHERE thread_id IN (?, ?) GROUP BY thread_id");
-      expect(said).toContain("messages_thread_at");
       expect(ats).toContain("messages_thread_at");
     } finally {
       raw.close();

@@ -21,7 +21,6 @@ let home = "";
 let base = "";
 let stderr = "";
 let askerDump = "";
-let boundDump = "";
 
 const api = async (
   method: string,
@@ -52,14 +51,12 @@ beforeAll(async () => {
   mkdirSync(staticDir, { recursive: true });
   writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>Peer allow-list test</title>");
   askerDump = join(home, "asker-dump.json");
-  boundDump = join(home, "bound-dump.json");
   writeFileSync(join(data, "config.json"), JSON.stringify({
     features: { llmThreadTitles: false },
     instances: {
       plain: fixture("Plain fixture"),
       // The dump is the only place a test can read the real per-turn comms token and a bot's assembled system prompt.
       asker: fixture("Asker fixture", askerDump),
-      bound: fixture("Allow-listed fixture", boundDump),
       // Never finishes: a bot held mid-turn, the one moment its own shell could be the caller behind a loopback PATCH.
       stuck: {
         driver: "claudeAgent",
@@ -207,7 +204,7 @@ describe("peer allow-list", () => {
       }
     }
   }, 45_000);
-  it("gives an ordinary bot a roster, then narrows it and the comms endpoints", async () => {
+  it("gives an ordinary bot its team through the tools, never in its prompt, then narrows them", async () => {
     await hideSeededBot();
     const asker = await createBot("Ada", "asker");
     const quill = await createBot("Quill", "plain");
@@ -220,11 +217,9 @@ describe("peer allow-list", () => {
       const dump = readDump(askerDump)()!;
 
       const systemPrompt = String(dump.systemPrompt);
-      expect(systemPrompt).toContain("[TEAM ROSTER]");
-      expect(systemPrompt).toContain(`- Quill, General assistant [id: ${quill.id}]`);
-      expect(systemPrompt).toContain(`- Patch, General assistant [id: ${patch.id}]`);
-      expect(systemPrompt).not.toMatch(/\((General|Starter)\) \[id: /);
-      expect(systemPrompt).toContain("Team availability: every teammate is available.");
+      expect(systemPrompt).not.toContain(quill.id);
+      expect(systemPrompt).not.toContain(patch.id);
+      expect(systemPrompt).not.toContain("Team availability");
       expect(systemPrompt).toContain("use coordinate_bots yourself");
       expect(systemPrompt).toContain("without waiting to be told and without asking permission to consult them");
       expect(systemPrompt).toContain("honoring any approval the tool requires");
@@ -234,7 +229,6 @@ describe("peer allow-list", () => {
       expect(systemPrompt).not.toContain("use ask_bot");
       // an ordinary bot makes a bot only on its person's ask; changing teams stays a Chief's
       expect(systemPrompt).not.toContain("propose_team_setup");
-      expect(systemPrompt).toContain("[/TEAM ROSTER] Secrets: when a key, token or password is needed");
 
       const providerToken = String(agentsEnv(dump.mcpConfig?.mcpServers?.agents)?.DUSK_COMMS_TOKEN ?? "");
       expect(providerToken).toMatch(/^[a-f0-9]{48}$/);
@@ -291,28 +285,6 @@ describe("peer allow-list", () => {
       expect(allowedDelegation.body.receipts).toEqual([expect.objectContaining({ botId: quill.id, outcome: "started" })]);
     } finally {
       for (const bot of [asker, quill, patch]) {
-        await api("POST", `/api/bots/${bot.id}/interrupt`, {}).catch(() => undefined);
-        await api("DELETE", `/api/bots/${bot.id}`).catch(() => undefined);
-      }
-    }
-  }, 40_000);
-
-  it("renders only the allow-listed peers into the roster the bot is given", async () => {
-    await hideSeededBot();
-    const bound = await createBot("Dot", "bound");
-    const near = await createBot("Near", "plain");
-    const far = await createBot("Farside", "plain");
-
-    try {
-      expect((await api("PATCH", `/api/bots/${bound.id}`, { peers: [near.id] })).status).toBe(200);
-      expect((await api("POST", `/api/bots/${bound.id}/messages`, { text: "Warm up" })).status).toBe(202);
-      await expect.poll(() => readDump(boundDump)()?.systemPrompt, { timeout: 10_000 }).toBeTruthy();
-
-      const systemPrompt = String(readDump(boundDump)()!.systemPrompt);
-      expect(systemPrompt).toContain(`- Near, General assistant [id: ${near.id}]`);
-      expect(systemPrompt).not.toContain("Farside");
-    } finally {
-      for (const bot of [bound, near, far]) {
         await api("POST", `/api/bots/${bot.id}/interrupt`, {}).catch(() => undefined);
         await api("DELETE", `/api/bots/${bot.id}`).catch(() => undefined);
       }

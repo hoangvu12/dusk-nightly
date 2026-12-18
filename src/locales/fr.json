@@ -242,8 +242,6 @@
   "server.teammates.queuedBehind.review": "En file pour @{bot} derrière votre relecture dans « {title} »",
   "server.teammates.recalled.one": "{bot} a rappelé {count} message de sa conversation privée avec vous",
   "server.teammates.recalled.many": "{bot} a rappelé {count} messages de sa conversation privée avec vous",
-  "server.teammates.briefCovers.one": "Le résumé du travail récent de {bot} couvre {count} conversation privée avec vous",
-  "server.teammates.briefCovers.many": "Le résumé du travail récent de {bot} couvre {count} conversations privées avec vous",
   "server.teammates.closedBy": "Fermé par @{bot}",
   "server.teammates.sendFailed": "Échec de l'envoi : {detail}",
   "server.teammates.resultWithheld": "Résultat retenu : {problem}",

@@ -280,8 +280,6 @@
   "server.teammates.queuedBehind.review": "In coda per @{bot} dopo la tua revisione in «{title}»",
   "server.teammates.recalled.one": "{bot} ha richiamato {count} messaggio dalla sua chat privata con te",
   "server.teammates.recalled.many": "{bot} ha richiamato {count} messaggi dalla sua chat privata con te",
-  "server.teammates.briefCovers.one": "Il riepilogo del lavoro recente di {bot} copre {count} chat privata con te",
-  "server.teammates.briefCovers.many": "Il riepilogo del lavoro recente di {bot} copre {count} chat private con te",
   "server.teammates.closedBy": "Chiuso da @{bot}",
   "server.teammates.sendFailed": "Invio non riuscito: {detail}",
   "server.teammates.resultWithheld": "Risultato trattenuto: {problem}",

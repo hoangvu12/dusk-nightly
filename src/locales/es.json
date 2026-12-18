@@ -437,8 +437,6 @@
   "server.teammates.queuedBehind.review": "En cola para @{bot} detrás de tu revisión en «{title}»",
   "server.teammates.recalled.one": "{bot} recuperó {count} mensaje de su chat privado contigo",
   "server.teammates.recalled.many": "{bot} recuperó {count} mensajes de su chat privado contigo",
-  "server.teammates.briefCovers.one": "El resumen del trabajo reciente de {bot} cubre {count} chat privado contigo",
-  "server.teammates.briefCovers.many": "El resumen del trabajo reciente de {bot} cubre {count} chats privados contigo",
   "server.teammates.closedBy": "Cerrado por @{bot}",
   "server.teammates.sendFailed": "Falló el envío: {detail}",
   "server.teammates.resultWithheld": "Resultado retenido: {problem}",

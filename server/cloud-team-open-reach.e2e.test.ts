@@ -25,7 +25,7 @@ type Turn = { botId: string; turnIndex: number; system: string; prompt: unknown;
 
 let fx: CloudSendFixture, team: CloudTeamFixture;
 let olive = "", bob = "";
-let scout: Bot, quill: Bot, bolt: Bot, chief: Bot;
+let scout: Bot, bolt: Bot, chief: Bot;
 let room: { id: string; threadId: string };
 let bobsChat = "";
 
@@ -52,7 +52,7 @@ beforeAll(async () => {
   olive = (await team.pair(OLIVE)).token!;
   bob = (await team.pair(BOB)).token!;
   scout = await create({ name: "Scout", title: "Support agent", section: "Support", reportsTo: BOB.email });
-  quill = await create({ name: "Quill", title: "Support writer", section: "Support", reportsTo: BOB.email });
+  await create({ name: "Quill", title: "Support writer", section: "Support", reportsTo: BOB.email });
   bolt = await create({ name: "Bolt", title: "Developer", section: "Dev", reportsTo: OLIVE.email });
   chief = await create({ name: "Bob's Chief", reportsTo: BOB.email });
   expect((await team.as(olive, "PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true })).status).toBe(200);
@@ -71,6 +71,7 @@ beforeAll(async () => {
       { reply: NAMESAKE_REPLY },
     ] },
     [bolt.id]: { reply: ANSWER },
+    [chief.id]: { steps: [{ tool: "list_bots", arguments: {} }], reply: "Scout and Quill are yours; Bolt is reachable." },
   }));
   const opened = await team.as(bob, "POST", `/api/bots/${scout.id}/tasks`, { title: "PHP upgrade" });
   expect(opened.status, JSON.stringify(opened.body)).toBe(201);
@@ -89,9 +90,6 @@ it("lets Scout, in Bob's private chat, ask Bolt in another sidebar section and b
 
   const asked = turns().find((turn) => turn.botId === scout.id && turn.turnIndex === 0)!;
   expect(asked.system).toContain("You can reach every other bot on this team");
-  expect(asked.system).toContain(`- Bolt, Developer [id: ${bolt.id}]`);
-  expect(asked.system).toContain(`- Quill, Support writer [id: ${quill.id}]`);
-  expect(asked.system).toContain(`[Chief of Staff] [id: ${chief.id}]`);
   expect(asked.system).not.toMatch(/allowed peer|team membership/i);
   expect(`${asked.system}\n${JSON.stringify(asked.prompt)}`).toContain(`The user named these existing teammates: Bolt (${bolt.id})`);
   const handoff = asked.evidence.find((entry) => entry.step)!.response!.result!;
@@ -120,13 +118,13 @@ it("keeps Bob's Chief supervising only Bob's bots, while it can reach Bolt too",
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await expect.poll(() => turns().length, { timeout: 30_000 }).toBeGreaterThan(before);
   await expect.poll(settled, { timeout: 20_000 }).toBe(true);
-  const system = turns().filter((turn) => turn.botId === chief.id).at(-1)!.system;
-  const [, mine = "", others = ""] = system.split(/Bots that report to Bob \(your team\):|Other bots you can reach \(they report to someone else\):/);
-  expect(mine).toContain("Scout");
-  expect(mine).toContain("Quill");
-  expect(mine).not.toContain("Bolt");
-  expect(others).toContain("Bolt");
-  expect(system).toContain("Reaching a bot gives you no authority over it");
+  const turn = turns().filter((one) => one.botId === chief.id).at(-1)!;
+  const listed = turn.evidence.find((entry) => entry.step)!.response!.result!.content![0]!.text.split("\n");
+  const row = (name: string) => listed.find((line) => line.startsWith(`- ${name}`));
+  expect(row("Scout")).not.toContain("reports to someone else");
+  expect(row("Quill")).not.toContain("reports to someone else");
+  expect(row("Bolt")).toContain("reports to someone else");
+  expect(turn.system).toContain("Reaching a bot gives you no authority over it");
 }, hostTimeout(90_000));
 
 it("never carries Bob's private chat into a room, by a hand-off or a post", async () => {

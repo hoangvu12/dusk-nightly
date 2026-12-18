@@ -281,8 +281,6 @@
   "server.teammates.queuedBehind.review": "「{title}」でのあなたの確認の後に @{bot} 向けに順番待ちしています",
   "server.teammates.recalled.one": "{bot} があなたとのプライベートチャットから {count} 件のメッセージを呼び出しました",
   "server.teammates.recalled.many": "{bot} があなたとのプライベートチャットから {count} 件のメッセージを呼び出しました",
-  "server.teammates.briefCovers.one": "{bot} の最近の作業の概要は、あなたとの {count} 件のプライベートチャットを含みます",
-  "server.teammates.briefCovers.many": "{bot} の最近の作業の概要は、あなたとの {count} 件のプライベートチャットを含みます",
   "server.teammates.closedBy": "@{bot} が閉じました",
   "server.teammates.sendFailed": "送信に失敗しました：{detail}",
   "server.teammates.resultWithheld": "結果を保留しました：{problem}",

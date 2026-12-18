@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { composeAddition, composeEnded, composeEnvelope, composeQuestion, composeReport, composeResume, composeRootTurn, ENVELOPE_MARK, escapeEnvelope } from "./envelope.ts";
+import { composeAddition, composeEnded, composeEnvelope, composeOpen, composeQuestion, composeReport, composeResume, composeRootTurn, ENVELOPE_MARK, escapeEnvelope } from "./envelope.ts";
 import type { Assignment, EnvelopeNames } from "./types.ts";
 
 const base: Assignment = {
@@ -456,19 +456,26 @@ describe("composeEnvelope at Full access: nothing a bot can settle waits on the 
 });
 
 describe("composeResume", () => {
+  const at = (minute: number, second = 0) => Date.UTC(2026, 11, 18, 10, minute, second);
   const settled = assignment({ id: "as_child", parentId: "as_7f3k", depth: 2, status: "completed", outcome: "done", result: "Pushed the branch.",
-    assignee: { botId: "builder", destination: { kind: "work_thread", threadId: "th_3" } } });
+    createdAt: at(41, 3), startedAt: at(41, 4), finishedAt: at(57, 10), assignee: { botId: "builder", destination: { kind: "work_thread", threadId: "th_3" } } });
   const ended = [composeEnded(settled, { requester: "Scout", assignee: "Builder" }),
-    composeEnded(assignment({ id: "as_other", status: "failed", outcome: "stalled", result: "Timed out." }), { requester: "Scout", assignee: "Tester" }),
-    composeEnded(assignment({ id: "as_gone", status: "cancelled", outcome: "stopped" }), { requester: "Scout", assignee: "Quill" })];
+    composeEnded(assignment({ id: "as_other", status: "failed", outcome: "stalled", result: "Timed out.", createdAt: at(40), startedAt: at(42), finishedAt: at(50) }), { requester: "Scout", assignee: "Tester" }),
+    composeEnded(assignment({ id: "as_gone", status: "cancelled", outcome: "stopped", createdAt: at(45), finishedAt: at(46) }), { requester: "Scout", assignee: "Quill" })];
+  const open = composeOpen(assignment({ id: "as_open", status: "running", createdAt: at(44), startedAt: at(48) }), { requester: "Scout", assignee: "Patch" });
+  const NOTHING_OPEN = "Still open: nothing else you handed on.";
   const question = composeQuestion(assignment({ status: "needs_input", question: "Which branch?" }), names);
 
-  it("wakes with one pointer per ended teammate, never its result", () => {
+  it("wakes with one pointer per ended teammate, its status and times, never its result, then what is still open", () => {
     expect(composeResume(base, names, ended).split("\n")).toEqual([
-      '@Builder finished assignment as_child. Read it with assignment_status "as_child".',
-      '@Tester failed assignment as_other. Read it with assignment_status "as_other".',
-      '@Quill stopped assignment as_gone. Read it with assignment_status "as_gone".',
+      '@Builder finished assignment as_child. Read it with assignment_status "as_child". sent 2026-12-18T10:41:03Z, started 2026-12-18T10:41:04Z, ended 2026-12-18T10:57:10Z.',
+      '@Tester failed assignment as_other. Read it with assignment_status "as_other". sent 2026-12-18T10:40:00Z, started 2026-12-18T10:42:00Z, ended 2026-12-18T10:50:00Z.',
+      '@Quill stopped assignment as_gone. Read it with assignment_status "as_gone". sent 2026-12-18T10:45:00Z, ended 2026-12-18T10:46:00Z.',
+      "",
+      NOTHING_OPEN,
     ]);
+    expect(composeResume(base, names, ended.slice(0, 1), [], [open]).split("\n").at(-1))
+      .toBe("Still open: @Patch assignment as_open (running, sent 2026-12-18T10:44:00Z, started 2026-12-18T10:48:00Z). Each wakes you when it ends.");
     expect(composeResume(base, names, ended)).not.toContain("Pushed the branch.");
     expect(composeResume(base, names, ended)).not.toContain("Timed out.");
   });
@@ -484,7 +491,7 @@ describe("composeResume", () => {
 
   it("carries the person's answer when the turn was parked on a question after handing out work", () => {
     const answered = composeResume(assignment({ answer: "Use the staging account" }), names, ended.slice(0, 1));
-    expect(answered).toBe(`${ended[0]}\n\nThe person answered: "Use the staging account".`);
+    expect(answered).toBe(`${ended[0]}\n\nThe person answered: "Use the staging account".\n\n${NOTHING_OPEN}`);
   });
 
   it("quotes the assignment on one line, brackets defused, secrets masked and clipped", () => {

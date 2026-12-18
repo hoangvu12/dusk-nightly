@@ -490,8 +490,6 @@
   "server.teammates.queuedBehind.review": "Queued for @{bot} behind your review in “{title}”",
   "server.teammates.recalled.one": "{bot} recalled {count} message from its private chat with you",
   "server.teammates.recalled.many": "{bot} recalled {count} messages from its private chat with you",
-  "server.teammates.briefCovers.one": "{bot}'s recent-work brief covers {count} private chat with you",
-  "server.teammates.briefCovers.many": "{bot}'s recent-work brief covers {count} private chats with you",
   "server.teammates.closedBy": "Closed by @{bot}",
   "server.teammates.sendFailed": "Send failed: {detail}",
   "server.teammates.resultWithheld": "Result withheld: {problem}",

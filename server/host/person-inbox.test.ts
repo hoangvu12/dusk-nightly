@@ -142,13 +142,13 @@ describe("what still waits on the person", () => {
     f.store.patchMessage("scout-main", reply.id, { turnSucceeded: true });
     const inbox = f.inboxOf(BEN).threadId;
     expect(f.team.needsYou(session(BEN.email))).toEqual([expect.objectContaining({ kind: "message", from: "Scout", threadId: inbox })]);
-    expect(f.team.prompt("bens-chief", inbox, true)).toContain('Waiting on "Ben"\'s answer');
+    expect(f.team.inboxPrompt(inbox, true)).toContain('Waiting on "Ben"\'s answer');
     f.said("scout-main", "Cleo here, I'll leave it to Ben.", CLEO);
     expect(f.team.needsYou(session(BEN.email)), "someone else's line answers nothing for Ben").toHaveLength(1);
     f.said("scout-main", "Confirmed, the numbers are right.", BEN);
     expect(f.team.needsYou(session(BEN.email))).toEqual([]);
     expect(f.team.inbox.waiting(inbox)).toEqual([]);
-    expect(f.team.prompt("bens-chief", inbox, true)).not.toContain("Waiting on");
+    expect(f.team.inboxPrompt(inbox, true)).not.toContain("Waiting on");
     f.restart();
     expect(f.team.needsYou(session(BEN.email))).toEqual([]);
     expect(f.team.inbox.waiting(inbox)).toEqual([]);

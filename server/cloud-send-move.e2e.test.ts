@@ -129,7 +129,7 @@ async function turnDump(botId: string, threadId: string, seen: Set<string>) {
   return dump!;
 }
 
-it("lines My Cloud already held of this computer's become its owner's when the move names them, at once for what its bots recall", async () => {
+it("lines My Cloud already held of this computer's become its owner's when the move names them", async () => {
   const { local, onCloud } = fx;
   // Kai's and Lux's conversations reached My Cloud before My Cloud kept its owner's lines as theirs, as an older app's send
   // or Bring left them. The move (next) names Kai's; Lux's are named here, over the owner's own session.
@@ -148,24 +148,8 @@ it("lines My Cloud already held of this computer's become its owner's when the m
     expect(brought.map((row) => row.sender?.id ?? null), "the line came over naming nobody").toEqual([null]);
   }
 
-  // What Lux, in a conversation of its own on My Cloud, is told of its recent work elsewhere.
-  const latest = (await history(onCloud, lux.threadId)).rows.filter((row) => row.role === "bot" && row.kind === "text" && row.text).sort((a, b) => a.at - b.at).at(-1)!;
-  const said = `you said: ${JSON.stringify(latest.text!.replace(/\s+/gu, " ").trim().slice(0, 40)).slice(0, -1)}`;
-  const recentWork = async () => {
-    const task = (await onCloud("POST", `/api/bots/${lux.id}/tasks`, { title: "Follow-up" })).body.task as { threadId: string };
-    const seen = new Set(readdirSync(join(scratch, "turns")));
-    expect((await onCloud("POST", `/api/bots/${lux.id}/messages`, { text: "Where are we?", threadId: task.threadId })).status).toBe(202);
-    const prompt = (await turnDump(lux.id, task.threadId, seen)).systemPrompt ?? "";
-    await expect.poll(() => idle(onCloud), { timeout: 30_000, interval: 100 }).toBe(true);
-    return prompt;
-  };
-  expect(await recentWork()).not.toContain(said);
-  const before = await recentWork();
-  expect(before, "the first Follow-up is listed").toContain("Your recent work");
-  expect(before, "a conversation with a line that names nobody is never recalled on a Cloud home").not.toContain(said);
   const ids = (await history(local, lux.threadId)).rows.map((row) => row.id);
   expect((await onCloud("POST", "/api/cloud-send/chats/owner", { v: 1, conversations: [{ threadId: lux.threadId, ids }] })).body).toEqual({ v: 1, stamped: 1 });
-  expect(await recentWork(), "once its lines are the owner's, at once: nothing else in it changed").toContain(said);
 }, hostTimeout(180_000));
 
 it("a move carries everything, apps and keys first, and its check finds every row, path, attachment and credential there", async () => {

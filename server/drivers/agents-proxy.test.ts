@@ -750,6 +750,7 @@ describe("agents-proxy MCP surface", () => {
     expect(coordinate.inputSchema.properties.consult.description).toContain("acting on nothing");
     expect(coordinate.inputSchema.properties.reply.description).toContain("none: a one-way notice");
     expect(coordinate.description).toContain("Don't poll it (assignment_status, sleep, watchers).");
+    expect(coordinate.description).toContain("Never resend work still open: send a change to the same teammate with its threadId as thread");
     expect(Object.keys(coordinate.inputSchema.properties)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "in_my_folder", "isolation", "reply", "consult", "done_when", "expecting", "context", "answers", "mode", "output_schema"]);
     expect(coordinate.inputSchema.properties.thread).toEqual({ type: "string", description: expect.stringContaining("standing (default), new") });
     expect(coordinate.inputSchema.properties.reply.enum).toEqual(["resume", "none"]);

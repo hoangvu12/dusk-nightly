@@ -31,7 +31,3 @@ export function forgetRecallCrossings(roomThreadId?: string): void {
   if (roomThreadId === undefined) announced.clear();
   else announced.delete(roomThreadId);
 }
-
-export function briefCrossingLabel(botName: string, count: number, language?: string): string {
-  return serverLine(language, count === 1 ? "server.teammates.briefCovers.one" : "server.teammates.briefCovers.many", { bot: botName, count });
-}

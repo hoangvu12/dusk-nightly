@@ -117,7 +117,6 @@
   "server/host/phones-revocation.test.ts": {"spy": 1},
   "server/host/site-block-ladder.test.ts": {"source": 1},
   "server/host/starter-bot-limit.test.ts": {"source": 1},
-  "server/host/teammate-prompts.test.ts": {"fake": 1},
   "server/host/webhook-room-post.test.ts": {"fake": 1},
   "server/independent-task-store.test.ts": {"spy": 1},
   "server/kill-tree.test.ts": {"spy": 1},

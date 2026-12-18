@@ -19,7 +19,7 @@ async function listThreads(from: BotRecord) {
     coordinator: { awaitingAnswer: () => false, parkedDirect: () => undefined, activeDirect: (threadId: string) => threadId === "t-ops-new" ? handoff : undefined, active: () => [handoff] } as never,
     from, fromThreadId: "t-own", ownsThread: () => true, shown: () => true,
     threadBusy: (_bot, threadId) => threadId === "t-ops-busy", queuedThreadPosition: () => null,
-    queuedReason: (node, showTitle) => `${node.id} waits${showTitle ? " (titles)" : ""}`, away: async () => ({ threads: [] }),
+    queuedReason: (node, showTitle) => `${node.id} waits${showTitle ? " (titles)" : ""}`, away: async () => ({ threads: [] }), questionsChiefMayAnswer: () => [],
   });
   let body: { threads: Array<Record<string, unknown>> } | undefined;
   await route({ res: {}, path: "/api/internal/threads", method: "GET", json: (_res: unknown, _status: number, value: never) => { body = value; } } as never);

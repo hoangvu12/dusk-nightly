@@ -5,7 +5,8 @@ import { ago, type WireDevice } from "../../shared/device-link.ts";
 import { offlineState, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
 import { indexRead, type BotRow } from "../home-index/rows.ts";
-import { peerAllowed, peerStatus, reachablePeers, resolveTeammate, type LookedAfterBy, type PeerStatus, type RosterMember } from "../peer-roster.ts";
+import { hasAuthority, peerAllowed, peerStatus, reachablePeers, resolveTeammate, type LookedAfterBy, type PeerStatus, type RosterMember } from "../peer-roster.ts";
+import { chiefLevel } from "../chief-level.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import type { BotRecord } from "../store.ts";
 
@@ -221,10 +222,14 @@ export function createBotDirectory(deps: BotDirectoryDeps) {
         }
         if (path !== "/api/internal/agents") return PASS;
         const { members, incomplete } = await directory(true);
-        const bots = reachablePeers(members, from).map(({ id, name, title, device, owner, now: at, offline, chiefOfStaff }) => ({
-          id, name, ...(title ? { title } : {}), device, online: owner === link.id || offline === undefined, ...(chiefOfStaff ? { chiefOfStaff: true } : {}),
-          state: at ? stateText(at) : offline, ...(at ? { status: at.status, busy: at.status === "working", model: at.model, runsCommands: at.runsCommands } : {}),
-        }));
+        const bots = reachablePeers(members, from).map((member) => {
+          const { id, name, title, device, owner, now: at, offline, chiefOfStaff } = member;
+          return {
+            id, name, ...(title ? { title } : {}), device, online: owner === link.id || offline === undefined, ...(chiefOfStaff ? { chiefOfStaff: true } : {}),
+            ...(chiefLevel(from) && !hasAuthority(from, member) ? { othersTeam: true } : {}),
+            state: at ? stateText(at) : offline, ...(at ? { status: at.status, busy: at.status === "working", model: at.model, runsCommands: at.runsCommands } : {}),
+          };
+        });
         return json(res, 200, { bots, ...(incomplete ? { incomplete } : {}) });
       };
     },

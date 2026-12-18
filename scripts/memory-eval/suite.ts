@@ -37,7 +37,6 @@ async function freePort(from: number): Promise<number> {
   throw new Error("no free port");
 }
 
-const RECENT_WORK = /\s*Your recent work:[\s\S]*?(?=\n\n|$)/g;
 const RECALL_BLOCK = /Recalled for this message[\s\S]*?(?:\[end of recalled[^\]]*\]|$)/;
 const BLOCKS = {
   aboutMe: /About (?:the user|this person)[^\n]*:\n[^\n]*\n"(?:[^"\\]|\\.)*"/,
@@ -46,10 +45,8 @@ const BLOCKS = {
 };
 const NOTHING_SIGNAL = /nothing (?:relevant|in (?:your )?memory)|no (?:relevant|matching|saved) (?:notes?|memor)|nothing was recalled/i;
 
-/** What the model read for this turn, without the message itself or the recent-work brief (it lists other threads). */
 function context(rec: Recorded, ask: string): string {
-  const user = rec.user.split(ask).join("");
-  return `${rec.system}\n${user}`.replace(RECENT_WORK, "");
+  return `${rec.system}\n${rec.user.split(ask).join("")}`;
 }
 
 /** Lines, splitting the JSON-quoted About me too. */

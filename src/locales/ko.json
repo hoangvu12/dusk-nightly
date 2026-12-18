@@ -308,8 +308,6 @@
   "server.teammates.queuedBehind.review": "“{title}”에서 회원님의 검토 다음으로 @{bot} 대기 중",
   "server.teammates.recalled.one": "{bot}이(가) 회원님과의 비공개 채팅에서 메시지 {count}개를 불러왔어요",
   "server.teammates.recalled.many": "{bot}이(가) 회원님과의 비공개 채팅에서 메시지 {count}개를 불러왔어요",
-  "server.teammates.briefCovers.one": "{bot}의 최근 작업 요약에 회원님과의 비공개 채팅 {count}개가 포함돼요",
-  "server.teammates.briefCovers.many": "{bot}의 최근 작업 요약에 회원님과의 비공개 채팅 {count}개가 포함돼요",
   "server.teammates.closedBy": "@{bot}이(가) 닫았어요",
   "server.teammates.sendFailed": "보내지 못했어요: {detail}",
   "server.teammates.resultWithheld": "결과를 보류했어요: {problem}",

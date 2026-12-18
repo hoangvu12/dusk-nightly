@@ -894,34 +894,6 @@ export function recentMessages(threadIds: readonly string[], range: RecallRange,
   });
 }
 
-export interface ThreadLatest {
-  threadId: string;
-  messageId: string;
-  at: number;
-  head: string;
-}
-
-export function latestSaidByBot(threadIds: readonly string[], botId: string, since: number, limit = 20): ThreadLatest[] {
-  return newestPerThread("m.role = 'bot' AND (json_extract(m.json, '$.from.botId') IS NULL OR json_extract(m.json, '$.from.botId') = ?)", [botId], threadIds, since, limit);
-}
-
-const NOT_THE_PERSON = ["peerAsk", "from", "comm", "relay", "relayed", "inbox", "peerPost", "webhookPost"].map((key) => `json_extract(m.json, '$.${key}') IS NULL`).join(" AND ");
-
-/** The person's own newest typed line in each thread since `since`: never a hand-off, relay, webhook, API or inbox line,
- * nor a line another bot wrote under the person's role. */
-export function latestSaidByPerson(threadIds: readonly string[], since: number, limit = 20): ThreadLatest[] {
-  return newestPerThread(`m.role = 'user' AND ${NOT_THE_PERSON} AND COALESCE(json_extract(m.json, '$.via'), '') != 'api'`, [], threadIds, since, limit);
-}
-
-function newestPerThread(who: string, params: readonly string[], threadIds: readonly string[], since: number, limit: number): ThreadLatest[] {
-  if (!threadIds.length) return [];
-  const rows = db().prepare(
-    "SELECT thread_id, id, at, head FROM (SELECT m.thread_id, m.id, m.at, substr(m.text, 1, 400) AS head, ROW_NUMBER() OVER (PARTITION BY m.thread_id ORDER BY m.at DESC) AS rn " +
-    `FROM messages m WHERE m.kind = 'text' AND m.text IS NOT NULL AND m.at >= ? AND m.thread_id IN (${threadIds.map(() => "?").join(", ")}) AND ${who}) WHERE rn = 1 ORDER BY at DESC LIMIT ?`,
-  ).all(since, ...threadIds, ...params, limit) as Array<{ thread_id: string; id: string; at: number; head: string }>;
-  return rows.map((row) => ({ threadId: row.thread_id, messageId: row.id, at: row.at, head: row.head.replace(/\s+/g, " ").trim() }));
-}
-
 export interface MemoryFileStat {
   path: string;
   mtimeMs: number;

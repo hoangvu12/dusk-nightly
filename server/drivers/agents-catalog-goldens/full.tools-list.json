@@ -93,7 +93,7 @@
     },
     {
       "name": "coordinate_bots",
-      "description": "The one way to hand work on: ask dusk bot teammates a question or assign them work. In a room it defaults to this room. Where work you gave is still open, it reaches the turn running it; a question that work waits on takes answers. Give 1-4 bot_ids (ids or unique names): they see only what you send them (give context) and use their own model, tools and permissions. Each one's end wakes you; read it with assignment_status, and until then never say what they found. Don't poll it (assignment_status, sleep, watchers). Include exact file paths, constraints and what must be verified (done_when). Once read, check the outcome and send concrete corrections with rework true before your one final answer. Never give work that needs running to a teammate list_bots shows cannot run code. Every new review or re-check is a new request, never a message to the finished one. Never repeat a refused call unchanged.",
+      "description": "The one way to hand work on: ask dusk bot teammates a question or assign them work. In a room it defaults to this room. Never resend work still open: send a change to the same teammate with its threadId as thread, and it reaches the turn running it or answers the question it waits on. From a Chief, that answers a teammate's question to the person for them. Give 1-4 bot_ids (ids or unique names); they see only what you send and use their own model, tools and permissions. Each one's end wakes you; read it with assignment_status, and until then never say what they found. Don't poll it (assignment_status, sleep, watchers). Include exact file paths, constraints and what must be verified (done_when). Once read, check the outcome and send concrete corrections with rework true before your one final answer. Never give work that needs running to a teammate list_bots shows cannot run code. Every new review or re-check is a new request.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -213,7 +213,7 @@
     },
     {
       "name": "assignment_status",
-      "description": "How a hand-off you gave is going: one assignment (id from a coordinate_bots receipt, a wake or a list_threads row), or, with no id, everything this conversation still waits on. Don't call it on a running assignment before its end wakes you. Gives workState (working, waiting_for_children, result_available), hasPendingQuestion, and an ended one's full report; reading that marks it delivered. Never answer from earlier messages or your prompt.",
+      "description": "How a hand-off you gave is going: one assignment (id from a coordinate_bots receipt, a wake or a list_threads row), or, with no id, everything this conversation still waits on. Don't call it on a running assignment before its end wakes you. Gives workState (working, waiting_for_children, result_available), hasPendingQuestion, and an ended one's full report; reading that marks it delivered.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -666,7 +666,7 @@
     },
     {
       "name": "list_threads",
-      "description": "See your own threads and the threads you opened on teammates, newest first: each with its bot, title, state (running, waiting on the person, queued, idle, or closed), whether the person has unread there, and the delegation id if it was a handoff. Check it before reporting how your threads are going, never earlier messages or your prompt. Write a thread's title as #Title when you mention it. A Chief of Staff also sees threads teammates opened on each other.",
+      "description": "Your own threads and those you opened on teammates, newest first: bot, title, state (running, waiting on the person, queued, idle, closed), unread for the person, and a handoff's delegation id. Check it before reporting how your threads are going. Write a thread's title as #Title. A Chief of Staff also sees threads teammates opened on each other, and each question a teammate it manages waits on the person for, with since when.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

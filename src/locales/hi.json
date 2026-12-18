@@ -242,8 +242,6 @@
   "server.teammates.queuedBehind.review": "“{title}” में आपकी समीक्षा के बाद @{bot} के लिए कतार में",
   "server.teammates.recalled.one": "{bot} ने आपके साथ अपनी निजी चैट से {count} मैसेज याद किया",
   "server.teammates.recalled.many": "{bot} ने आपके साथ अपनी निजी चैट से {count} मैसेज याद किए",
-  "server.teammates.briefCovers.one": "{bot} के हाल के काम का सार आपके साथ {count} निजी चैट को कवर करता है",
-  "server.teammates.briefCovers.many": "{bot} के हाल के काम का सार आपके साथ {count} निजी चैट को कवर करता है",
   "server.teammates.closedBy": "@{bot} ने बंद किया",
   "server.teammates.sendFailed": "भेजना विफल रहा: {detail}",
   "server.teammates.resultWithheld": "नतीजा रोका गया: {problem}",

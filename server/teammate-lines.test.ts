@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { createGoalCards } from "./host/goal-cards.ts";
 import { sentRow, teammateResultRow } from "./host/handoff-sent.ts";
-import { briefCrossingLabel, recallCrossingLabel } from "./recall-disclosure.ts";
+import { recallCrossingLabel } from "./recall-disclosure.ts";
 import "./server-line-packs.ts";
 import { setConversationLanguage } from "./server-lines.ts";
 import type { Message } from "./store.ts";
@@ -35,7 +35,6 @@ describe("what a conversation shows about a teammate's work", () => {
     expect(settledWaitingChip("Biber", "approval", "deny", "user")).toEqual({ name: "@Biber's request was denied", ok: false });
     expect(queuedBehindPersonText("Biber", "question", "Release", "de")).toBe("Für @Biber hinter deiner Antwort in „Release“ eingereiht");
     expect(recallCrossingLabel("Biber", 1, "de")).toBe("Biber hat 1 Nachricht aus seinem privaten Chat mit dir abgerufen");
-    expect(briefCrossingLabel("Biber", 3)).toBe("Biber's recent-work brief covers 3 private chats with you");
   });
 
   it("writes a room goal's card in the room's language", () => {

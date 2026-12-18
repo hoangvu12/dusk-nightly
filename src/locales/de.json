@@ -486,8 +486,6 @@
   "server.teammates.queuedBehind.review": "Für @{bot} hinter deiner Prüfung in „{title}“ eingereiht",
   "server.teammates.recalled.one": "{bot} hat {count} Nachricht aus seinem privaten Chat mit dir abgerufen",
   "server.teammates.recalled.many": "{bot} hat {count} Nachrichten aus seinem privaten Chat mit dir abgerufen",
-  "server.teammates.briefCovers.one": "Die Übersicht von {bot} über die letzte Arbeit umfasst {count} privaten Chat mit dir",
-  "server.teammates.briefCovers.many": "Die Übersicht von {bot} über die letzte Arbeit umfasst {count} private Chats mit dir",
   "server.teammates.closedBy": "Geschlossen von @{bot}",
   "server.teammates.sendFailed": "Senden fehlgeschlagen: {detail}",
   "server.teammates.resultWithheld": "Ergebnis zurückgehalten: {problem}",

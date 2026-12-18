@@ -35,16 +35,8 @@ describe("one Chief per person on a Team Cloud", () => {
     expect(canManage(bot("bob-chief"), bot("fox"))).toBe(true);
   });
 
-  it("is told whose Chief it is, lists that person's bots as its team and everyone else as reachable", () => {
-    const prompt = chiefOfStaffSystemPrompt("bob-chief", team, true);
-    expect(prompt).toContain("You are Bob's assistant and Chief of Staff");
-    const [, mine = "", others = ""] = prompt.split(/Bots that report to Bob \(your team\):|Other bots you can reach \(they report to someone else\):/);
-    expect(mine).toContain("Fox");
-    expect(mine).toContain("Owl");
-    expect(mine).not.toContain("Tech Lead");
-    expect(others).toContain("Tech Lead");
-    expect(others).toContain("Ada's Chief");
-    expect(others).not.toMatch(/\bFox\b/);
+  it("is told whose Chief it is", () => {
+    expect(chiefOfStaffSystemPrompt("bob-chief", team, true)).toContain("You are Bob's assistant and Chief of Staff");
   });
 
   it("leaves a team nobody owns bots in, and every other server, with one Chief over every bot", () => {

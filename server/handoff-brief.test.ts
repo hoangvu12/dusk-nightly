@@ -8,7 +8,7 @@ import { leaderSystemNote } from "./room-leader.ts";
 it("every prompt that hands work on says a brief stands alone: goal, what is done, what is needed", () => {
   for (const words of ["the goal", "already done or found", "what you need back"]) expect(HANDOFF_BRIEF_RULE).toContain(words);
   expect(HANDOFF_BRIEF_RULE).not.toContain("\u2014");
-  expect(peerRosterSystemPrompt([])).toContain(HANDOFF_BRIEF_RULE);
+  expect(peerRosterSystemPrompt()).toContain(HANDOFF_BRIEF_RULE);
   expect(chiefOfStaffSystemPrompt("chief", [], true)).toContain(HANDOFF_BRIEF_RULE);
   expect(leaderSystemNote({ id: "a", name: "Ada" }, [], "the person")).toContain(HANDOFF_BRIEF_RULE);
 });

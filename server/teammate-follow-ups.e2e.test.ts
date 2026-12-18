@@ -75,6 +75,7 @@ async function scenario(test: (f: any) => Promise<void>) {
     /** All a turn was given, its launch instructions and notes included. */
     const given = (key: string): string => { const record = turn(key); return `${record?.system ?? ""}\n${JSON.stringify(record?.prompt ?? "")}`; };
     /** What each coordinate_bots step of a turn got back: its receipts, or a refusal's words. */
+    const toolText = (key: string, tool: string): string => String((turn(key)?.evidence ?? []).find((entry: any) => entry?.step?.tool === tool)?.response.result.content[0].text);
     const replies = (key: string): any[] => (turn(key)?.evidence ?? []).filter((entry: any) => entry?.step && !entry.step.tool)
       .map((entry: any) => { const text = String(entry.response.result.content[0].text); return entry.response.result.isError ? text : JSON.parse(text); });
     const messages = async (threadId: string): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages?limit=300`)).body.messages ?? [];
@@ -85,7 +86,7 @@ async function scenario(test: (f: any) => Promise<void>) {
     const open = (name: string) => writeFileSync(gate(name), "open");
     const ready = (name: string) => join(dataDir, `${name}.ready`);
     try {
-      await test({ api, clive, mira, job: clive.activeTaskId as string, script, askMeFirst, say, roots, children, turns, keys, turn, told, read, reads, allDone, given, replies,
+      await test({ api, clive, mira, job: clive.activeTaskId as string, script, askMeFirst, say, roots, children, turns, keys, turn, told, read, reads, allDone, given, toolText, replies,
         messages, said, tasks, gate, open, ready });
     } catch (error) {
       const names: Record<string, string> = { [clive.id]: "Clive", [mira.id]: "Mira" };
@@ -148,11 +149,10 @@ it("Q2 takes Clive's answers reply as the answer to the card Mira's ask tool wai
   const work = f.children()[0].assignee.destination.threadId as string;
   await expect.poll(async () => (await f.messages(work)).some((message: any) => message.card?.subtitle === question && !message.card.answered), { timeout: 30_000 }).toBe(true);
 
-  f.script(f.clive.id, { key: "C-REPLY", match: ["Q2-SAG"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "Only the footer text", answers: f.children()[0].id } }], reply: "C-REPLY: passed on." });
+  f.script(f.clive.id, { key: "C-REPLY", match: ["Q2-SAG"], steps: [{ tool: "assignment_status", arguments: {} }, { arguments: { bot_ids: [f.mira.id], message: "Only the footer text", answers: f.children()[0].id } }], reply: "C-REPLY: passed on." });
   await f.say(f.clive.id, f.job, "Q2-SAG: tell Mira only the footer text.");
   await expect.poll(() => f.keys(f.clive.id), { timeout: 30_000 }).toEqual(["C0", "C-REPLY"]);
-  expect(f.given("C-REPLY"), "Clive's next turn hears what Mira asks").toContain("stopped on its question in that teammate's thread");
-  expect(f.given("C-REPLY")).toContain(question);
+  expect(f.toolText("C-REPLY", "assignment_status"), "assignment_status tells Clive what Mira asks").toContain(`asks the person ${JSON.stringify(question)} in its thread`);
   await expect.poll(async () => (await f.messages(work)).some((message: any) => message.role === "bot" && String(message.text).startsWith("Q2-RESULT")), { timeout: 30_000 }).toBe(true);
   expect((await f.messages(work)).find((message: any) => String(message.text).startsWith("Q2-RESULT")).text).toContain("Only the footer text");
   const [sent] = f.replies("C-REPLY");
@@ -259,15 +259,14 @@ it("P1 lets Clive, as Mira's Chief, answer for the person the question she asks 
   await f.askMeFirst();
   const chat = f.mira.activeTaskId as string;
   askThePerson(f, "P1");
-  f.script(f.clive.id, { key: "C-ANSWER", match: ["P1-SAG"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "Keep it", thread: chat } }], reply: "C-ANSWER: answered Mira for you." });
+  f.script(f.clive.id, { key: "C-ANSWER", match: ["P1-SAG"], steps: [{ tool: "list_threads", arguments: {} }, { arguments: { bot_ids: [f.mira.id], message: "Keep it", thread: chat } }], reply: "C-ANSWER: answered Mira for you." });
   await f.say(f.mira.id, chat, "P1: redo the pricing page.");
   await expect.poll(async () => { const card = await asking(f, chat); return Boolean(card) && !card.answered; }, { timeout: 30_000 }).toBe(true);
 
   await f.say(f.clive.id, f.job, "P1-SAG: tell Mira to keep it.");
   await expect.poll(() => f.keys(f.clive.id), { timeout: 30_000 }).toEqual(["C-ANSWER"]);
-  expect(f.given("C-ANSWER"), "Clive's turn lists what Mira waits on the person for").toContain("Teammates you manage wait on the person's answer");
-  expect(f.given("C-ANSWER")).toContain(chat);
-  expect(f.given("C-ANSWER")).toContain(PERSON_QUESTION);
+  const listed = f.toolText("C-ANSWER", "list_threads").split("\n").find((line: string) => line.includes(`[thread id: ${chat}]`));
+  expect(listed, "list_threads shows Clive what Mira waits on the person for").toContain(`asks the person ${JSON.stringify(PERSON_QUESTION)}, since `);
   const [sent] = f.replies("C-ANSWER");
   expect(sent.receipts).toEqual([expect.objectContaining({ outcome: "injected", threadId: chat, detail: expect.stringContaining(`answered its question "${PERSON_QUESTION}" for the person`) })]);
   await expect.poll(async () => (await f.messages(chat)).some((message: any) => message.role === "bot" && String(message.text).startsWith("P1-RESULT")), { timeout: 30_000 }).toBe(true);
@@ -284,13 +283,13 @@ it("P2 never lets a bot that is not Mira's Chief answer her question to the pers
   expect((await f.api("PATCH", `/api/bots/${f.clive.id}`, { chiefOfStaff: false })).status).toBe(200);
   const chat = f.mira.activeTaskId as string;
   askThePerson(f, "P2");
-  f.script(f.clive.id, { key: "C0", match: ["P2-SAG"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "Keep it", thread: chat } }], reply: "C0: queued." });
+  f.script(f.clive.id, { key: "C0", match: ["P2-SAG"], steps: [{ tool: "list_threads", arguments: {} }, { arguments: { bot_ids: [f.mira.id], message: "Keep it", thread: chat } }], reply: "C0: queued." });
   await f.say(f.mira.id, chat, "P2: redo the pricing page.");
   await expect.poll(async () => (await asking(f, chat)) !== undefined, { timeout: 30_000 }).toBe(true);
 
   await f.say(f.clive.id, f.job, "P2-SAG: tell Mira to keep it.");
   await expect.poll(() => f.keys(f.clive.id), { timeout: 30_000 }).toEqual(["C0"]);
-  expect(f.given("C0")).not.toContain("Teammates you manage wait on the person's answer");
+  expect(f.toolText("C0", "list_threads")).not.toContain(PERSON_QUESTION);
   // one chat per bot: a teammate's message goes to Mira's own chat, after what runs there, never into her question
   expect(f.replies("C0")).toEqual([expect.objectContaining({ receipts: [expect.objectContaining({ outcome: "queued", threadId: chat })] })]);
   expect((await asking(f, chat))?.answered).toBeUndefined();
@@ -323,7 +322,7 @@ it("P4 keeps Mira's question from a Clive turn a webhook started: it is not list
   await f.askMeFirst();
   const chat = f.mira.activeTaskId as string;
   askThePerson(f, "P4");
-  f.script(f.clive.id, { key: "C-HOOK", match: ["P4-HOOK"], steps: [{ arguments: { bot_ids: [f.mira.id], message: "Keep it", thread: chat }, expectError: true }], reply: "C-HOOK: refused." });
+  f.script(f.clive.id, { key: "C-HOOK", match: ["P4-HOOK"], steps: [{ tool: "list_threads", arguments: {} }, { arguments: { bot_ids: [f.mira.id], message: "Keep it", thread: chat }, expectError: true }], reply: "C-HOOK: refused." });
   await f.say(f.mira.id, chat, "P4: redo the pricing page.");
   await expect.poll(async () => (await asking(f, chat)) !== undefined, { timeout: 30_000 }).toBe(true);
 
@@ -332,7 +331,7 @@ it("P4 keeps Mira's question from a Clive turn a webhook started: it is not list
   const delivered = await fetch(hook.body.credential.url, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   expect(delivered.status).toBe(202);
   await expect.poll(() => f.keys(f.clive.id), { timeout: 30_000 }).toEqual(["C-HOOK"]);
-  expect(f.given("C-HOOK")).not.toContain("Teammates you manage wait on the person's answer");
+  expect(f.toolText("C-HOOK", "list_threads")).not.toContain(PERSON_QUESTION);
   expect(f.replies("C-HOOK")).toEqual([`"${chat}" is not a thread you opened on Mira: use a threadId one of your coordinate_bots receipts gave, or one list_threads shows on them`]);
   expect((await asking(f, chat))?.answered).toBeUndefined();
   expect(f.children()).toEqual([]);

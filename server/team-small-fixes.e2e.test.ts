@@ -24,9 +24,6 @@ const ENGINE = `process.env.FAKE_CLAUDE_ROOM_PLAN = process.env.FAKE_CLAUDE_FIXT
 const SECRET = "Zebrafinch42";
 const SHARED = "Okapi77";
 const PASSWORD = "correct horse battery staple";
-const clockDir = mkdtempSync(join(tmpdir(), "dusk-wait-clock-"));
-const CLOCK = join(clockDir, "offset");
-writeFileSync(CLOCK, "0");
 
 type Bot = { id: string; name: string; threadId: string };
 type Evidence = { step?: { tool?: string; arguments?: Record<string, unknown> }; response?: { result?: { isError?: boolean; content?: Array<{ text: string }> } } };
@@ -90,7 +87,7 @@ beforeAll(async () => {
   gateway = await startFakeHttpMcp({ tools: [{ name: "lookup_order", inputSchema: { type: "object", properties: {} } }], callResult: () => ({ content: [{ type: "text", text: "ok" }] }) });
   broker = await startBrokerFake();
   fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, broker, team: { id: "team-acme-3", name: "Acme", engine: ENGINE,
-    env: { DUSK_BOT_SHARING: "on", DUSK_BOT_BOX: "0", DUSK_TEST_WAIT_CLOCK: CLOCK, NODE_OPTIONS: `--import=${new URL("./testing/wait-clock-hooks.mjs", import.meta.url).href}`, FIXTURE_ADMIN_STAND_IN: `http://127.0.0.1:${(adminServer.address() as AddressInfo).port}` } } });
+    env: { DUSK_BOT_SHARING: "on", DUSK_BOT_BOX: "0", FIXTURE_ADMIN_STAND_IN: `http://127.0.0.1:${(adminServer.address() as AddressInfo).port}` } } });
   team = fx.team!;
   ada = (await team.pair(ADA)).token!;
   mira = (await team.pair(MIRA)).token!;
@@ -113,7 +110,6 @@ afterAll(async () => {
   await gateway?.close();
   await broker?.close();
   await new Promise((resolve) => adminServer?.close(resolve));
-  rmSync(clockDir, { recursive: true, force: true });
 });
 
 it("a bot shared with other people: Support is told that Ada looks after Sales, and Mira hears it in plain words", async () => {
@@ -197,50 +193,4 @@ it("the Owner's export carries the team's chats and nothing of a member's alone,
     rmSync(unpack, { recursive: true, force: true });
   }
   expect(JSON.stringify(await rows(mira, mirasChat))).toContain(SECRET);
-}, hostTimeout(180_000));
-
-it("a question left for a day is said in the person's own inbox chat, once the clock says so, and only there", async () => {
-  const reporter = await create({ name: "Reporter", title: "Reports", section: "Support", reportsTo: MIRA.email });
-  expect((await team.as(ada, "PATCH", `/api/bots/${reporter.id}`, { approvalMode: "ask" })).status).toBe(200);
-  const bots = async () => (await team.as(mira, "GET", "/api/bots")).body.bots as Array<Bot & { defaultBot?: unknown; tasks?: Array<{ threadId: string; inbox?: true; openAsks?: number }> }>;
-  // A User's own Dusk: no crown and no Chief's powers, and it cannot reach a bot shared with everyone.
-  const own = (await bots()).find((bot) => bot.defaultBot) as Bot & { chiefOfStaff?: boolean };
-  expect(MIRA.role).toBe("member");
-  expect(own.chiefOfStaff).toBeFalsy();
-  const saidLine = "Reporter still waits on your answer about the build, since yesterday.";
-  plan({
-    [reporter.id]: { turns: [{ approve: { tool_name: "Bash", input: { command: "rm -rf build" } }, reply: "Cleaned." }] },
-    [own.id]: { turns: [{ reply: "Morning." }, { reply: saidLine }] },
-  });
-  const asked = await team.as(ada, "POST", `/api/bots/${reporter.id}/messages`, { text: "Clean the build", threadId: reporter.threadId });
-  expect(asked.status, JSON.stringify(asked.body)).toBe(202);
-  await expect.poll(async () => (await bots()).find((bot) => bot.id === own.id)?.tasks?.find((task) => task.inbox)?.openAsks, { timeout: 60_000 }).toBe(1);
-  const inbox = (await bots()).find((bot) => bot.id === own.id)!.tasks!.find((task) => task.inbox)!.threadId;
-  const inboxTurns = () => turns().filter((turn) => turn.botId === own.id);
-  const say = async (text: string, reply: string) => {
-    expect((await team.as(mira, "POST", `/api/bots/${own.id}/messages`, { text, threadId: inbox })).status).toBe(202);
-    await expect.poll(async () => (await rows(mira, inbox)).some((row) => row.role === "bot" && row.text === reply), { timeout: 60_000 }).toBe(true);
-    await expect.poll(() => inboxTurns().some((turn) => JSON.stringify(turn.prompt).includes(text)), { timeout: 10_000 }).toBe(true);
-    return inboxTurns().find((turn) => JSON.stringify(turn.prompt).includes(text))!;
-  };
-
-  const fresh = await say("Good morning", "Morning.");
-  expect(`${fresh.system}\n${JSON.stringify(fresh.prompt)}`).not.toContain("have waited on the person for more than a day");
-
-  writeFileSync(CLOCK, String(25 * 60 * 60_000));
-  const aged = await say("Anything for me?", saidLine);
-  const told = `${aged.system}\n${JSON.stringify(aged.prompt)}`;
-  expect(told).toContain("These have waited on the person for more than a day");
-  expect(told).toContain("Reporter");
-  expect(told).toContain("since yesterday");
-  expect(told).toContain("not a card or a new question");
-  // Its own source: the Chief's list is empty for this bot, and the line only says what waits and where.
-  expect(told).not.toContain("Teammates you manage wait on the person's answer");
-  const line = told.slice(told.indexOf("These have waited on the person"), told.indexOf("you cannot answer it for them"));
-  expect(line).toContain("Each has its own line in this inbox");
-  expect(line).not.toContain("coordinate_bots");
-
-  // A line in Mira's chat, not a new card: still the one ask, and Ada cannot open her inbox.
-  expect((await bots()).find((bot) => bot.id === own.id)!.tasks!.find((task) => task.inbox)!.openAsks).toBe(1);
-  expect((await team.as(ada, "GET", `/api/threads/${inbox}/messages?limit=200`)).status).toBe(404);
 }, hostTimeout(180_000));

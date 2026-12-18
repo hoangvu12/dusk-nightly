@@ -21,7 +21,6 @@ import type { BotRecord, Message, Store } from "../store.ts";
 const POLL_MS = 1_000;
 const STATE_TIMEOUT_MS = 5_000;
 const THREADS_TIMEOUT_MS = 3_000;
-const UNREACHABLE_AFTER = 3;
 const KEEP_DONE_MS = 24 * 60 * 60_000;
 
 const asker = z.object({ botId: z.string().min(1), name: z.string(), threadId: z.string().min(1), peers: z.array(z.string()).optional(), visibility: z.unknown().optional() });
@@ -102,7 +101,7 @@ export function createTeammates(deps: TeammatesDeps) {
     writeFileAtomicIfChanged(file, `${JSON.stringify(kept, null, 2)}\n`);
   };
   const levels = new Map<string, ApprovalMode>();
-  const heard = new Map<string, { at?: number; failures: number }>();
+  const heard = new Map<string, number>();
 
   const deviceOf = (id: string) => link.devices().find((device) => device.id === id);
 
@@ -134,9 +133,9 @@ export function createTeammates(deps: TeammatesDeps) {
     }
   }
 
-  const answered = (nodeId: string) => heard.set(nodeId, { at: Date.now(), failures: 0 });
+  const answered = (nodeId: string) => heard.set(nodeId, Date.now());
   const unanswered = (to: Teammate, nodeId: string) => {
-    const at = heard.get(nodeId)?.at, device = deviceOf(to.owner);
+    const at = heard.get(nodeId), device = deviceOf(to.owner);
     const why = device?.online ? `${to.device} didn't answer in ${STATE_TIMEOUT_MS / 1_000} s.` : whyNotOnline(device ?? { name: to.device });
     return `${at ? `${lastSeen(isoSecond(at), Date.now(), "last heard")}; ` : ""}${why}`;
   };
@@ -163,14 +162,8 @@ export function createTeammates(deps: TeammatesDeps) {
         if (state.state === "done") return { ok: state.ok, text: state.result };
       } catch (error) {
         if (error instanceof DeviceLinkError && error.status === 404) return { ok: false, text: `${to.device} no longer has this work: ${error.message}` };
-        const last = heard.get(node.id);
-        heard.set(node.id, { ...last, failures: (last?.failures ?? 0) + 1 });
       }
     }
-  }
-
-  function unreachable(to: Teammate, nodeId: string): string | undefined {
-    return (heard.get(nodeId)?.failures ?? 0) >= UNREACHABLE_AFTER ? unanswered(to, nodeId) : undefined;
   }
 
   async function live(to: Teammate, nodeId: string): Promise<LiveWork> {
@@ -203,7 +196,7 @@ export function createTeammates(deps: TeammatesDeps) {
       return [...latest.values()].map(({ node, away }) => ({
         threadId: node.threadId, botName: away.name, device: name, offline, state: NODE_STATES[node.status] ?? "idle",
         title: deps.rows().find((row) => row.id === away.id)?.tasks?.find((task) => task.threadId === node.threadId)?.title ?? "untitled",
-        knownAt: Math.max(heard.get(node.id)?.at ?? 0, node.lastProgressAt ?? node.createdAt),
+        knownAt: Math.max(heard.get(node.id) ?? 0, node.lastProgressAt ?? node.createdAt),
       }));
     }));
     return { threads: rows.flat(), ...(missed.length ? { incomplete: `${missed.join(", ")} did not answer, so its threads show as last known and any it holds that this device never heard of are missing.` } : {}) };
@@ -334,7 +327,7 @@ export function createTeammates(deps: TeammatesDeps) {
 
   const close = (to: Teammate, nodeId: string, by: BotRecord) => link.call(to.owner, teammateClose, { nodeId, by: { botId: by.id, name: by.name } });
 
-  return { elsewhere, row, offline, open, run, live, unreachable, threads, close, level: (threadId: string) => levels.get(threadId) };
+  return { elsewhere, row, offline, open, run, live, threads, close, level: (threadId: string) => levels.get(threadId) };
 }
 
 export type Teammates = ReturnType<typeof createTeammates>;

@@ -8,7 +8,6 @@ import { FORGET_ASK } from "./forget-traces.ts";
 import { aboutOwner } from "./memory-facts.ts";
 import { botMemoryUpdate } from "./memory-forget.ts";
 import { closeMessageDb } from "./message-db.ts";
-import { correctedChatTitles } from "./recent-work.ts";
 import { appendMemoryLog, listMemoryTopics, memoryLogPath, readMemoryLog, workspaceDir, writeMemoryFile, writeMemoryLog, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
 
 const BOT = "forget-traces";
@@ -48,7 +47,7 @@ describe("forget leaves no trace", () => {
     expect(listMemoryTopics(BOT).map((topic) => topic.name)).toEqual(["climbing.md"]);
   });
 
-  it("logs no words from the turn that forgot, and hides chat titles that ask to forget or name what was forgotten", () => {
+  it("logs no words from the turn that forgot", () => {
     writeMemoryFile(BOT, "- 2026-11-30 · Aisha takes sertraline 50mg, so mornings are foggy.\n- 2026-11-30 · Aisha prefers gentle morning reminders.\n");
     const about = { owner: aboutOwner(), text: "" };
     const aboutMe = createAboutMe({ read: () => "", write: () => {}, changed: () => {}, today: () => "2026-12-01" });
@@ -60,10 +59,6 @@ describe("forget leaves no trace", () => {
     const log = readMemoryLog(BOT, memoryLogPath(now).split("/").at(-1)!) ?? "";
     expect(log).toContain("· from chat · Forgot what the person asked to forget.");
     expect(log).not.toMatch(/meds|medication|sertraline/i);
-    const hidden = correctedChatTitles("");
-    expect(hidden("actually can you forget the thing about my meds…")).toBe(true);
-    expect(hidden("random but i'm on sertraline 50mg and mornings …")).toBe(true);
-    expect(hidden("lunch on friday")).toBe(false);
     expect(FORGET_ASK.test("don't forget the milk")).toBe(false);
   });
 });

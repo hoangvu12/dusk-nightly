@@ -1,5 +1,6 @@
 import { chiefTidies } from "../chief-of-staff.ts";
 import type { Coordinator, HandoffView } from "../coordinator.ts";
+import type { WaitingQuestion } from "../host/question-routing.ts";
 import { reachablePeers } from "../peer-roster.ts";
 import type { BotRecord, Store, TaskRecord } from "../store.ts";
 import type { AwayThread } from "../teammates/teammates.ts";
@@ -15,6 +16,7 @@ interface ThreadRow {
   /** Why a queued handoff hasn't started (host/queued-reason.ts). */
   waiting?: string;
   openedBy?: string;
+  asksThePerson?: { question: string; since: number };
 }
 
 /** Only dispatch inside the internal capability gate: `from` and `fromThreadId` come from the caller's capability. */
@@ -30,6 +32,7 @@ export function createInternalThreadRoutes(deps: {
   queuedThreadPosition(botId: string, threadId: string): number | null;
   /** `showTitle`: the caller is the receiver, so its own busy threads it may see can be named. */
   queuedReason(node: HandoffView, showTitle?: (threadId: string) => boolean): string;
+  questionsChiefMayAnswer(): readonly WaitingQuestion[];
   away(): Promise<{ threads: AwayThread[]; incomplete?: string }>;
 }): RouteHandler {
   const { store, coordinator, from, fromThreadId } = deps;
@@ -77,6 +80,12 @@ export function createInternalThreadRoutes(deps: {
             ...(mine ? {} : { openedBy: opener.name }),
           });
         }
+      }
+      for (const asked of deps.questionsChiefMayAnswer()) {
+        rows.push({
+          threadId: asked.threadId, botId: asked.botId, botName: asked.bot, title: asked.thread, state: "waiting-on-you", unread: false,
+          openedAt: asked.since, lastActivityAt: asked.since, own: false, asksThePerson: { question: asked.question, since: asked.since },
+        });
       }
       rows.sort((a, b) => b.openedAt - a.openedAt);
       const { threads: away, incomplete } = await deps.away();

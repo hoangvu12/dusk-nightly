@@ -331,8 +331,6 @@
   "server.teammates.queuedBehind.review": "在「{title}」中排在你的审阅之后，等待 @{bot}",
   "server.teammates.recalled.one": "{bot} 从与你的私聊中调取了 {count} 条消息",
   "server.teammates.recalled.many": "{bot} 从与你的私聊中调取了 {count} 条消息",
-  "server.teammates.briefCovers.one": "{bot} 的近期工作摘要涵盖与你的 {count} 个私聊",
-  "server.teammates.briefCovers.many": "{bot} 的近期工作摘要涵盖与你的 {count} 个私聊",
   "server.teammates.closedBy": "由 @{bot} 关闭",
   "server.teammates.sendFailed": "发送失败：{detail}",
   "server.teammates.resultWithheld": "结果已扣留：{problem}",

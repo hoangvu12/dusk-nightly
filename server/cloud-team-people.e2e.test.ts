@@ -81,14 +81,14 @@ afterAll(async () => {
   await fx?.close();
 });
 
-it("lists the team's people for the @ menu and mounts message_person on a team's turns", async () => {
+it("lists the team's people for the @ menu, and to a team's turns only through message_person, which names them on a miss", async () => {
   const people = (await team.as(ada, "GET", "/api/team/people")).body.people as Array<{ email: string; name: string; you?: boolean }>;
   expect(people.map((person) => person.name).sort()).toEqual(["Ada", "Bob", "Carl", "Olive"]);
   script(null);
   const dump = await turn(ada, adaThread, "Hello Scout, my salary review is on Monday.");
   expect(agentsEnv(dump.mcpConfig.mcpServers.agents)?.DUSK_TEAM_PEOPLE).toBe("1");
-  expect(dump.systemPrompt).toContain('The people in Acme (the names they chose): "Bob", "Carl", "Olive" (owner).');
-  expect(dump.systemPrompt).toContain("message_person");
+  expect(dump.systemPrompt).not.toContain('"Carl"');
+  expect(await passDirect(adaThread, "Mallory", "Hi")).toEqual({ status: 404, body: { error: 'Nobody called "Mallory" is in Acme. The people here: Ada, Bob, Carl, Olive.' } });
 }, hostTimeout(90_000));
 
 it("refuses someone who left in plain words, and caps passes per conversation", async () => {

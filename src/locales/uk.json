@@ -243,8 +243,6 @@
   "server.teammates.queuedBehind.review": "У черзі для @{bot} після вашої перевірки в «{title}»",
   "server.teammates.recalled.one": "{bot} пригадав {count} повідомлення з приватного чату з вами",
   "server.teammates.recalled.many": "{bot} пригадав повідомлень з приватного чату з вами: {count}",
-  "server.teammates.briefCovers.one": "Підсумок останньої роботи бота {bot} охоплює {count} приватний чат з вами",
-  "server.teammates.briefCovers.many": "Підсумок останньої роботи бота {bot} охоплює приватних чатів з вами: {count}",
   "server.teammates.closedBy": "Закрито: @{bot}",
   "server.teammates.sendFailed": "Не вдалося надіслати: {detail}",
   "server.teammates.resultWithheld": "Результат затримано: {problem}",

@@ -281,8 +281,6 @@
   "server.teammates.queuedBehind.review": "В очереди для @{bot} после вашей проверки в «{title}»",
   "server.teammates.recalled.one": "{bot} вспомнил {count} сообщение из личного чата с вами",
   "server.teammates.recalled.many": "{bot} вспомнил сообщений из личного чата с вами: {count}",
-  "server.teammates.briefCovers.one": "Сводка последней работы бота {bot} охватывает {count} личный чат с вами",
-  "server.teammates.briefCovers.many": "Сводка последней работы бота {bot} охватывает личных чатов с вами: {count}",
   "server.teammates.closedBy": "Закрыто: @{bot}",
   "server.teammates.sendFailed": "Не удалось отправить: {detail}",
   "server.teammates.resultWithheld": "Результат задержан: {problem}",

@@ -145,6 +145,8 @@ describe("independent bot tasks through the isolated control surface", () => {
     const peerThread = handoff()!.threadId;
     expect(peerThread).toBe(chat);
     expect(queued.body.receipts[0].threadId).toBe(peerThread);
+    const status = await internal(token, "GET", `/api/internal/assignment-status?id=${requestId}`);
+    expect(status.body.assignment).toMatchObject({ status: "queued", waiting: expect.stringContaining("waiting for a free slot: that teammate is waiting on the person's approval in its thread") });
     writeFileSync(modelFile(models[0], "gate"), "finish");
     const chiefMessages = async () => (await api("GET", "/api/bots")).body.bots.find((bot: any) => bot.id === chief.id).messages as any[];
     const queuedChips = async () => (await chiefMessages()).filter((message: any) => message.tool?.name?.startsWith("Queued for @Mailbox Peer"));
@@ -157,11 +159,6 @@ describe("independent bot tasks through the isolated control surface", () => {
     expect(handoff()?.status).toBe("queued");
     expect(await queuedChips()).toHaveLength(1);
     expect((await chiefMessages()).filter((message: any) => message.tool?.name === "Sent to Mailbox Peer")).toHaveLength(1);
-    await expect.poll(async () => (await botState(chief.id)).busy).toBe(false);
-    await control(["send", "--bot", chief.id, "--text", "Is the review moving?"]);
-    const told = async () => JSON.stringify((await dump(models[0])).prompt ?? "");
-    await expect.poll(told).toContain("waiting for a free slot: that teammate is waiting on the person's approval in its thread");
-    expect(await told()).toContain(chip.threadRef.title);
     await expect.poll(async () => (await botState(chief.id)).busy).toBe(false);
     expect((await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 3 } })).status).toBe(200);
     await expect.poll(() => handoff()?.status, { timeout: 10_000 }).toBe("running");

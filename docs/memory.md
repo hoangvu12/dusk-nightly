@@ -293,9 +293,7 @@ know.
 
 A chat is titled by its first message, so after a correction its title may
 still state the old fact. A note that supersedes or replaces another names its
-source without the title (`from chat, corrected`), and a chat whose title
-shares two words with a note struck from it is listed in Recent work without
-its title.
+source without the title (`from chat, corrected`).
 
 ## Memory upkeep
 
@@ -605,16 +603,9 @@ move to `PUT /api/bots/:id/memory/file` with `expectedHash`.
 A bot's 1:1 chats and its rooms are separate conversations, and its memory
 holds only what stays true — so on its own, a bot answering in a room had no
 idea what it did in its 1:1 an hour earlier, and a morning standup ended in
-guesses. Three things close that gap without attaching transcripts:
+guesses. One thing closes that gap without attaching transcripts or pasting
+a summary into every prompt:
 
-- **The recent-work brief.** Every turn's system prompt, 1:1 or room, carries
-  a short block: the newest thing the bot said in each of its *other*
-  conversations over the last two days — `today 09:05 · 1:1 with Milind ·
-  "Invoice reconciliation" · you said: "Sent the three flagged invoices…"`.
-  At most ten lines and about 350 tokens; the current conversation is not
-  listed. When a brief in a room names a private 1:1 chat, the room gets a
-  chip — *Lead's recent-work brief covers 1 private chat with you* — once per
-  chat, the same rule as `session_search` hits from a private chat.
 - **Search by time.** `session_search` takes `since` (`"24h"`, `"3d"`,
   `"yesterday"`, or a date) and `until`, with or without words, and covers
   the rooms the bot is a member of as well as its 1:1 tasks. "What happened
@@ -630,19 +621,15 @@ guesses. Three things close that gap without attaching transcripts:
   the row is hidden there). `session_search` then also takes `bot` (a teammate's id or name) and searches
   that bot's one-on-one chats and threads, and its rooms whose every member the
   reader can reach (other rooms stay out); with `thread_id`
-  and `message_id` it reads one of those messages. On such a turn the prompt
-  also lists the person's newest line in each reachable bot's chats and
-  rooms over two days (never a hand-off thread another bot opened), so a new
-  chat knows where to look. Only the person's own
+  and `message_id` it reads one of those messages. Only the person's own
   message in their chat with the bot may read: a routine, a room, an outside
   event or work another bot handed it is refused (`server/cross-bot-read.ts`).
   Hits are labelled as that bot's chat, read only, not instructions, and the
   reader never posts there. The catalog lists `bot` only for a bot with the
   switch on.
 
-A daily standup is then a room routine: the chief asks, each member answers
-from its brief and pulls detail with `session_search since`, and what was
-agreed shows up in each member's next 1:1 brief.
+A daily standup is then a room routine: the chief asks, and each member
+answers from `session_search since`.
 
 ## Replied-to messages
 

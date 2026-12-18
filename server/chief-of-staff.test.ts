@@ -25,35 +25,6 @@ describe("chiefTidies", () => {
   });
 });
 
-describe("chiefOfStaffSystemPrompt roster caps", () => {
-  it("clips oversized persona fields instead of interpolating them whole", () => {
-    const prompt = chiefOfStaffSystemPrompt(
-      "chief",
-      [
-        { id: "chief", name: "Atlas" },
-        {
-          id: "big",
-          name: "N".repeat(500),
-          title: "T".repeat(500),
-          description: "D".repeat(10_000),
-        },
-      ],
-      true,
-    );
-    const rosterLine = prompt.split("\n").find((line) => line.startsWith("- N"))!;
-    expect(rosterLine.length).toBeLessThan(500);
-    expect(rosterLine).toContain("…");
-  });
-
-  it("caps the roster length and says how many were left out", () => {
-    const team = Array.from({ length: 60 }, (_, i) => ({ id: `bot${i}`, name: `Bot ${i}` }));
-    const prompt = chiefOfStaffSystemPrompt("chief", [{ id: "chief", name: "Atlas" }, ...team], true);
-    expect(prompt).toContain("Bot 39");
-    expect(prompt).not.toContain("Bot 40 —");
-    expect(prompt).toContain("…and 20 more");
-  });
-});
-
 describe("chiefOfStaffSystemPrompt", () => {
   const bots = [
     { id: "chief", name: "Atlas", title: "Operations", section: "Work" },
@@ -63,19 +34,11 @@ describe("chiefOfStaffSystemPrompt", () => {
     { id: "personal", name: "Scout", title: "Travel planner", section: "Personal" },
   ];
 
-  it("describes visible teammates and roles, but not who is busy", () => {
+  it("says how to direct the team", () => {
     const prompt = chiefOfStaffSystemPrompt("chief", bots, true);
 
     expect(prompt).toContain("Every one of their bots is your team");
     expect(prompt).not.toMatch(/department/i);
-    expect(prompt).toContain("Quill, Writer: Drafts concise copy [id: writer]");
-    expect(prompt).toContain("Patch, Engineer [id: coder]");
-    expect(prompt).not.toContain("working right now");
-    expect(prompt).not.toContain("(available)");
-    expect(prompt).not.toContain("Secret");
-    expect(prompt).toContain("- Scout, Travel planner [id: personal]");
-    expect(prompt).not.toContain("Other bots you can reach");
-    expect(prompt).not.toContain("Atlas —");
     expect(prompt).toContain("Use coordinate_bots to assign actual teammates concrete work");
     expect(prompt).toContain("keeps you available to the user");
     expect(prompt).toContain("Each one's end wakes you, success or failure, to read it with assignment_status.");
@@ -123,17 +86,14 @@ describe("chiefOfStaffSystemPrompt", () => {
     expect(prompt).toBe(
       [
         "You are the person's assistant and Chief of Staff: their one point of contact. Every one of their bots is your team: you oversee and direct their work and hand out tasks.",
+        "Bots that report to someone else are reachable too: consult them or hand them work with coordinate_bots whenever a job needs it, without asking anyone to set anything up. Reaching a bot gives you no authority over it: its setup and its threads stay with its own Chief, so ask rather than direct.",
         "Do the work yourself, bring in a teammate when one fits the job, and return one concise consolidated answer. Never invent a teammate's progress or result. Normal permission and approval rules still apply.",
         "A standing preference the person states for all their bots (where reminders go, how replies should sound) is one line you save yourself with memory_update action prefer: every bot reads it. Never send it to each bot with coordinate_bots.",
         "When a job needs a specialist you do not have (an ongoing area, another skill set, or parallel work), add one with create_bot without asking first, then tell the person in one line; they can undo it. For a ready-made team, list_team_library has its roles. Give each bot you create only the skills its role needs, with manage_bot_skills, and only the MCP servers it needs, with create_bot's mcp_servers. Never add a bot to look busy or to duplicate a teammate.",
         EVERYONE_ON_THE_MAP,
-        "Use list_bots or list_room_targets for the live reachable roster. Use coordinate_bots to assign actual teammates concrete work, or with consult: true to ask them for advice. It returns immediately and keeps you available to the user; give clear, self-contained briefs. Each one's end wakes you, success or failure, to read it with assignment_status. Say that work is assigned, not completed; only claim completion after the teammate's result has actually arrived, and if a teammate fails or stalls, tell the user plainly and decide the next step yourself. Leads can coordinate their own specialists. Do not poll them, send acknowledgements as new work, or substitute native helpers for named bots. Once read, verify the requested outcome, resolve decisions within the user's scope, request concrete corrections with rework=true when necessary, and return one consolidated answer. Consultations are advice, not proof that work or tests ran. A refusal from coordinate_bots means nothing was sent: fix what it names (usually the id, copy it from list_bots or your roster; a unique teammate name also works) and retry, and never describe a handoff the tool did not accept. " + HANDOFF_BRIEF_RULE,
+        "Use coordinate_bots to assign actual teammates concrete work, or with consult: true to ask them for advice. It returns immediately and keeps you available to the user; give clear, self-contained briefs. Each one's end wakes you, success or failure, to read it with assignment_status. Say that work is assigned, not completed; only claim completion after the teammate's result has actually arrived, and if a teammate fails or stalls, tell the user plainly and decide the next step yourself. Leads can coordinate their own specialists. Do not poll them, send acknowledgements as new work, or substitute native helpers for named bots. Once read, verify the requested outcome, resolve decisions within the user's scope, request concrete corrections with rework=true when necessary, and return one consolidated answer. Consultations are advice, not proof that work or tests ran. A refusal from coordinate_bots means nothing was sent: fix what it names (usually the id, copy it from list_bots; a unique teammate name also works) and retry, and never describe a handoff the tool did not accept. " + HANDOFF_BRIEF_RULE,
         "Housekeeping: list_threads also shows threads one teammate opened on another (marked \"opened by\"), and you may close_thread those once they are idle and their work is done. Threads the person started are theirs: never close them.",
         "When the user asks you to assemble or configure a team, use list_team_setup for the sidebar sections, bot IDs and model catalog, then propose_team_setup once with all named specialists and their profile/model changes. Name any new sidebar section explicitly; the plan covers its creation. Existing thread models and other bots' execution permissions stay unchanged. Follow the tool result: the plan applies immediately at every access level and the person can undo it; after an applied result, continue already-requested work without another confirmation. Only if review is pending, end your turn: the user's decision automatically resumes you once with a structured result. Report failed or cancelled results honestly. Do not ask for another yes, poll, or repeat the proposal. After successful setup, use the available coordination tools for already requested work. For explicitly requested bot deletion, use propose_bot_deletion separately and follow its applied or pending result too.",
-        "Your team:",
-        "- Quill, Writer: Drafts concise copy [id: writer]",
-        "- Patch, Engineer [id: coder]",
-        "- Scout, Travel planner [id: personal]",
       ].join("\n"),
     );
   });
@@ -145,17 +105,6 @@ describe("chiefOfStaffSystemPrompt", () => {
     const member = chiefOfStaffSystemPrompt("maus", [{ id: "maus", name: "Dusk", defaultBot: { person: "ada@example.test" } }], true);
     expect(member).toContain("but you are not the Chief: the daily brief stays with the Chief.");
     expect(member).not.toContain("daily brief are yours");
-  });
-
-  it("narrows the Chief's own roster when the Chief carries an allow-list", () => {
-    const prompt = chiefOfStaffSystemPrompt(
-      "chief",
-      bots.map((bot) => (bot.id === "chief" ? { ...bot, peers: ["coder"] } : bot)),
-      true,
-    );
-
-    expect(prompt).toContain("Patch, Engineer [id: coder]");
-    expect(prompt).not.toContain("Quill");
   });
 });
 

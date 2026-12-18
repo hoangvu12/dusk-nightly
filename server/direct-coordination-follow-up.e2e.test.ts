@@ -72,7 +72,6 @@ it.each<[string, NodeJS.ProcessEnv]>([
   await expect.poll(() => chiefTurns().length, { timeout: 15_000 }).toBe(1);
   await f.api(`/api/bots/${f.chief.id}/messages`, { text: "Change of plan: the export also needs a header row.", threadId: f.chief.activeTaskId });
   await expect.poll(() => chiefTurns().length, { timeout: 20_000 }).toBe(2);
-  expect(told(chiefTurns()[1])).toContain("send the change to the same teammate with coordinate_bots");
   const [running, ...others] = f.nodes().filter((node: any) => node.botId === f.lead.id);
   expect(others, "the change started no second job").toEqual([]);
   expect(sendReceipts(f, f.chief.id)[1]).toMatchObject({ outcome: "injected", threadId: running.threadId, requestId: running.id });
@@ -173,12 +172,12 @@ const assigningTurnEnded = (f: any) => expect.poll(async () => {
   return { busy: chief.busy, waitingForTeammates: chief.waitingForTeammates };
 }, { timeout: 15_000 }).toEqual({ busy: false, waitingForTeammates: true });
 
-it("runs a message sent while a teammate works, keeps the assignment, and names it in that turn", () => fixture(async f => {
+it("runs a message sent while a teammate works, keeps the assignment, and reads it live with assignment_status, not from the prompt", () => fixture(async f => {
   const gate = join(f.session.info.dataDir, "steered-assignment-ready");
   f.plan[f.lead.id] = { gateFile: gate, reply: "CSV export implemented" };
   f.plan[f.chief.id] = { turns: [
     { steps: structuredClone(f.plan[f.chief.id].steps), reply: "Assigned to Engineering" },
-    { reply: "Noted; Engineering is still working on it" },
+    { steps: [{ tool: "assignment_status", arguments: {} }], reply: "Noted; Engineering is still working on it" },
     { reply: "The requested CSV export is implemented and verified" },
   ] };
   await f.start();
@@ -193,9 +192,9 @@ it("runs a message sent while a teammate works, keeps the assignment, and names 
 
   const steered = f.evidence().filter((turn: any) => turn.botId === f.chief.id)[1];
   expect(steered.resumed).toBe(false);
-  expect(told(steered)).toContain("Assignments you already sent are still outstanding");
-  expect(told(steered)).toContain(assignment.id);
-  expect(told(steered)).toContain("Engineering lead");
+  expect(told(steered)).not.toContain("still outstanding");
+  const status = steered.evidence.find((entry: any) => entry.step?.tool === "assignment_status").response.result.content[0].text;
+  expect(status).toMatch(new RegExp(`${assignment.id} → .+: running \\(sent [^;]+; started [^)]+\\)`));
   expect(f.nodes().find((node: any) => node.id === assignment.id).status).toBe("running");
   writeFileSync(gate, "finish after the steered turn read its assignments");
   expect((await f.wait()).status).toBe("settled");
@@ -230,7 +229,6 @@ it("parks a message behind outstanding teammate work when the bot opts in, then 
   await expect.poll(() => f.evidence().filter((turn: any) => turn.botId === f.chief.id).length, { timeout: 20_000 }).toBe(3);
   const parked = f.evidence().filter((turn: any) => turn.botId === f.chief.id)[2];
   expect(parked.resumed).toBe(false);
-  expect(told(parked)).not.toContain("Assignments you already sent are still outstanding");
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "Also make sure the export is UTF-8.")).toBe(true);
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "Noted; the export is UTF-8 too")).toBe(true);
 }), 60_000);

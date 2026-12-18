@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { answeredAboveNote, cleanBotVoice, mentionCueNote, roomTalkRules, roomTurnVoiceNote, VOICE_RULES } from "./group-voice.ts";
-import { teammatesNote, workInProgressNote } from "./room-team-context.ts";
+import { teammatesNote } from "./teammates-note.ts";
 import { buildMentionNotification } from "./notify.ts";
 import { buildSystemPrompt } from "./system-prompt.ts";
 import { TALKING_STYLES } from "../shared/talking-style.ts";
@@ -58,7 +58,7 @@ describe("the room's talk rules", () => {
     expect(roomTalkRules({})).toContain("write their name without the @");
   });
 
-  it("names what each teammate does and what is already in hand", () => {
+  it("names what each teammate does", () => {
     const members = [
       { id: "a", name: "Ada", title: "Project lead" },
       { id: "b", name: "Ben", title: "Researcher", description: "Pulls usage numbers." },
@@ -69,11 +69,6 @@ describe("the room's talk rules", () => {
     expect(note).not.toContain("Ada");
     expect(note).not.toContain("Cal");
     expect(teammatesNote([{ id: "c", name: "Cal" }], "a")).toBe("");
-    expect(workInProgressNote([])).toBe("");
-    expect(workInProgressNote([{ botName: "Ben", task: "Pull last month's\nexport numbers", state: "running" }]))
-      .toContain('- Ben (working on it): "Pull last month\'s export numbers"');
-    expect(workInProgressNote([{ botName: "Ben", task: "Chart it", state: "behind-room-turn" }, { botName: "Ana", task: "Draft it", state: "starting" }]))
-      .toContain('- Ben (queued until the turn running in this room ends): "Chart it"\n- Ana (starting now): "Draft it"');
   });
 
   it("rides with the talking style in every turn's prompt, for every style", () => {

@@ -4,7 +4,6 @@ import { soulSystemPrompt } from "./bot-folder.ts";
 import { agentsToolBridged } from "./drivers/agents-bridge.ts";
 import { hiddenInRooms } from "./drivers/agents-catalog.ts";
 import { catalogProfileFromEnv } from "./drivers/agents-catalog-profile.ts";
-import { teammateAvailabilityPrompt, type RosterMember } from "./peer-roster.ts";
 import type { ConnectorToolGrant } from "../shared/wire.ts";
 import { loginLabel, type LoginPlace } from "../shared/logins.ts";
 import { SECRET_RUN_COMMAND } from "./secret-run-command.ts";
@@ -39,13 +38,8 @@ export function userProfileSystemPrompt(profile?: { aboutMe?: string; person?: s
 // Memory is held for the whole conversation, so it sits in the stable half too.
 // Two per-turn sections stay stable on purpose: "setup" sits right after the standing instructions it overrides,
 // and "webhook" keeps its untrusted-data rule in the system prompt, out of reach of the payload it guards.
-const VOLATILE_SECTIONS = new Set(["room-earlier", "mentions", "outstanding", "teammate-questions", "long-waits", "recent", "teammates", "availability", "active-routines",
+const VOLATILE_SECTIONS = new Set(["room-earlier", "mentions",
   "plan", "assignment", "routine-execution", "skill-instructions", "playbooks", "device-place", "files"]);
-
-/** Its id is what puts it in the volatile half. */
-export function teamAvailabilityPart(team: readonly RosterMember[]): PromptPart {
-  return { id: "availability", label: "Team availability", text: teammateAvailabilityPrompt(team) };
-}
 
 /** One standing rule for a bridged turn, so every tool name the prompt, a description or a result gives
  * stays reachable. It names no tools, so it is the same for every turn, and it holds only if the bridge
@@ -60,8 +54,8 @@ const TOOL_MAP: ReadonlyArray<readonly [string, readonly string[]]> = [
 
 export function agentsToolMap(env: Record<string, string | undefined> = {}): string {
   const room = catalogProfileFromEnv(env).room;
-  const groups = TOOL_MAP.map(([what, tools]) => [what, ...tools.filter((tool) => !(room && hiddenInRooms(tool)))].join(", "));
-  return `\n\nAsk a tool each time, never earlier messages or this prompt, for: ${groups.join("; ")}.`;
+  const groups = TOOL_MAP.map(([what, tools]) => `${what} → ${tools.filter((tool) => !(room && hiddenInRooms(tool))).join(", ")}`);
+  return `\n\nCheck the live tool when current state matters, rather than trusting earlier messages or this prompt: ${groups.join("; ")}.`;
 }
 
 export const AGENTS_TOOL_SEARCH_PROMPT = " Search your tools for one not listed.";
