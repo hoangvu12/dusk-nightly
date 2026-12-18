@@ -219,7 +219,10 @@ export function startComputers(deps: ComputersDeps) {
   const choice = createComputerChoice({ dataDir: deps.dataDir, computers: () => current().computers.map(wire) });
   serveSshLogins(sshLogin);
   serveComputerHosts({
-    wake: (computerId, botId) => e2b.wake(computerId, botId),
+    async wake(computerId, botId) {
+      if (!e2bIds(current()).includes(computerId)) await apply();
+      await e2b.wake(computerId, botId);
+    },
     activity: (computerId, botId) => e2b.activity(computerId, botId),
     ownerHasComputers: () => current().computers.length > 0,
     settleAuto: (botId) => auto.settle(botId),
