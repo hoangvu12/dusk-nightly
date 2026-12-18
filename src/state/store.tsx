@@ -240,8 +240,8 @@ export interface ModelSelection {
   variant?: string;
 }
 
-export interface Task extends Pick<WireTask, "private" | "setupRequest" | "inbox" | "openAsks" | "backup" | "compacting" | "fallback" | "background" | "parent" | "subagent"> {
-  waitingForTeammates?: boolean; sharedChat?: true;
+export interface Task extends Pick<WireTask, "private" | "setupRequest" | "inbox" | "openAsks" | "backup" | "compacting" | "fallback" | "background" | "parent" | "subagent" | "jobs"> {
+  waitingForTeammates?: boolean; waitingOnStarted?: true; sharedChat?: true;
   threadId: string;
   routineRunId?: string;
   projectId?: string;
@@ -300,7 +300,7 @@ export interface TaskUsage {
 
 export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" | "access" | "yourAccess" | "onlyPeopleAdded"> {
   toolScope?: ToolScope;
-  waitingForTeammates?: boolean;
+  waitingForTeammates?: boolean; waitingOnStarted?: true;
   id: string;
   threadId: string;
   mainThreadId?: string;
@@ -406,7 +406,7 @@ export function currentTaskBot(bot: Bot, threadId = bot.threadId): Bot {
     unread: task.unread ?? bot.unread,
     pinnedMessageId: task.pinnedMessageId,
     turnStartedAt: task.turnStartedAt ?? null,
-    waitingForTeammates: task.waitingForTeammates ?? false,
+    waitingForTeammates: task.waitingForTeammates ?? false, waitingOnStarted: task.waitingOnStarted,
   };
 }
 

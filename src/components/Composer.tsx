@@ -98,7 +98,7 @@ import {
   QueuedComposerMessages,
   composerCanSteerQueuedMessages,
 } from "./ComposerQueuedMessages";
-import { StartedWorkCard } from "./StartedWork";
+import { StartedWorkCard, useStartedWorkJoined } from "./StartedWork";
 import { liveCallEnabled, voiceCallsEnabled, skillAuthoringEnabled, composerStopEnabled } from "@/lib/feature-flags";
 import { mentionChoicesForQuery, mentionQueryAt } from "@/lib/mentions"; import { mentionPicksFor, refsForSend, restoreMentionPicks, restoreRefPicks } from "@/lib/mention-picks"; import { useCardMention, useRefMentions } from "@/lib/mention-refs";
 import { serializeThreadRefs, threadTokenFromPaste, threadTokenSpacing } from "@/lib/thread-refs";
@@ -288,7 +288,7 @@ export const Composer = memo(function Composer({
   const multiline = simpleDock && (stacked || Boolean(replyTo) || Boolean(quote));
   const [composing, setComposing] = useState(false);
   const pillContentRef = useRef<HTMLDivElement>(null);
-  const pillHeight = usePillHeight(shellRef, pillContentRef, simpleDock, multiline, composing || resizing);
+  const pillHeight = usePillHeight(shellRef, pillContentRef, simpleDock, multiline, composing || resizing), joinedPanel = useStartedWorkJoined(threadId);
   useSlideOnChange(() => inputRef.current?.parentElement, stacked, simpleDock);
   const [dragOver, setDragOver] = useState(false);
   const draftIdRef = useRef(draftId);
@@ -601,7 +601,7 @@ export const Composer = memo(function Composer({
   const calling = callTarget !== undefined && (onCall === callTarget || (isLiveCallRunning(media.phase) && media.botId === callTarget));
   // a Stop pressed here takes the button away at once: the turn reads as over before the server says so
   const stopPressed = Boolean(useStopPress(threadId || undefined));
-  const stoppable = (busy || Boolean(!group && bot?.waitingForTeammates)) && !stopPressed;
+  const stoppable = (busy || Boolean(!group && bot?.waitingForTeammates && !bot.waitingOnStarted)) && !stopPressed;
   const live = liveCallEnabled() || voiceCallsEnabled();
   // the composer never shows Stop (the owner's rule): only send and voice, even while the bot works
   const stopInSlot = false;
@@ -949,7 +949,7 @@ export const Composer = memo(function Composer({
           />
         )}
       </AnimatePresence>
-      <div className="pointer-events-auto relative w-full">
+      <div className="group/dock pointer-events-auto relative w-full">
         {keyGate.warning(send)}
         <ComposerFailedSends sends={failedSends} onRetry={retryFailedSend} onEdit={editFailedSend} onDismiss={(failed) => forgetFailedComposerSend(draftId, failed.id)} />
         <SlashCommandMenu listRef={commandListRef} motion={commandMotion} commands={commandCandidates} highlight={highlight}
@@ -983,7 +983,6 @@ export const Composer = memo(function Composer({
           uploadFile={uploadFile}
         />
         <NotesWaitingLine botId={group ? undefined : bot?.id} />
-        {!group && <StartedWorkCard threadId={threadId} botId={bot?.id} />}
         <QueuedComposerMessages
           items={queuedMessages}
           oneThreadPerBot={state.config?.cloudStarter === true}
@@ -998,6 +997,7 @@ export const Composer = memo(function Composer({
           }}
           onEdit={locked ? undefined : editQueued}
         />
+        {!group && <StartedWorkCard threadId={threadId} botId={bot?.id} joined={simpleDock} />}
         <div className="relative">
           {/* Plain canvas behind the composer and the strip below it, from the composer's top edge, so the transcript
               ends at the composer with no fade. */}
@@ -1007,7 +1007,7 @@ export const Composer = memo(function Composer({
             className={cn("pointer-events-none absolute -left-5 -right-5 top-0 bg-app", simpleDock ? "-bottom-4" : "-bottom-3")}
           />
         <div ref={shellRef} data-tour="composer" data-multiline={multiline ? "" : undefined} data-drag-over={simpleDock && dragOver ? "" : undefined}
-          style={pillHeight === undefined ? undefined : { height: pillHeight }} className={cn("@container/composer relative z-[1]", singleRow ? "flex items-end gap-2" : simpleDock ? cn(SIMPLE_COMPOSER, multiline ? "rounded-[18px]" : "rounded-[22px]") : cn("rounded-2xl px-2 py-1.5", ELEVATED_FLOAT))}>
+          style={pillHeight === undefined ? undefined : { height: pillHeight }} className={cn("@container/composer relative z-[1]", singleRow ? "flex items-end gap-2" : simpleDock ? cn(SIMPLE_COMPOSER, multiline ? "rounded-[18px]" : "rounded-[22px]", joinedPanel && "rounded-t-none") : cn("rounded-2xl px-2 py-1.5", ELEVATED_FLOAT))}>
         {simpleDock && !locked && <ComposerResizeEdge shellRef={shellRef} inputRef={inputRef} onResizing={setResizing} />}
         <div ref={pillContentRef} className={singleRow ? cn("flex min-h-[48px] min-w-0 flex-1 flex-col justify-center rounded-[24px] p-2", ELEVATED_FLOAT) : simpleDock ? "flex shrink-0 flex-col" : "contents"}>
         {replyTo && <ComposerReplyStrip message={replyTo} fallbackName={bot?.name} onClear={onClearReply} />}

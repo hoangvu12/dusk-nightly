@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Bot, Task } from "@/state/store";
-import { startedWork, withStartedWorkWaits } from "./started-work";
+import { startedJobs, startedWork, teammatesWorkingLabel, waitLabel, withStartedWorkWaits } from "./started-work";
 
 const task = (threadId: string, createdAt: number, extra: Partial<Task> = {}): Task => ({ threadId, title: threadId, createdAt, ...extra });
 const bot = (id: string, tasks: Task[], extra: Partial<Bot> = {}): Bot => ({ id, name: id, threadId: tasks[0]!.threadId, tasks, ...extra } as Bot);
@@ -35,8 +35,37 @@ describe("startedWork", () => {
     expect(since).toMatchObject({ port: 900, tests: 3 });
   });
 
+  it("says where each nested row sits among its siblings, so the lines joining a branch can be drawn", () => {
+    const tree = bot("tree", [
+      task("root", 1),
+      task("a", 2, { ...under("tree", "root"), busy: true }),
+      task("a1", 3, { ...under("tree", "a"), busy: true }),
+      task("a1x", 4, { ...under("tree", "a1"), busy: true }),
+      task("a2", 5, { ...under("tree", "a"), busy: true }),
+      task("b", 6, { ...under("tree", "root"), busy: true }),
+    ]);
+    expect(startedWork([tree], "root").active.map((row) => `${row.threadId} ${row.lastOfParent ? "last" : "more"} [${row.openLevels.join(",")}]`))
+      .toEqual(["a last []", "a1 more []", "a1x last [1]", "a2 last []", "b last []"]);
+  });
+
   it("has nothing for a conversation that started nothing", () => {
     expect(startedWork([scout, helper], "unrelated")).toEqual({ active: [], finished: [], running: 0 });
+  });
+});
+
+describe("startedJobs", () => {
+  it("lists a conversation's running commands oldest first, and the ended ones apart, newest first", () => {
+    const jobs = [
+      { id: "j1", label: "install", startedAt: 1, state: "ended" as const },
+      { id: "j2", label: "watch", startedAt: 2, state: "running" as const },
+      { id: "j3", label: "build", startedAt: 3, state: "ended" as const },
+      { id: "j4", label: "serve", startedAt: 4, state: "running" as const },
+    ];
+    const work = startedJobs([bot("scout", [task("chat", 1, { jobs }), task("other", 2)])], "chat");
+    expect(work.active.map((job) => job.id)).toEqual(["j2", "j4"]);
+    expect(work.finished.map((job) => job.id)).toEqual(["j3", "j1"]);
+    expect(work.running).toBe(2);
+    expect(startedJobs([bot("scout", [task("chat", 1, { jobs }), task("other", 2)])], "other")).toEqual({ active: [], finished: [], running: 0 });
   });
 });
 
@@ -49,6 +78,21 @@ describe("withStartedWorkWaits", () => {
     const shown = withStartedWorkWaits({ bots: [scout, helper] });
     expect(waitingOf(shown.bots)).toEqual(["chat", "job"]);
     expect(shown.bots[0]!.waitingForTeammates).toBe(true);
+  });
+
+  it("words the wait for its own started work plainly, and keeps the teammate wording for a hand-off the server reports", () => {
+    const scout = bot("scout", [task("chat", 1), task("one", 2, { ...under("scout", "chat"), subagent: { status: "running" } }), task("two", 3, { ...under("scout", "chat"), busy: true })]);
+    const own = withStartedWorkWaits({ bots: [scout] }).bots;
+    expect(waitLabel(own[0]!, "task.waitingOnTeammate")).toBe("Waiting");
+    expect(waitLabel(own[0]!.tasks![0]!, "task.waitingOnTeammate")).toBe("Waiting");
+    expect(teammatesWorkingLabel(own, own[0]!)).toBe("Working on 2 things");
+    const single = withStartedWorkWaits({ bots: [bot("scout", [task("chat", 1), task("one", 2, { ...under("scout", "chat"), busy: true })])] }).bots;
+    expect(teammatesWorkingLabel(single, single[0]!)).toBe("Working on 1 thing");
+
+    const handed = bot("scout", [task("chat", 1, { waitingForTeammates: true }), task("one", 2, { ...under("scout", "chat"), busy: true })], { waitingForTeammates: true });
+    const shown = withStartedWorkWaits({ bots: [handed] }).bots;
+    expect(waitLabel(shown[0]!, "task.waitingOnTeammate")).toBe("Waiting on teammate");
+    expect(teammatesWorkingLabel(shown, shown[0]!)).toBe("Teammates working");
   });
 
   it("leaves a conversation that is working, or asking the person, as it is", () => {

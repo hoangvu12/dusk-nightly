@@ -157,7 +157,7 @@ import { latestFailure, latestReply, type TranscriptSnapshot } from "@/lib/trans
 import { pendingApprovals } from "./PendingApproval";
 import { SettledChangeEvent, showsSettledChange } from "./ApprovalCard";
 import { TranscriptAnnouncer } from "./TranscriptAnnouncer";
-import { JumpToLatestButton } from "./JumpToLatestButton"; import { StartedWorkPill } from "./StartedWork";
+import { JumpToLatestButton } from "./JumpToLatestButton"; import { StartedWorkPill } from "./StartedWork"; import { teammatesWorkingLabel } from "@/lib/started-work";
 import { UsageBanner } from "./native/UsageMeter";
 import { mayTakeOver, useRescueGrace } from "@/lib/rescue-grace";
 import { answeringModel } from "@/lib/thread-backup";
@@ -1297,7 +1297,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
             </button>
           )}
           {!phone && !simpleHead && <ChatHeadRole bot={bot} />}<ParentThread bot={bot} drawLink={!simpleHead} /><span role="status" className="sr-only" data-chathead-status>{bot.busy ? t("sidebar.preview.working") : ""}</span>{!simpleHead && privateChat && <TeamPrivateHeader />}{!simpleHead && ownHelper && <TeamOwnHelperHeader />}{!simpleHead && sharedChat && team && <TeamSharedHeader team={team} onlyPeopleAdded={bot.onlyPeopleAdded} />}
-          {!simpleHead && !bot.busy && bot.waitingForTeammates && <span className="truncate text-[12px] text-ink-secondary" role="status">{t("chat.teammatesWorking")}</span>}
+          {!simpleHead && !bot.busy && bot.waitingForTeammates && <span className="truncate text-[12px] text-ink-secondary" role="status">{teammatesWorkingLabel(state.bots, bot)}</span>}
           {remoteClient && awayFromMainThread(profile) && (
             <button
               type="button"
@@ -1313,7 +1313,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
           data-chathead-controls
           className={cn("flex shrink-0 items-center gap-2", !phone && HEAD_LAYOUT[narrowHead ? "narrow" : "wide"].controls)}
         >
-          {!simpleHead && (bot.busy || bot.waitingForTeammates) && !stopCut && (
+          {!simpleHead && (bot.busy || (bot.waitingForTeammates && !bot.waitingOnStarted)) && !stopCut && (
             <button
               onClick={() => dispatch({ type: "interrupt", botId: bot.id, threadId: bot.threadId })}
               className={cn(
@@ -1456,7 +1456,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
             wordsAtOnce
             simple
             className={cn(!statusSlot && presenceUnderBubble && SIMPLE_STACKED)}
-            label={networkWait ? t("mobile.chat.waitingForConnection") : compacting ? t("chat.compacting") : teammatesWorking ? t("chat.teammatesWorking") : importing && !turnBusy ? importing : undefined}
+            label={networkWait ? t("mobile.chat.waitingForConnection") : compacting ? t("chat.compacting") : teammatesWorking ? teammatesWorkingLabel(state.bots, bot) : importing && !turnBusy ? importing : undefined}
             visible={presenceVisible}
             {...now}
             // advanced mode lists the running turn's steps in the chat itself, so the line unfolds nothing
