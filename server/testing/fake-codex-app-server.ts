@@ -219,7 +219,7 @@ const out = (obj: any) => {
     (obj.method === "item/agentMessage/delta" || (item?.type === "agentMessage" && item.delivery !== "async" && obj.method.startsWith("item/")));
   if (!message || process.env.FAKE_CODEX_PLAIN_TEXT === "1" || !developerInstructions.includes(SEND_ONLY_MARK)) return writeLine(obj);
   if (obj.method !== "item/completed" || typeof item.text !== "string" || !item.text.trim()) return;
-  const call = { id: `send-${++sendCount}`, type: "dynamicToolCall", tool: "send_message", arguments: { text: item.text }, status: "completed" };
+  const call = { id: `send-${++sendCount}`, type: "dynamicToolCall", tool: "send_message", arguments: { text: item.text, end_turn: false }, status: "completed" };
   writeLine({ ...obj, method: "item/started", params: { ...obj.params, item: { ...call, status: "inProgress" } } });
   writeLine({ ...obj, params: { ...obj.params, item: call } });
 };

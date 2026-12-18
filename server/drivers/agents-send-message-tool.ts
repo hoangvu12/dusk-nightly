@@ -7,21 +7,22 @@ export const SEND_MESSAGE_MAX = 8_000;
 export const SEND_MESSAGE_PATH = "/api/internal/send-message";
 
 export async function callSendMessageTool(args: Record<string, unknown>, client: Pick<HarnessClient, "apiResponse">): Promise<ToolCallResult> {
-  const { ok, body } = await client.apiResponse(SEND_MESSAGE_PATH, { method: "POST", body: JSON.stringify({ text: args.text, end_turn: args.end_turn === true }) });
+  if (typeof args.end_turn !== "boolean") return { text: "Not sent: end_turn is required, true on your last bubble this turn and false otherwise.", isError: true };
+  const { ok, body } = await client.apiResponse(SEND_MESSAGE_PATH, { method: "POST", body: JSON.stringify({ text: args.text, end_turn: args.end_turn }) });
   if (!ok) return { text: String(body.error ?? "Not sent: the chat did not answer."), isError: true };
   return { text: String(body.text ?? ""), ...(body.isError === true ? { isError: true } : {}) };
 }
 
 export const SEND_MESSAGE_TOOL_DEFINITION = {
   name: SEND_MESSAGE_TOOL,
-  description: "Post one chat bubble to the person: the only way your words reach them. Markdown, up to 8,000 characters.",
+  description: "Post one chat bubble to the person in this chat: the only way your words reach them here. Markdown, up to 8,000 characters.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
     properties: {
       text: { type: "string", minLength: 1, maxLength: SEND_MESSAGE_MAX },
-      end_turn: { type: "boolean", description: "true on your last bubble: your turn ends with it. Leave it off an ack or progress line." },
+      end_turn: { type: "boolean", description: "true on your last bubble this turn, including an ack when all that follows is waiting on threads, a card or a form; false when more bubbles or work follow. Put a true send last in its step." },
     },
-    required: ["text"],
+    required: ["text", "end_turn"],
   },
 };

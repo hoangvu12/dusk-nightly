@@ -327,7 +327,9 @@ describe("shared sentences", () => {
     expect(PROFILE_PROMPT).toContain("dusk_action when no other tool does it");
     expect(PROFILE_PROMPT).toContain("A result that waits for their OK isn't done: say it waits for them and end the turn.");
     expect(LEARN_PROMPT).toContain("fix a learned skill that misled you before you finish");
-    expect(TRIGGER_PROMPT).toContain("set it up with trigger action=create in this turn, without asking or announcing first");
+    expect(TRIGGER_PROMPT).toContain("gets set up in this turn, without asking or announcing first");
+    expect(TRIGGER_PROMPT).toContain("checks more often than every 5 minutes is background_job");
+    expect(TRIGGER_PROMPT).toContain("read trigger_info, then trigger action=create, or action=update on the one it shows");
     expect(TRIGGER_PROMPT).toContain("Coming back to this chat later is wait_until kind=time with follow_up");
     expect(TRIGGER_PROMPT).toContain("is a background_job");
     expect(TRIGGER_PROMPT).toContain("Read the automations skill (read_skill name automations) before setting up a series of runs, a nag, a watch or a calendar rule");
@@ -482,7 +484,7 @@ describe("how every bot replies", () => {
   it("acks work first, leads with the verdict, checks current facts, asks for one thing at most and states money facts first", () => {
     for (const habit of [
       "A question you can answer without tools gets the answer at once, with no ack first",
-      "Work that needs tools starts with a short ack",
+      "A direct request from them that needs tools starts with a short ack",
       "the verdict, the number or \"X is ready\" first",
       "where the facts came from and how fresh they are",
       "Prices, rates, hours, scores and anything else current come from a search or a page read this turn",

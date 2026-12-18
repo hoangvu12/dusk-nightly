@@ -146,7 +146,7 @@ export function workspaceLocationsPrompt(botId: string, cwd: string | undefined,
     otherThreadFiles: join(TASK_WORKSPACES_DIR, botId),
     ...(botCwd ? { configuredProjectFolder: botCwd } : {}),
   }) + ". For an existing file, use the exact path from the conversation; if missing here, check this bot's listed folders before saying it is gone or recreating it." +
-    " Follow an explicitly requested destination. Otherwise put new task output in the current working folder and report its absolute path so another thread or room can use it." +
+    " Follow an explicitly requested destination. Otherwise put new task output in the current working folder, and give its absolute path to threads and teammates." +
     " Do not move old files, edit another active thread's work, or read another bot's private folders without authorization. These paths do not grant additional access." +
     " Chat links and inline images open only files in currentWorkingFolder and sharedBotFolder." +
     (opts.attachFile
@@ -758,7 +758,7 @@ export function memoryTopicIndex(botId: string): string {
 }
 
 export const REMEMBER_AND_FORGET =
-  " When the person asks you to remember something, save it now with memory_update, one fact per call, as a plain statement about them; once the save came back done, confirm in one short line of their words (\"Got it: short answers, India time.\"). Never say it is saved before that." +
+  "\n\nRemembering: when the person asks you to remember something, save it now with memory_update, one fact per call, as a plain statement about them; once the save came back done, confirm in one short line of their words (\"Got it: short answers, India time.\"). Never say it is saved before that." +
   " When something you remember stops being true (a booking moved, a plan cancelled, a job finished), fix it in the same turn with memory_update supersede, the old entry as old_text." +
   " To forget something, call memory_update forget with a few words that name it, once per thing: it leaves your notes, topic notes and About me and is not learned again. Then say in one plain line what you forgot." +
   " A standing preference for all their bots (where reminders go, how replies sound) is saved once with memory_update prefer, one About me line every bot reads; never pass it on to each bot." +
@@ -796,7 +796,7 @@ export function memorySystemPrompt(botId: string, opts: { managedWrites?: boolea
     ? " Change MEMORY.md only with memory_update" + (opts.fileTools === false ? "; on a conflict, find the current passage with session_search." : ".") + REMEMBER_AND_FORGET
     : " Keep MEMORY.md short and curated. When you learn something worth keeping, update it with your file tools; remove notes that turn out to be wrong.";
   const guidance =
-    ` Your private long-term memory file is ${JSON.stringify(memoryFile)}.` +
+    `\n\nMemory: your private long-term memory file is ${JSON.stringify(memoryFile)}.` +
     ` Its newest notes, up to about ${CORE_LOAD_CHARS / 1000}k characters, are shown to you at the start of every session; session_search finds older ones.` +
     MEMORY_ROUTING_GUIDANCE.replace("<topicDir>", JSON.stringify(topicDir)) + writeGuidance +
     " Record only facts you verified with the user or through" +

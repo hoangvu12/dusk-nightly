@@ -124,7 +124,7 @@ const TRIGGER_FIELDS_SCHEMA = {
     type: "string",
     minLength: 1,
     maxLength: 20_000,
-    description: "Complete steps for each run, which does NOT see this conversation, in the person's plain words (\"draft a reply\"), never \"event data\", \"payload\", \"webhook\" or \"trigger\". Put judgement here, e.g. \"if it is not about an order, stop\". Read incoming fields by meaning, under any label; a missing id never drops one; dedupe people by email, not submission id. Telegram or Discord alerts: chat_app_bots send.",
+    description: "Complete steps for each run, which does not see this conversation, in the person's plain words (\"draft a reply\"), never \"event data\", \"payload\", \"webhook\" or \"trigger\". Put judgement here, e.g. \"if it is not about an order, stop\". Read incoming fields by meaning, under any label; a missing id never drops one; dedupe people by email, not submission id. Telegram or Discord alerts: chat_app_bots send.",
   },
   schedule: { ...ROUTINE_SCHEDULE_SCHEMA, description: `Only for when=schedule. ${ROUTINE_SCHEDULE_SCHEMA.description}` },
   webhook_event_types: {
@@ -263,7 +263,7 @@ const TOOL_DEFINITIONS = [
       thread: { type: "string", description: "standing (default), new, or a threadId from your receipts or list_threads." },
       title: { type: "string", maxLength: 80, description: "With thread \"new\": its short sidebar name." }, in_my_folder: { type: "boolean", description: "Default true." },
       isolation: { type: "string", enum: ["shared", "worktree"], description: "shared (default) or worktree: a new git worktree and branch from your commit; uncommitted edits stay out." },
-      reply: { type: "string", enum: ["resume", "none"], description: "resume (default): its end wakes you. none: a one-way notice; nothing comes back." },
+      reply: { type: "string", enum: ["resume", "none"], description: "resume (default): its end wakes you. none: an assignment that needs no reply; nothing comes back." },
       consult: { type: "boolean", description: "True for a question it answers from what it knows, acting on nothing; not for work." },
       done_when: { type: "string", maxLength: 1000, description: "Optional: what must be true to count as done; the teammate is held to it." },
       expecting: { type: "string", maxLength: 300, description: "Optional: what you need back." },
@@ -354,7 +354,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "post_to_room",
     description:
-      "Put one message into a shared room you belong to, for example when the user asks you to tell the team something. Get group_id from list_rooms. This posts and returns: no room member's turn starts, nobody replies, and nothing comes back except confirmation, so never use it to ask a question or hand out work (use coordinate_bots for those). Post once, and say it in full. Set attach_voice_note true to attach this turn's voice note. If a post is refused, do not retry it unless the refusal says how: say what you wanted to post in your reply instead.",
+      "Put one message into a shared room you belong to, for example when the user asks you to tell the team something. Get group_id from list_rooms. This posts and returns: no room member's turn starts, nobody replies, and nothing comes back except confirmation, so never use it to ask a question or hand out work (use coordinate_bots for those). Post once, and say it in full. Set attach_voice_note true to attach this turn's voice note. A post refused for permission is final; fix and resend only invalid input. Otherwise say what you wanted to post in your reply instead.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -406,7 +406,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "propose_team_setup",
-    description: "Chief of Staff only: submit all requested specialist creation, profile/model configuration, Chief assignments, and sidebar section moves in ONE combined plan. Use exact catalog engine/model IDs from list_team_setup. Combine all fields for each bot; use the same create key or botId to coalesce repeated entries. A new sidebar section must be named explicitly in newTeams and have a specialist in this plan. Models change bot defaults for groups/new threads; existing threads and execution permissions stay unchanged. If review is pending, the decision and structured result automatically resume you once; do not ask again, poll, or repeat the proposal." + APPLIES_OUTCOME,
+    description: "Chief of Staff only: submit all requested specialist creation, profile/model configuration, Chief assignments, and sidebar section moves in one combined plan. Use exact catalog engine/model IDs from list_team_setup. Combine all fields for each bot; use the same create key or botId to coalesce repeated entries. A new sidebar section must be named explicitly in newTeams and have a specialist in this plan. Models change bot defaults for groups/new threads; existing threads and execution permissions stay unchanged. If review is pending, the decision and structured result automatically resume you once; do not ask again, poll, or repeat the proposal." + APPLIES_OUTCOME,
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
@@ -672,7 +672,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "trigger",
     description:
-      "Create, change or run work that happens on its own: when <something happens>, a bot does <instructions>. The person calls these automations. Create one in this turn for recurring, later or event-based work (\"remind me tomorrow at 9\", \"every Monday\"), without asking first, even before its app is connected. Not for coming back to this chat later (wait_until kind=time with follow_up), a live source that pushes or checks under a minute apart (background_job), or something to do once, now. One job is one automation: read trigger_info before a create, and update the one it shows rather than adding another. A series of runs for one goal, a nag, a watch or a calendar rule follows the automations skill (read_skill name automations). when: schedule runs on a time rule, cron included (the person's message carries the current time and zone); app_event runs when something happens in a connected app (trigger_info action=events first; prefer it to a schedule that keeps checking); webhook gives an address another app calls (paste it into that app's setup yourself, never into chat); limit_reset runs when an AI usage limit resets. A schedule watching for something new gets check, so no AI runs until something changed. update (only the fields to change), pause, resume and run_now act on one trigger by trigger_id; run_now on a webhook or app event runs its real steps once on payload. Each change applies at once, with Edit, Pause and Undo for the person. One whose steps need an app that isn't connected yet is created paused, with that app's Connect card; one another app calls by link stays on. Tidy your own without asking: delete_trigger one that is finished, superseded or a duplicate (its tidy field says so), fix or delete one that keeps failing the same way, and pause a monitor whose goal is met. for_bot_id: another bot's trigger, from list_bots, keeping that bot's engine and permissions. email: your mail address; with trigger_id and email_from, mail to +email_alias runs it. note, fail and again work only inside a run.",
+      "Create, change or run work that happens on its own: when <something happens>, a bot does <instructions>. The person calls these automations. Create one in this turn for recurring, later or event-based work (\"remind me tomorrow at 9\", \"every Monday\"), without asking first, even before its app is connected. Not for coming back to this chat later (wait_until kind=time with follow_up), a live source that pushes or checks more often than every 5 minutes (background_job), or something to do once, now. One job is one automation: read trigger_info before a create, and update the one it shows rather than adding another. A series of runs for one goal, a nag, a watch or a calendar rule follows the automations skill (read_skill name automations). when: schedule runs on a time rule, cron included (the person's message carries the current time and zone); app_event runs when something happens in a connected app (trigger_info action=events first; prefer it to a schedule that keeps checking); webhook gives an address another app calls (paste it into that app's setup yourself, never into chat); limit_reset runs when an AI usage limit resets. A schedule watching for something new gets check, so no AI runs until something changed. update (only the fields to change), pause, resume and run_now act on one trigger by trigger_id; run_now on a webhook or app event runs its real steps once on payload. Each change applies at once, with Edit, Pause and Undo for the person. One whose steps need an app that isn't connected yet is created paused, with that app's Connect card; one another app calls by link stays on. Tidy your own without asking: delete_trigger one that is finished, superseded or a duplicate (its tidy field says so), fix or delete one that keeps failing the same way, and pause a monitor whose goal is met. for_bot_id: another bot's trigger, from list_bots, keeping that bot's engine and permissions. email: your mail address; with trigger_id and email_from, mail to +email_alias runs it. note, fail and again work only inside a run.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -692,7 +692,7 @@ const TOOL_DEFINITIONS = [
         account: { type: "string", description: "app_event: account id or alias, only when the app has several." },
         engine: { type: "string", description: "limit_reset: the engine id whose limit to wait for, e.g. claude or codex. Omit for your own engine." },
         repeat: { type: "string", enum: ["once", "every_reset"], description: "limit_reset: once (default) or every_reset." },
-        for_bot_id: { type: "string", description: "Only for ANOTHER bot's trigger: that bot's id, from list_bots." },
+        for_bot_id: { type: "string", description: "Only for another bot's trigger: that bot's id, from list_bots." },
         test: { type: "boolean", description: "run_now on a schedule: a test run that sends nothing and reports what it would do." },
         payload: { type: "object", description: "run_now on a webhook or app event (needed there): a realistic sample body as the sending app posts it, with the person's own name and email; it runs as a real call, so its real steps run once end to end (write no test or dry-run case into instructions)." },
         email_alias: { type: "string", description: "email: e.g. receipts" },

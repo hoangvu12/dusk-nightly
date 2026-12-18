@@ -35,8 +35,8 @@ const WORKER_THREAD_TOOLS = [
   },
   {
     name: STOP_THREAD_TOOL,
-    description: "Stop a thread you started, or one those started, on any device; message_thread restarts it. all: true stops every thread and teammate hand-off this chat started, and theirs. When the person asks you to stop, however they say it, call that first.",
-    inputSchema: { type: "object", additionalProperties: false, properties: { thread_id: { type: "string" }, all: { type: "boolean" } } },
+    description: "Stop a thread you started, or one those started, on any device; message_thread restarts it. all: true stops every thread and teammate hand-off this chat started, and theirs. When the person asks you to stop work in progress, call that first.",
+    inputSchema: { type: "object", additionalProperties: false, properties: { thread_id: { type: "string", description: "From start_thread or list_threads." }, all: { type: "boolean" } } },
   },
 ].map((tool) => {
   const annotations = agentToolAnnotations(tool.name);

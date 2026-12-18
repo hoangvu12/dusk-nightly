@@ -6,7 +6,7 @@ import { sendCall, type SentMessage } from "../harness/status-calls.ts";
 import type { json as sendJson } from "../harness/http.ts";
 import { PASS } from "../routes/table.ts";
 
-export const UNDELIVERED_NOTE = "[dusk bot: your last reply was written outside send_message, so the person never saw it. If it is something they are owed, send it now with send_message; if not, send nothing.]";
+export const UNDELIVERED_NOTE = "[dusk bot: your last reply was written outside send_message, so the person never saw it. If your last send already said it, send nothing. If it is something they are owed, send it now with send_message; if not, send nothing.]";
 
 export function resumeOnce(deps: { busy: () => boolean; start: (note: string) => Promise<unknown> }): void {
   setTimeout(() => {

@@ -23,7 +23,7 @@ posted. When the gap depends on what a run finds, make one `once` schedule whose
 ## Watches
 - Something you can poll (a page, a price, a feed, a script's output) is a schedule with `check`: no AI runs until
   the check finds something new.
-- A live source that pushes (a Telegram or Discord bot, a websocket, a stream), or checks under a minute apart, is
+- A live source that pushes (a Telegram or Discord bot, a websocket, a stream), or checks more often than every 5 minutes, is
   `background_job`; for Telegram use the ready `telegram_watch` template.
 - A watch for something that happens once ("tell me when the new model ships") ends after it reports, and dusk bot
   ends it after 30 days if it never happens. A watch for something that can happen again (a price, a feed, "every

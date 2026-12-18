@@ -114,7 +114,7 @@ it("keeps a turn on the whole catalog until the switch is on, then mounts the br
     expect(agentsEnv(bridged).DUSK_AGENTS_TOOL_BRIDGE).toBe("1");
     expect(after.systemPrompt).toContain(AGENTS_TOOL_BRIDGE_PROMPT);
     // the rest of the prompt still names its tools as it did; the one rule covers them
-    for (const prompt of [before.systemPrompt, after.systemPrompt]) expect(prompt).toContain("set it up with trigger action=create in this turn");
+    for (const prompt of [before.systemPrompt, after.systemPrompt]) expect(prompt).toContain("read trigger_info, then trigger action=create");
     // said once
     expect(after.systemPrompt.split(AGENTS_TOOL_BRIDGE_PROMPT)).toHaveLength(2);
     // a fixture bot is not a Chief of Staff, so propose_team_setup is not one of its tools

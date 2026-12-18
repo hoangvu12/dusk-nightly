@@ -13,6 +13,13 @@ it("batches independent calls and searches", () => {
   expect(REPLY_HABITS_PROMPT).toContain(TOOL_HABITS_PROMPT);
 });
 
+it("acks only a direct request, never a wake, and keeps the sources inside the result", () => {
+  expect(replyHabitsPrompt(false)).toContain("A wake (a thread finished, an automation ran, a teammate replied) gets no ack: just send the result.");
+  for (const habits of both) {
+    expect(habits).toContain("end the result with a \"Sources:\" line of the named links");
+  }
+});
+
 it("acks tool work in the same step as the first call, then updates only on real change, with no hard numbers", () => {
   expect(replyHabitsPrompt(false)).toContain("sent in the same step as your first tool call");
   expect(replyHabitsPrompt(true)).not.toContain("sent in the same step as your first tool call");

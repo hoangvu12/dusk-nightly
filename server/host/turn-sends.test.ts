@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { RuntimeEvent } from "../contracts.ts";
-import { createTurnSends } from "./turn-sends.ts";
+import { createTurnSends, resumeOnce } from "./turn-sends.ts";
 
 const THREAD = "th";
 const at = (fields: Record<string, unknown>) => ({ eventId: "e", provider: "codex", threadId: THREAD, turnId: "t1", createdAt: "2026-12-18T00:00:00.000Z", ...fields }) as unknown as RuntimeEvent;
@@ -120,6 +120,18 @@ describe("a send that ends its turn", () => {
     expect(sends.mark(at({ type: "turn.completed", ok: false, stopReason: "interrupted" }))).toMatchObject({ type: "turn.completed", ok: true, stopReason: "end_turn" });
   });
 
+  it("lets a call already running in the send's step finish, and stops the engine at its next step", () => {
+    const { sends, interrupted } = fixture();
+    sends.mark(started);
+    sends.mark(call("last", { text: "Booked, details below.", end_turn: true }));
+    sends.mark(at({ type: "item.started", itemType: "tool", itemId: "save", title: "attach_file" }));
+    sends.mark(call("last", { text: "Booked, details below.", end_turn: true }, true));
+    sends.mark(at({ type: "item.completed", itemType: "tool", itemId: "save", title: "attach_file", ok: true }));
+    expect(interrupted).toEqual([]);
+    sends.mark(at({ type: "content.delta", streamKind: "assistant_text", delta: "Also" }));
+    expect(interrupted).toEqual([THREAD]);
+  });
+
   it("leaves an engine's errors alone in a turn no send ended", () => {
     const { sends } = fixture();
     sends.mark(started);
@@ -133,5 +145,17 @@ describe("a send that ends its turn", () => {
     expect(sends.stopsAfterPostToolUse({ tool_name: "mcp__agents__send_message", tool_input: { text: "Done.", end_turn: true } })).toBe(true);
     expect(sends.stopsAfterPostToolUse({ tool_name: "mcp__agents__send_message", tool_input: { text: "On it." } })).toBe(false);
     expect(sends.stopsAfterPostToolUse({ tool_name: "Bash", tool_input: { text: "Done.", end_turn: true } })).toBe(false);
+  });
+});
+
+describe("the resume after a reply that stayed private", () => {
+  it("tells the engine to send nothing when its last send already said it", () => {
+    vi.useFakeTimers();
+    const notes: string[] = [];
+    resumeOnce({ busy: () => false, start: async (note) => { notes.push(note); } });
+    vi.runAllTimers();
+    vi.useRealTimers();
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain("If your last send already said it, send nothing.");
   });
 });

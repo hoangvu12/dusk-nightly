@@ -78,7 +78,7 @@ const send = (obj: any) => {
   if (!speaksBySend || process.env.FAKE_PI_PLAIN_TEXT === "1") return writeFrame(obj);
   if (typeof delta === "string") { unsent += delta; return; }
   if (unsent.trim()) {
-    const call = { toolCallId: `send-${++sendCount}`, toolName: "agents_send_message", args: { text: unsent } };
+    const call = { toolCallId: `send-${++sendCount}`, toolName: "agents_send_message", args: { text: unsent, end_turn: false } };
     writeFrame({ type: "tool_execution_start", ...call });
     writeFrame({ type: "tool_execution_end", ...call, isError: false, result: { content: [{ type: "text", text: "Sent." }] } });
   }

@@ -449,7 +449,7 @@ const out = (obj: any) => {
 const sendUnsent = () => {
   if (unsent?.text.trim()) {
     writeFrame({ jsonrpc: "2.0", method: "session/update", params: { sessionId: unsent.sessionId, update: {
-      sessionUpdate: "tool_call", toolCallId: `send-${++sendCount}`, title: "send_message", status: "completed", rawInput: { text: unsent.text } } } });
+      sessionUpdate: "tool_call", toolCallId: `send-${++sendCount}`, title: "send_message", status: "completed", rawInput: { text: unsent.text, end_turn: false } } } });
   }
   unsent = null;
 };

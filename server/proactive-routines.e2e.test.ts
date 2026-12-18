@@ -68,7 +68,7 @@ describe("Dusk keeps an eye on the day, hidden from the sidebar", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     apps = await startFakeConnectedApps();
     writeFileSync(markers, JSON.stringify({ "Your checks found what is below": WATCH_REPLY }));
-    writeFileSync(watchSends, JSON.stringify([{ name: "send_message", server: "agents", input: { text: WATCH_REPLY }, for: "Your checks found what is below" }]));
+    writeFileSync(watchSends, JSON.stringify([{ name: "send_message", server: "agents", input: { text: WATCH_REPLY, end_turn: false }, for: "Your checks found what is below" }]));
     fixture = await launchVerificationServer({ ...process.env, TZ: MIDDAY_ZONE, DUSK_COMPOSIO_BROKER_URL: apps.url, DUSK_COMPOSIO_BROKER_TOKEN: apps.token,
       FAKE_CLAUDE_MARKER_REPLIES: markers, FAKE_CLAUDE_TOOL_CALLS_FILE: watchSends });
     api = client(fixture);
