@@ -19,6 +19,12 @@ export const CREDENTIAL_PATCH = {
   tregApiKey: (value) => ({ treg: { key: value } }),
 };
 
+export function receiveComposioKeyCleared(message, clear) {
+  if (message?.type !== "duskbot:composio-key-cleared") return false;
+  void clear();
+  return true;
+}
+
 /** Electron 43's ipcMain.handle sends a thrown error to the page as its toString(), so a key the provider refused travels as its name. */
 export function credentialSaveError(status, body) {
   const error = new Error(body?.error || `Could not save credential (HTTP ${status})`);

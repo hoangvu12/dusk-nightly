@@ -544,7 +544,7 @@ import {
 import { autoStartCompanion } from "./companion-autostart.mjs";
 import { createCompanionWakeHold } from "./companion-wake.mjs";
 import { createRoutineWakeHold, rememberRoutineWake, routineWakePatch, routineWakeSettings } from "./routine-wake.mjs"; import { createSystemAwake } from "./system-awake.mjs";
-import { CREDENTIAL_PATCH, credentialSaveError } from "./credential-patch.mjs";
+import { CREDENTIAL_PATCH, credentialSaveError, receiveComposioKeyCleared } from "./credential-patch.mjs";
 import { createCappedLog } from "./capped-log.mjs";
 import { TRAIL_CAP_BYTES, configureTrail, createTrailWriter, trail } from "./trail.mjs";
 import { installTrailMain } from "./trail-main.mjs";
@@ -1318,7 +1318,7 @@ async function startServerOn(port, dataDir = runningDataDir ?? startupEnvironmen
       if (browsersFlush.receive(message)) return;
       if (managedDesktopRelay.receive(proc, message)) return;
       if (orgLibrary?.receive(message)) return;
-      if (settingsSyncMain?.receive(message) || receivePhoneSecretSave(proc, message) || receiveCompanionEndpoints(proc, message) || answerHarnessProxy(proc, message, session) || includedArtifacts.receive(message) || oneHome.receive(proc, message)) return;
+      if (settingsSyncMain?.receive(message) || receiveComposioKeyCleared(message, () => saveWorkspaceCredential("composioApiKey", "").catch((error) => slog(`composio key: ${error?.message ?? error}`))) || receivePhoneSecretSave(proc, message) || receiveCompanionEndpoints(proc, message) || answerHarnessProxy(proc, message, session) || includedArtifacts.receive(message) || oneHome.receive(proc, message)) return;
     } catch (error) {
       slog(`desktop private sync rejected: ${error?.message ?? error}`);
     }
