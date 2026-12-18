@@ -299,7 +299,7 @@ export function verificationServerArgs(childEnv: NodeJS.ProcessEnv): string[] {
     ...(childEnv.DUSK_TEST_VPS_IDLE_CLOCK === "1" ? hook("vps-idle-clock-hooks.mjs") : []),
     ...(childEnv.DUSK_TEST_LOCAL_BROWSER_GUARD === "1" ? hook("local-browser-guard.mjs") : []),
     ...(childEnv.DUSK_E2B_API_URL ? hook("e2b-endpoint-hooks.mjs") : []),
-    join(ROOT, "server", "index.ts"),
+    ...(childEnv.DUSK_SERVER_COMPILE_CACHE ? [join(ROOT, "scripts", "desktop-server-entry.mjs"), "--test-server"] : [join(ROOT, "server", "index.ts")]),
   ];
 }
 
@@ -397,6 +397,8 @@ export async function launchVerificationServer(
 
   const log = openSync(logPath, "a", 0o600);
   const childEnv = verificationServerEnvironment(parentEnv, dataDir, port);
+  const worker = process.env.VITEST_POOL_ID;
+  if (worker && /^\d+$/.test(worker)) childEnv.DUSK_SERVER_COMPILE_CACHE = join(ROOT, "node_modules", ".cache", "dusk-server", worker);
   // Opt-in live Local VM fixture: keep the temporary home and fake engine,
   // granting only the explicitly selected machine connection and static UI.
   if (localVm) Object.assign(childEnv, {
