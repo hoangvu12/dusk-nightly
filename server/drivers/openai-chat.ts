@@ -27,7 +27,7 @@ import { createModelRoutes, ModelRouteRefused, noRouteLeft, readResponsesStream,
 import { appendNative } from "./native.ts"; import { backupNotice, movesToBackup, refusesToolChoice, routeKey, routeSkips, TurnBackups, type ChatBackup } from "./chat-fallback.ts"; import { modelSwapNotice, namesUnknownModel, unavailableModelMessage } from "./model-intent.ts"; import { fingerprint, MAX_DELIVERED_THREADS, replayDelivered, type DeliveredUserMessage } from "./openai-chat-replay.ts";
 import { classifyError, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
 import { carriedSteps, carriedWorkFile, chatLimitFacts, sharedCarriedWork } from "./openai-chat-carry.ts";
-import { CORRECTIVE_ROUND, CORRECTIVE_ROUNDS, announcesAction, ownsFailure, withoutRepeats, claimsUnmadeChange, effectfulCall, leakedReasoning, leakedToolSyntax, LeakHoldback, NUDGE_ANNOUNCED_ACTION, REASONING_AGAIN, NUDGE_CLAIMED_CHANGE, retryAttempts, retryDelay, withRetryAfter } from "./openai-chat-habits.ts";
+import { CORRECTIVE_ROUND, CORRECTIVE_ROUNDS, announcesAction, ownsFailure, withoutRepeats, claimsUnmadeChange, effectfulCall, leakedReasoning, leakedToolSyntax, LeakHoldback, NUDGE_ANNOUNCED_ACTION, REASONING_AGAIN, retryAttempts, retryDelay, withRetryAfter } from "./openai-chat-habits.ts";
 import { plainFailureMessage } from "./engine-errors.ts"; import { toolFailureMessage } from "./tool-failure.ts"; import { chosenEffort, withModelEfforts } from "./api-effort.ts";
 import { refusesRequestSize, RequestTooLargeError, sizeChange, smallerResend } from "./chat-size-limit.ts";
 import { requestTooLargeMessage } from "../../shared/request-too-large.ts"; import { thrownCode, toolErrorClass } from "../../shared/usage-signals.ts"; import { continuesCut, CUT_OFF_NOTE, failureCodeOf, inPlainWords, noReplyError, nudgeOnce, STEP_LIMIT_NOTE, stepLimitSummary, unfinishedReply } from "./openai-chat-final.ts";
@@ -507,10 +507,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       const denials: string[] = [], failedCalls: string[] = [];
       let failedChange = false, okCalls = 0;
       const seenCalls = new Set<string>();
-      let nudges = 0, effectful = 0, toolsRan = 0, toolFailedEver = false, claimNudged = false, lastReply = "", cutContinues = 0;
+      let nudges = 0, effectful = 0, toolsRan = 0, toolFailedEver = false, lastReply = "", cutContinues = 0;
       const said: string[] = []; let unread: string[] = [];
       const steps: { title: string; ok: boolean }[] = []; let spent = `${MAX_CHAT_ROUNDS} steps`;
-      let callsAtNudge = -1; const gates = new TurnGates(priorSteps); gates.recap = turn.asksAboutChat === true; const repeats = new ChatRepeatGuard({ stops: Boolean(options.localModel) });
+      let callsAtNudge = -1; const gates = new TurnGates(); gates.recap = turn.asksAboutChat === true; const repeats = new ChatRepeatGuard({ stops: Boolean(options.localModel) });
       let unreadable: false | "call" | "reasoning" = false, askedAgain = false, nudged = false, forceTool = false, forced: "required" | undefined;
       const gatewaySession = conversationSession(turn.threadId), backups = new TurnBackups(turn.chatBackups); let carrier: ChatBackup | undefined, modelChecked = false, serverModels: string[] | undefined;
       try {
@@ -709,10 +709,9 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               messages.push(assistantReply(carrier?.model ?? model, completion, completion.text), { role: "user", content: NUDGE_ANNOUNCED_ACTION });
               continue;
             }
-            if (turnEntry.asides.length || (!claimNudged && !turn.asksAboutChat && tools.definitions.some((tool) => tool.function.name !== ASK_USER_TOOL) && options.nudgeAnnouncedAction !== false && claimsUnmadeChange(completion.text, effectful))) {
+            if (turnEntry.asides.length) {
               if (turnEntry.ending) break;
-              messages.push(assistantReply(carrier?.model ?? model, completion, reply), ...(turnEntry.asides.length ? [] : [{ role: "user" as const, content: NUDGE_CLAIMED_CHANGE }]));
-              claimNudged ||= !turnEntry.asides.length; if (claimNudged) gates.applied.add("unbacked_claim");
+              messages.push(assistantReply(carrier?.model ?? model, completion, reply));
               continue;
             }
             const gateNote = options.nudgeAnnouncedAction === false || turnEntry.ending ? null : gates.gate(reply); if (gateNote) { messages.push(assistantReply(carrier?.model ?? model, completion, reply), { role: "user", content: gateNote }); continue; }
@@ -901,7 +900,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         active.delete(turn.threadId);
         emit({ ...base(turn.threadId, turnId), type: "turn.completed", ok, stopReason, cost: null,
           ...(hasUsage && (options.includeUsageInCompleted || seenCalls.size) ? { usage } : {}),
-          ...(denials.length ? { denials } : {}), ...(gates.applied.size ? { stopGates: [...gates.applied] } : {}), claimsChecked: true,
+          ...(denials.length ? { denials } : {}), ...(gates.applied.size ? { stopGates: [...gates.applied] } : {}),
         });
         resolveDone();
       }

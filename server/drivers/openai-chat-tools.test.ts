@@ -432,16 +432,6 @@ describe("bounded action announcement recovery", () => {
     expect(f.effects()).toEqual([]);
   });
 
-  it("tells a reply claiming a send that no call in this turn made one, and to check an earlier one rather than redo it", async () => {
-    const f = await fixture((_body, response, round) => answer(response, round === 1 ? "I've sent the email to your landlord." : "Your landlord already has it."));
-    await f.start({ approvalMode: "full" });
-    expect(await f.completed()).toMatchObject({ ok: true });
-    const note = String(f.requests[1]!.messages.at(-1)?.content);
-    expect(note).toContain("no tool call in this turn did it");
-    expect(note).not.toMatch(/nothing outside this chat changed|did not happen/);
-    expect(note).toContain("If an earlier turn or a teammate did it, check its result");
-  });
-
   it("gets the announced step done when the provider takes tool_choice: required, and sends it once only", async () => {
     const f = await fixture((body, response, round) => round === 1 ? answer(response, "I'll write the receipt now.")
       : (body as { tool_choice?: string }).tool_choice === "required" ? sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")])
@@ -1811,7 +1801,6 @@ describe("structured tool execution boundaries", () => {
 
   it.each([
     ["an announced action", "audit_write", "I'll write the next receipt."],
-    ["an unbacked claim after lookups only", "audit_read", "I've sent the email to your landlord."],
   ])("answers with a summary instead of failing on %s in the last allowed step", async (_, tool, text) => {
     const f = await fixture((_body, response, round) => round < 64
       ? sse(response, [chunk({ tool_calls: [toolCall(tool, `{"name":"step","value":"${round}"}`, `call_${round}`)] }, "tool_calls")])

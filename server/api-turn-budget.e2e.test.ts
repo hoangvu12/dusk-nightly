@@ -77,7 +77,7 @@ it("keeps an API engine's per-request prompt bounded, its prefix stable, its ear
     usage = { prompt_tokens: Math.ceil(form.length / 4), completion_tokens: 60, prompt_tokens_details: { cached_tokens: Math.floor(cached / 4) } };
     const lastUser = request.messages.findLastIndex((message) => message.role === "user");
     const asked = text(request.messages[lastUser]?.content);
-    const person = request.messages.findLast((message) => message.role === "user" && !text(message.content).startsWith("[dusk bot") && !text(message.content).startsWith("Your reply says"));
+    const person = request.messages.findLast((message) => message.role === "user" && !text(message.content).startsWith("[dusk bot"));
     const resultsSince = request.messages.slice(lastUser).filter((message) => message.role === "tool").length;
     const batch = Number(/batch (\d+)/.exec(text(person?.content))?.[1] ?? 0);
     const tool = request.tools.find((entry) => entry.function.name.endsWith("orders_report"))?.function.name ?? "orders_report_missing";
@@ -86,8 +86,6 @@ it("keeps an API engine's per-request prompt bounded, its prefix stable, its ear
       const call = { index: 0, id: `call-${main.length}`, type: "function", function: { name: tool, arguments: JSON.stringify({ batch: batch * 10 + n }) } };
       res.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
     };
-    // a model told its recap "did not happen" does the work again, as the owner's bot did
-    if (/^\[dusk bot: your reply says something was|^Your reply says something was done/.test(asked) && resultsSince < 1) return callTool(9);
     if (/batch \d+/.test(asked) && resultsSince < ROUNDS) return callTool(resultsSince);
     if (/batch \d+/.test(text(person?.content))) return say(`Batch ${batch} is through: ${"orders ORD-1 to ORD-160 were checked and the posted ones match the shop's list. ".repeat(8)}`);
     return say("Yes, all the orders are posted and there are none left to do.");

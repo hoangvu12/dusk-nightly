@@ -251,8 +251,7 @@ request small and its start unchanged for the provider's prefix cache:
 - **Status questions** (`asksAboutChat` in `server/habit-reminder.ts`): a short
   yes/no or status question with no request in it ("ur done with the orders
   right") gets a hint to answer in a line or two, checking first with one tool
-  call anything that can have changed since, and its reply may recap earlier turns' work without the claim checks sending
-  the model back to redo it.
+  call anything that can have changed since.
 
 ```sh
 pnpm exec vitest run server/api-turn-budget.e2e.test.ts

@@ -7,9 +7,8 @@
 import { isOutboundTool } from "../shared/outbound.ts";
 import { announcesStep } from "./announce.ts";
 import { BRIDGE_TOOL, effectfulCall } from "./drivers/openai-chat-habits.ts";
-import { CARD_TOOL, callEvidence, claimedDeeds, unbackedClaimNote, unbackedDeeds } from "./claim-check.ts";
 
-export type StopGate = "follow_up" | "checklist" | "unconfirmed_write" | "open_items" | "unbacked_claim" | "automation";
+export type StopGate = "follow_up" | "checklist" | "unconfirmed_write" | "open_items" | "automation";
 
 /** Gates one turn may take in all; each kind at most once. */
 export const MAX_STOP_GATES = 2;
@@ -103,6 +102,8 @@ export function schedulesCall(name: string, rawArgs?: string): boolean {
   const inner = tool !== name && record.arguments && typeof record.arguments === "object" ? record.arguments as Record<string, unknown> : record;
   return !(typeof inner.action === "string" && NOT_SCHEDULING.has(inner.action));
 }
+
+export const CARD_TOOL = /(?:^|_)(?:create_document|update_document|create_page|publish_page|data_export|attach_file|show_html)$/;
 
 // dusk bot's own change tools: their answer is the app's record of what applied or waits on a card, so there is
 // nothing for a later call to read back
@@ -264,8 +265,6 @@ export interface TurnSoFar {
   unconfirmed: string | null;
   /** The last change no lookup followed, by tool name, whatever its tool answered; it counts only when the reply calls the work done. */
   unread?: string | null;
-  /** What the turn's successful changing calls could have done (claim-check.ts `callEvidence`). */
-  evidence?: ReadonlySet<string>;
   /** The person only asked where things stand, so the reply may recap what earlier turns did. */
   recap?: boolean;
   /** What successful calls did to the bot's automations. */
@@ -281,8 +280,6 @@ export function stopGateFor(turn: TurnSoFar): { gate: StopGate; note: string } |
   if (!turn.applied.has("automation") && turn.canSchedule && !turn.recap && automationLeftUndone(turn.reply, turn.automations ?? new Set()).length) {
     return { gate: "automation", note: stopGateNote("automation") };
   }
-  const unbacked = !turn.applied.has("unbacked_claim") && !turn.recap && turn.evidence ? unbackedDeeds(claimedDeeds(turn.reply), turn.evidence) : [];
-  if (unbacked.length) return { gate: "unbacked_claim", note: unbackedClaimNote(unbacked) };
   const items = !turn.applied.has("checklist") && turn.effectful > 0 ? openChecklist(turn.reply) : null;
   if (items) return { gate: "checklist", note: stopGateNote("checklist", { items }) };
   const unchecked = turn.unconfirmed ?? (turn.unread && claimsDone(turn.reply) ? turn.unread : null);
@@ -300,18 +297,9 @@ export class TurnGates {
   private effectful = 0;
   private unconfirmed: string | null = null;
   private unread: string | null = null;
-  private readonly evidence = new Set<string>();
   private readonly automations = new Set<AutomationDeed>();
-  /** The turn answers a status question: a recap of earlier turns' work is not an unbacked claim. */
+  /** The turn answers a status question: a recap of earlier turns' work. */
   recap = false;
-
-  /** `carried`: steps a turn cut off by a limit already ran, which this turn carries on from. */
-  constructor(carried: ReadonlyArray<{ tool_calls?: ReadonlyArray<{ function?: { name?: string; arguments?: string } }> }> = []) {
-    for (const call of carried.flatMap((message) => message.tool_calls ?? [])) {
-      const name = call.function?.name ?? "";
-      if (name && effectfulCall(name, call.function?.arguments ?? "{}")) for (const proof of callEvidence(name, call.function?.arguments)) this.evidence.add(proof);
-    }
-  }
   private lookupFor = (_tool: string) => false;
 
   /** `automationRun`: a routine's own run, whose promises of later work are its routine's. */
@@ -327,7 +315,6 @@ export class TurnGates {
     if (deed) this.automations.add(deed);
     if (!effectfulCall(name, rawArgs)) { this.unconfirmed = null; this.unread = null; return; }
     this.effectful += 1;
-    for (const proof of callEvidence(name, rawArgs)) this.evidence.add(proof);
     const tool = ranTool(name, rawArgs);
     if (schedulesCall(name, rawArgs)) { this.scheduled = true; return; }
     if (schedulesWork(tool)) return;
@@ -338,7 +325,7 @@ export class TurnGates {
 
   /** The note to send back for a reply that would end the turn, or null; a note given counts as applied. */
   gate(reply: string): string | null {
-    const found = stopGateFor({ reply, applied: this.applied, canSchedule: this.canSchedule, scheduled: this.scheduled, effectful: this.effectful, unconfirmed: this.unconfirmed, unread: this.unread, evidence: this.evidence, recap: this.recap, automations: this.automations });
+    const found = stopGateFor({ reply, applied: this.applied, canSchedule: this.canSchedule, scheduled: this.scheduled, effectful: this.effectful, unconfirmed: this.unconfirmed, unread: this.unread, recap: this.recap, automations: this.automations });
     if (found) this.applied.add(found.gate);
     return found?.note ?? null;
   }

@@ -9,8 +9,7 @@ import { derivedLabel } from "./harness/derived-status.ts";
 import type { RuntimeEvent } from "./contracts.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { botVoice } from "./character.ts";
-import { CARD_TOOL } from "./claim-check.ts";
-import { ranTool } from "./turn-stop-gates.ts";
+import { CARD_TOOL, ranTool } from "./turn-stop-gates.ts";
 
 export type BeatKind = "ack" | "plan" | "milestone";
 
