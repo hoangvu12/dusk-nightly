@@ -35,7 +35,7 @@ const NOT_A_CLAIM = /\b(?:not|never|no|nothing|haven['’]?t|hasn['’]?t|didn['
 /** "Sent you the summary above" is this chat's own reply, not an outside send. */
 const TO_THIS_CHAT = /\b(?:sent|messaged|shared|posted|replied)\s+(?:to\s+)?you\b|\b(?:above|below|here)\b/i;
 /** "Created a reminder" is scheduling, not saving. */
-const LATER_WORK = /\b(?:reminders?|routines?|automations?|triggers?|watch(?:er)?|alerts?|check-?ins?|schedules?)\b/i;
+export const LATER_WORK = /\b(?:reminders?|routines?|automations?|triggers?|watch(?:er)?|alerts?|check-?ins?|schedules?)\b/i;
 /** "the time when this message was sent" says when, not that the bot did it; the clause goes, the rest still counts. */
 const WHEN_CLAUSE = /\bwhen\s+(?:[\w'’-]+\s+){0,3}(?:was|were)\s+(?:just\s+|already\s+)?[\w-]+/gi;
 const QUOTED = /```[\s\S]*?```|`[^`\n]*`|"[^"\n]*"|“[^”\n]*”|^>.*$/gm;

@@ -45,12 +45,12 @@ describe("claimedActions", () => {
 
 describe("evidence", () => {
   it("reads what a tool call did from its title and command", () => {
-    expect(toolEvidence("agent_browser_click", undefined)).toBe("browser");
-    expect(toolEvidence("Bash", "curl -L -o report.pdf https://example.com/r.pdf")).toBe("download");
-    expect(toolEvidence("Bash", "echo hi > notes.txt")).toBe("file");
-    expect(toolEvidence("Bash", "ls -la")).toBe("shell");
-    expect(toolEvidence("Write", undefined)).toBe("file");
-    expect(toolEvidence("Read", undefined)).toBeNull();
+    expect(toolEvidence("agent_browser_click", undefined)).toEqual(["browser"]);
+    expect(toolEvidence("Bash", "curl -L -o report.pdf https://example.com/r.pdf")).toEqual(["download"]);
+    expect(toolEvidence("Bash", "echo hi > notes.txt")).toEqual(["file"]);
+    expect(toolEvidence("Bash", "ls -la")).toEqual(["shell"]);
+    expect(toolEvidence("Write", undefined)).toEqual(["file"]);
+    expect(toolEvidence("Read", undefined)).toEqual([]);
     expect(connectorActionKind("GMAIL_SEND_EMAIL")).toBe("send");
     expect(connectorActionKind("GOOGLECALENDAR_CREATE_EVENT")).toBe("book");
     expect(connectorActionKind("GOOGLEDRIVE_UPLOAD_FILE")).toBe("file");
@@ -87,6 +87,34 @@ describe("action receipts", () => {
     await h.receipts.settled();
     const file = readdirSync(join(h.dataDir, "receipts"))[0]!;
     expect(JSON.parse(readFileSync(join(h.dataDir, "receipts", file), "utf8").trim())).toMatchObject({ botId: "bot-1", threadId: "t1", kind: "send", what: "GMAIL_SEND_EMAIL" });
+  });
+
+  it.each([
+    ["mcp__agents__memory_update", '{"action":"add"}', "I've saved that to memory."],
+    ["mcp__agents__trigger", '{"action":"create"}', "I've created the automation and scheduled it for 9:00."],
+    ["mcp__agents__post_to_room", "{}", "I posted it in #team."],
+    ["mcp__agents__send_message", "{}", "I messaged Priya."],
+    ["mcp__agents__coordinate_bots", "{}", "I've sent it to Ana."],
+  ])("leaves a true reply unmarked when its turn ran dusk bot's own %s", (title, input, reply) => {
+    const h = harness();
+    h.send({ type: "turn.started" });
+    h.send({ type: "item.started", itemType: "tool", itemId: "c1", title, input });
+    h.send({ type: "item.completed", itemType: "tool", itemId: "c1", ok: true });
+    h.send({ type: "item.completed", itemType: "assistant_text", text: reply });
+    h.send({ type: "turn.completed", ok: true });
+    expect(h.marks).toEqual([]);
+  });
+
+  it("still marks a send claim whose turn only read mail or kept its todo list", () => {
+    const h = harness();
+    h.send({ type: "turn.started" });
+    for (const [index, title] of ["mcp__composio__GMAIL_FETCH_EMAILS", "TodoWrite"].entries()) {
+      h.send({ type: "item.started", itemType: "tool", itemId: `c${index}`, title });
+      h.send({ type: "item.completed", itemType: "tool", itemId: `c${index}`, ok: true });
+    }
+    h.send({ type: "item.completed", itemType: "assistant_text", text: "I sent the email to Priya. I saved the notes." });
+    h.send({ type: "turn.completed", ok: true });
+    expect(h.marks.map((mark) => mark.kinds.sort())).toEqual([["file", "send"]]);
   });
 
   it("gives no receipt for a relayed call the app refused, and counts a browser step as a send's proof", () => {

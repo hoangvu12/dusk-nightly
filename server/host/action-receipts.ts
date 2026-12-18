@@ -5,9 +5,12 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
+import { isReadOnlyTool } from "../../shared/outbound.ts";
 import type { ActionKind } from "../../shared/wire.ts";
+import { callEvidence, LATER_WORK } from "../claim-check.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import { pruneMonthFiles } from "../decision-log.ts";
+import { effectfulCall } from "../drivers/openai-chat-habits.ts";
 
 export type { ActionKind };
 type Evidence = ActionKind | "browser" | "shell";
@@ -40,7 +43,7 @@ export function claimedActions(text: string): ActionKind[] {
   for (const sentence of sentences) {
     if (!sentence.trim() || NOT_A_CLAIM.test(sentence)) continue;
     for (const [kind, verbs] of Object.entries(CLAIM_VERBS) as Array<[ActionKind, string]>) {
-      if (new RegExp(`${SUBJECT}(?:done[,:]?\\s+)?(?:${verbs})\\b|${PASSIVE}(?:${verbs})\\b`, "i").test(sentence.trim())) found.add(kind);
+      if (new RegExp(`${SUBJECT}(?:done[,:]?\\s+)?(?:${verbs})\\b|${PASSIVE}(?:${verbs})\\b`, "i").test(sentence.trim())) found.add(kind === "file" && LATER_WORK.test(sentence) ? "book" : kind);
     }
   }
   return [...found];
@@ -56,18 +59,22 @@ export function connectorActionKind(slug: string): ActionKind {
 
 const FILE_TOOL = /^(?:write|edit|multiedit|notebookedit|apply_patch|write_file|edit_file|create_file|str_replace\w*|save_file)\b|\b(?:wrote|created|edited|writing|editing)\s+\S/i;
 const BROWSER_ACTION = /agent_browser_(?:click|fill|type|press|select|check|upload|batch|drag)\b/;
-const SEND_TOOL = /\b(?:send|reply|forward|post)_?(?:email|message|mail|reply|chat)?\b/i;
+const NOT_AN_ACTION = /todo|draft/i;
+const RECEIPT_OF: Partial<Record<ReturnType<typeof callEvidence>[number], Evidence>> = { send: "send", schedule: "book", save: "file" };
 
-/** The evidence one finished tool call gives, read from its title and the command it ran. */
-export function toolEvidence(title: string | undefined, summary: string | undefined): Evidence | null {
+function asClaimCheckJudges(name: string, input: string | undefined): Evidence[] {
+  if (!name || NOT_AN_ACTION.test(name) || isReadOnlyTool(name) || !effectfulCall(name.toLowerCase(), input ?? "{}")) return [];
+  return callEvidence(name, input).flatMap((proof) => RECEIPT_OF[proof] ?? []);
+}
+
+export function toolEvidence(title: string | undefined, summary: string | undefined, input?: string): Evidence[] {
   const name = (title ?? "").trim();
   const command = (summary ?? "").trim();
-  if (BROWSER_ACTION.test(name)) return "browser";
-  if (/\b(?:curl|wget)\b[^|;]*(?:\s-o\b|\s-O\b|--output\b)|\bwget\s/.test(command)) return "download";
-  if (command) return /(?:^|[\s;&|])(?:cp|mv|tee|touch|mkdir)\s|>{1,2}\s*\S/.test(command) ? "file" : "shell";
-  if (FILE_TOOL.test(name)) return "file";
-  if (SEND_TOOL.test(name) && !/draft/i.test(name)) return "send";
-  return null;
+  if (BROWSER_ACTION.test(name)) return ["browser"];
+  if (/\b(?:curl|wget)\b[^|;]*(?:\s-o\b|\s-O\b|--output\b)|\bwget\s/.test(command)) return ["download"];
+  if (command) return [/(?:^|[\s;&|])(?:cp|mv|tee|touch|mkdir)\s|>{1,2}\s*\S/.test(command) ? "file" : "shell"];
+  if (FILE_TOOL.test(name)) return ["file"];
+  return asClaimCheckJudges(name, input);
 }
 
 export function unbackedClaims(claims: readonly ActionKind[], evidence: ReadonlySet<Evidence>): ActionKind[] {
@@ -83,7 +90,7 @@ export interface ActionReceiptDeps {
   now?: () => number;
 }
 
-interface Turn { turnId?: string; text: string; evidence: Set<Evidence>; pending: Map<string, { title?: string; summary?: string }> }
+interface Turn { turnId?: string; text: string; evidence: Set<Evidence>; pending: Map<string, { title?: string; summary?: string; input?: string }> }
 
 const MAX_PENDING = 256;
 export const RECEIPT_RETENTION_DAYS = 30;
@@ -149,17 +156,17 @@ export function createActionReceipts(deps: ActionReceiptDeps) {
       if (event.type === "item.started" && event.itemType === "tool" && event.itemId) {
         const current = turn(threadId);
         if (current.pending.size >= MAX_PENDING) current.pending.delete(current.pending.keys().next().value!);
-        current.pending.set(event.itemId, { title: event.title, summary: event.summary });
+        current.pending.set(event.itemId, { title: event.title, summary: event.summary, input: event.input });
         return;
       }
       if (event.type === "item.completed" && event.itemType === "tool" && event.itemId) {
         const current = turn(threadId);
         const started = current.pending.get(event.itemId);
         current.pending.delete(event.itemId);
-        const evidence = started && event.ok ? toolEvidence(started.title, started.summary) : null;
-        if (!evidence) return;
-        current.evidence.add(evidence);
-        if (evidence !== "shell") write(threadId, evidence, started?.title ?? "tool");
+        for (const evidence of started && event.ok ? toolEvidence(started.title, started.summary, started.input) : []) {
+          current.evidence.add(evidence);
+          if (evidence !== "shell") write(threadId, evidence, started?.title ?? "tool");
+        }
         return;
       }
       if (event.type === "item.completed" && event.itemType === "assistant_text") {
