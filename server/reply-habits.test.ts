@@ -33,7 +33,7 @@ it("finishes the job without asking leave for safe work, keeps a role from becom
     expect(habits).toContain("Send, post, book or delete only what they asked for; their ask is the go-ahead, so never ask again in chat (dusk bot shows an approval card where their settings want one).");
     expect(habits).toContain("Your role is what you are best at, not a fence");
     expect(habits).toContain("Say done only when it reached them or a check showed it; otherwise say where it stands (drafted, waiting and until when, or blocked by what).");
-    expect(habits).toContain("An \"Open items\" line lists their earlier asks not yet delivered: deliver them, or say in one line what stops you.");
+    expect(habits).toContain("An \"Open items\" line lists asks that may be open: deliver any not done, or say in one line what stops you.");
     expect(habits).toContain("A send they declined stays unsent: no resending, rewording or other channel unless they ask again.");
     expect(habits).toContain("never a caveat or an apology");
     expect(habits).not.toContain(String.fromCharCode(0x2014));

@@ -287,6 +287,13 @@ describe("settleAsks", () => {
     expect(note).toContain('"what\'s the weather in mumbai in july"');
     expect(note).toContain("still needs their yes, apart from tidying your own automations");
   });
+
+  it("sends back an ask the reply's words never named as maybe undelivered, with a way to end when it was delivered", () => {
+    const note = stopGateNote("open_items", { items: ["email the invoice to Priya", "and book the dentist for friday"] });
+    expect(note).not.toContain("this turn did not give them");
+    expect(note).toContain("your reply may not give the person something they asked for");
+    expect(note).toContain("If it or an earlier reply already did, reply with just (pass).");
+  });
 });
 
 describe("automationLeftUndone", () => {

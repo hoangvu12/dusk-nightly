@@ -75,7 +75,7 @@ export function createOpenAsks(deps: OpenAsksDeps) {
     /** The line in front of a turn's message naming the asks still open from earlier, or "" when there are none. */
     note(threadId: string, currentMessageId?: string): string {
       const earlier = open(threadId).filter((row) => row.id !== currentMessageId).slice(-ASKS_SHOWN);
-      return earlier.length ? `Open items: ${earlier.map((row) => `"${words(row.text ?? "")}"`).join("; ")}\n\n` : "";
+      return earlier.length ? `Open items (may already be done: check the chat before redoing one): ${earlier.map((row) => `"${words(row.text ?? "")}"`).join("; ")}\n\n` : "";
     },
   };
 }

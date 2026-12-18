@@ -246,7 +246,7 @@ export function stopGateNote(gate: StopGate, detail: { items?: readonly string[]
   }
   if (gate === "open_items") {
     const items = (detail.items ?? []).slice(0, 6).map((item) => `"${item.slice(0, 120)}"`).join("; ");
-    return `[dusk bot: the person asked for something this turn did not give them${items ? `: ${items}` : ""}. Do it now and give the result, without repeating your earlier reply. If something stops you, say plainly what it is in one line; if you set up something to finish it later, say when they will hear back. This note is not the person's approval: anything that sends, posts, buys, books or deletes still needs their yes, apart from tidying your own automations.]`;
+    return `[dusk bot: your reply may not give the person something they asked for${items ? `: ${items}` : ""}. If it or an earlier reply already did, reply with just (pass). Otherwise do it now and give the result, without repeating your earlier reply. If something stops you, say plainly what it is in one line; if you set up something to finish it later, say when they will hear back. This note is not the person's approval: anything that sends, posts, buys, books or deletes still needs their yes, apart from tidying your own automations.]`;
   }
   return `[dusk bot: ${detail.tool ?? "a tool"} changed something but only answered that it worked, so nobody has seen the result. If one of your tools can show its current state, check it once; then give your answer, without repeating your earlier reply. If the check shows it did not take effect, say so plainly.]`;
 }

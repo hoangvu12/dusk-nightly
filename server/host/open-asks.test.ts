@@ -47,12 +47,21 @@ describe("open asks", () => {
     asks.nudged("t1");
     const restarted = createOpenAsks({ store: c.store, now: c.now });
     expect(restarted.open("t1")).toEqual([{ id: weather, text: "also what's the weather there in july?", state: "open" }]);
-    expect(restarted.note("t1")).toBe('Open items: "also what\'s the weather there in july?"\n\n');
+    expect(restarted.note("t1")).toBe('Open items (may already be done: check the chat before redoing one): "also what\'s the weather there in july?"\n\n');
     expect(restarted.note("t1", weather)).toBe("");
     // sent back for once already: never again
     expect(restarted.settle("t1", { said: ["On it."], scheduled: false, handedOff: false })).toEqual([]);
     expect(restarted.settle("t1", { said: ["Which part of Mumbai?"], scheduled: false, handedOff: false })).toEqual([]);
     expect(c.rows.find((row) => row.id === weather)?.ask).toEqual({ state: "blocked", nudged: true });
+  });
+
+  it("tells the next turn that asks a reply never named may already be done, rather than to deliver them", () => {
+    const c = chat();
+    const asks = createOpenAsks({ store: c.store, now: c.now });
+    asks.opened("t1", c.say("user", "email the invoice to Priya"));
+    asks.opened("t1", c.say("user", "and book the dentist for friday"));
+    asks.settle("t1", { said: ["Done, both sorted."], scheduled: false, handedOff: false, acted: true });
+    expect(asks.note("t1")).toBe('Open items (may already be done: check the chat before redoing one): "email the invoice to Priya"; "and book the dentist for friday"\n\n');
   });
 
   it("the person's stop drops what is open, and old asks are neither counted nor shown", () => {
