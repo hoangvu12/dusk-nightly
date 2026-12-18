@@ -30,6 +30,9 @@ function render(authenticated: boolean, options: { email?: string; signOut?: boo
   return renderToStaticMarkup(createElement(EnginesSettings));
 }
 
+const accountLine = (html: string, instanceId: string) =>
+  html.match(new RegExp(`data-account="${instanceId}"[\\s\\S]*?data-row-hint=""[^>]*>([^<]*)<`))?.[1];
+
 describe("Settings → Models → ChatGPT accounts", () => {
   it("lists a signed-out account with one Sign in button", () => {
     const html = render(false);
@@ -43,9 +46,9 @@ describe("Settings → Models → ChatGPT accounts", () => {
   it("shows a signed-in account by its email and offers nothing to replace it", () => {
     const html = render(true, { email: "ada@example.test", signOut: true });
     expect(html).toContain('data-account-state="signedIn"');
-    expect(html).toContain("ada@example.test");
+    expect(accountLine(html, "codex")).toBe("ada@example.test");
     expect(html).not.toMatch(/<button[^>]*>Sign in<\/button>/);
-    expect(render(true)).toContain(">Signed in<");
+    expect(accountLine(render(true), "codex")).toBe("Signed in");
   });
 
   it("offers sign-out only for a signed-in account the server can sign out, and removal only for added accounts", () => {
