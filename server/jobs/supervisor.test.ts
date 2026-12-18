@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { CRASH_STREAK, JOB_TOKEN_PREFIX, JobSupervisor, restartDelay, SAMPLE_MS, type JobNote, type JobRecord, type JobSpec, type SupervisorOptions } from "./supervisor.ts";
+import { CRASH_STREAK, JOB_TOKEN_PREFIX, JobSupervisor, restartDelay, SAMPLE_MS, threadJobs, type JobNote, type JobRecord, type JobSpec, type SupervisorOptions } from "./supervisor.ts";
 
 const roots: string[] = [];
 const supervisors: JobSupervisor[] = [];
@@ -198,5 +198,21 @@ describe("background job CPU limit", () => {
     expect(killed).toEqual([[4242, "SIGKILL"]]);
     expect(supervisor.get(job.id, "bot-a")?.lastExit).toBe("cpu");
     expect(supervisor.logs(job.id, "bot-a")).toContain("stopped this run: cpu");
+  });
+
+  it("says when its list changes and lists a conversation's jobs, oldest first, as running or ended", async () => {
+    let changes = 0;
+    const { supervisor } = harness({ changed: () => { changes += 1; } });
+    const first = (await supervisor.start(spec("sleep 30", { label: "Deal watch" }))).job;
+    const second = (await supervisor.start(spec("sleep 30", { label: "Price watch" }))).job;
+    await supervisor.start(spec("sleep 30", { label: "Elsewhere", threadId: "t-2" }));
+    const afterStarts = changes;
+    expect(afterStarts).toBeGreaterThanOrEqual(3);
+    supervisor.stop(first.id, "bot-a");
+    expect(changes).toBeGreaterThan(afterStarts);
+    expect(threadJobs(supervisor.list(), "t-1")).toEqual([
+      { id: first.id, label: "Deal watch", startedAt: first.createdAt, state: "ended" },
+      { id: second.id, label: "Price watch", startedAt: second.createdAt, state: "running" },
+    ]);
   });
 });

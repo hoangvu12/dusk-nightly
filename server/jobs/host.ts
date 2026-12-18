@@ -19,7 +19,7 @@ import { JOB_TOOL } from "../drivers/agents-job-tools.ts";
 import type { BotRecord, Store } from "../store.ts";
 import { createJobLauncher, envNameRefusal, JOB_NOTIFY_PATH, nodeScriptCommand, TELEGRAM_WATCH_SCRIPT, type LaunchDeps } from "./launch.ts";
 import { DEFAULT_ON_NOTIFY, jobBlock, jobRunPrompt, TELEGRAM_NOTE } from "./prompt.ts";
-import { JOB_TOKEN_PREFIX, JobRefusal, JobSupervisor, type JobLimits, type JobNote, type JobRecord, type JobSpec, type JobUsage } from "./supervisor.ts";
+import { JOB_TOKEN_PREFIX, JobRefusal, JobSupervisor, threadJobs, type JobLimits, type JobNote, type JobRecord, type JobSpec, type JobUsage } from "./supervisor.ts";
 import { newId } from "../contracts.ts";
 
 export const JOBS_PATH = "/api/internal/jobs";
@@ -87,6 +87,7 @@ export interface JobsHostDeps extends Omit<LaunchDeps, "secret"> {
   limits?: Partial<JobLimits>;
   now?: () => number;
   log?: (line: string) => void;
+  changed?(): void;
 }
 
 export interface JobRouteContext {
@@ -217,6 +218,7 @@ export function createJobsHost(deps: JobsHostDeps) {
     limits: deps.limits,
     now,
     log,
+    changed: deps.changed,
   });
 
   /** At Ask before every action a start waits on one card in the person's chat; its spec stays in memory until they answer. */
@@ -372,6 +374,7 @@ export function createJobsHost(deps: JobsHostDeps) {
     /** A Cloud stays awake while a job should be running. */
     busy: () => supervisor.running() > 0,
     removeForBot: (botId: string) => supervisor.removeForBot(botId),
+    forThread: (threadId: string) => threadJobs(supervisor.list(), threadId),
     stop: () => { stopTellTimer(); supervisor.shutdown(); },
   };
 }

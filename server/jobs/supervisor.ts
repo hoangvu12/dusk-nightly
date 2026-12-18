@@ -9,6 +9,8 @@ import { z } from "zod";
 
 import { writeFileAtomic } from "../atomic.ts";
 
+import type { WireThreadJob } from "../../shared/wire.ts";
+
 export type JobState = "running" | "stopped" | "done";
 
 export interface JobSpec {
@@ -79,6 +81,7 @@ export interface SupervisorOptions {
   now?: () => number;
   limits?: Partial<JobLimits>;
   log?: (line: string) => void;
+  changed?(): void;
 }
 
 export interface JobLimits {
@@ -451,7 +454,13 @@ export class JobSupervisor {
     } catch (error) {
       this.options.log?.(`jobs: could not save the job list: ${error instanceof Error ? error.message : String(error)}`);
     }
+    this.options.changed?.();
   }
+}
+
+export function threadJobs(jobs: readonly JobRecord[], threadId: string): WireThreadJob[] {
+  return jobs.filter((job) => job.threadId === threadId).sort((a, b) => a.createdAt - b.createdAt)
+    .map((job) => ({ id: job.id, label: job.label, startedAt: job.createdAt, state: job.state === "running" ? "running" : "ended" }));
 }
 
 /** A refusal whose message is for the bot. */

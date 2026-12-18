@@ -133,6 +133,8 @@ export interface BotMovedTo {
   at: number;
 }
 
+export interface WireThreadJob { id: string; label: string; startedAt: number; state: "running" | "ended" }
+
 /** One task = one conversation with its own context, thread and provider
  * session. */
 export interface WireTask extends InboxTask {
@@ -149,6 +151,8 @@ export interface WireTask extends InboxTask {
   sharedChat?: true;
   /** Organizational grouping only; never a directory or provider context. */
   projectId?: string;
+  /** The background jobs the bot started from this conversation, oldest first. */
+  jobs?: WireThreadJob[];
   /** Detached routine execution, reachable through its visible results card. */ routineRunId?: string; /** The bot works here apart from the person's chats and no list shows it: what it ends with, and a card it waits on, lands in its starred chat (server/background-threads.ts). Only the person makes a visible chat. */ background?: true;
   /** Work from outside (a webhook, an app's event) reached this conversation: what it starts or runs stays confined, for good. */ outside?: true;
   /** An outside caller opened this thread through the bot's API, so only it may continue it; such a thread is outside too. */ botApi?: true;
