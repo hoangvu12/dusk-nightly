@@ -1,46 +1,12 @@
-import { Children, isValidElement, type EffectCallback, type ReactElement, type ReactNode } from "react";
+// @vitest-environment happy-dom
+import { act, createElement, type ReactElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppState, Bot } from "@/state/store";
+import { setLocale } from "@/lib/i18n";
+import { BotEditorStore, initialState, reducer, type Action, type AppState, type Bot } from "@/state/store";
+import { ArchivedBotsPanel, Sidebar } from "./Sidebar";
 
-const fixture = vi.hoisted(() => ({
-  values: [] as unknown[], index: 0, effects: [] as EffectCallback[], state: {} as AppState, dispatch: vi.fn(), api: vi.fn(),
-}));
-vi.mock("react", async (original) => ({
-  ...await original<typeof import("react")>(),
-  useState: (initial: unknown) => {
-    const index = fixture.index++;
-    if (!(index in fixture.values)) fixture.values[index] = typeof initial === "function" ? (initial as () => unknown)() : initial;
-    return [fixture.values[index], (next: unknown) => {
-      fixture.values[index] = typeof next === "function" ? (next as (value: unknown) => unknown)(fixture.values[index]) : next;
-    }];
-  },
-  useRef: (initial: unknown) => {
-    const index = fixture.index++;
-    if (!(index in fixture.values)) fixture.values[index] = { current: initial };
-    return fixture.values[index];
-  },
-  useCallback: (callback: unknown) => callback,
-  useSyncExternalStore: (_subscribe: unknown, snapshot: () => unknown) => snapshot(),
-  useEffect: (effect: EffectCallback) => { fixture.effects.push(effect); },
-  useLayoutEffect: () => {},
-}));
-vi.mock("react-dom", () => ({ createPortal: (node: ReactNode) => node }));
-vi.mock("./MenuMotion", () => ({
-  useMenuMotion: (open: boolean) => ({ shown: open, closing: false, className: "", exitProps: {} }),
-  useHeldMenuMotion: (value: unknown) => ({ shown: value !== null, value, closing: false, className: "", exitProps: {} }),
-}));
-vi.mock("./DesktopCapabilities", async () => {
-  const { initialDesktopCapabilities } = await import("@/lib/desktop");
-  return { useDesktopCapabilities: () => ({ capabilities: initialDesktopCapabilities() }), windowFramed: () => false };
-});
-vi.mock("@/state/store", async (importOriginal) => {
-  const original = await importOriginal<typeof import("@/state/store")>();
-  return { ...original, api: fixture.api, useStore: () => ({ state: fixture.state, dispatch: fixture.dispatch }) };
-});
-
-import { initialState } from "@/state/store";
-import { ConfirmDialog } from "./ConfirmDialog";
-import { ArchivedBotsPanel, BotContextMenu, Sidebar } from "./Sidebar";
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const left = (id: string, extra: Partial<Bot> = {}): Bot => ({
   id, threadId: `${id}-left`, mainThreadId: `${id}-main`, name: id, title: "", description: "", notifications: true,
@@ -49,61 +15,84 @@ const left = (id: string, extra: Partial<Bot> = {}): Bot => ({
   ...extra,
 });
 
-type Props = { children?: ReactNode; onClick?: () => void; onRestore?: () => void; onConfirm?: () => void; onArchive?: (bot: Bot) => void; open?: boolean; role?: string; [key: string]: unknown };
-function nodes(value: ReactNode): ReactElement<Props>[] {
-  return Children.toArray(value).flatMap((child) => {
-    if (!isValidElement<Props>(child)) return [];
-    return [child, ...nodes(child.props.children)];
+let state: AppState;
+let root: Root;
+let host: HTMLDivElement;
+let view: () => ReactElement;
+const patches: { id: string; body: unknown }[] = [];
+
+function dispatch(action: Action) {
+  state = reducer(state, action);
+  draw();
+}
+function draw() {
+  const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
+  act(() => root.render(createElement(BotEditorStore, { value, children: view() })));
+}
+const opened = () => [state.selectedId, state.revealThread?.threadId];
+const button = (label: string, scope: ParentNode = document) =>
+  [...scope.querySelectorAll<HTMLElement>("button, [role=menuitem]")].find((each) => each.textContent?.trim() === label)!;
+const shown = (selector: string) => vi.waitFor(() => {
+  const element = document.querySelector(selector);
+  if (!element) throw new Error(`${selector} is not shown`);
+  return element;
+});
+const click = async (element: HTMLElement) => {
+  await act(async () => {
+    element.click();
+    await new Promise((settled) => setTimeout(settled, 0));
   });
-}
-function render(component: () => ReactNode) {
-  fixture.index = 0;
-  fixture.effects = [];
-  return nodes(component());
-}
-const label = (node: ReactElement<Props>) => Children.toArray(node.props.children).filter((child) => typeof child === "string").join("");
-const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
-const opened = (id: string) => ({ type: "switchTask", botId: id, threadId: `${id}-main` });
-const actions = () => fixture.dispatch.mock.calls.map(([action]) => action).filter((action) => action.type !== "botPatched");
+};
 
 beforeEach(() => {
-  fixture.values = [];
-  fixture.dispatch.mockReset();
-  fixture.api.mockReset();
-  vi.stubGlobal("window", Object.assign(new EventTarget(), { innerWidth: 1280, innerHeight: 800, duskDesktop: undefined, setTimeout, clearTimeout }));
-  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
-  vi.stubGlobal("document", { body: {} });
+  setLocale("en");
+  patches.length = 0;
+  vi.stubGlobal("fetch", async (url: unknown, init?: RequestInit) => {
+    const id = /\/api\/bots\/([^/?]+)$/.exec(String(url))?.[1];
+    if (!id || init?.method !== "PATCH") return new Promise(() => {});
+    const body = JSON.parse(String(init.body)) as Partial<Bot>;
+    patches.push({ id, body });
+    return Response.json({ bot: { ...state.bots.find((bot) => bot.id === id), ...body } });
+  });
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
 });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+});
 
 describe("with threads hidden", () => {
-
   it("opens the next bot after archiving the one on screen, and the archived one again on Undo", async () => {
-    fixture.state = { ...initialState, bots: [left("scout"), left("atlas")], selectedId: "scout", activeView: "chat" };
-    fixture.api.mockImplementation(async (_path: string, init: RequestInit) => ({ bot: { ...left("scout"), ...JSON.parse(String(init.body)) } }));
-    const sidebar = () => render(() => Sidebar({ open: false, onClose: () => {} }));
-    sidebar().find((node) => node.type === BotContextMenu)!.props.onArchive!(fixture.state.bots[0]!);
-    sidebar().find((node) => node.type === ConfirmDialog && node.props.open)!.props.onConfirm!();
-    await flush();
-    expect(fixture.api).toHaveBeenCalledWith("/api/bots/scout", expect.objectContaining({ body: JSON.stringify({ hidden: true }) }));
-    expect(actions()).toEqual([opened("atlas")]);
-    fixture.dispatch.mockReset();
-    sidebar().find((node) => node.type === "button" && label(node) === "Undo")!.props.onClick!();
-    await flush();
-    expect(actions()).toEqual([opened("scout")]);
+    state = { ...initialState, connected: true, hydrated: true, bots: [left("scout"), left("atlas")], selectedId: "scout", activeView: "chat" };
+    view = () => createElement(Sidebar, { open: true, onClose: () => {} });
+    draw();
+
+    const row = document.querySelector<HTMLElement>('[data-sidebar-bot-row="scout"]')!;
+    await act(async () => { row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 40 })); });
+    await click(button("Archive", await shown("[data-bot-menu]")));
+    await click(button("Archive", await shown('[role="alertdialog"]')));
+    expect(opened()).toEqual(["atlas", "atlas-main"]);
+    expect(patches).toEqual([{ id: "scout", body: { hidden: true } }]);
+
+    await click(button("Undo", await shown('[role="status"]')));
+    expect(opened()).toEqual(["scout", "scout-main"]);
+    expect(state.bots.find((bot) => bot.id === "scout")!.hidden).toBe(false);
   });
 
   it("opens a bot restored from Archived bots, and the first of all restored", async () => {
     const archived = [left("scout", { hidden: true }), left("atlas", { hidden: true })];
-    fixture.state = { ...initialState, bots: [left("other"), ...archived], selectedId: "other", activeView: "chat" };
-    fixture.api.mockImplementation(async (path: string) => ({ bot: left(path.split("/").at(-1)!) }));
-    const panel = () => render(() => ArchivedBotsPanel({ bots: archived, onClose: vi.fn(), onRestored: vi.fn() }));
-    panel().find((node) => node.props.onRestore && (node.props.bot as Bot).id === "atlas")!.props.onRestore!();
-    await flush();
-    expect(actions()).toEqual([opened("atlas")]);
-    fixture.dispatch.mockReset();
-    panel().find((node) => node.type === "button" && label(node) === "Restore all")!.props.onClick!();
-    await flush();
-    expect(actions()).toEqual([opened("scout")]);
+    state = { ...initialState, connected: true, hydrated: true, bots: [left("other"), ...archived], selectedId: "other", activeView: "chat" };
+    view = () => createElement(ArchivedBotsPanel, { bots: archived, onClose: () => {}, onRestored: () => {} });
+    draw();
+
+    const restore = [...document.querySelectorAll<HTMLElement>("button")]
+      .find((each) => each.textContent?.trim() === "Restore" && each.parentElement?.parentElement?.textContent?.includes("atlas"))!;
+    await click(restore);
+    expect(opened()).toEqual(["atlas", "atlas-main"]);
+
+    await click(button("Restore all"));
+    expect(opened()).toEqual(["scout", "scout-main"]);
   });
 });
