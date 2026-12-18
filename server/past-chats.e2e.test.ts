@@ -1,15 +1,9 @@
-// A bot's old chats after /new, on a real server with the fake Claude Code playing the model: what chat 1 decided is
-// captured when /new leaves it, chat 2 has it from memory, and the bot lists, searches and reads chat 1 through
-// session_search to find a detail memory never kept, then saves it. Another bot's chat stays out of reach. The capture
-// reply is scripted, so this proves the plumbing, not a model's judgement. DUSK_PAST_CHATS_TRANSCRIPTS: a folder to
-// write each step's prompt and tool results to.
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
-import { CAPTURE_MARKER } from "./memory-capture.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const toolText = (content: unknown): string => Array.isArray(content) ? content.map((part) => String(part?.text ?? "")).join("\n") : String(content ?? "");
@@ -18,12 +12,7 @@ const agents = (name: string, input: Record<string, unknown>) => ({ server: "age
 async function setup(env: NodeJS.ProcessEnv = {}) {
   const scratch = mkdtempSync(join(tmpdir(), "dusk-past-chats-"));
   const file = (name: string) => join(scratch, name);
-  writeFileSync(file("routes.json"), JSON.stringify({
-    [CAPTURE_MARKER]: JSON.stringify([
-      { text: "The launch date is March 3", kind: "fact", evidence: "launch date is March 3", confidence: 0.9 },
-      { text: "The vendor for the launch is Nordlane", kind: "fact", evidence: "vendor is Nordlane", confidence: 0.9 },
-    ]),
-  }));
+  writeFileSync(file("routes.json"), "{}");
   writeFileSync(file("tools.json"), "[]");
   writeFileSync(file("reply.txt"), "Noted.");
   const fixture = await launchVerificationServer({
@@ -68,13 +57,11 @@ async function setup(env: NodeJS.ProcessEnv = {}) {
 const shown = (step: Awaited<ReturnType<Awaited<ReturnType<typeof setup>>["turn"]>>) =>
   step.results.map((result) => `--- ${result.name} (${result.ok ? "ok" : "failed"})\n${result.output}`).join("\n\n");
 
-it("after /new the old chat's facts are in memory, and the bot finds, reads and saves a detail only the old chat has", async () => {
+it("after /new nothing of the old chat is written to memory, and the bot finds, reads and saves a detail only the old chat has", async () => {
   const f = await setup();
   try {
     const { bot } = await f.api("/api/bots", "POST", { name: "Atlas" }, 201);
     const { bot: other } = await f.api("/api/bots", "POST", { name: "Vault" }, 201);
-    // only /new can capture here: the quiet spell is far longer than the test
-    await f.api("/api/config", "PUT", { memory: { captureQuietMs: 30 * 60_000 } });
     expect(await f.api(`/api/bots/${bot.id}/memory/upkeep`)).toMatchObject({ enabled: true });
 
     const chat1 = bot.threadId as string;
@@ -83,27 +70,14 @@ it("after /new the old chat's facts are in memory, and the bot finds, reads and 
     await f.turn(other.id, other.threadId, "My locker code is zebra-4471, keep it to yourself.", { reply: "Kept." });
     expect(await f.memory(bot.id)).not.toContain("March 3");
 
-    // /new: chat 1 is captured now, not after its quiet spell
-    const started = Date.now();
+    const before = await f.memory(bot.id);
     const fresh = await f.api(`/api/bots/${bot.id}/messages`, "POST", { threadId: chat1, text: "/new", sendId: randomUUID() });
     expect(fresh).toMatchObject({ ok: true, command: "new", fresh: true });
     const chat2 = fresh.threadId as string;
-    await expect.poll(() => f.memory(bot.id), { timeout: 30_000 }).toContain("The launch date is March 3");
-    const flushed = Date.now() - started;
-    const notes = await f.memory(bot.id);
-    expect(notes).toContain("The vendor for the launch is Nordlane");
-    const capturePrompt = f.lines("oneshot.jsonl").find((line) => line.includes(CAPTURE_MARKER)) ?? "";
-    expect(capturePrompt).toContain("launch date is March 3");
-    expect(capturePrompt).toContain("#0FA3A3");
-    expect(capturePrompt).not.toContain("zebra-4471");
-    f.record("1-flush-at-new.txt", `/new answered ${JSON.stringify(fresh)}\nMEMORY.md had the facts ${flushed} ms later (quiet spell 30 min):\n\n${notes}`);
-
-    // chat 2 answers from memory: the notes ride in its system prompt
-    const asked = await f.turn(bot.id, chat2, "When is the launch, and who is the vendor?", { reply: "March 3, with Nordlane." });
-    expect(asked.system + asked.prompt).toContain("The launch date is March 3");
-    expect(asked.system + asked.prompt).toContain("Nordlane");
+    const asked = await f.turn(bot.id, chat2, "When is the launch, and who is the vendor?", { reply: "Let me look." });
     expect(asked.system + asked.prompt).toContain("session_search");
-    f.record("2-new-chat-from-memory.txt", `system prompt memory lines:\n${(asked.system + asked.prompt).split(/\\n|\n/).filter((line) => /March 3|Nordlane/.test(line)).join("\n")}`);
+    expect(await f.memory(bot.id)).toBe(before);
+    f.record("1-nothing-written-at-new.txt", `/new answered ${JSON.stringify(fresh)}\nMEMORY.md after it:\n\n${before}`);
 
     // a detail memory never kept: the bot lists its chats, finds the one about the banner and reads it
     const pulled = await f.turn(bot.id, chat2, "Go through our previous conversations about the banner and add what we decided to memory.", {
@@ -189,22 +163,18 @@ it("after /new the old chat's facts are in memory, and the bot finds, reads and 
   }
 }, 240_000);
 
-it("hours away start a summary or a fresh session, and memory stays: what the chat taught is captured first and the next turn has it", async () => {
+it("hours away start a summary or a fresh session, and session_search still reads the chat", async () => {
   const f = await setup({ DUSK_IDLE_COMPACT_HOURS: "0.0005", DUSK_IDLE_SWEEP_MS: "400", DUSK_IDLE_COMPACT_MIN_TOKENS: "1" });
   try {
     const { bot } = await f.api("/api/bots", "POST", { name: "Atlas" }, 201);
-    await f.api("/api/config", "PUT", { memory: { captureQuietMs: 30 * 60_000 } });
     const chat = bot.threadId as string;
     await f.turn(bot.id, chat, "We decided the launch date is March 3 and the vendor is Nordlane.", { reply: "Noted: March 3, Nordlane." });
     await f.turn(bot.id, chat, "Banner is teal #0FA3A3.", { reply: "Teal it is." });
     // a summary keeps the last two exchanges word for word, so it needs more than that to fold
     await f.turn(bot.id, chat, "Press kit goes out the week before.", { reply: "Week before, noted." });
     await f.turn(bot.id, chat, "Thanks, that's all for now.", { reply: "Talk soon." });
-    // away: the sweep summarizes the chat, and the summary's flush captures it long before the quiet spell
     await expect.poll(async () => ((await f.api(`/api/threads/${chat}/messages?limit=200`)).messages as any[]).some((m) => m.kind === "compaction"), { timeout: 30_000 }).toBe(true);
-    await expect.poll(() => f.memory(bot.id), { timeout: 30_000 }).toContain("The launch date is March 3");
     const back = await f.turn(bot.id, chat, "Back. Where were we on the launch?", { reply: "March 3 with Nordlane." });
-    expect(back.system + back.prompt).toContain("The launch date is March 3");
     expect(back.prompt).toContain("Earlier conversation summary");
 
     // a fresh session after idle hours: no summary, the same notes, and session_search still reads the chat
@@ -215,11 +185,8 @@ it("hours away start a summary or a fresh session, and memory stays: what the ch
       tools: [agents("session_search", { thread_id: chat, before: "end" })],
     });
     expect(fresh.prompt).toContain("A fresh session starts here");
-    expect(fresh.system + fresh.prompt).toContain("The launch date is March 3");
     expect(fresh.results[0]!.output).toContain("Banner is teal #0FA3A3.");
-    f.record("6-idle-compaction-and-fresh-session.txt",
-      `after away summary, prompt has memory: ${(back.system + back.prompt).includes("The launch date is March 3")}\n` +
-      `fresh session prompt has frame: ${fresh.prompt.includes("A fresh session starts here")}, memory: ${(fresh.system + fresh.prompt).includes("The launch date is March 3")}\n\n${shown(fresh)}\n\nMEMORY.md:\n${await f.memory(bot.id)}`);
+    f.record("6-idle-compaction-and-fresh-session.txt", `fresh session prompt has frame: ${fresh.prompt.includes("A fresh session starts here")}\n\n${shown(fresh)}`);
   } finally {
     await f.close();
   }

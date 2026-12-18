@@ -1,7 +1,6 @@
 // The two background model calls of a suggestion pass, both with no tools: SPOT reads the person's recent chats and About
 // me for what they are working toward; JUDGE reads one of those against fresh web results and makes at most one offer.
-import { jsonPayload } from "../memory-capture.ts";
-import type { DreamConversation } from "../memory-dream.ts";
+import { jsonPayload, type DreamConversation } from "../memory-dream.ts";
 import { foldForMatch } from "../memory-entries.ts";
 import { cleanTitle, type Interest } from "./offer-interests.ts";
 

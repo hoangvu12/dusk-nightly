@@ -1592,7 +1592,6 @@
   "settings.profile.general.restore": "Restaurar",
   "settings.profile.general.tidy": "Ordenar ahora",
   "settings.profile.general.tidying": "Ordenando…",
-  "settings.profile.general.tidyHint": "Combina datos repetidos, conserva el más reciente de dos que no coinciden y saca de las notas de cada bot los datos duraderos sobre ti. También se ejecuta una vez cada noche.",
   "settings.profile.general.error": "No se pudo actualizar la memoria general. Vuelve a intentarlo.",
   "settings.theme.title": "Tema",
   "settings.theme.light": "Claro",

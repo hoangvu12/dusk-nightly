@@ -1071,7 +1071,6 @@
   "settings.profile.general.restore": "還原",
   "settings.profile.general.tidy": "立即整理",
   "settings.profile.general.tidying": "正在整理…",
-  "settings.profile.general.tidyHint": "合併重複的事實，在兩個相互矛盾的事實中保留較新的一個，並將關於你的長期事實從各機器人自己的筆記中移出。它也會每晚執行一次。",
   "settings.profile.general.error": "無法更新通用記憶。請重試。",
   "settings.theme.title": "主題",
   "settings.theme.light": "淺色",

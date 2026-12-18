@@ -1641,7 +1641,6 @@
   "settings.profile.general.restore": "Wiederherstellen",
   "settings.profile.general.tidy": "Jetzt aufräumen",
   "settings.profile.general.tidying": "Wird aufgeräumt…",
-  "settings.profile.general.tidyHint": "Führt wiederholte Fakten zusammen, behält bei zwei widersprüchlichen den neueren und verschiebt dauerhafte Fakten über dich aus den eigenen Notizen jedes Bots. Läuft außerdem einmal pro Nacht.",
   "settings.profile.general.error": "Das allgemeine Gedächtnis konnte nicht aktualisiert werden. Versuche es erneut.",
   "settings.theme.title": "Design",
   "settings.theme.light": "Hell",

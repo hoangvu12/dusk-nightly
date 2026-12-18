@@ -104,27 +104,6 @@ export function revertMemoryJournal(botId: string, entryId: string): Promise<{ o
   return api(`/api/bots/${botId}/memory/journal/${encodeURIComponent(entryId)}/revert`, { method: "POST" });
 }
 
-export interface TidyReport {
-  at: number;
-  expired: number;
-  duplicates: number;
-  superseded: number;
-  deferred: number;
-  organized?: number;
-  contradictionsChecked: boolean;
-  note?: string;
-}
-
-export function tidySummary(report: TidyReport): string {
-  const parts: string[] = [];
-  if (report.expired) parts.push(`archived ${report.expired} expired note${report.expired === 1 ? "" : "s"}`);
-  if (report.duplicates) parts.push(`merged ${report.duplicates} duplicate${report.duplicates === 1 ? "" : "s"}`);
-  if (report.superseded) parts.push(`crossed out ${report.superseded} contradicted note${report.superseded === 1 ? "" : "s"}`);
-  if (report.organized) parts.push(`filed ${report.organized} note${report.organized === 1 ? "" : "s"} into topics`);
-  return parts.length ? parts.join(", ") : "nothing to tidy";
-}
-
-
 export function formatBytes(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 102.4) / 10} KB`;
 }
@@ -191,8 +170,6 @@ export function journalSource(row: MemoryJournalRow): string | null {
   if (row.via === "revert") return "undo";
   if (row.via === "disk") return "changed outside the app";
   if (row.via === "tidy") return "tidy-up";
-  if (row.via === "organize") return "filed into topics";
-  if (row.via === "capture") return row.threadTitle ? `noticed in chat “${row.threadTitle}”` : "noticed in a chat";
   if (row.threadTitle) return `from chat “${row.threadTitle}”`;
   if (row.actor === "bot") return "during a task";
   if (row.via === "ui") return "in Settings";

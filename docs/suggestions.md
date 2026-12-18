@@ -25,11 +25,12 @@ Only the owner or an admin answers (`POST /api/offers/answer`), each offer once.
 
 ## Where the goals live
 
-In the proactive bot's memory, topic `memory/interests.md` ("What you're working toward" under What it remembers), one
-line each with its weight. The person can edit or delete lines; a line typed by hand counts at weight 1. Do it raises a
-goal's weight (up to 3), skips lower it (down to 0.2), and a higher weight means it is looked at more often. Memory upkeep
-never rewrites these lines. Runtime state (next pass, search terms, offers sent, links already seen) is `offers.json` in
-the data folder.
+In `suggestion-goals.md` in the data folder, one line each with its weight, never in a bot's memory: a goal is what a
+spot read in the person's own words, not something a bot was asked to remember. An install that kept them in the
+proactive bot's memory topic `memory/interests.md` reads that topic until the goals file is first written, and leaves the
+topic as it is. Do it raises a goal's weight (up to 3), skips lower it (down to 0.2), and a higher weight means it is
+looked at more often. Runtime state (next pass, search terms, offers sent, links already seen) is `offers.json` in the
+data folder.
 
 ## What to tell me about
 

@@ -13,8 +13,8 @@ it("reconciles a correction in a two-entry project topic, retaining the old vers
   ensureWorkspace(bot.id);
   writeMemoryTopic(bot.id, "tapa.md", "---\ntitle: Tapa\n---\n- 2026-10-01 · Use blue treatment\n- 2026-10-02 · Use orange treatment\n");
   const upkeep = createMemoryUpkeep({ bots: () => [bot], bot: () => bot,
-    engine: () => ({ generateText: async prompt => prompt.includes(TIDY_MARKER) ? '{"pairs":[{"a":0,"b":1,"keep":"b"}]}' : '{"moves":[]}' }),
-    busy: () => false, addToAboutMe: () => 0, sourceLabel: () => "fixture", quietMs: () => 60_000, tidyHour: () => 3 });
+    engine: () => ({ generateText: async prompt => prompt.includes(TIDY_MARKER) ? '{"pairs":[{"a":0,"b":1,"keep":"b"}]}' : "{}" }),
+    busy: () => false, tidyHour: () => 3 });
   const report = await upkeep.tidy(bot.id);
   expect(report.superseded).toBe(1);
   expect(report.note).toBeUndefined();
@@ -32,8 +32,8 @@ it("bounds topic model calls and rotates deferred topics into the next tidy", as
   for (let i = 0; i < 6; i++) writeMemoryTopic(bot.id, `topic-${i}.md`, `- 2026-10-01 · Topic ${i} blue treatment\n- 2026-10-02 · Topic ${i} orange treatment\n`);
   const prompts: string[] = [];
   const upkeep = createMemoryUpkeep({ bots: () => [bot], bot: () => bot,
-    engine: () => ({ generateText: async prompt => { if (prompt.includes(TIDY_MARKER)) prompts.push(prompt); return '{"pairs":[],"moves":[]}'; } }),
-    busy: () => false, addToAboutMe: () => 0, sourceLabel: () => "fixture", quietMs: () => 60_000, tidyHour: () => 3 });
+    engine: () => ({ generateText: async prompt => { if (prompt.includes(TIDY_MARKER)) prompts.push(prompt); return '{"pairs":[]}'; } }),
+    busy: () => false, tidyHour: () => 3 });
   try {
     const first = await upkeep.tidy(bot.id);
     expect(first.topicChecks).toBe(4);

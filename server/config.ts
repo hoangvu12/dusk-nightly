@@ -243,8 +243,6 @@ const featureConfigSchema = z.object({
   /** One shared skills store that bots read by assignment. Off unless true. */
   skillsLibrary: z.boolean().optional(),
   shareLearnedSkills: z.enum(["off", "ask", "auto"]).optional(),
-  /** Memory upkeep also reads a member bot's room turns. Off unless true. */
-  roomMemoryCapture: z.boolean().optional(),
   /** Room jobs to several members run side by side, each in a thread of its own. Off unless true. */
   parallelRoomJobs: z.boolean().optional(),
   acpPlanLines: z.boolean().optional(), // An ACP agent's plan as activity lines. Off unless true.
@@ -400,13 +398,10 @@ const appConfigSchema = z.object({
     /** Hours with no message from the person before a long chat is summarized in the background; 0 turns it off. */
     idleCompactHours: z.number().min(0).max(24 * 30).optional(),
   }).extend(roomContextSettings).extend(replaySettings).optional(),
-  /** Memory upkeep timing, for bots with Memory upkeep switched on. */
   memory: z.object({
-    /** Quiet time after a turn before its facts are captured (ms). */
-    captureQuietMs: z.number().int().min(1_000).max(24 * 60 * 60_000).optional(),
     /** Local hour (0-23) after which the nightly tidy-up runs. */
     tidyHour: z.number().int().min(0).max(23).optional(),
-  }).strict().optional(),
+  }).optional(),
   threads: threadsConfigSchema.optional(),
   /** Minimum days of decision-log month files kept; DUSK_DECISION_RETENTION_DAYS wins. */
   decisions: z.object({ retentionDays: z.number().int().min(1).max(3650).optional() }).strict().optional(),
@@ -490,9 +485,9 @@ export interface AppConfig extends HelperConfig {
   mcp?: { callTimeoutMinutes?: number };
   threads?: { maxConcurrentPerBot: number; eventLogMaxBytes?: number; eventLogRetentionDays?: number };
   context?: { rebuildBytes?: number; compactAt?: number; autoCompact?: boolean; idleCompactHours?: number; roomCompactAt?: number; roomSessions?: boolean; replayToolHistory?: boolean };
-  memory?: { captureQuietMs?: number; tidyHour?: number };
+  memory?: { tidyHour?: number };
   localVm?: { mode?: "shared" | "per-bot" | "pool"; maxInstances?: number; idleTimeoutMinutes?: number; preserveInstalledApps?: boolean };
-  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; advancedMode?: boolean; advancedSteps?: boolean; advancedContext?: boolean; advancedCompactions?: boolean; replySources?: boolean; advancedStopStep?: boolean; advancedStopInComposer?: boolean; advancedTrace?: boolean; advancedModelName?: boolean; advancedTurnUsage?: boolean; advancedTurnTiming?: boolean; browser?: boolean; llmThreadTitles?: boolean; quickUpdates?: boolean; smartSetupChoices?: boolean; autoRecall?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; parallelRoomJobs?: boolean; acpPlanLines?: boolean; agentsToolBridge?: boolean; suggestions?: boolean; suggestionsPerDay?: number; routineWakeAgain?: number };
+  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; advancedMode?: boolean; advancedSteps?: boolean; advancedContext?: boolean; advancedCompactions?: boolean; replySources?: boolean; advancedStopStep?: boolean; advancedStopInComposer?: boolean; advancedTrace?: boolean; advancedModelName?: boolean; advancedTurnUsage?: boolean; advancedTurnTiming?: boolean; browser?: boolean; llmThreadTitles?: boolean; quickUpdates?: boolean; smartSetupChoices?: boolean; autoRecall?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; parallelRoomJobs?: boolean; acpPlanLines?: boolean; agentsToolBridge?: boolean; suggestions?: boolean; suggestionsPerDay?: number; routineWakeAgain?: number };
   onboarding?: { completedAt?: string; version?: number; reelSeen?: boolean; hintsSeen?: string[]; firstTurnAt?: string };
   browserProfiles?: BrowserProfile[];
   browserEngine?: BrowserEngineConfig;
@@ -648,16 +643,7 @@ export function autoRecallEnabled(cfg: AppConfig): boolean {
   return cfg.features?.autoRecall !== false;
 }
 
-export function roomMemoryCaptureEnabled(cfg: AppConfig): boolean {
-  return cfg.features?.roomMemoryCapture !== false;
-}
-
-export const DEFAULT_CAPTURE_QUIET_MS = 2 * 60_000;
 export const DEFAULT_TIDY_HOUR = 3;
-
-export function captureQuietMs(cfg: AppConfig): number {
-  return cfg.memory?.captureQuietMs ?? DEFAULT_CAPTURE_QUIET_MS;
-}
 
 export function tidyHour(cfg: AppConfig): number {
   return cfg.memory?.tidyHour ?? DEFAULT_TIDY_HOUR;

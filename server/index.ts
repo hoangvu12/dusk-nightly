@@ -128,17 +128,16 @@ import { buildRecall, otherRoomsHidden, recallRooms, recallThreadIds, withRecall
 import { heldMemory, releaseHeldMemory, takeMemoryDelta } from "./memory-snapshot.ts";
 import { aboutOwner, embedPendingFacts, hasPendingFactsToEmbed } from "./memory-facts.ts";
 import { migrateMemory } from "./memory-migrate.ts";
+import { keepLegacyWaitingImports } from "./import-distill.ts";
 import { personsOwnWords, readOutsideContent } from "./memory-trust.ts"; import { skillAppliesNow, skillTrustWarnings } from "./skill-write-trust.ts";
 import { embedderSettled, stopEmbedder, warmEmbedder } from "./memory-embed.ts";
 import { generalForPrompt, listGeneralHistory } from "./general-memory.ts";
 import { computerFailuresToResolve, RESOLVE_SCAN } from "./computer-failure-resolution.ts";
 import { HANDOFF_BRIEF_RULE } from "./handoff-brief.ts"; import { hostTimeZone, personTimeZone, takesTurnClock, withTurnClock } from "./turn-clock.ts"; import { createStartFreshSession } from "./fresh-session.ts";
-import { createMemoryUpkeep, dreamConversations, upkeepEnabled } from "./memory-upkeep.ts";
-import { createImportDistill, importDistillFile } from "./import-distill.ts";
+import { createMemoryUpkeep, dreamConversations } from "./memory-upkeep.ts";
 import { createCacheKeepWarm, type KeepWarmStatus, type KeepWarmTarget } from "./cache-keepwarm.ts";
 import { bigWorkflowIn, createSkillReview, turnToolSteps } from "./skill-review.ts"; import { createLearningOrigins } from "./learning-origins.ts";
 import { createSideJobs, helperSelection } from "./side-jobs.ts";
-import type { CaptureTurn, RoomLine } from "./memory-capture.ts";
 import { createAboutMe } from "./about-me.ts"; import { createPersonPreference } from "./host/person-preference.ts";
 import { botMemoryUpdate, ownersOwnAsk, type WriteTrust } from "./memory-forget.ts";
 import { canManage, canReach, hasTeamAuthority, peerAllowed, reachRefusal, livePeerRoster, livePeerRosterBlock, peerName, peerRosterSystemPrompt, reachablePeers, roomPeerRosterSystemPrompt, roomRosterLine } from "./peer-roster.ts"; import { createBotDirectory } from "./bot-directory/bot-directory.ts"; import { roomPostRefusal, sharedNamesNote, unreachedMentionLines } from "./same-name-mentions.ts";
@@ -181,8 +180,6 @@ import {
   skillReviewEnabled,
   skillReviewSteps,
   autoRecallEnabled,
-  captureQuietMs,
-  roomMemoryCaptureEnabled,
   tidyHour,
   builtInBrowserEnabled,
   persistableInstanceConfigs, withProviderChosen,
@@ -249,7 +246,7 @@ import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./drivers/acp/opencode-go.ts";
 import { openCardRows, readMessageText, recentMessages, closeMessageSearch, closeMessageDb, chatFollowups, cancelledChatFollowup, settleChatFollowups, threadsReferencing, logNotification, recentNotificationLog, lastRowAt, threadsWithCardsSince, optionCardsForTools } from "./message-db.ts"; import { createPastChats } from "./host/past-chats-host.ts"; import { searchOwnMessages } from "./own-message-search.ts";
 import { briefCrossingLabel, claimRecallCrossings, recallCrossingLabel } from "./recall-disclosure.ts";
-import { standingRulesNote } from "./standing-rules.ts"; import { verifiedRules } from "./standing-rule-store.ts"; import { correctedChatTitles, parseSince, parseUntil, recentWork, recentWorkPrompt, teammatesWork, teammatesWorkPrompt, turnOutcomeLine } from "./recent-work.ts";
+import { standingRulesNote } from "./standing-rules.ts"; import { verifiedRules } from "./standing-rule-store.ts"; import { correctedChatTitles, parseSince, parseUntil, recentWork, recentWorkPrompt, teammatesWork, teammatesWorkPrompt } from "./recent-work.ts";
 import { createFailureNotices } from "./host/failure-notices.ts";
 import { createHandoffTicks } from "./handoff-ticks.ts"; import { IDLE_HTTP_SERVER } from "./due-timer.ts";
 
@@ -352,7 +349,6 @@ import {
   workspaceLocationsPrompt,
   supportsWorkspaceFiles,
   appendMemoryLog,
-  memoryLogPath,
   loadMemory, readMemoryFile,
   memorySystemPrompt,
   memoryTopicIndex,
@@ -372,7 +368,6 @@ import {
   endMemoryTurn,
   flushAllMemoryJournals,
   journalMemoryWrite,
-  journalTurnWrite,
   type MemoryJournalEntry,
 } from "./memory-journal.ts";
 import { chainsMentions, inMentionOrder } from "./room-chain.ts"; import { introAllowed, introFallback, introMoment, introName, introPrompt, toneSamples, type IntroFacts } from "./bot-intro.ts";
@@ -1159,9 +1154,7 @@ function aboutOwnerFor(botId: string, threadId: string): string {
 }
 
 const heldKey = (botId: string, threadId: string) => `${botId}\n${threadId}`;
-/** Hermes Agent's pre-compression flush: the turns a summary is about to fold are queued for capture first, and the next
- * turn reads memory fresh, with whatever this conversation saved. */
-function beforeCompaction(botId: string, threadId: string): void { memoryUpkeep.flushThread(threadId); releaseHeldMemory(heldKey(botId, threadId)); } const { leftForNewChat, startNewChat, greetNewChat, greetingFor } = createNewChat({ store: () => store, flushMemory: (threadId) => memoryUpkeep.flushThread(threadId), notes: (botId, threadId) => memoryNotesOnly(readMemoryRaw(teamHost.layer(botId, threadId))), language: (threadId) => threadLanguage(threadId), writer: (botId) => sideJobs.text("new-chat-greeting", botId)?.generateText ?? null, fallback: (threadId) => serverLine(threadLanguage(threadId), "server.newChat.fallback"), post: (threadId, text) => void store.appendMessage(threadId, { role: "bot", kind: "text", text, newChatGreeting: true }), log: (line) => console.log(line) }); const startFreshSession = createStartFreshSession({ store: () => store, isContextMessage, beforeCompaction, timeZone: () => personTimeZone(proactive.brief.timeZone()) }); const pastChats = createPastChats({ store: { taskByThread: (botId, threadId) => store.taskByThread(botId, threadId), groupByThread: (threadId) => store.groupByThread(threadId), activePath: (threadId) => store.activePath(threadId) } });
+function beforeCompaction(botId: string, threadId: string): void { releaseHeldMemory(heldKey(botId, threadId)); } const { leftForNewChat, startNewChat, greetNewChat, greetingFor } = createNewChat({ store: () => store, notes: (botId, threadId) => memoryNotesOnly(readMemoryRaw(teamHost.layer(botId, threadId))), language: (threadId) => threadLanguage(threadId), writer: (botId) => sideJobs.text("new-chat-greeting", botId)?.generateText ?? null, fallback: (threadId) => serverLine(threadLanguage(threadId), "server.newChat.fallback"), post: (threadId, text) => void store.appendMessage(threadId, { role: "bot", kind: "text", text, newChatGreeting: true }), log: (line) => console.log(line) }); const startFreshSession = createStartFreshSession({ store: () => store, isContextMessage, beforeCompaction, timeZone: () => personTimeZone(proactive.brief.timeZone()) }); const pastChats = createPastChats({ store: { taskByThread: (botId, threadId) => store.taskByThread(botId, threadId), groupByThread: (threadId) => store.groupByThread(threadId), activePath: (threadId) => store.activePath(threadId) } });
 
 /** About me and the core notes this turn's system prompt carries, held for the conversation so its cached prefix holds. */
 function heldMemoryParts(bot: BotRecord, threadId: string, turnShape: Parameters<typeof memorySystemPrompt>[1] & object): { about: string; core: string } {
@@ -5389,39 +5382,13 @@ const memoryUpkeep = createMemoryUpkeep({
   bot: (id) => store.bot(teamHost.baseBotId(id)) ?? undefined,
   engine: (botId) => sideJobs.text("memory", teamHost.baseBotId(botId)),
   busy: (botId) => botHasActiveTurn(teamHost.baseBotId(botId)),
-  addToAboutMe: (from, texts, replaces) => aboutMeFacts.learn(from, texts, replaces), missed: (botId, texts) => (proactive.dreamer() === botId ? texts.filter((text) => proactive.commitments.commit({ text, who: "you asked dusk bot; not done yet" }, "upkeep") === "saved").length : 0),
   ...(CLOUD_TEAM ? {} : { general: {
     read: () => cfg.profile?.aboutMe ?? "",
     write: (aboutMe: string) => { saveConfig({ profile: { ...cfg.profile, aboutMe } }); Object.assign(cfg, loadConfig()); },
     changed: () => broadcast({ kind: "config", ...configStatus() }),
-    // a bot's notes may hold what a teammate told it; only where one person uses every bot are they all about that person
-    promote: () => !sharedMembership(),
   } }),
-  sourceLabel: (botId, threadId) => memorySourceLabel({ room: store.groupByThread(threadId), task: store.taskByThread(teamHost.baseBotId(botId), threadId), threadId, routine: learningOrigins.routineName(threadId) }),
-  mayCapture: (botId, threadId) => {
-    const room = store.groupByThread(threadId);
-    if (cloudGuestDriven(threadId)) return false;
-    return !room || roomCaptureAllowed(room, store.bot(teamHost.baseBotId(botId)));
-  },
-  restoreTurn: (botId, threadId, turnId) => {
-    if (routines?.runForThread(threadId)) return null;
-    const room = store.groupByThread(threadId);
-    if (room) return roomCaptureAllowed(room, store.bot(botId)) ? captureRoomTurnFor(threadId, botId, turnId) : null;
-    if (store.botByThread(threadId)?.id !== botId) return null;
-    if (CLOUD_PERSONAL && !cloudOwnerOnlyThread(threadId)) return null;
-    return captureTurnFor(threadId, turnId);
-  },
   conversations: (botId, since) => CLOUD_TEAM ? [] : dreamConversations(store, teamHost.baseBotId(botId), since, (threadId) => !routines?.runForThread(threadId) && (!CLOUD_PERSONAL || cloudOwnerOnlyThread(threadId)), CLOUD_PERSONAL ? (sender) => cloudProvenOwnerPerson(sender?.id) : undefined),
-  quietMs: () => captureQuietMs(cfg), tidyHour: () => tidyHour(cfg), dreamer: () => proactive.dreamer(),
-  log: (line) => console.log(line),
-});
-
-// an import's memory passages, condensed by each moved bot's own engine once it has one
-const importDistill = createImportDistill({
-  file: importDistillFile(DATA_DIR),
-  capture: (batch) => memoryUpkeep.capture(batch),
-  hasEngine: (botId) => Boolean(sideJobs.text("memory", teamHost.baseBotId(botId))?.generateText),
-  botExists: (botId) => Boolean(store.bot(botId)),
+  tidyHour: () => tidyHour(cfg), dreamer: () => proactive.dreamer(),
   log: (line) => console.log(line),
 });
 
@@ -5443,9 +5410,8 @@ bus.subscribe((event: RuntimeEvent) => {
   }
 });
 
-const learningOrigins = createLearningOrigins({ path: (threadId) => store.activePath(threadId), routineRun: (threadId) => routines?.runForThread(threadId) ?? null,
-  heartbeat: (threadId) => proactive.fence.confines(threadId), internal: (threadId) => isInternalTurn(threadId), apiThread: (threadId) => botApiThread(threadId), unattended: (botId, threadId) => isUnattended(botId, threadId) });
-const captureTurnFor = (threadId: string, turnId: string): CaptureTurn | null => learningOrigins.personTurn(threadId, turnId);
+const learningOrigins = createLearningOrigins({ routineRun: (threadId) => routines?.runForThread(threadId) ?? null,
+  heartbeat: (threadId) => proactive.fence.confines(threadId), internal: (threadId) => isInternalTurn(threadId), apiThread: (threadId) => botApiThread(threadId) });
 
 // Prompt-cache keep-warm (server/cache-keepwarm.ts; design from Cache Tax,
 // MIT, Karan Bansal): an idle Claude thread with a big context gets one
@@ -5534,65 +5500,6 @@ bus.subscribe((event: RuntimeEvent) => {
   }
 });
 
-const ROOM_CAPTURE_LINES = 12;
-
-/** A bot's memory reaches every chat it has, so a room fewer people can see never feeds it. */
-function roomCaptureAllowed(room: GroupRecord, bot: BotRecord | null | undefined): bot is BotRecord {
-  if (!bot || !roomMemoryCaptureEnabled(cfg) || CLOUD_HOME || room.dm) return false;
-  return room.memberIds.includes(bot.id) && upkeepEnabled(bot) && roomFeedsBot(room, bot);
-}
-
-function captureRoomTurnFor(threadId: string, botId: string, turnId: string): CaptureTurn | null {
-  const path = store.activePath(threadId);
-  const replyAt = path.findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId && message.from?.botId === botId);
-  if (replyAt < 0) return null;
-  const lastSpoke = path.slice(0, replyAt).findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.from?.botId === botId);
-  const lines: RoomLine[] = [];
-  for (const message of path.slice(lastSpoke + 1, replyAt)) {
-    if (message.kind !== "text" || !message.text?.trim()) continue;
-    if (message.role === "user") {
-      if (message.peerAsk || message.aside) continue;
-      const text = extractTurnImages(message.text).text;
-      lines.push(message.sender ? { by: "other", name: message.sender.name, text } : { by: "person", name: "Person", text });
-    } else if (message.role === "bot" && message.from && message.from.botId !== botId && !message.webhookPost) {
-      lines.push({ by: "peer", name: message.from.name, text: message.text });
-    }
-  }
-  const read = lines.slice(-ROOM_CAPTURE_LINES);
-  if (!read.some((line) => line.by !== "peer")) return null;
-  return {
-    person: read.filter((line) => line.by === "person").map((line) => line.text).join("\n"),
-    bot: path[replyAt]!.text ?? "",
-    owner: !read.some((line) => line.by === "other"),
-    turnId,
-    room: read,
-  };
-}
-
-bus.subscribe((event: RuntimeEvent) => {
-  if (shouldIgnoreProviderEvent(event)) return;
-  if (event.type !== "turn.completed" || !event.turnId || !event.ok) return;
-  try {
-    const room = store.groupByThread(event.threadId);
-    if (room) {
-      if (!roomMemoryCaptureEnabled(cfg) || isInternalTurn(event.threadId) || routines?.runForThread(event.threadId)
-        || goalTurns.count(event.threadId)) return;
-      const reply = store.activePath(event.threadId).findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === event.turnId);
-      const member = reply?.from ? store.bot(reply.from.botId) : undefined;
-      if (!roomCaptureAllowed(room, member) || isUnattended(member.id, event.threadId)) return;
-      const turn = captureRoomTurnFor(event.threadId, member.id, event.turnId);
-      if (turn) memoryUpkeep.noteTurn(teamHost.layer(member.id, event.threadId), event.threadId, turn);
-      return;
-    }
-    const bot = store.botByThread(event.threadId);
-    if (!bot || !upkeepEnabled(bot) || (CLOUD_PERSONAL && !cloudOwnerOnlyThread(event.threadId)) || remoteThreads.hostedFor(event.threadId)) return;
-    const turn = learningOrigins.captureTurn(bot.id, event.threadId, event.turnId);
-    if (turn) memoryUpkeep.noteTurn(teamHost.layer(bot.id, event.threadId), event.threadId, teamHost.ownTurn(event.threadId) && !turn.origin ? { ...turn, owner: true } : turn);
-  } catch (error) {
-    console.warn(`memory upkeep: could not queue a turn for capture: ${(error as Error).message}`);
-  }
-});
-
 const skillLearning = createSkillLearning({ enabled: () => skillAuthoringEnabled(cfg), botIds: () => store.bots.map((bot) => bot.id), reachableSkills: (botId) => { const bot = store.bot(botId); return bot ? listBotSkills(bot).map((skill) => skill.name) : []; }, withLibrary: (botId, own) => skillsHost.reviewSkills(botId, own), lastAsk: (threadId) => store.activePath(threadId).findLast((message) => message.role === "user" && message.kind === "text")?.text ?? "",
   automations: (botId) => [...(routines?.listRoutines() ?? []), ...(appTriggers.manager?.list() ?? []), ...webhooks.list()].filter((one) => one.botId === botId).map((one) => ({ name: one.name, instructions: one.prompt })), routineRun: (threadId) => Boolean(routines?.runForThread(threadId)), bigWorkflow: (botId, threadId) => bigWorkflowIn(store.activePath(threadId), botId, Boolean(store.groupByThread(threadId))), noteWork: (botId, threadId, name, description) => skillReview.noteWork(botId, threadId, name, description) });
 const skillReview = createSkillReview({
@@ -5626,7 +5533,7 @@ const skillReview = createSkillReview({
 
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
-  if (event.type === "turn.started") { const starter = store.botByThread(event.threadId)?.id ?? groupSpeakers.get(event.threadId)?.botId; if (starter) { skillReview.yieldTo(starter); memoryUpkeep.yieldTo(teamHost.layer(starter, event.threadId)); } return; }
+  if (event.type === "turn.started") { const starter = store.botByThread(event.threadId)?.id ?? groupSpeakers.get(event.threadId)?.botId; if (starter) skillReview.yieldTo(starter); return; }
   if (event.type !== "turn.completed" || !event.turnId) return;
   try {
     const messages = store.activePath(event.threadId);
@@ -5644,36 +5551,6 @@ bus.subscribe((event: RuntimeEvent) => {
   }
 });
 
-bus.subscribe((event: RuntimeEvent) => {
-  if (shouldIgnoreProviderEvent(event)) return;
-  if (event.type !== "turn.completed" || !event.turnId) return;
-  try {
-    const messages = store.messagesFor(event.threadId);
-    const reply = messages.findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === event.turnId);
-    const bot = store.botByThread(event.threadId) ?? (reply?.from ? store.bot(reply.from.botId) : undefined);
-    if (!bot || bot.memoryEnabled === false) return;
-    const tools = messages
-      .filter((message) => message.kind === "activity" && message.turnId === event.turnId && message.tool?.name)
-      .map((message) => message.tool!.name);
-    const line = turnOutcomeLine({ ok: event.ok, reply: reply?.text, stopReason: turnStops.failureCause(event), tools });
-    if (!line) return;
-    // A room fewer people can see than this bot leaves no line: session_search would hand it to anyone who sees the bot.
-    const room = store.groupByThread(event.threadId);
-    if (room && !roomFeedsBot(room, bot)) return;
-    if (cloudGuestDriven(event.threadId) || (CLOUD_PERSONAL && (room || !cloudOwnerOnlyThread(event.threadId)))) return;
-    // Lands after this turn's journal diff, so it is journaled here as the turn's own.
-    const now = new Date(), layer = teamHost.layer(bot.id, event.threadId);
-    const writeLine = () => journalTurnWrite(layer, memoryLogPath(now), event.threadId, () => appendMemoryLog(layer, line, {
-      now,
-      source: memorySourceLabel({
-        room,
-        task: store.taskByThread(bot.id, event.threadId),
-        threadId: event.threadId,
-      }),
-    }));
-    writeLine();
-  } catch {}
-});
 // `pin` keeps a sibling thread's snapshot in the same folder from reclaiming the commit mid-turn.
 const turnStartedAt = new Map<string, number>(), turnFirstReplyAt = new Map<string, number>();
 const turnCheckpoints = new Map<string, { botId: string; cwd: string; hash: string; pin: string }>();
@@ -12981,7 +12858,6 @@ function configStatus() {
       ...advancedStatus(cfg),
       browser: builtInBrowserEnabled(cfg),
       autoRecall: autoRecallEnabled(cfg),
-      roomMemoryCapture: roomMemoryCaptureEnabled(cfg),
       parallelRoomJobs: parallelRoomJobsEnabled(cfg),
       llmThreadTitles: llmThreadTitlesEnabled(cfg), quickUpdates: quickUpdatesEnabled(cfg), suggestions: cfg.features?.suggestions !== false, artifacts: artifacts.available(), ...(artifactsEnabled() && artifacts.linkNeeded() ? { artifactsLink: "needed" as const } : {}),
     },
@@ -13374,7 +13250,7 @@ ROUTES.push(createBotSettingsRoutes({
 }));
 ROUTES.push(createBotOrderRoutes({ store, visibleFor: (auth) => visibleTo(viewerFor(auth)) }), createBotAccessRoutes({ team: CLOUD_TEAM, people: teamOwners.people, store, levelOf, wireBot, publicGroupState, broadcast, audienceChanged, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }) }), accessRequests.routes);
 ROUTES.push(createBotPatchRoutes({
-  store, cfg, registry, sessions, browserRuntime, browserLive, memoryUpkeep, cacheKeepWarm, supportsApprovalMode,
+  store, cfg, registry, sessions, browserRuntime, browserLive, cacheKeepWarm, supportsApprovalMode,
   routines: () => routines, activeVpsThreads,
   desktopManaged: DESKTOP_MANAGED, maxWorkspaceBots: MAX_WORKSPACE_BOTS,
   broadcast, wireBot, publicGroupState, audienceChanged, storedAvatarExists, requestedTaskBot, threadBusy, activeGroupTurnForBot,
@@ -13397,7 +13273,6 @@ ROUTES.push(createBotMemoryRoutes({
   taskByThread: (botId, threadId) => store.taskByThread(botId, threadId),
   upkeep: memoryUpkeep,
   generalTier: !CLOUD_TEAM,
-  importDistill,
   aboutMe: (auth) => CLOUD_TEAM ? (auth.kind === "session" ? teamHost.memberProfile(auth.session).aboutMe : "") : cfg.profile?.aboutMe ?? "",
   saveAboutMe: (aboutMe, auth) => {
     if (CLOUD_TEAM) {
@@ -16822,11 +16697,12 @@ const firstSnapshot = whenFirstSnapshotServed(server); server.listen(PORT, "127.
   } catch (error) {
     console.warn(`memory: could not build the fact store now; recall builds it as it goes: ${(error as Error).message}`);
   }
+  try { keepLegacyWaitingImports(DATA_DIR, (id) => store.bots.some((bot) => bot.id === id)); } catch (error) { console.warn(`memory: could not keep the imported notes still waiting: ${(error as Error).message}`); }
   void afterFirstPaint([
     () => startUpkeep({ bots: () => store.bots, retentionDays: () => threadEventLogRetentionDays(cfg), busy: threadBusy, openDirectHandoff: (threadId) => coordinator.activeDirect(threadId) }),
     () => moveFreeze.hold(() => { routines!.start(); botWaits.start(); proactive.start(); offers.start(); }, () => { routines!.stop(); botWaits.stop(); proactive.stop(); offers.stop(); }),
     () => { slackHost.start(); messengerHost.start(); jobs.start(); },
-    () => moveFreeze.hold(() => { memoryUpkeep.start(); importDistill.start(); }, () => { memoryUpkeep.stop(); importDistill.stop(); }),
+    () => moveFreeze.hold(() => memoryUpkeep.start(), () => memoryUpkeep.stop()),
     () => { if (store.bots.some((bot) => bot.memoryEnabled !== false) && hasPendingFactsToEmbed()) { warmEmbedder(); void embedderSettled().then(async (ready) => { while (ready && (await embedPendingFacts(undefined, 400)) > 0); }).catch((error: unknown) => console.warn(`memory: embedding stored facts stopped: ${(error as Error).message}`)); } },
   ], { served: firstSnapshot, stopped: () => companyShutdown });
 });
@@ -16892,7 +16768,6 @@ const gracefulShutdown = createGracefulShutdown({
       routines?.close(); void appTriggers.stop();
       botWaits.stop(); jobs.stop();
       memoryUpkeep.stop();
-      importDistill.stop();
       cacheKeepWarm.dispose(); warmSummaries.dispose(); idleCompaction.dispose();
       skillReview.stop();
       webhookIngress?.server.close(); webhookIngress?.tailnet.close(); void messengerHost.stop();

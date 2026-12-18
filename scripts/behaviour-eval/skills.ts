@@ -201,7 +201,7 @@ async function worker(): Promise<void> {
     for (let job = jobs.shift(); job; job = jobs.shift()) {
       const { run, scenario } = job;
       // another eval on this machine can take the free port between the check and the server's listen: pick again
-      const launch = () => launchSandbox(values.repo!, { ...gateway, url: proxy.url }, { captureQuietMs: 3_600_000 },
+      const launch = () => launchSandbox(values.repo!, { ...gateway, url: proxy.url },
         { config: { features: { smartSetupChoices: false, skillReview: true, skillReviewSteps: 3 } } });
       const box = await launch().catch(launch).catch(launch);
       const api = client(box.url);

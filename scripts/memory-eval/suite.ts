@@ -87,7 +87,7 @@ interface CaseResult {
 async function main() {
   const t0 = Date.now();
   const proxy = await startProxy({ mode: "echo", port: await freePort(7300) });
-  const box = await launchSandbox(values.repo!, { url: proxy.url, key: "eval-key", model: "eval-model" }, { captureQuietMs: 1_000 });
+  const box = await launchSandbox(values.repo!, { url: proxy.url, key: "eval-key", model: "eval-model" });
   const api = client(box.url);
   const out: any = { label: values.label, repo: values.repo, started: new Date().toISOString(), cases: [] as CaseResult[] };
   try {

@@ -29,7 +29,7 @@ function setup(over: Partial<OffersDeps> = {}, answers: { spot?: string; judge?:
   dirs.push(dataDir);
   let clock = NOON;
   let file: string | null = null;
-  const interests: InterestsFile = { read: () => file, write: (_bot, _before, after) => { file = after; } };
+  const interests: InterestsFile = { read: () => file, write: (after) => { file = after; } };
   const bots = [
     { id: "dusk", name: "Dusk", title: "Chief of Staff", description: "", notifications: true, tasks: [{ threadId: "t-dusk", askedAt: NOON - 2 * HOUR }] },
     { id: "scout", name: "Scout", title: "Research", description: "Finds and compares things", notifications: true, tasks: [{ threadId: "t-scout", askedAt: NOON - 3 * HOUR }] },

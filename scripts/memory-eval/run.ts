@@ -110,7 +110,7 @@ function write(result: any): void {
 async function main() {
   const t0 = Date.now();
   log(`sandbox from ${values.repo}, bot model ${gateway.model}, judge ${judgeGateway.model}`);
-  const box = await launchSandbox(values.repo!, gateway, { captureQuietMs: 1_000 });
+  const box = await launchSandbox(values.repo!, gateway);
   const api = client(box.url);
   const result: any = { label: values.label, repo: values.repo, model: gateway.model, judge: judgeGateway.model, started: new Date().toISOString(), turns: [], checks: [], probes: [], entries: [] };
   try {
@@ -138,9 +138,6 @@ async function main() {
           result.turns.push({ week: week.name, bot: step.bot, text, reply, state });
           log(`${step.bot} [${state}] > ${text.slice(0, 60)}\n         < ${reply.replace(/\s+/g, " ").slice(0, 140)}`);
         }
-        const since = Date.now();
-        const captured = await api.waitCapture(bot.id, since - 1_000, 150_000);
-        if (!captured) log(`(no capture recorded for ${step.bot} within the wait)`);
       }
       await night();
     }

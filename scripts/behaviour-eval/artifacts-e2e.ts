@@ -139,7 +139,7 @@ try {
     try { proxy = await startProxy({ mode: "forward", gateway, port: 7300 + Math.floor(Math.random() * 90), models: [model] }); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE" || attempt >= 20) throw error; }
   }
-  box = await launchSandbox(repo, { ...gateway, url: proxy.url }, { captureQuietMs: 3_600_000 }, {
+  box = await launchSandbox(repo, { ...gateway, url: proxy.url }, {
     nodeArgs: ["--import", join(here, "fake-artifacts-access.mjs")],
     env: { DUSK_ARTIFACTS: "1", DUSK_EVAL_FAKE_ARTIFACTS: service.url, DUSK_EVAL_FAKE_ARTIFACTS_TOKEN: token, DUSK_EVAL_REPO: repo },
   });

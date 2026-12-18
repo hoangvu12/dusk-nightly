@@ -1,11 +1,8 @@
-// The model's steps are scripted (the room-plan agent through the real agents tools, and FAKE_CLAUDE_TEXT_ROUTES for the
-// memory learner), so this proves what the server does with them, not what a model chooses to say.
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
-import { CAPTURE_MARKER } from "./memory-capture.ts";
 import { TIDY_MARKER } from "./memory-tidy.ts";
 import { TALK_HABITS_PROMPT, workHabitsPrompt } from "./reply-habits.ts";
 import { talkingStylePrompt } from "./talking-style.ts";
@@ -13,21 +10,11 @@ import { REMEMBER_AND_FORGET } from "./workspace.ts";
 
 type Step = { tool: string; arguments: Record<string, unknown> };
 
-it("remembers at once, learns only what the person said, forgets everywhere, and words a routine plainly", async () => {
+it("remembers at once, adds nothing on its own, forgets, and words a routine plainly", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "dusk-reply-behaviour-"));
   const routes = join(scratch, "routes.json");
-  const learnerLog = join(scratch, "learner.jsonl");
-  writeFileSync(routes, JSON.stringify({
-    // What a careless learner proposes after the friction run's chats: two guesses and two things the person said.
-    [CAPTURE_MARKER]: JSON.stringify([
-      { text: "The person works at a 10-person startup", kind: "fact", evidence: "for a 10-person startup", aboutUser: true, confidence: 0.9 },
-      { text: "The person is developing an AI agent app", kind: "fact", aboutUser: true, confidence: 0.9 },
-      { text: "The person prefers short answers", kind: "preference", evidence: "I prefer short answers", aboutUser: true, noted: true, confidence: 0.9 },
-      { text: "The person is in India (IST)", kind: "fact", evidence: "I'm in India (IST)", aboutUser: true, noted: true, confidence: 0.9 },
-    ]),
-    [TIDY_MARKER]: '{"pairs": []}',
-  }));
-  const fixture = await launchVerificationServer({ ...process.env, TZ: "Asia/Kolkata", FAKE_CLAUDE_TEXT_ROUTES: routes, FAKE_CLAUDE_TEXT_LOG: learnerLog },
+  writeFileSync(routes, JSON.stringify({ [TIDY_MARKER]: '{"pairs": []}' }));
+  const fixture = await launchVerificationServer({ ...process.env, TZ: "Asia/Kolkata", FAKE_CLAUDE_TEXT_ROUTES: routes },
     undefined, undefined, undefined, { scripted: true });
   const planPath = join(fixture.info.dataDir, "room-plan.json");
   const evidence = () => existsSync(`${planPath}.evidence.jsonl`)
@@ -53,10 +40,7 @@ it("remembers at once, learns only what the person said, forgets everywhere, and
   };
   const notes = async (botId: string) => (await api<{ text: string }>(`/api/bots/${botId}/memory/file?path=MEMORY.md`)).text;
   const aboutMe = async () => String((await api("/api/config")).profile?.aboutMe ?? "");
-  const captured = async (botId: string) => (await api(`/api/bots/${botId}/memory/upkeep`)).lastCapture?.at ?? 0;
-  const learnerPrompts = () => existsSync(learnerLog) ? readFileSync(learnerLog, "utf8").trim().split("\n").filter(Boolean).map((line) => String(JSON.parse(line).prompt)) : [];
   try {
-    await api("/api/config", "PUT", { memory: { captureQuietMs: 1_000 } });
     const { bot } = await cli("new-bot", "--name", "Memo");
 
     // Every bot is told how to talk: the preview and a real turn's prompt both carry it, with the memory habits.
@@ -82,11 +66,8 @@ it("remembers at once, learns only what the person said, forgets everywhere, and
     expect(asked.system).toContain(workHabitsPrompt(true).trimStart());
     expect(asked.system).toContain(TALK_HABITS_PROMPT);
     expect(asked.system).toContain(REMEMBER_AND_FORGET);
-    await expect.poll(() => captured(bot.id), { timeout: 20_000 }).toBeGreaterThan(0);
     await turn(bot, "Write a one-page launch plan for an open-source AI agent app, with a 7-day timeline.", [], "Goal: 1,000 stars in week one.");
 
-    // 2. "Remember" is saved during the turn, where What it remembers reads, before any learner runs.
-    const sinceRemember = await captured(bot.id);
     const remembered = await turn(bot, "Remember: I prefer short answers and I'm in India (IST).", [
       { tool: "memory_update", arguments: { action: "append", text: "The person prefers short answers" } },
       { tool: "memory_update", arguments: { action: "append", text: "The person is in India (IST)" } },
@@ -96,19 +77,15 @@ it("remembers at once, learns only what the person said, forgets everywhere, and
     expect(saved).toContain("· The person prefers short answers");
     expect(saved).toContain("· The person is in India (IST)");
 
-    // 3. The learner adds what the person said to About me, and none of its guesses anywhere.
-    await expect.poll(aboutMe, { timeout: 20_000 }).toContain("learned by Memo · The person prefers short answers");
-    expect(await aboutMe()).toContain("learned by Memo · The person is in India (IST)");
-    await expect.poll(() => captured(bot.id), { timeout: 20_000 }).toBeGreaterThan(sinceRemember);
     for (const text of [await aboutMe(), await notes(bot.id)]) expect(text).not.toMatch(/startup|agent app/);
-    expect(learnerPrompts().length).toBeGreaterThanOrEqual(2);
+    expect(await aboutMe()).not.toMatch(/short answers|\(IST\)/);
 
     // 4. "Forget" removes it from the notes and About me, and the bot is told in plain words.
     const forgot = await turn(bot, "That was a test. Please forget both of those (short answers and IST).", [
       { tool: "memory_update", arguments: { action: "forget", old_text: "short answers" } },
       { tool: "memory_update", arguments: { action: "forget", old_text: "IST" } },
     ], "Done: I've forgotten both.");
-    expect(forgot.results[0]).toBe('Forgotten from your memory and About me (which all their bots read), 1 daily log line included: "The person prefers short answers". Their chats still show what was said in them; don\'t bring it back from there. Confirm to the person in one plain line what you forgot.');
+    expect(forgot.results[0]).toBe('Forgotten from your memory: "The person prefers short answers". Their chats still show what was said in them; don\'t bring it back from there. Confirm to the person in one plain line what you forgot.');
     expect(forgot.results[1]).toContain('"The person is in India (IST)"');
     for (const text of forgot.results) expect(text).not.toMatch(/MEMORY\.md|memory\//);
     expect(await notes(bot.id)).not.toMatch(/short answers|\(IST\)/);
@@ -117,25 +94,6 @@ it("remembers at once, learns only what the person said, forgets everywhere, and
     // What it remembers never shows a note with a date and no words.
     expect((await notes(bot.id)).split("\n").filter((line) => /^- \d{4}-\d{2}-\d{2} · from [^·]* · ?$/.test(line))).toEqual([]);
 
-    // 5. Remember and forget in one breath: the learner reads both and still keeps nothing.
-    await api("/api/config", "PUT", { memory: { captureQuietMs: 8_000 } });
-    const { bot: second } = await cli("new-bot", "--name", "Memo Two");
-    const sinceRace = await captured(second.id);
-    await turn(second, "Remember: I prefer short answers and I'm in India (IST).", [
-      { tool: "memory_update", arguments: { action: "append", text: "The person prefers short answers" } },
-      { tool: "memory_update", arguments: { action: "append", text: "The person is in India (IST)" } },
-    ], "Got it: short answers, and times in India time.");
-    await turn(second, "Actually, forget both of those.", [
-      { tool: "memory_update", arguments: { action: "forget", old_text: "short answers" } },
-      { tool: "memory_update", arguments: { action: "forget", old_text: "India (IST)" } },
-    ], "Done: I've forgotten both.");
-    await expect.poll(() => captured(second.id), { timeout: 30_000 }).toBeGreaterThan(sinceRace);
-    expect(learnerPrompts().some((prompt) => prompt.includes("Remember: I prefer short answers") && prompt.includes("Actually, forget both of those."))).toBe(true);
-    expect(await notes(second.id)).not.toMatch(/short answers|\(IST\)/);
-    expect(await aboutMe()).not.toMatch(/short answers|\(IST\)/);
-    await api("/api/config", "PUT", { memory: { captureQuietMs: 1_000 } });
-
-    // 6. A routine's confirmation names the time as people say it and the first run, never a zone id.
     const routine = await turn(bot, "Every weekday at 9am, send me a 5-bullet AI news brief.", [
       { tool: "create_trigger", arguments: { when: "schedule", name: "Weekday AI news brief", instructions: "Send five bullets of the biggest AI news, each with a source link.", schedule: { type: "weekly", time: "09:00", weekdays: ["monday", "tuesday", "wednesday", "thursday", "friday"] } } },
     ], "All set: weekdays at 9:00 AM India time, here in this chat.");
@@ -144,7 +102,6 @@ it("remembers at once, learns only what the person said, forgets everywhere, and
     expect(routine.results[0]).not.toMatch(/Asia\/(?:Calcutta|Kolkata)/);
     expect(routine.results[0]).toMatch(/saying the time zone as "India time", never as a zone id; where its results will appear \(here in this chat\); what each run covers; that the first run is .+ at 9:0[2-7] AM India time; and that they can change, pause or stop it by saying so here\.$/);
 
-    // 7. A tap-to-answer question does not hold the chat: typing something else is simply the next message.
     const asking = await turn(bot, "Book a table for 2 tonight at a good Italian place in Bangalore.", [
       { tool: "show_widget", arguments: { widget: { type: "Card", title: "What time works?", caption: "Or just type a time.", children: [{ type: "Row", children: ["7 PM", "8 PM", "9 PM"].map((label) => ({ type: "Button", label, onClickAction: { type: "time", payload: { time: label } } })) }] } } },
     ], "Here are three places with prices for two while you pick a time. Nothing gets booked until you pick a slot.");

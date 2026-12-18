@@ -10,7 +10,6 @@ import {
   RECENT_WORK_MAX_CHARS,
   teammatesWork,
   teammatesWorkPrompt,
-  turnOutcomeLine,
   whenLabel,
   type RecentWorkStore,
 } from "./recent-work.ts";
@@ -100,17 +99,6 @@ describe("recentWorkLines + recentWorkPrompt", () => {
     // the person's zone, not the server's: 20:30 UTC on the 15th is already the 16th in India
     expect(whenLabel(Date.UTC(2026, 8, 15, 20, 30), Date.UTC(2026, 8, 16, 4, 0), "Asia/Kolkata")).toBe("today 02:00");
     expect(whenLabel(Date.UTC(2026, 8, 15, 20, 30), Date.UTC(2026, 8, 16, 4, 0), "UTC")).toBe("yesterday 20:30");
-  });
-});
-
-describe("turnOutcomeLine", () => {
-  it("notes what was said and the tools used; a failed turn says so; a silent fine turn leaves nothing", () => {
-    expect(turnOutcomeLine({ ok: true, reply: "Done.\n\nSent 3 invoices.", tools: ["Bash", "Bash", "browser_click"] }))
-      .toBe("Done. Sent 3 invoices. [tools: Bash, browser_click]");
-    expect(turnOutcomeLine({ ok: false, reply: null, stopReason: "provider exited", tools: [] }))
-      .toBe("(turn failed: provider exited) no reply");
-    expect(turnOutcomeLine({ ok: true, reply: "", tools: [] })).toBeNull();
-    expect(turnOutcomeLine({ ok: true, reply: "x".repeat(500), tools: [] })!.length).toBeLessThanOrEqual(240);
   });
 });
 

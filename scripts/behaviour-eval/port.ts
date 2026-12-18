@@ -135,7 +135,7 @@ const proxy = await startProxy({ mode: "forward", gateway, port: 7300 + Math.flo
 const results: Array<{ id: string; feature: string; pass: boolean; why: string; checks: Array<[string, boolean]>; shown: string }> = [];
 try {
   for (const scenario of SCENARIOS.filter((one) => !only || only.has(one.id))) {
-    const box = await launchSandbox(values.repo!, { ...gateway, url: proxy.url }, { captureQuietMs: 3_600_000 });
+    const box = await launchSandbox(values.repo!, { ...gateway, url: proxy.url });
     const api = client(box.url);
     try {
       const bot = await api.createBot("Sage", model);

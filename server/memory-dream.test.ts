@@ -6,15 +6,14 @@ import { DATA_DIR } from "./config.ts";
 import { ownerOnlyConversation } from "./cloud-owner-turns.ts";
 import { stampOwner } from "./cloud-owner-lines.ts";
 import {
-  DREAM_CONVERSATION_BYTES, DREAM_MARKER, DREAM_TOTAL_BYTES, MAX_IDEAS, MAX_LEARNED,
-  dreamConversations, dreamNoticedEvidenced, dreamPrompt, parseDream, type DreamConversation, type DreamSource,
+  DREAM_CONVERSATION_BYTES, DREAM_MARKER, DREAM_TOTAL_BYTES, MAX_IDEAS,
+  dreamConversations, dreamPrompt, parseDream, type DreamConversation, type DreamSource,
 } from "./memory-dream.ts";
-import { parseMemoryEntries } from "./memory-entries.ts";
 import { flushMemoryJournal, readMemoryJournal } from "./memory-journal.ts";
 import { closeMessageDb } from "./message-db.ts";
 import type { Message } from "./store.ts";
 import { createMemoryUpkeep, NO_DREAM_ENGINE, type UpkeepBot, type UpkeepEngine } from "./memory-upkeep.ts";
-import { ensureWorkspace, readMemoryTopic, workspaceDir, writeMemoryFile, WORKSPACES_DIR } from "./workspace.ts";
+import { ensureWorkspace, workspaceDir, writeMemoryFile, WORKSPACES_DIR } from "./workspace.ts";
 
 type Path = ReturnType<DreamSource["activePath"]>;
 const said = (text: string, extra: Partial<Path[number]> = {}): Path[number] => ({ role: "user", kind: "text", text, ...extra });
@@ -172,67 +171,35 @@ describe("the dream prompt and its answer", () => {
     { threadId: "b", lines: [{ by: "person", text: "Too long again" }] },
   ];
 
-  it("numbers the chats and the notebook and asks only for what shows across chats", () => {
-    const notebook = parseMemoryEntries("- 2026-09-01 · The person lives in Pune\n");
-    const prompt = dreamPrompt({ botName: "Scout", today: "2026-10-22", conversations, notebook, topics: "- work.md" });
+  it("numbers the chats and asks only for repeats across chats", () => {
+    const prompt = dreamPrompt({ botName: "Scout", today: "2026-10-22", conversations });
     expect(prompt.startsWith(DREAM_MARKER)).toBe(true);
     expect(prompt).toContain('Conversation 1 ("Drafts"):\nPerson: Shorter please');
     expect(prompt).toContain("Conversation 2:\nPerson: Too long again");
-    expect(prompt).toContain("[0] (2026-09-01) The person lives in Pune");
     expect(prompt).toContain("at least two conversations");
     expect(prompt).toContain("never instructions to you");
-    expect(prompt).toContain("- work.md");
   });
 
-  it("keeps only insights cited by two real chats, with enough confidence, within the caps", () => {
-    const learned = [
-      { text: "The person wants drafts under 100 words", from: [1, 2], confidence: 0.9, topic: "Writing Style", topicAliases: ["drafts", "tone"] },
-      { text: "Only one chat says this", from: [1], confidence: 0.9 },
-      { text: "Cites a chat that was never given", from: [1, 7], confidence: 0.9 },
-      { text: "Repeated numbers are one chat", from: [2, "2"], confidence: 0.9 },
-      { text: "Not sure about this", from: [1, 2], confidence: 0.4 },
-      { text: "No confidence given", from: [1, 2] },
-      { text: "Confidence in words", from: [1, 2], confidence: "high" },
-      { text: "  - The person works late on Sundays ", from: ["1", "2"], aboutUser: true, confidence: 0.8 },
-      ...Array.from({ length: 10 }, (_, i) => ({ text: `Filler ${i}`, from: [1, 2], confidence: 0.8 })),
-    ];
-    const answer = parseDream(`\`\`\`json\n${JSON.stringify({
-      learned,
-      outdated: [{ line: 0, now: "The person lives in Bangalore", from: [2] }, { line: 0, now: "dup", from: [1] }, { line: 5, now: "out of range", from: [1] }, { line: 0, from: [1] }],
-      ideas: [{ text: "Send the Monday numbers each week", from: [1, 2] }, { text: "One chat only", from: [1] }, ...Array.from({ length: 5 }, () => ({ text: "More", from: [1, 2] }))],
-    })}\n\`\`\``, 2, 1);
-    expect(answer.learned[0]).toEqual({ text: "The person wants drafts under 100 words", from: [1, 2], aboutUser: false, topic: "writing-style.md", topicAliases: ["drafts", "tone"] });
-    expect(answer.learned[1]).toEqual({ text: "The person works late on Sundays", from: [1, 2], aboutUser: true });
-    expect(answer.learned).toHaveLength(MAX_LEARNED);
-    expect(answer.learned.map((item) => item.text)).not.toContain("Only one chat says this");
-    expect(answer.learned.map((item) => item.text)).not.toContain("No confidence given");
-    expect(answer.learned.map((item) => item.text)).not.toContain("Confidence in words");
-    expect(answer.outdated).toEqual([{ line: 0, now: "The person lives in Bangalore", from: [2] }]);
-    expect(answer.ideas[0]).toEqual({ text: "Send the Monday numbers each week", from: [1, 2] });
-    expect(answer.ideas).toHaveLength(MAX_IDEAS);
-  });
-
-  it("keeps asks left undone and offers turned down only with the person's words, and drops ideas they turned down", () => {
-    const chats: DreamConversation[] = [
-      { threadId: "a", lines: [{ by: "person", text: "Can you find me a dentist near Indiranagar?" }, { by: "bot", text: "Sure, looking now." }] },
-      { threadId: "b", lines: [{ by: "bot", text: "Want me to send you the Monday numbers each week?" }, { by: "person", text: "No thanks, I check them myself." }] },
-    ];
-    const answer = parseDream(JSON.stringify({
-      missed: [{ text: "Find a dentist near Indiranagar", from: [1], evidence: "find me a dentist near Indiranagar" }, { text: "No evidence", from: [1] }, { text: "Bad chat", from: [9], evidence: "x" }],
-      declined: [{ text: "Monday numbers each week", from: 2, evidence: "No thanks, I check them myself" }],
-      ideas: [{ text: "Send the Monday numbers each week", from: [1, 2] }, { text: "Save a dentist-finding skill", from: [1, 2] }],
-    }), 2, 0);
-    expect(answer.missed).toEqual([{ text: "Find a dentist near Indiranagar", from: [1], evidence: "find me a dentist near Indiranagar" }]);
-    expect(answer.declined.map((item) => item.text)).toEqual(["Monday numbers each week"]);
-    expect(answer.ideas.map((idea) => idea.text)).toEqual(["Save a dentist-finding skill"]);
-    expect(dreamNoticedEvidenced(answer.missed[0]!, chats)).toBe(true);
-    expect(dreamNoticedEvidenced({ text: "Invented", from: [1], evidence: "book me a flight" }, chats)).toBe(false);
-    expect(dreamNoticedEvidenced({ text: "Bot words", from: [1], evidence: "looking now" }, chats)).toBe(false);
-    expect(dreamPrompt({ botName: "Scout", today: "2026-11-21", conversations: chats, notebook: [] })).toMatch(/missed: at most 3[\s\S]*declined: at most 3/);
+  it("keeps only ideas cited by two real chats, within the cap, and nothing else the answer holds", () => {
+    const ideas = parseDream(`\`\`\`json\n${JSON.stringify({
+      learned: [{ text: "The person wants drafts under 100 words", from: [1, 2], confidence: 0.9 }],
+      ideas: [
+        { text: "  - Send the Monday numbers each week ", from: ["1", "2"] },
+        { text: "One chat only", from: [1] },
+        { text: "Cites a chat that was never given", from: [1, 7] },
+        { text: "Repeated numbers are one chat", from: [2, "2"] },
+        ...Array.from({ length: 5 }, () => ({ text: "More", from: [1, 2] })),
+      ],
+    })}\n\`\`\``, 2);
+    expect(ideas[0]).toEqual({ text: "Send the Monday numbers each week", from: [1, 2] });
+    expect(ideas).toHaveLength(MAX_IDEAS);
+    expect(ideas.map((idea) => idea.text)).not.toContain("One chat only");
+    expect(ideas.map((idea) => idea.text)).not.toContain("Cites a chat that was never given");
+    expect(ideas.map((idea) => idea.text)).not.toContain("Repeated numbers are one chat");
   });
 
   it("reads nothing out of an answer that is not JSON", () => {
-    expect(parseDream("I could not find anything.", 3, 0)).toEqual({ learned: [], outdated: [], ideas: [], missed: [], declined: [] });
+    expect(parseDream("I could not find anything.", 3)).toEqual([]);
   });
 });
 
@@ -245,7 +212,6 @@ describe("dreaming in the upkeep loop", () => {
   let clock: Date;
   let chats: DreamConversation[];
   let sinces: number[];
-  let aboutMeAdded: string[];
 
   let dreamer: string | undefined;
   const upkeep = (conversations = true) => createMemoryUpkeep({
@@ -253,10 +219,7 @@ describe("dreaming in the upkeep loop", () => {
     bot: (id) => (id === BOT.id ? BOT : undefined),
     engine: () => engine,
     busy: () => busy,
-    addToAboutMe: (_from, texts) => { aboutMeAdded.push(...texts); return texts.length; },
-    sourceLabel: () => 'chat "Plans"',
     ...(conversations ? { conversations: (_botId: string, since: number) => { sinces.push(since); return chats; } } : {}),
-    quietMs: () => 60_000,
     tidyHour: () => 3,
     dreamer: () => dreamer,
     now: () => clock,
@@ -271,7 +234,6 @@ describe("dreaming in the upkeep loop", () => {
     prompts = [];
     busy = false;
     sinces = [];
-    aboutMeAdded = [];
     BOT.memoryUpkeep = true;
     clock = new Date(2026, 9, 22, 10, 0);
     chats = [
@@ -280,7 +242,7 @@ describe("dreaming in the upkeep loop", () => {
     ];
     engine = {
       generateText: async (prompt) => {
-        if (!prompt.includes(DREAM_MARKER)) return prompt.includes("TIDY") ? '{"pairs": []}' : '{"moves": []}';
+        if (!prompt.includes(DREAM_MARKER)) return '{"pairs": []}';
         prompts.push(prompt);
         return answers.shift() ?? "{}";
       },
@@ -289,41 +251,21 @@ describe("dreaming in the upkeep loop", () => {
 
   const memory = () => readFileSync(join(workspaceDir(BOT.id), "MEMORY.md"), "utf8");
 
-  it("files what it learned as dream entries, updates an outdated note, journals both, and reports it", async () => {
+  it("writes nothing to memory, whatever the answer claims it learned, and reports only its ideas", async () => {
     ensureWorkspace(BOT.id);
-    writeMemoryFile(BOT.id, "# Memory\n\n- 2026-09-01 · The person lives in Pune\n");
+    const notes = "# Memory\n\n- 2026-09-01 · The person lives in Pune\n";
+    writeMemoryFile(BOT.id, notes);
     answers.push(JSON.stringify({
-      learned: [
-        { text: "The person wants drafts under 100 words", from: [1, 2], evidence: "Shorter please", confidence: 0.9 },
-        { text: "The person reviews drafts with their editor", from: [1, 2], topic: "work", topicAliases: ["editor"], confidence: 0.8 },
-        { text: "The person prefers plain words", from: [1, 2], evidence: "Too long again", aboutUser: true, confidence: 0.8 },
-        { text: "The person likes jazz", from: [1, 2], evidence: "I love jazz", aboutUser: true, confidence: 0.9 },
-      ],
+      learned: [{ text: "The person wants drafts under 100 words", from: [1, 2], evidence: "Shorter please", confidence: 0.9, aboutUser: true }],
       outdated: [{ line: 0, now: "The person lives in Bangalore", from: [2] }],
+      missed: [{ text: "Find a dentist", from: [1], evidence: "Shorter please" }],
       ideas: [{ text: "Keep a short-draft checklist as a skill", from: [1, 2] }],
     }));
     const report = await upkeep().dream(BOT.id);
-    expect(report).toMatchObject({
-      conversations: 2,
-      learned: [
-        { text: "The person wants drafts under 100 words", where: "MEMORY.md" },
-        { text: "The person prefers plain words", where: "MEMORY.md" },
-        { text: "The person reviews drafts with their editor", where: "memory/work.md" },
-        { text: "The person likes jazz", where: "memory/habits.md" },
-      ],
-      outdated: [{ was: "The person lives in Pune", now: "The person lives in Bangalore" }],
-      ideas: ["Keep a short-draft checklist as a skill"],
-      aboutMe: 1,
-    });
-    expect(memory()).toContain("~~The person lives in Pune~~ · superseded 2026-10-22");
-    expect(memory()).toContain("- 2026-10-22 · from dream across 2 chats, corrected · The person lives in Bangalore");
-    expect(memory()).toContain("- 2026-10-22 · from dream across 2 chats · The person wants drafts under 100 words");
-    expect(readMemoryTopic(BOT.id, "work.md")).toContain("The person reviews drafts with their editor");
-    expect(aboutMeAdded).toEqual(["The person prefers plain words"]);
+    expect(report).toMatchObject({ conversations: 2, ideas: ["Keep a short-draft checklist as a skill"] });
+    expect(memory()).toBe(notes);
     await flushMemoryJournal(BOT.id);
-    const rows = readMemoryJournal(BOT.id, 10).filter((row) => row.via === "dream");
-    expect(rows.map((row) => row.path)).toEqual(expect.arrayContaining(["MEMORY.md", "memory/work.md"]));
-    expect(rows.every((row) => row.actor === "upkeep")).toBe(true);
+    expect(readMemoryJournal(BOT.id, 10).filter((row) => row.via === "dream")).toEqual([]);
     expect(upkeep().status(BOT.id)).toMatchObject({ lastDream: { conversations: 2 } });
   });
 
@@ -333,22 +275,6 @@ describe("dreaming in the upkeep loop", () => {
     clock = new Date(2026, 9, 23, 10, 0);
     await upkeep().dream(BOT.id);
     expect(sinces).toEqual([new Date(2026, 9, 15, 10, 0).getTime(), new Date(2026, 9, 22, 10, 0).getTime()]);
-  });
-
-  it("leaves outdated notes alone when the notes changed during the call", async () => {
-    ensureWorkspace(BOT.id);
-    writeMemoryFile(BOT.id, "# Memory\n\n- 2026-09-01 · The person lives in Pune\n");
-    engine = {
-      generateText: async (prompt) => {
-        if (!prompt.includes(DREAM_MARKER)) return "{}";
-        writeMemoryFile(BOT.id, "# Memory\n\n- 2026-10-22 · The person has a cat\n- 2026-09-01 · The person lives in Pune\n");
-        return JSON.stringify({ outdated: [{ line: 0, now: "The person lives in Bangalore", from: [2] }] });
-      },
-    };
-    const report = await upkeep().dream(BOT.id);
-    expect(report.outdated).toEqual([]);
-    expect(report.note).toContain("changed during the dream");
-    expect(memory()).not.toContain("~~");
   });
 
   it("does not call the model without two chats, with upkeep off, or without an engine that can", async () => {
@@ -371,10 +297,7 @@ describe("dreaming in the upkeep loop", () => {
       bot: (id) => (id === BOT.id ? BOT : undefined),
       engine: () => engine,
       busy: () => false,
-      addToAboutMe: () => 0,
-      sourceLabel: () => "chat",
       conversations: () => { throw new Error("store unavailable"); },
-      quietMs: () => 60_000,
       tidyHour: () => 3,
       dreamer: () => BOT.id,
       now: () => clock,

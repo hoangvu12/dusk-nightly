@@ -1,79 +1,46 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
-import { createImportDistill, distillTurn, importDistillFile, MAX_WAITING_CHUNKS } from "./import-distill.ts";
-import type { CaptureBatch } from "./memory-capture.ts";
-import { NO_TEXT_ENGINE } from "./memory-upkeep.ts";
+import { DATA_DIR } from "./config.ts";
+import { keepImported, keepLegacyWaitingImports } from "./import-distill.ts";
+import { flushMemoryJournal, readMemoryJournal } from "./memory-journal.ts";
+import { closeMessageDb } from "./message-db.ts";
+import { ensureWorkspace, readMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
 
-const dirs: string[] = [];
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+const BOT = "import-keep";
+
+beforeEach(() => {
+  closeMessageDb();
+  rmSync(DATA_DIR, { recursive: true, force: true });
+  rmSync(WORKSPACES_DIR, { recursive: true, force: true });
+  ensureWorkspace(BOT);
 });
 
-function setup(options: { engine?: boolean; bots?: string[]; note?: string } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "dusk-import-distill-"));
-  dirs.push(dir);
-  const state = { engine: options.engine ?? true, bots: new Set(options.bots ?? ["ana"]) };
-  const capture = vi.fn(async (_batch: CaptureBatch) => ({ at: 0, added: 2, topics: 0, aboutMe: 1, ...(options.note ? { note: options.note } : {}) }));
-  const distill = createImportDistill({ file: importDistillFile(dir), capture, hasEngine: () => state.engine, botExists: (id) => state.bots.has(id), now: () => 1_000 });
-  return { distill, capture, state };
-}
-
-describe("an import's memory, condensed by the bot's own engine", () => {
-  it("goes through the capture step chunk by chunk, as the person's own words, and is gone once filed", async () => {
-    const { distill, capture } = setup();
-    distill.queue("ana", "OpenClaw", ["Daily notes, one", "Daily notes, two"]);
-    await distill.run();
-    expect(capture).toHaveBeenCalledTimes(2);
-    expect(capture.mock.calls[0]![0]).toMatchObject({ botId: "ana", turns: [{ person: distillTurn("OpenClaw", "Daily notes, one"), bot: "", owner: true }] });
-    expect(distill.waiting("ana")).toBe(0);
+describe("an import's set-aside notes", () => {
+  it("are kept word for word in one unverified topic per app, without headings, each once", async () => {
+    const chunk = "What it remembered:\n## Work\n- Ships the Atlas app on Fridays\n- Prefers pnpm over npm";
+    expect(keepImported(BOT, "Grok Bot", [chunk])).toBe(2);
+    const topic = readMemoryTopic(BOT, "imported-grok-bot.md")!;
+    expect(topic).toContain("title: From Grok Bot");
+    expect(topic).toMatch(/- \d{4}-\d{2}-\d{2} · from Grok Bot import, unverified · Ships the Atlas app on Fridays/);
+    expect(topic).toContain("Prefers pnpm over npm");
+    expect(topic).not.toContain("What it remembered");
+    expect(topic).not.toContain("## Work");
+    expect(keepImported(BOT, "Grok Bot", [chunk, "- Uses a standing desk"])).toBe(1);
+    expect(readMemoryTopic(BOT, "imported-grok-bot.md")!.match(/Ships the Atlas app on Fridays/g)).toHaveLength(1);
+    await flushMemoryJournal(BOT);
+    const rows = readMemoryJournal(BOT, 10).filter((row) => row.path === "memory/imported-grok-bot.md");
+    expect([...new Set(rows.map((row) => row.actor))]).toEqual(["import"]);
   });
 
-  it("waits, keeping everything, while the bot has no engine that can make the call, then goes through once it has", async () => {
-    const { distill, capture, state } = setup({ engine: false });
-    distill.queue("ana", "Hermes Agent", ["A passage"]);
-    await distill.run();
-    expect(capture).not.toHaveBeenCalled();
-    expect(distill.waiting("ana")).toBe(1);
-    state.engine = true;
-    await distill.run();
-    expect(capture).toHaveBeenCalledOnce();
-    expect(distill.waiting("ana")).toBe(0);
-  });
-
-  it("never sends the engine a chunk it already went through for that bot, when the same notes come in again", async () => {
-    const { distill, capture } = setup();
-    distill.queue("ana", "Grok Bot", ["Passage one", "Passage two"]);
-    await distill.run();
-    expect(distill.queue("ana", "Grok Bot", ["Passage one", "Passage two"]), "nothing new waits").toBe(0);
-    distill.queue("ana", "Grok Bot", ["Passage two", "Passage three"]);
-    await distill.run();
-    expect(capture.mock.calls.map(([batch]) => batch.turns[0]!.person)).toEqual(["Passage one", "Passage two", "Passage three"].map((chunk) => distillTurn("Grok Bot", chunk)));
-    const other = setup({ bots: ["ben"] });
-    other.distill.queue("ben", "Grok Bot", ["Passage one"]);
-    await other.distill.run();
-    expect(other.capture, "another bot's are its own").toHaveBeenCalledOnce();
-  });
-
-  it("reads what an earlier version left waiting", async () => {
-    const { distill, capture } = setup();
-    writeFileSync(importDistillFile(dirs.at(-1)!), JSON.stringify({ ana: { from: "Claude", chunks: ["Left from before"], queuedAt: 5 } }));
-    expect(distill.waiting("ana")).toBe(1);
-    await distill.run();
-    expect(capture).toHaveBeenCalledOnce();
-  });
-
-  it("keeps a chunk the engine turned out unable to read, drops a deleted bot's, and holds at most the cap", async () => {
-    const stuck = setup({ note: NO_TEXT_ENGINE });
-    stuck.distill.queue("ana", "Claude", ["Kept for later"]);
-    await stuck.distill.run();
-    expect(stuck.distill.waiting("ana")).toBe(1);
-    const gone = setup({ engine: false });
-    expect(gone.distill.queue("ana", "Claude", Array.from({ length: MAX_WAITING_CHUNKS + 5 }, (_, i) => `chunk ${i}`))).toBe(MAX_WAITING_CHUNKS);
-    gone.state.bots.clear();
-    await gone.distill.run();
-    expect(gone.distill.waiting("ana")).toBe(0);
+  it("an earlier version left waiting for a model are kept the same way, once, and a deleted bot's are dropped", () => {
+    const file = join(DATA_DIR, "import-distill.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(file, JSON.stringify({ [BOT]: { from: "Claude", chunks: ["- Left from before"], queuedAt: 5, done: [] }, gone: { from: "Claude", chunks: ["- Lost bot"], queuedAt: 5 } }));
+    keepLegacyWaitingImports(DATA_DIR, (id) => id === BOT);
+    expect(readMemoryTopic(BOT, "imported-claude.md")).toContain("Left from before");
+    expect(existsSync(file)).toBe(false);
+    expect(readMemoryTopic("gone", "imported-claude.md")).toBeNull();
   });
 });

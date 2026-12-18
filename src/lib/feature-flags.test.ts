@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { ADVANCED_FEATURE_KEYS, advancedModePatch } from "../../shared/advanced-features";
-import { advancedFeature, advancedModeEnabled, composerStopEnabled, builtInBrowserEnabled, llmThreadTitlesEnabled, parseSkillReviewSteps, phoneAppEnabled, phoneAppPrompted, roomMemoryCaptureEnabled, shareLearnedSkillsMode, showToolCallsEnabled, skillAuthoringEnabled, skillReviewEnabled, skillReviewSteps, skillReviewUnavailableEngines } from "./feature-flags";
+import { advancedFeature, advancedModeEnabled, composerStopEnabled, builtInBrowserEnabled, llmThreadTitlesEnabled, parseSkillReviewSteps, phoneAppEnabled, phoneAppPrompted, shareLearnedSkillsMode, showToolCallsEnabled, skillAuthoringEnabled, skillReviewEnabled, skillReviewSteps, skillReviewUnavailableEngines } from "./feature-flags";
 
 describe("experimental feature flags", () => {
   it("keeps skill authoring on by default, before and after the config arrives", () => {
@@ -107,12 +107,6 @@ describe("experimental feature flags", () => {
     expect(llmThreadTitlesEnabled({ features: {} })).toBe(true);
     expect(llmThreadTitlesEnabled({ features: { llmThreadTitles: false } })).toBe(false);
     expect(llmThreadTitlesEnabled({ features: { llmThreadTitles: true } })).toBe(true);
-  });
-
-  it("keeps Learn from group chats off until it is switched on", () => {
-    expect(roomMemoryCaptureEnabled(null)).toBe(true);
-    expect(roomMemoryCaptureEnabled({ features: {} })).toBe(true);
-    expect(roomMemoryCaptureEnabled({ features: { roomMemoryCapture: false } })).toBe(false);
   });
 
   it("offers sharing learned skills only with the skills library, asking by default", () => {

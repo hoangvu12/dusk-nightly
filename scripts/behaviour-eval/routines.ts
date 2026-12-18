@@ -256,7 +256,7 @@ async function worker(): Promise<void> {
       const proxyOn = () => startProxy({ mode: "forward", gateway: { ...gateway, model }, port: 7300 + Math.floor(Math.random() * 600), models: [model] });
       if (!proxies.has(model)) proxies.set(model, await proxyOn().catch(proxyOn).catch(proxyOn));
       const proxy = proxies.get(model)!;
-      const launch = () => launchSandbox(values.repo!, { ...gateway, model, url: proxy.url }, { captureQuietMs: 3_600_000 }, { config: { features: { smartSetupChoices: false } } });
+      const launch = () => launchSandbox(values.repo!, { ...gateway, model, url: proxy.url }, { config: { features: { smartSetupChoices: false } } });
       const box = await launch().catch(launch).catch(launch);
       const api = client(box.url);
       try {

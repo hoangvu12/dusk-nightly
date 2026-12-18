@@ -1,7 +1,7 @@
 // Work that came in from outside stays with that work, on a real Team Cloud, a personal Cloud someone else has used and a
 // desktop, with the fake engine: the level each turn really got, read from what the engine was started with.
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -335,37 +335,6 @@ describe("a Team Cloud", () => {
       expect(await internal(chief.id, thread, `/api/internal/${route}`, { name: "x", command: "true", to: "a@acme.test", message: "x" }, capability), route).toMatchObject({ status: 403, body: { error: OUTSIDE_REFUSAL } });
     }
     await finish(chief.id);
-  }, hostTimeout(120_000));
-
-  it("saves nothing from a confined conversation into a bot's memory or log on its own, where a person's own chat is saved", async () => {
-    writeFileSync(notes, JSON.stringify({ facts: [{ text: "fact-from-a-chat", kind: "decision", evidence: "I like my answers short" }] }));
-    expect((await team.as(ada, "PUT", "/api/config", { memory: { captureQuietMs: 1_000 } })).status).toBe(200);
-    const saved = (botId: string) => {
-      const root = join(team.home, ".duskbot", "workspaces");
-      return readdirSync(root).filter((name) => name.startsWith(botId)).flatMap((name) => {
-        const logs = join(root, name, "memory", "log");
-        return [join(root, name, "MEMORY.md"), ...(existsSync(logs) ? readdirSync(logs).map((file) => join(logs, file)) : [])];
-      }).filter((file) => existsSync(file)).map((file) => readFileSync(file, "utf8")).join("\n");
-    };
-    const scout = await newBot("Capture scout");
-    const mate = await newBot("Capture mate");
-    const { thread } = await webhookTurn(scout.id, "Capture hook", "marker-capture");
-    const sent = await internal(scout.id, thread, "/api/internal/coordinate-bots", { botIds: [mate.id], message: "brief-capture", reply: "none" });
-    await turnWith("brief-capture");
-    await finish(scout.id, mate.id);
-    expect((await team.as(ada, "POST", `/api/bots/${mate.id}/messages`, { text: "I like my answers short, person-line-capture.", threadId: sent.body.receipts[0].threadId })).status).toBe(202);
-    await turnWith("person-line-capture");
-    await finish(mate.id);
-    const own = await newBot("Capture control");
-    expect((await team.as(ada, "POST", `/api/bots/${own.id}/messages`, { text: "I like my answers short, person-own-chat.", threadId: own.threadId })).status).toBe(202);
-    await turnWith("person-own-chat");
-    await finish(own.id);
-    await until("a person's own chat saved", () => saved(own.id).includes("fact-from-a-chat"));
-    expect(saved(own.id)).toContain("released");
-    expect(saved(mate.id)).not.toContain("fact-from-a-chat");
-    expect(saved(mate.id)).not.toContain("released");
-    expect((await team.as(ada, "PUT", "/api/config", { memory: { captureQuietMs: 600_000 } })).status).toBe(200);
-    rmSync(notes, { force: true });
   }, hostTimeout(120_000));
 
   it("runs a skill by name only from a person's own line: never from outside words, a bot's message or a relayed line", async () => {

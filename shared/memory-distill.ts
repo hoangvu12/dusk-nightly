@@ -1,7 +1,7 @@
 // What an import keeps of another app's memory: durable facts about the person, their projects, preferences, people
 // and standing instructions. The first pass is rules, here: noise is dropped (secrets, tool output, chatter, old
 // one-off reminders, repeats and near-repeats), short durable lines are kept up to a cap, and what is long or over the
-// cap is set aside for the bot's own engine to condense into short dated notes (server/import-distill.ts). Pure text.
+// cap is set aside in an unverified topic of its own, word for word (server/import-distill.ts). Pure text.
 
 /** Notes a moved bot's notebook starts with, and facts one import adds to About me. */
 export const NOTEBOOK_CAP = 40;

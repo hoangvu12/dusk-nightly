@@ -1,8 +1,8 @@
 // General memory: what every one of the person's bots knows about them, kept in About me. The person's own lines
 // (typed in Settings) and the lines bots learned (`- date · learned by Bot · fact`) live in one text. This module
 // decides which of them load each turn within a budget, and plans the nightly consolidation that merges duplicates,
-// lets the newer of two contradicting facts win, lifts lasting facts about the person out of each bot's own notes,
-// and trims the learned lines to a size budget. What it takes out is kept in a history the person can restore from.
+// lets the newer of two contradicting facts win, and trims the learned lines to a size budget. It never adds a line.
+// What it takes out is kept in a history the person can restore from.
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -19,9 +19,7 @@ export const GENERAL_PINNED_CHARS = 1_000;
 /** Consolidation keeps the learned lines under this; the oldest past it move to the history. */
 export const GENERAL_MAX_CHARS = 12_000;
 export const CONSOLIDATE_MARKER = "You are the CONSOLIDATE step of a memory system";
-export const MAX_PROMOTIONS = 20;
 export const PROMPT_LINES = 150;
-const TEXT_MAX = 300;
 const HISTORY_MAX = 300;
 
 const LEARNED = /^\s*-\s*(\d{4}-\d{2}-\d{2}) · learned by ([^·\n]*?) · (.*)$/;
@@ -80,12 +78,7 @@ export interface NotebookLine {
   entry: MemoryEntryLine;
 }
 
-/** Lines a bot learned in a group chat may be about someone else, so they never move into the person's general memory. */
-export function promotable(entry: MemoryEntryLine): boolean {
-  return !entry.struck && !/· from room "/.test(entry.prefix);
-}
-
-export function consolidatePrompt(input: { general: readonly GeneralLine[]; notebooks: readonly NotebookLine[]; promote: boolean; today: string }): string {
+export function consolidatePrompt(input: { general: readonly GeneralLine[]; notebooks: readonly NotebookLine[]; today: string }): string {
   const general = input.general.slice(0, PROMPT_LINES).map((entry, i) => `G${i + 1} (${entry.learned ? entry.date : "written by the person"}) ${entry.fact}`).join("\n");
   const notes = input.notebooks.slice(0, PROMPT_LINES).map((note, i) => `B${i + 1} (${note.botName}, ${note.entry.date}) ${note.entry.body}`).join("\n");
   return [
@@ -99,19 +92,17 @@ export function consolidatePrompt(input: { general: readonly GeneralLine[]; note
     "",
     "Find:",
     "- same: two lines that state the same fact in different words. drop is the one to remove: the less complete one, or the B line when a G line already says it.",
-    "- replaced: a newer line that changes or contradicts an older one about the same thing (a new city, a reversed preference, a new email or phone number, a changed plan). old is the one no longer true: the older line, unless the older one is clearly the correction. When the old line also states something still true, give it as remainder, one sentence; otherwise omit remainder.",
-    ...(input.promote ? ["- promote: B lines that are lasting facts about the person themselves that any of their assistants should know: their name, where they live, their work, how they like to be answered, diet and health, the people close to them and how to reach them. Never a project's details, a task, a decision about one piece of work, or a fact about someone else's work."] : []),
+    "- replaced: a newer line that changes or contradicts an older one about the same thing (a new city, a reversed preference, a new email or phone number, a changed plan). old is the one no longer true: the older line, unless the older one is clearly the correction. Leave a pair out when the old line also states something still true.",
     "Two facts that can both be true are neither the same nor replaced. Numbers, signs and names matter. Never invent a match.",
     "Answer with one JSON object and nothing else:",
-    `{"same": [{"drop": "G1", "keep": "G2"}], "replaced": [{"old": "G1", "new": "B2", "remainder": "optional"}]${input.promote ? ', "promote": ["B3"]' : ""}}`,
-    `Empty lists are the normal answer: {"same": [], "replaced": []${input.promote ? ', "promote": []' : ""}}.`,
+    '{"same": [{"drop": "G1", "keep": "G2"}], "replaced": [{"old": "G1", "new": "B2"}]}',
+    'Empty lists are the normal answer: {"same": [], "replaced": []}.',
   ].join("\n");
 }
 
 export interface Consolidation {
   same: Array<{ drop: string; keep: string }>;
-  replaced: Array<{ old: string; new: string; remainder?: string }>;
-  promote: string[];
+  replaced: Array<{ old: string; new: string }>;
 }
 
 export function parseConsolidation(text: string, counts: { general: number; notebooks: number }): Consolidation | null {
@@ -142,11 +133,9 @@ export function parseConsolidation(text: string, counts: { general: number; note
   });
   const replaced = list(parsed.replaced).flatMap((pair) => {
     const old = id(pair.old), next = id(pair.new);
-    const remainder = typeof pair.remainder === "string" ? pair.remainder.replace(/\s+/g, " ").replace(/~~/g, "").trim().slice(0, TEXT_MAX) : "";
-    return old && next && old !== next ? [{ old, new: next, ...(remainder ? { remainder } : {}) }] : [];
+    return old && next && old !== next ? [{ old, new: next }] : [];
   });
-  const promote = (Array.isArray(parsed.promote) ? parsed.promote : []).map(id).filter((value): value is string => value?.startsWith("B") === true);
-  return { same, replaced, promote: [...new Set(promote)] };
+  return { same, replaced };
 }
 
 export type HistoryReason = "duplicate" | "replaced" | "trimmed";
@@ -160,45 +149,35 @@ export interface GeneralRemoval {
 }
 
 export interface NotebookChange {
-  /** Lines (entry start indexes) removed from MEMORY.md: duplicates of general memory, or moved into it. */
   drop: Set<number>;
-  /** Entries struck through as superseded by a newer fact, with what of them is still true. */
-  strike: Map<number, string | undefined>;
-  moved: number;
+  strike: Set<number>;
 }
 
 export interface GeneralPlan {
   text: string;
   removed: GeneralRemoval[];
-  /** Facts lifted from a bot's notes into general memory, as learned lines. */
-  added: Array<{ fact: string; botId: string; botName: string; line: string }>;
   notebooks: Map<string, NotebookChange>;
-}
-
-export function learnedLine(fact: string, botName: string, date: string): string {
-  return `- ${date} · learned by ${botName.replace(/·/g, "-").replace(/\s+/g, " ").trim().slice(0, 60)} · ${fact.replace(/\s+/g, " ").trim().slice(0, TEXT_MAX)}`;
 }
 
 /**
  * What the answer changes, within fixed limits the model cannot widen: the person's own lines are never dropped as a
  * duplicate of a learned one (the learned one goes) and at most one of them is replaced per pass; at most a third of
- * the learned lines (two in a short list) go in one pass; a bot's line moves into general memory only when `promote` allows it and never
- * from a group chat; the newest fact wins, and every line removed from general memory goes to the history.
+ * the learned lines (two in a short list) go in one pass; the newest fact wins, and every line removed from general
+ * memory goes to the history. Nothing is added or moved between files.
  */
 export function planConsolidation(
   general: readonly GeneralLine[],
   notebooks: readonly NotebookLine[],
   answer: Consolidation,
-  opts: { text: string; today: string; promote: boolean; maxChars?: number; blocked?: (fact: string) => boolean },
+  opts: { text: string; maxChars?: number },
 ): GeneralPlan {
   const g = (id: string) => (id.startsWith("G") ? general[Number(id.slice(1)) - 1] : undefined);
   const b = (id: string) => (id.startsWith("B") ? notebooks[Number(id.slice(1)) - 1] : undefined);
   const removeGeneral = new Map<number, GeneralRemoval>();
-  const added: GeneralPlan["added"] = [];
   const notebookChanges = new Map<string, NotebookChange>();
   const change = (note: NotebookLine) => {
     let found = notebookChanges.get(note.botId);
-    if (!found) notebookChanges.set(note.botId, (found = { drop: new Set(), strike: new Map(), moved: 0 }));
+    if (!found) notebookChanges.set(note.botId, (found = { drop: new Set(), strike: new Set() }));
     return found;
   };
   const touchedNotes = new Set<NotebookLine>();
@@ -206,29 +185,14 @@ export function planConsolidation(
   const generalBudget = Math.max(2, Math.floor(learnedCount / 3));
   let generalDropped = 0;
   let handDropped = 0;
-  const known = new Set(general.map((entry) => factIdentity(entry.fact)));
-  const remainders: string[] = [];
 
-  const dropGeneral = (entry: GeneralLine, reason: HistoryReason, by?: string): boolean => {
-    if (removeGeneral.has(entry.line)) return true;
-    if (!entry.learned && handDropped >= 1) return false;
-    if (entry.learned && generalDropped >= generalBudget) return false;
+  const dropGeneral = (entry: GeneralLine, reason: HistoryReason, by?: string): void => {
+    if (removeGeneral.has(entry.line)) return;
+    if (!entry.learned && handDropped >= 1) return;
+    if (entry.learned && generalDropped >= generalBudget) return;
     removeGeneral.set(entry.line, { raw: entry.raw, fact: entry.fact, reason, ...(by ? { by } : {}) });
     if (entry.learned) generalDropped += 1;
     else handDropped += 1;
-    return true;
-  };
-  const promoteNote = (note: NotebookLine): boolean => {
-    if (!opts.promote || !promotable(note.entry) || touchedNotes.has(note) || added.length >= MAX_PROMOTIONS || opts.blocked?.(note.entry.body)) return false;
-    const key = factIdentity(note.entry.body);
-    touchedNotes.add(note);
-    change(note).drop.add(note.entry.line);
-    change(note).moved += 1;
-    if (key && !known.has(key)) {
-      known.add(key);
-      added.push({ fact: note.entry.body, botId: note.botId, botName: note.botName, line: learnedLine(note.entry.body, note.botName, opts.today) });
-    }
-    return true;
   };
 
   for (const pair of answer.same) {
@@ -248,41 +212,24 @@ export function planConsolidation(
   }
 
   for (const pair of answer.replaced) {
-    const oldG = g(pair.old), newG = g(pair.new), oldB = b(pair.old), newB = b(pair.new);
+    const oldG = g(pair.old), newG = g(pair.new), oldB = b(pair.old);
     if (oldG && newG) {
       if (!oldG.learned && !newG.learned) continue;
       // newest wins: a learned line dated after the one said to replace it is not the older one
       if (oldG.learned && newG.learned && oldG.date! > newG.date!) continue;
       if (removeGeneral.has(newG.line)) continue;
-      if (dropGeneral(oldG, "replaced", newG.fact) && pair.remainder) remainders.push(pair.remainder);
+      dropGeneral(oldG, "replaced", newG.fact);
     } else if (oldB && newG) {
       if (touchedNotes.has(oldB) || oldB.entry.struck || removeGeneral.has(newG.line)) continue;
       touchedNotes.add(oldB);
-      change(oldB).strike.set(oldB.entry.line, pair.remainder);
-    } else if (oldG && newB) {
-      // a bot heard the newer fact: it moves into general memory and the old line leaves it
-      if (!opts.promote || !promotable(newB.entry) || (oldG.learned && oldG.date! > newB.entry.date)) continue;
-      if (!promoteNote(newB)) continue;
-      if (dropGeneral(oldG, "replaced", newB.entry.body) && pair.remainder) remainders.push(pair.remainder);
+      change(oldB).strike.add(oldB.entry.line);
     }
-  }
-
-  for (const id of answer.promote) {
-    const note = b(id);
-    if (note) promoteNote(note);
-  }
-
-  for (const remainder of remainders) {
-    const key = factIdentity(remainder);
-    if (!key || known.has(key)) continue;
-    known.add(key);
-    added.push({ fact: remainder, botId: "", botName: "tidy-up", line: learnedLine(remainder, "tidy-up", opts.today) });
   }
 
   // the size budget: the oldest learned lines past it go to the history (health and safety facts never do)
   const maxChars = opts.maxChars ?? GENERAL_MAX_CHARS;
   const live = general.filter((entry) => entry.learned && !removeGeneral.has(entry.line));
-  let size = live.reduce((sum, entry) => sum + entry.raw.length + 1, 0) + added.reduce((sum, entry) => sum + entry.line.length + 1, 0);
+  let size = live.reduce((sum, entry) => sum + entry.raw.length + 1, 0);
   for (const entry of [...live].sort((x, y) => -newestFirst(x, y))) {
     if (size <= maxChars) break;
     if (alwaysCore(entry.fact)) continue;
@@ -292,8 +239,7 @@ export function planConsolidation(
 
   const kept = opts.text.split("\n").filter((_, index) => !removeGeneral.has(index));
   while (kept.length && !kept[kept.length - 1]!.trim()) kept.pop();
-  const text = [...kept, ...added.map((entry) => entry.line)].join("\n");
-  return { text, removed: [...removeGeneral.values()], added, notebooks: notebookChanges };
+  return { text: kept.join("\n"), removed: [...removeGeneral.values()], notebooks: notebookChanges };
 }
 
 /** MEMORY.md after a consolidation's changes to it: dropped entries go whole, struck ones are marked superseded. */
@@ -302,11 +248,7 @@ export function applyNotebookChange(text: string, entries: readonly MemoryEntryL
   const drop = new Set<number>();
   for (const entry of entries) {
     if (planned.drop.has(entry.line)) for (let line = entry.line; line < entry.end; line++) drop.add(line);
-    if (planned.strike.has(entry.line)) {
-      const remainder = planned.strike.get(entry.line);
-      const struck = `${entry.prefix}~~${entry.body}~~ · superseded ${today}`;
-      lines[entry.line] = remainder ? `${struck}\n- ${today} · from tidy-up · ${remainder}` : struck;
-    }
+    if (planned.strike.has(entry.line)) lines[entry.line] = `${entry.prefix}~~${entry.body}~~ · superseded ${today}`;
   }
   return lines.filter((_, index) => !drop.has(index)).join("\n");
 }

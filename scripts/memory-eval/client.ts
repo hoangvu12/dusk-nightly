@@ -58,18 +58,8 @@ export function client(base: string) {
       const reply = after.slice(before).filter((m) => m.role !== "user" && m.kind === "text" && m.text).map((m) => m.text).join("\n");
       return { reply, state };
     },
-    async upkeep(botId: string): Promise<{ lastCapture?: { at: number }; lastTidy?: { at: number } }> {
+    async upkeep(botId: string): Promise<{ lastTidy?: { at: number } }> {
       return call("GET", `/api/bots/${botId}/memory/upkeep`);
-    },
-    /** Capture runs after the chat goes quiet; wait until one newer than `since` is recorded, or give up. */
-    async waitCapture(botId: string, since: number, timeoutMs = 120_000): Promise<boolean> {
-      const deadline = Date.now() + timeoutMs;
-      while (Date.now() < deadline) {
-        const status = await call("GET", `/api/bots/${botId}/memory/upkeep`);
-        if ((status.lastCapture?.at ?? 0) > since) return true;
-        await sleep(2_000);
-      }
-      return false;
     },
     tidy: (botId: string) => call("POST", `/api/bots/${botId}/memory/tidy`, {}),
     /** The shared tier's consolidation, when this build has one; null on a build without it. */

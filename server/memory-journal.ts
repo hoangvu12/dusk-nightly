@@ -531,26 +531,6 @@ export function endMemoryTurn(threadId: string): MemoryJournalEntry[] {
   return rows;
 }
 
-/** Lands after the turn's boundary diff, so without its own row the next turn would credit it to the person. */
-export function journalTurnWrite<T>(botId: string, path: string, threadId: string, write: () => T): T {
-  let before: string | null | undefined;
-  try {
-    const doc = readMemoryDoc(botId, path);
-    before = doc.exists ? doc.text : null;
-  } catch (error) {
-    console.error(`memory-journal: could not read ${path} for ${botId}:`, error instanceof Error ? error.message : error);
-  }
-  const result = write();
-  if (before === undefined) return result;
-  try {
-    const after = readMemoryDoc(botId, path);
-    if (after.exists) recordMemoryChange(botId, { path, actor: "bot", via: "turn", threadId, before, after: after.text });
-  } catch (error) {
-    console.error(`memory-journal: could not record ${path} for ${botId}:`, error instanceof Error ? error.message : error);
-  }
-  return result;
-}
-
 export function resetMemoryJournalState(): void {
   baselines.clear();
   baselineStats.clear();

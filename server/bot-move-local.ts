@@ -377,8 +377,8 @@ function openClawBot(reader: Reader, workspace: string, entry: Record<string, un
     if (body && hasContent(body) && !openClawStock(file, body)) files[`memory/${topic}.md`] = `# ${heading}\n\n${body.trim()}\n`;
   };
   // what it knew about the person goes to About me, every bot's, rather than this bot's notebook: only fields filled in
-  // the rest of a USER.md the person filled in (its notes, its context) goes to the engine; one never filled in is
-  // still OpenClaw's template, and says nothing
+  // the rest of a USER.md the person filled in (its notes, its context) is kept as imported notes; one never filled in
+  // is still OpenClaw's template, and says nothing
   const user = at("USER.md");
   if (user) bot.userFacts = filledFields(user);
   const userNotes = user && bot.userFacts.length ? user.split(/\r?\n/).filter((line) => {
@@ -390,7 +390,6 @@ function openClawBot(reader: Reader, workspace: string, entry: Record<string, un
   if (avatar) bot.avatar = avatar;
   keep("AGENTS.md", `${slug}-agents`, `How I worked in ${app} (AGENTS.md)`);
   keep("TOOLS.md", `${slug}-tools`, `Notes on tools from ${app} (TOOLS.md)`);
-  // daily logs are history, not memory: the bot's engine condenses them into dated notes after the move
   const daily = dailyNotes(reader, join(workspace, "memory"), app);
   bot.distill = [...(userNotes.length ? [`About me, from ${app}'s USER.md:\n${userNotes.join("\n")}`] : []), ...(daily ? [daily] : [])];
   bot.memoryFiles = files;

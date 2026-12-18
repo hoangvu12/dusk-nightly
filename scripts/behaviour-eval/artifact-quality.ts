@@ -80,7 +80,7 @@ interface Built { artifact: FakeArtifact | undefined; tools: string[]; reply: st
 /** one bot turn on the task in a fresh sandbox; the artifact it stored, if any */
 async function build(item: QualityCase, model: string, proxyUrl: string, gateway: Gateway): Promise<Built> {
   const store = await startFakeArtifacts();
-  const box = await launchSandbox(values.repo!, { ...gateway, url: proxyUrl }, { captureQuietMs: 3_600_000 }, {
+  const box = await launchSandbox(values.repo!, { ...gateway, url: proxyUrl }, {
     nodeArgs: ["--import", join(here, "fake-artifacts-access.mjs")],
     env: { DUSK_ARTIFACTS: "1", DUSK_EVAL_FAKE_ARTIFACTS: store.url, DUSK_EVAL_FAKE_ARTIFACTS_TOKEN: fakeArtifactToken(), DUSK_EVAL_REPO: resolve(values.repo!) },
   });

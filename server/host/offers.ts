@@ -1,5 +1,5 @@
-// Suggestions: the proactive bot keeps what the person is working toward in its memory, looks out for something new about
-// one of those goals now and then, and posts at most one find with one offer in the chat it came up in. Do it hands the
+// Suggestions: dusk keeps what the person is working toward in its own goals file (never in a bot's memory), looks out
+// for something new about one of those goals now and then, and posts at most one find with one offer in the chat it came up in. Do it hands the
 // prep to the right bot as a real conversation; Not now and Don't suggest this teach it what to leave alone.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,10 +10,9 @@ import type { Notification } from "../../shared/notification.ts";
 import type { OfferAnswer, OfferCard } from "../../shared/offer.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import type { DreamConversation } from "../memory-dream.ts";
-import { recordMemoryChange } from "../memory-journal.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import type { BotRecord, Store } from "../store.ts";
-import { readMemoryTopic, writeMemoryTopic } from "../workspace.ts";
+import { readMemoryTopic } from "../workspace.ts";
 import { plain } from "./brief-message.ts";
 import { localDate, validZone } from "./check-plan.ts";
 import { INTERESTS_TOPIC, learn, mergeSpotted, parseInterests, renderInterests, type Interest, type Learned } from "./offer-interests.ts";
@@ -21,6 +20,7 @@ import { isQuiet, localMinute, neverAbout, type ProactivePrefs } from "./proacti
 import { judgePrompt, parseJudge, parseSpot, spotPrompt, type RosterBot, type SearchResult } from "./offer-prompts.ts";
 
 export const OFFERS_FILE = "offers.json";
+export const GOALS_FILE = "suggestion-goals.md";
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 export const OFFER_TIMING = {
   tick: 5 * MINUTE,
@@ -74,10 +74,9 @@ export interface OffersWriter {
   generateText(prompt: string, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<string>;
 }
 
-/** The proactive bot's memory topic of goals; the real one is its workspace file, journaled. */
 export interface InterestsFile {
-  read(botId: string): string | null;
-  write(botId: string, before: string | null, after: string): void;
+  read(legacyTopicOwner: string): string | null;
+  write(after: string): void;
 }
 
 export interface OffersDeps {
@@ -120,13 +119,16 @@ export type AnswerOutcome =
   | { kind: "kept"; started?: { botId: string; threadId: string } }
   | { kind: "refused" } | { kind: "unknown" } | { kind: "unavailable"; why: string };
 
-const workspaceInterests: InterestsFile = {
-  read: (botId) => readMemoryTopic(botId, INTERESTS_TOPIC),
-  write: (botId, before, after) => {
-    writeMemoryTopic(botId, INTERESTS_TOPIC, after);
-    recordMemoryChange(botId, { path: `memory/${INTERESTS_TOPIC}`, actor: "upkeep", via: "suggestions", before, after });
+const goalsFile = (dataDir: string): InterestsFile => ({
+  read: (legacyTopicOwner) => {
+    try {
+      return readFileSync(join(dataDir, GOALS_FILE), "utf8");
+    } catch {
+      return readMemoryTopic(legacyTopicOwner, INTERESTS_TOPIC);
+    }
   },
-};
+  write: (after) => writeFileAtomic(join(dataDir, GOALS_FILE), after, { mode: 0o600 }),
+});
 
 const suggests = (bot: Pick<BotRecord, "suggestions"> | null | undefined): boolean => Boolean(bot) && bot!.suggestions !== false;
 
@@ -172,7 +174,7 @@ export function createOffers(deps: OffersDeps) {
   const now = deps.now ?? Date.now;
   const random = deps.random ?? Math.random;
   const timing = { ...OFFER_TIMING, ...deps.timing };
-  const interestsFile = deps.interests ?? workspaceInterests;
+  const interestsFile = deps.interests ?? goalsFile(deps.dataDir);
   const log = deps.log ?? (() => {});
   const file = join(deps.dataDir, OFFERS_FILE);
   let state: OffersState | undefined;
@@ -205,7 +207,7 @@ export function createOffers(deps: OffersDeps) {
     const current = parseInterests(before, today());
     const next = change(current);
     const after = renderInterests(next);
-    if (after !== (before ?? "") && (next.length || before !== null)) interestsFile.write(botId, before, after);
+    if (after !== (before ?? "") && (next.length || before !== null)) interestsFile.write(after);
     return next;
   };
 

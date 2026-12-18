@@ -5,21 +5,14 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import type { WireBot } from "../shared/wire.ts";
-import { CAPTURE_MARKER } from "./memory-capture.ts";
 import { TIDY_MARKER } from "./memory-tidy.ts";
 
-it("recalls, captures, suggests, forgets and tidies a bot's memory", async () => {
+it("recalls and tidies a bot's memory, and a finished turn writes nothing to it", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "dusk-memory-layer-"));
   const routes = join(scratch, "routes.json");
   const prompts = join(scratch, "prompts.jsonl");
   const future = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
   writeFileSync(routes, JSON.stringify({
-    [CAPTURE_MARKER]: JSON.stringify([
-      { text: "The person is vegetarian", kind: "preference", evidence: "I'm vegetarian", aboutUser: true, confidence: 0.9 },
-      { text: "The person has exams this weekend", kind: "fact", evidence: "I have exams this weekend", until: future, aboutUser: true, confidence: 0.9 },
-      { text: "The account balance is -10", kind: "fact", evidence: "The account balance is -10", confidence: 0.9 },
-      { text: "The person loves Irani cafes", kind: "preference", evidence: "I love Irani cafes", topic: "food", topicAliases: ["restaurants", "cafes"], confidence: 0.9 },
-    ]),
     [TIDY_MARKER]: '{"pairs": []}',
   }));
   const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_TEXT_ROUTES: routes, FAKE_CLAUDE_PROMPTS: prompts });
@@ -42,22 +35,9 @@ it("recalls, captures, suggests, forgets and tidies a bot's memory", async () =>
   const memoryFile = async (botId: string, path = "MEMORY.md") => (await api<{ text: string; hash: string }>(`/api/bots/${botId}/memory/file?path=${encodeURIComponent(path)}`));
   try {
     const { bot } = await api<{ bot: WireBot }>("/api/bots", "POST", { name: "Memo" }, 201);
-    await api("/api/config", "PUT", { memory: { captureQuietMs: 1_000 } });
     // upkeep is on for a new bot; switched off here so the read side is tested alone
     expect(await api(`/api/bots/${bot.id}/memory/upkeep`)).toMatchObject({ enabled: true });
     await api(`/api/bots/${bot.id}`, "PATCH", { memoryUpkeep: false });
-
-    const { bot: scheduled } = await api<{ bot: WireBot }>("/api/bots", "POST", { name: "Scheduled memory" }, 201);
-    const { routine } = await api("/api/routines", "POST", {
-      name: "Automated report", prompt: "Report the work status.", botId: scheduled.id, enabled: false,
-      schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
-    }, 201);
-    const { run } = await api(`/api/routines/${routine.id}/run`, "POST", undefined, 201);
-    await expect.poll(async () => (await api("/api/routines")).runs.find((entry: any) => entry.id === run.id)?.status,
-      { timeout: 20_000 }).toBe("completed");
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
-    expect((await memoryFile(scheduled.id)).text).not.toContain("The person is vegetarian");
-    expect((await api("/api/profile/learned")).learned).toEqual([]);
 
     await api(`/api/bots/${bot.id}/memory/file`, "PUT", { path: "memory/dining.md", text: "---\ntitle: Dining\naliases: [food, restaurants, lunch]\n---\n- Loves pasta, hates olives\n" });
     const preview = JSON.stringify(await api(`/api/bots/${bot.id}/system-prompt`));
@@ -93,50 +73,20 @@ it("recalls, captures, suggests, forgets and tidies a bot's memory", async () =>
     expect(withExpired).toContain("Prefers short replies");
 
     await api(`/api/bots/${bot.id}/memory/tidy`, "POST", undefined, 409);
-    await turn(bot.id, bot.threadId, "Just so you know, I'm vegetarian and I have exams this weekend. The account balance is -10. I love Irani cafes.");
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
-    expect((await memoryFile(bot.id)).text).not.toContain("The account balance is -10");
-
-    await api("/api/config", "PUT", { memory: { captureQuietMs: 5_000 } });
     await api(`/api/bots/${bot.id}`, "PATCH", { memoryUpkeep: true });
-    await turn(bot.id, bot.threadId, "Just so you know, I'm vegetarian and I have exams this weekend. The account balance is -10. I love Irani cafes.");
-    expect((await memoryFile(bot.id)).text).not.toContain("The account balance is -10");
-    await api(`/api/bots/${bot.id}`, "PATCH", { memoryUpkeep: false, browser: "invalid" }, 400);
-    expect(await api(`/api/bots/${bot.id}/memory/upkeep`)).toMatchObject({ enabled: true });
-    await expect.poll(async () => (await memoryFile(bot.id)).text, { timeout: 20_000 }).toContain("The account balance is -10");
-    await api("/api/config", "PUT", { memory: { captureQuietMs: 1_000 } });
-    const captured = (await memoryFile(bot.id)).text;
-    // a fact about the person lives once, in About me (below), not again in the bot's own notes
-    expect(captured).not.toContain("vegetarian");
-    expect(captured).toContain(`The person has exams this weekend · until ${future}`);
-    expect(captured).toContain("The account balance is -10");
-    const food = (await memoryFile(bot.id, "memory/food.md")).text;
-    expect(food).toContain("title: food");
-    expect(food).toContain("aliases: [restaurants, cafes]");
-    expect(food).toContain("The person loves Irani cafes");
-    expect(captured).not.toContain("Irani cafes");
-    const journal = await api<{ entries: Array<{ actor: string; via: string }> }>(`/api/bots/${bot.id}/memory/journal`);
-    expect(journal.entries.some((row) => row.actor === "upkeep" && row.via === "capture")).toBe(true);
+    const untouched = await memoryFile(bot.id);
+    const journalBefore = await api(`/api/bots/${bot.id}/memory/journal`);
+    await turn(bot.id, bot.threadId, "Just so you know, I'm vegetarian and I have exams this weekend. The account balance is -10.");
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    expect((await memoryFile(bot.id)).text).toBe(untouched.text);
+    expect(await api(`/api/bots/${bot.id}/memory/journal`)).toEqual(journalBefore);
+    expect((await api("/api/profile/learned")).learned).toEqual([]);
 
-    writeFileSync(routes, JSON.stringify({
-      [CAPTURE_MARKER]: JSON.stringify([
-        { text: "The account balance is -10", kind: "fact", evidence: "The account balance is -10" },
-        { text: "The account balance is 10", kind: "fact", evidence: "the account balance is 10" },
-      ]),
-      [TIDY_MARKER]: '{"pairs": []}',
-    }));
-    await turn(bot.id, bot.threadId, "The balance changed today: the account balance is 10.");
-    await expect.poll(async () => (await memoryFile(bot.id)).text, { timeout: 20_000 }).toContain("The account balance is 10\n");
-    expect((await memoryFile(bot.id)).text.match(/The account balance is -10/g)).toHaveLength(1);
-
-    const { learned } = await api<{ learned: Array<{ id: string; text: string; botName: string }> }>("/api/profile/learned");
-    expect(learned.map((f) => f.text)).toEqual(["The person is vegetarian"]);
-    expect((await api("/api/config")).profile.aboutMe).toMatch(/- \d{4}-\d{2}-\d{2} · learned by Memo · The person is vegetarian/);
-    expect(JSON.stringify(await api(`/api/bots/${bot.id}/system-prompt`))).toContain("learned by Memo · The person is vegetarian");
-    const removed = await api<{ aboutMe: string }>(`/api/profile/learned/${learned[0]!.id}/remove`, "POST");
-    expect(removed.aboutMe).not.toContain("vegetarian");
-    await api(`/api/profile/learned/${learned[0]!.id}/remove`, "POST", undefined, 404);
-
+    await api(`/api/bots/${bot.id}/memory/file`, "PUT", {
+      path: "MEMORY.md",
+      text: `${untouched.text.replace(/\n*$/, "\n")}- 2026-01-02 · The account balance is -10\n- 2026-01-03 · The person has exams this weekend · until ${future}\n- 2026-01-04 · The account balance is 10\n`,
+      expectedHash: untouched.hash,
+    });
     const current = (await memoryFile(bot.id)).text.split("\n").filter((line) => /^- \d{4}/.test(line));
     const minus = current.findIndex((line) => line.includes("balance is -10"));
     const plus = current.findIndex((line) => line.includes("balance is 10"));

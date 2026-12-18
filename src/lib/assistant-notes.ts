@@ -429,7 +429,6 @@ async function bringNotesIn(parsed: AssistantNotes, context: NotesContext, optio
   } catch { outcome.lost!.push("about"); }
   try { outcome.aboutInMemory = await saveLongFacts(notes, about.later, context.firstBotId); } catch { outcome.lost!.push("about"); }
   try { outcome.memories = await saveMemories(notes, context.firstBotId); } catch { outcome.lost!.push("memory"); }
-  // passages and the overflow: the first bot's engine condenses them, now or once it has one
   const later = distillChunks(memories.later.length ? [`What ${notes.from.name} remembered:\n${memories.later.map((line) => `- ${line}`).join("\n")}`] : []);
   if (later.length && context.firstBotId) {
     await api(`/api/bots/${encodeURIComponent(context.firstBotId)}/memory/import-distill`, { method: "POST", body: JSON.stringify({ from: notes.from.name, chunks: later.slice(0, 10) }) }).catch(() => {});

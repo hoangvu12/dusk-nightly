@@ -1,5 +1,5 @@
-// What the person is working toward, kept as one memory topic of the proactive bot (memory/interests.md) so they can read
-// and edit it under What it remembers. One undated line each: memory upkeep never touches undated lines.
+// What the person is working toward, in suggestions' own goals file (offers.ts), one line each. Older installs kept it as
+// the proactive bot's memory topic memory/interests.md, which is read until the goals file is first written.
 //   - Job hunting: product design roles in Lisbon · weight 1.5 · since 2026-11-20 · id job-hunting-lisbon
 //   - Moving to Porto · stopped · since 2026-10-02 · id moving-porto
 // A line typed by hand with none of the marks counts too, at weight 1.

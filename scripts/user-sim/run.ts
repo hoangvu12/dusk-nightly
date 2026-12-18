@@ -53,7 +53,6 @@ const gateway = gatewayFromEnv(values.model!);
 const personGateway = gatewayFromEnv(values.person!);
 const judgeGateway = gatewayFromEnv(values.judge!);
 const TURN_TIMEOUT_MS = 10 * 60_000;
-const CAPTURE_QUIET_MS = 45_000;
 const MAX_ROUTINE_STOPS = 8;
 const AUTOMATION_PROMPT = /^\[(?:Scheduled routine|Routine|Webhook|App event)\b/;
 
@@ -177,7 +176,6 @@ async function runScenario(s: Scenario, run: number): Promise<Record<string, unk
   const config = {
     instances: { gw: instance },
     mcpServers,
-    memory: { captureQuietMs: CAPTURE_QUIET_MS },
   };
   const launch = async (): Promise<StressServer> => {
     for (let attempt = 0; ; attempt++) {
@@ -328,8 +326,6 @@ async function runScenario(s: Scenario, run: number): Promise<Record<string, unk
         text = await personReply(personGateway, { persona: world.persona, goal: c.goal, knows: c.knows, now: localTime(), transcript: await transcript(), turnsLeft: maxTurns - turn - 1, before: said.slice(0, saidBefore) });
       }
       record.end = fakeNow();
-      // memory upkeep files facts once a conversation is quiet; a later conversation should be able to use them
-      if (chatIndex < chatSteps) await api.waitCapture(bot.id, record.end - 1, CAPTURE_QUIET_MS + 120_000).catch(() => false);
     }
     await settle(5);
 

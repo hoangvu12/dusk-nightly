@@ -7,7 +7,7 @@ import type { Gateway } from "./sandbox.ts";
 export type ProxyMode = "echo" | "forward" | "script";
 
 /** What one request was for: a chat turn (it carries tools or a system prompt) or a one-shot helper call, named by
- * the step marker its prompt opens with (capture, consolidate, organize, ...). */
+ * the step marker its prompt opens with (tidy, merge, consolidate, ...). */
 export type CallKind = "chat" | string;
 
 export interface Recorded {

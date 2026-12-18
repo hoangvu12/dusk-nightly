@@ -26,7 +26,7 @@ const CHATS: Array<{ id: string; title: string; turns: string[] }> = [
 process.env.DUSK_NO_TEST_BOTS = "1";
 const gateway = gatewayFromEnv(values.model!);
 const proxy = await startProxy({ mode: "forward", gateway, port: 7300 + Math.floor(Math.random() * 90), models: [values.model!] });
-const box = await launchSandbox(values.repo!, { ...gateway, url: proxy.url }, { captureQuietMs: 3_600_000 });
+const box = await launchSandbox(values.repo!, { ...gateway, url: proxy.url });
 const api = client(box.url);
 const out: Array<{ id: string; title: string; lines: Line[] }> = [];
 const visible = (messages: Array<{ role: string; kind?: string; text?: string; from?: { name?: string } }>, me: string) =>

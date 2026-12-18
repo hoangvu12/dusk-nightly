@@ -1,6 +1,5 @@
 // What /new, /compact and hours-away compaction need from the server (shared/chat-commands.ts, server/idle-compaction.ts):
-// - leftForNewChat / startNewChat / greetNewChat: a fresh chat for the bot, opened with its greeting; the one it left
-//   captures its memory now;
+// - leftForNewChat / startNewChat / greetNewChat: a fresh chat for the bot, opened with its greeting;
 // - chatAppCompact: /compact from Telegram or Discord, as Compact now;
 // - createAwayCompaction: the sweep, given which conversations qualify and how one is folded.
 import { randomUUID } from "node:crypto";
@@ -17,8 +16,6 @@ type ChatStore = Pick<Store, "bot" | "taskByThread" | "groupByThread" | "activeP
 export function createNewChat(deps: {
   /** A getter: the server builds this before its store exists. */
   store(): ChatStore;
-  /** Captures the thread's waiting memory now (memoryUpkeep.flushThread). */
-  flushMemory(threadId: string): void;
   /** The bot's own notes about the person this chat is for. */
   notes(botId: string, threadId: string): string;
   language(threadId: string): string | undefined;
@@ -61,12 +58,9 @@ export function createNewChat(deps: {
       ...(deps.log ? { log: deps.log } : {}),
     }).catch(() => undefined).finally(() => greeting.delete(threadId));
   }
-  /** `/new` (or New chat with the chat it left): what the old chat taught is captured now rather than after its quiet
-   * minutes. It stays saved as it was, and session_search still finds it. */
   function leftForNewChat(botId: string, fromThreadId: string, newThreadId: string): void {
     const store = deps.store();
     if (fromThreadId === newThreadId || !store.taskByThread(botId, fromThreadId) || store.groupByThread(fromThreadId)) return;
-    deps.flushMemory(fromThreadId);
     if (newThreadId) greetNewChat(botId, newThreadId);
   }
   /** `/new` sent as a message (the API, an older app): a fresh conversation for the bot, selected. A chat with nothing

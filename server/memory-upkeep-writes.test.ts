@@ -30,7 +30,7 @@ const BOTS: UpkeepBot[] = Array.from({ length: BOT_COUNT }, (_, i) => ({
 // By file name, so a Windows path (backslashes) counts the same as any other.
 const writesTo = (name: string) => written.paths.filter((path) => basename(path) === name).length;
 const state = () => JSON.parse(readFileSync(join(DATA_DIR, "memory-upkeep.json"), "utf8")) as {
-  bots: Record<string, { lastTidy?: { at: number; expired: number; topicChecks?: number; contradictionsChecked: boolean }; lastCapture?: { note?: string }; topicCursor?: string }>;
+  bots: Record<string, { lastTidy?: { at: number; expired: number; topicChecks?: number; contradictionsChecked: boolean; note?: string }; topicCursor?: string }>;
 };
 
 function loopWith(engine: (botId: string) => { generateText?: (prompt: string) => Promise<string> } | null = () => null) {
@@ -39,9 +39,6 @@ function loopWith(engine: (botId: string) => { generateText?: (prompt: string) =
     bot: (id) => BOTS.find((bot) => bot.id === id),
     engine,
     busy: () => false,
-    addToAboutMe: () => 0,
-    sourceLabel: () => "chat",
-    quietMs: () => 60_000,
     tidyHour: () => 0,
     now: () => TODAY_AT,
   });
@@ -109,51 +106,9 @@ describe("upkeep state writes", () => {
   it("still saves a report made outside a tick right away", async () => {
     const loop = loopWith();
     written.paths.length = 0;
-    const report = await loop.capture({ botId: BOTS[1]!.id, threadId: "chat", turns: [{ person: "I like short answers", bot: "Noted" }] });
+    const report = await loop.tidy(BOTS[1]!.id);
     expect(report.note).toBe(NO_TEXT_ENGINE);
     expect(writesTo("memory-upkeep.json")).toBe(1);
-    expect(state().bots[BOTS[1]!.id]?.lastCapture?.note).toBe(NO_TEXT_ENGINE);
-  });
-
-  it("saves a capture's report while the tick it overlapped is still running", async () => {
-    // Enough live notes for a contradiction check, so the first bot's tidy stops at its model call.
-    writeMemoryFile(BOTS[0]!.id, ["Acme ships Friday", "Beta ships Monday", "Gamma ships Tuesday", "Delta ships Wednesday", "Epsilon ships Thursday", "Zeta ships Friday"]
-      .map((text, i) => `- 2026-09-0${i + 1} · ${text}\n`).join(""));
-    let release!: (answer: string) => void;
-    let entered!: () => void;
-    const held = new Promise<string>((resolve) => { release = resolve; });
-    const atModel = new Promise<void>((resolve) => { entered = resolve; });
-    let calls = 0;
-    const loop = loopWith((botId) => (botId === BOTS[0]!.id ? {
-      generateText: () => {
-        calls += 1;
-        if (calls > 1) return Promise.resolve("{}");
-        entered();
-        return held;
-      },
-    } : null));
-
-    const ticking = loop.tick();
-    await atModel;
-    // The tick holds the only batch open, so nothing of its own is on disk yet.
-    expect(writesTo("memory-upkeep.json")).toBe(0);
-
-    const report = await loop.capture({ botId: BOTS[1]!.id, threadId: "chat", turns: [{ person: "I like short answers", bot: "Noted" }] });
-    expect(report.note).toBe(NO_TEXT_ENGINE);
-    expect(writesTo("memory-upkeep.json")).toBe(1);
-    const midTick = state();
-    expect(midTick.bots[BOTS[1]!.id]?.lastCapture?.note).toBe(NO_TEXT_ENGINE);
-    expect(midTick.bots[BOTS[0]!.id]).toBeUndefined();
-
-    release("{}");
-    await ticking;
-    await loop.idle();
-
-    // One more write for every bot the tick tidied: the tick still writes once, not once per bot.
-    expect(writesTo("memory-upkeep.json")).toBe(2);
-    const saved = state();
-    expect(Object.keys(saved.bots).sort()).toEqual(BOTS.map((bot) => bot.id).sort());
-    for (const bot of BOTS) expect(saved.bots[bot.id]?.lastTidy).toMatchObject({ at: TODAY_AT.getTime() });
-    expect(saved.bots[BOTS[1]!.id]?.lastCapture?.note).toBe(NO_TEXT_ENGINE);
+    expect(state().bots[BOTS[1]!.id]?.lastTidy?.note).toBe(NO_TEXT_ENGINE);
   });
 });

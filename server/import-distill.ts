@@ -1,140 +1,62 @@
-// The second pass of an import's memory (shared/memory-distill.ts has the first): passages and what was over the
-// caps go through the bot's own memory capture step, the one that files what a chat taught it, so its engine keeps
-// only short dated notes of what lasts (facts about the person go to About me as capture files them). With no engine
-// that can make the call yet, the material waits here and goes through once one is connected; nothing is lost and
-// nothing is kept raw.
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
 import { DISTILL_CHUNK_CHARS } from "../shared/memory-distill.ts";
-import { writeFileAtomic } from "./atomic.ts";
-import type { CaptureBatch } from "./memory-capture.ts";
-import { NO_TEXT_ENGINE, type CaptureReport } from "./memory-upkeep.ts";
+import { factIdentity } from "./memory-entries.ts";
+import { annotateFact } from "./memory-facts.ts";
+import { journalMemoryWrite } from "./memory-journal.ts";
+import { ensureWorkspace, memoryEntry, readMemoryTopic } from "./workspace.ts";
 
-/** At most this many chunks wait per bot (DISTILL_MAX_CHARS of material). */
-export const MAX_WAITING_CHUNKS = 10;
-export const DISTILL_EVERY_MS = 10 * 60_000;
-/** How many chunks a bot already went through are remembered, so the same notes again cost no engine call. */
-export const MAX_DONE_CHUNKS = 500;
+const MAX_IMPORT_CHUNKS = 10;
 
 export const importDistillBody = z.object({
   from: z.string().trim().min(1).max(60),
-  chunks: z.array(z.string().min(1).max(DISTILL_CHUNK_CHARS + 200)).min(1).max(MAX_WAITING_CHUNKS),
+  chunks: z.array(z.string().min(1).max(DISTILL_CHUNK_CHARS + 200)).min(1).max(MAX_IMPORT_CHUNKS),
 }).strict();
 
-const waitingSchema = z.record(z.string(), z.object({ from: z.string(), chunks: z.array(z.string()), queuedAt: z.number(), done: z.array(z.string()).default([]) }));
-type Waiting = z.infer<typeof waitingSchema>;
-
-export interface ImportDistillDeps {
-  file: string;
-  capture(batch: CaptureBatch): Promise<CaptureReport>;
-  /** The bot's engine can make the quick background call capture uses. */
-  hasEngine(botId: string): boolean;
-  botExists(botId: string): boolean;
-  now?: () => number;
-  log?: (line: string) => void;
+function importedTopic(from: string): string {
+  return `imported-${from.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "notes"}.md`;
 }
 
-export interface ImportDistill {
-  queue(botId: string, from: string, chunks: readonly string[]): number;
-  /** Chunks still waiting for this bot. */
-  waiting(botId: string): number;
-  run(): Promise<void>;
-  start(): void;
-  stop(): void;
+const isHeadingOrLabel = (line: string) => line.startsWith("#") || line.endsWith(":");
+const notesOf = (chunk: string) => chunk.split(/\r?\n/)
+  .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim())
+  .filter((line) => line && !isHeadingOrLabel(line));
+
+export function keepImported(botId: string, from: string, chunks: readonly string[]): number {
+  const topic = importedTopic(from);
+  const path = `memory/${topic}`;
+  ensureWorkspace(botId);
+  const existing = readMemoryTopic(botId, topic);
+  const held = new Set((existing ?? "").split("\n").map((line) => factIdentity(line.replace(/^- \d{4}-\d{2}-\d{2} · (?:from [^·\n]* · )?/, ""))));
+  const fresh = [...new Set(chunks.flatMap(notesOf))].filter((note) => !held.has(factIdentity(note)));
+  if (!fresh.length) return 0;
+  const head = existing?.trim() ? existing.replace(/\s+$/, "")
+    : `---\ntitle: From ${from}\ndescription: Notes imported from ${from}, as it kept them. Unverified: found when a search needs them, never loaded every session.\n---\n`;
+  const source = `${from} import, unverified`;
+  journalMemoryWrite(botId, path, `${head}\n${fresh.map((note) => memoryEntry(note, { source })).join("\n")}\n`, { actor: "import", via: "import-distill" });
+  for (const note of fresh) annotateFact(botId, path, note, { source: "import" });
+  return fresh.length;
 }
 
-export const importDistillFile = (dataDir: string) => join(dataDir, "import-distill.json");
+const legacyWaitingSchema = z.record(z.string(), z.object({ from: z.string(), chunks: z.array(z.string()) }));
 
-const chunkHash = (chunk: string) => createHash("sha256").update(chunk).digest("hex").slice(0, 32);
+const LEGACY_WAITING_IMPORTS_FILE = "import-distill.json";
 
-/** The words the capture step reads as the person's own: what they had kept in the other app. */
-export function distillTurn(from: string, chunk: string): string {
-  return `Here is what I had kept in ${from}, my notes and what it remembered about me and my work. Keep only what still matters: lasting facts about me, my projects, preferences and people, and decisions. Skip logs, one-off tasks and anything out of date.\n\n${chunk}`;
-}
-
-export function createImportDistill(deps: ImportDistillDeps): ImportDistill {
-  const now = deps.now ?? Date.now;
-  let running: Promise<void> | null = null;
-  let again: Promise<void> | null = null;
-  let timer: ReturnType<typeof setInterval> | null = null;
-
-  const read = (): Waiting => {
-    try {
-      const parsed = waitingSchema.safeParse(JSON.parse(readFileSync(deps.file, "utf8")));
-      return parsed.success ? parsed.data : {};
-    } catch {
-      return {};
-    }
-  };
-  const save = (next: Waiting) => {
-    try {
-      writeFileAtomic(deps.file, `${JSON.stringify(next)}\n`, { mode: 0o600 });
-    } catch (error) {
-      deps.log?.(`import distill: could not save the waiting notes (${error instanceof Error ? error.message : "unknown"})`);
-    }
-  };
-
-  async function pass(): Promise<void> {
-    // each change re-reads the file, so what is queued meanwhile is never written over
-    const settle = (botId: string, done?: string) => {
-      const latest = read();
-      const item = latest[botId];
-      if (!item) return;
-      if (done === undefined) delete latest[botId];
-      else latest[botId] = { ...item, chunks: item.chunks.filter((chunk) => chunk !== done), done: [...item.done, chunkHash(done)].slice(-MAX_DONE_CHUNKS) };
-      save(latest);
-    };
-    for (const [botId, item] of Object.entries(read())) {
-      if (!deps.botExists(botId)) {
-        settle(botId);
-        continue;
-      }
-      if (!deps.hasEngine(botId)) continue;
-      for (const [index, chunk] of item.chunks.entries()) {
-        const report = await deps.capture({ botId, threadId: `import-${item.queuedAt}-${index}`, turns: [{ person: distillTurn(item.from, chunk), bot: "", owner: true }] })
-          .catch(() => null);
-        // no engine after all, or upkeep off or stopped: it stays for the next pass
-        if (!report || report.note === NO_TEXT_ENGINE || /upkeep (?:is off|stopped)|deferred/.test(report.note ?? "")) break;
-        deps.log?.(`import distill: ${botId} kept ${report.added} notes from ${item.from}`);
-        settle(botId, chunk);
-      }
-    }
+export function keepLegacyWaitingImports(dataDir: string, botExists: (botId: string) => boolean): void {
+  const file = join(dataDir, LEGACY_WAITING_IMPORTS_FILE);
+  let waiting: z.infer<typeof legacyWaitingSchema>;
+  try {
+    const parsed = legacyWaitingSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
+    if (!parsed.success) return;
+    waiting = parsed.data;
+  } catch {
+    return;
   }
-
-  const api: ImportDistill = {
-    queue(botId, from, chunks) {
-      const waiting = read();
-      const before = waiting[botId]?.chunks ?? [];
-      const done = new Set(waiting[botId]?.done ?? []);
-      const all = [...before, ...chunks.filter((chunk) => chunk.trim() && !before.includes(chunk) && !done.has(chunkHash(chunk)))].slice(0, MAX_WAITING_CHUNKS);
-      waiting[botId] = { from, chunks: all, queuedAt: before.length ? waiting[botId]!.queuedAt : now(), done: [...done] };
-      save(waiting);
-      void api.run();
-      return all.length;
-    },
-    waiting: (botId) => read()[botId]?.chunks.length ?? 0,
-    run() {
-      // asked again mid-pass (a new queue, a new engine): one more pass after this one
-      if (running) {
-        again ??= running.then(() => { again = null; return api.run(); });
-        return again;
-      }
-      running = pass().finally(() => { running = null; });
-      return running;
-    },
-    start() {
-      if (timer) return;
-      void api.run();
-      timer = setInterval(() => void api.run(), DISTILL_EVERY_MS);
-      timer.unref?.();
-    },
-    stop() {
-      if (timer) clearInterval(timer);
-      timer = null;
-    },
-  };
-  return api;
+  for (const [botId, { from, chunks }] of Object.entries(waiting)) {
+    if (!botExists(botId) || !chunks.length) continue;
+    keepImported(botId, from, chunks);
+  }
+  rmSync(file, { force: true });
 }

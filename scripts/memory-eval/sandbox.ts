@@ -74,14 +74,13 @@ async function stop(child: ChildProcess): Promise<void> {
 }
 
 /** `repo` is the checkout whose server/index.ts runs: the eval compares two checkouts with the same script. */
-export async function launchSandbox(repo: string, gateway: Gateway, memory: { captureQuietMs: number }, options: SandboxOptions = {}): Promise<Sandbox> {
+export async function launchSandbox(repo: string, gateway: Gateway, options: SandboxOptions = {}): Promise<Sandbox> {
   const port = await freePair();
   const root = mkdtempSync(join(process.env.DUSK_EVAL_TMP ?? tmpdir(), "dusk-memory-eval-"));
   const dataDir = join(root, "data");
   mkdirSync(join(dataDir, "tmp"), { recursive: true });
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({
     features: { smartSetupChoices: false },
-    memory,
     instances: { gw: { driver: "openai-compat", displayName: "Eval gateway", config: { url: gateway.url, key: gateway.key, model: gateway.model } } },
     ...options.config,
   }, null, 2), { mode: 0o600 });

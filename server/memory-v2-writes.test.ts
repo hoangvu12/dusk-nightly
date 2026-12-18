@@ -5,12 +5,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createAboutMe, ABOUT_ME_MAX_CHARS } from "./about-me.ts";
 import { DATA_DIR } from "./config.ts";
 import { listGeneralHistory } from "./general-memory.ts";
-import { CAPTURE_MARKER } from "./memory-capture.ts";
 import { aboutOwner, factsOf } from "./memory-facts.ts";
 import { botMemoryUpdate, UNVERIFIED_TOPIC } from "./memory-forget.ts";
-import { createMemoryUpkeep } from "./memory-upkeep.ts";
 import { closeMessageDb } from "./message-db.ts";
-import { ensureWorkspace, readMemoryLog, readMemoryTopic, searchMemoryFiles, workspaceDir, writeMemoryFile, writeMemoryLog, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
+import { ensureWorkspace, readMemoryLog, readMemoryTopic, searchMemoryFiles, workspaceDir, writeMemoryFile, writeMemoryLog, WORKSPACES_DIR } from "./workspace.ts";
 
 const BOT = "v2-writes";
 
@@ -201,68 +199,3 @@ describe("a full About me", () => {
     expect(listGeneralHistory().some((entry) => entry.reason === "trimmed")).toBe(true);
   });
 });
-
-describe("capture verdicts", () => {
-  it("skips a repeat, replaces what changed, ends what ended, and records where each fact came from", async () => {
-    ensureWorkspace(BOT);
-    writeMemoryFile(BOT, "- 2026-01-10 · The person goes to the gym on Mondays\n- 2026-01-11 · The person drinks oat milk\n");
-    writeMemoryTopic(BOT, "atlas.md", "- 2026-02-01 · Atlas deploys to Fly.io\n");
-    let prompt = "";
-    const bot = { id: BOT, name: "Scout" };
-    const upkeep = createMemoryUpkeep({
-      bots: () => [bot], bot: () => bot, busy: () => false, addToAboutMe: () => 0, sourceLabel: () => 'chat "Week"', quietMs: () => 10, tidyHour: () => 3,
-      engine: () => ({ generateText: async (text) => {
-        if (!text.includes(CAPTURE_MARKER)) return '{"moves":[]}';
-        prompt = text;
-        const key = (words: string) => [...text.matchAll(/(F\d+) \([^)]*\) ([^\n]*)/g)].find((m) => m[2]!.includes(words))![1];
-        return JSON.stringify([
-          { text: "The person goes to the gym on Mondays", kind: "fact", verdict: "repeat", target: key("gym"), evidence: "gym on Mondays", confidence: 0.9 },
-          { text: "Atlas deploys to Railway", kind: "decision", verdict: "change", target: key("Fly.io"), evidence: "we moved Atlas to Railway", topic: "atlas", confidence: 0.9 },
-          { text: "The person stopped drinking oat milk", kind: "fact", verdict: "end", target: key("oat milk"), evidence: "I stopped drinking oat milk", confidence: 0.9 },
-          { text: "The person flies to Kyoto on 2026-12-02", kind: "fact", verdict: "new", happened: "2026-12-02", evidence: "flying to Kyoto on December 2", topic: "travel", confidence: 0.9 },
-        ]);
-      } }),
-    });
-    upkeep.noteTurn(BOT, "t1", { person: "Still gym on Mondays. Also we moved Atlas to Railway, and I stopped drinking oat milk. I'm flying to Kyoto on December 2.", bot: "Got it.", messageId: "m1" });
-    upkeep.flushThread("t1");
-    for (let i = 0; i < 50 && !prompt; i++) await new Promise((r) => setTimeout(r, 20));
-    await new Promise((r) => setTimeout(r, 100));
-    upkeep.stop();
-    expect(prompt).toMatch(/F\d+ \(notebook, 2026-01-10\) The person goes to the gym on Mondays/);
-    expect(memory().match(/gym on Mondays/g)).toHaveLength(1);
-    expect(memory()).toContain("~~The person drinks oat milk~~ · superseded");
-    expect(readMemoryTopic(BOT, "atlas.md")).toContain("~~Atlas deploys to Fly.io~~ · superseded");
-    expect(readMemoryTopic(BOT, "atlas.md")).toContain("Atlas deploys to Railway");
-    const kyoto = factsOf([BOT]).find((fact) => fact.text.includes("Kyoto"))!;
-    expect(kyoto).toMatchObject({ source: "person-said", quote: "flying to Kyoto on December 2", happenedStart: "2026-12-02", kind: "event", refs: { threadId: "t1", messageIds: ["m1"] } });
-  });
-});
-
-describe("one fact, one place", () => {
-  it("moves a fact about the person that a bot noted during the chat into About me, striking its own copy", async () => {
-    ensureWorkspace(BOT);
-    writeMemoryTopic(BOT, "people.md", "- 2026-11-15 · from chat \"Family\" · Dana's sister Ana's email is ana@studio.example\n");
-    const bot = { id: BOT, name: "Scout" };
-    let about = "My name is Dana.";
-    let answered = false;
-    const upkeep = createMemoryUpkeep({
-      bots: () => [bot], bot: () => bot, busy: () => false, sourceLabel: () => 'chat "Family"', quietMs: () => 10, tidyHour: () => 3,
-      addToAboutMe: (_from, texts) => { about = `${about}\n${texts.map((text) => `- 2026-11-15 · learned by Scout · ${text}`).join("\n")}`; return texts.length; },
-      general: { read: () => about, write: (text) => { about = text; }, changed: () => {}, promote: () => true },
-      engine: () => ({ generateText: async (text) => {
-        if (!text.includes(CAPTURE_MARKER)) return '{"moves":[]}';
-        answered = true;
-        const key = [...text.matchAll(/(F\d+) \([^)]*\) ([^\n]*)/g)].find((m) => m[2]!.includes("ana@"))![1];
-        return JSON.stringify([{ text: "Dana's sister Ana's email is ana@studio.example", kind: "fact", verdict: "repeat", target: key, aboutUser: true, evidence: "my sister Ana's email is ana@studio.example", confidence: 0.9 }]);
-      } }),
-    });
-    upkeep.noteTurn(BOT, "t1", { person: "Save this: my sister Ana's email is ana@studio.example", bot: "Saved.", owner: true });
-    upkeep.flushThread("t1");
-    for (let i = 0; i < 50 && !answered; i++) await new Promise((r) => setTimeout(r, 20));
-    await new Promise((r) => setTimeout(r, 150));
-    upkeep.stop();
-    expect(about).toContain("learned by Scout · Dana's sister Ana's email is ana@studio.example");
-    expect(readMemoryTopic(BOT, "people.md")).toContain("~~Dana's sister Ana's email is ana@studio.example~~");
-  });
-});
-

@@ -44,8 +44,8 @@ describe("near-duplicate pairs", () => {
     writeMemoryTopic(BOT, "atlas.md", "- 2026-05-01 · Atlas deploys to Railway\n- 2026-05-02 · Atlas has 3 servers\n");
     const bot = { id: BOT, name: "Forge" };
     const upkeep = createMemoryUpkeep({
-      bots: () => [bot], bot: () => bot, busy: () => false, addToAboutMe: () => 0, sourceLabel: () => "chat", quietMs: () => 60_000, tidyHour: () => 3,
-      engine: () => ({ generateText: async (prompt) => (prompt.includes(TIDY_MARKER) ? '{"pairs":[]}' : prompt.includes(MERGE_MARKER) ? '{"same":[]}' : '{"moves":[]}') }),
+      bots: () => [bot], bot: () => bot, busy: () => false, tidyHour: () => 3,
+      engine: () => ({ generateText: async (prompt) => (prompt.includes(TIDY_MARKER) ? '{"pairs":[]}' : '{"same":[]}') }),
     });
     const report = await upkeep.tidy(BOT);
     upkeep.stop();

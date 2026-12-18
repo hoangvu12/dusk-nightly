@@ -109,7 +109,7 @@ async function runCase(model: string, run: number, item: Case): Promise<Result> 
   let box: Awaited<ReturnType<typeof launchSandbox>> | null = null;
   try {
     if (item.seedArtifact) artifacts!.seed(item.seedArtifact);
-    box = await launchOne(values.repo!, { ...gateway, url: proxy.url }, { captureQuietMs: 3_600_000 }, sandbox);
+    box = await launchOne(values.repo!, { ...gateway, url: proxy.url }, sandbox);
     const api = client(box.url);
     const bot = await api.createBot("Sage", model);
     if (item.place === "auto") await api.call("PATCH", `/api/bots/${bot.id}`, { computer: null, browser: true });

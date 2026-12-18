@@ -17,7 +17,6 @@ import {
   journalFile,
   journalMemoryDelete,
   journalMemoryWrite,
-  journalTurnWrite,
   readMemoryJournal,
   recordMemoryChange,
   resetMemoryJournalState,
@@ -395,35 +394,15 @@ describe("turn boundary", () => {
     expect(readMemoryJournal(bot, 10).map((row) => [row.path, row.kind, row.actor])).toEqual([["memory/locked.md", "edited", "person"]]);
   });
 
-  it("journals the daily-log line a settled turn leaves as that turn's, so the next turn never credits the person", async () => {
-    const bot = freshBot();
-    ensureWorkspace(bot);
-    const now = new Date(2026, 9, 13, 9, 30);
-    const path = memoryLogPath(now);
-    for (const threadId of ["chat-1", "room-1"]) {
-      beginMemoryTurn(bot, threadId);
-      endMemoryTurn(threadId);
-      const result = journalTurnWrite(bot, path, threadId, () => appendMemoryLog(bot, `turn on ${threadId}`, { now, source: threadId === "room-1" ? 'room "Launch"' : 'chat "Plan"' }));
-      expect(result).toMatchObject({ ok: true, file: path });
-    }
-    beginMemoryTurn(bot, "chat-2");
-    expect(endMemoryTurn("chat-2")).toEqual([]);
-    await flushMemoryJournal(bot);
-    const rows = readMemoryJournal(bot, 10).filter((row) => row.path === path);
-    expect(rows.map((row) => [row.actor, row.via, row.threadId, row.kind]).sort()).toEqual([
-      ["bot", "turn", "chat-1", "created"],
-      ["bot", "turn", "room-1", "edited"],
-    ]);
-    expect(readMemoryJournal(bot, 10).some((row) => row.actor === "person")).toBe(false);
-  });
-
   it("keeps a growing daily log's journal linear: an append stores what it added, not the whole file again", async () => {
     const bot = freshBot();
     ensureWorkspace(bot);
     const now = new Date(2026, 10, 14, 9, 30);
     const path = memoryLogPath(now);
     for (let turn = 0; turn < 300; turn++) {
-      journalTurnWrite(bot, path, `chat-${turn}`, () => appendMemoryLog(bot, `turn ${turn}: ${"did a thing ".repeat(20)}`, { now, source: 'chat "Plan"' }));
+      beginMemoryTurn(bot, `chat-${turn}`);
+      appendMemoryLog(bot, `turn ${turn}: ${"did a thing ".repeat(20)}`, { now, source: 'chat "Plan"' });
+      endMemoryTurn(`chat-${turn}`);
     }
     await flushMemoryJournal(bot);
     expect(statSync(join(workspaceDir(bot), path)).size).toBeGreaterThan(80_000);
@@ -449,10 +428,6 @@ describe("turn boundary", () => {
     await flushMemoryJournal(bot);
     expect(revertMemoryChange(bot, again.id)).toMatchObject({ ok: false, status: 409 });
     expect(readMemoryDoc(bot, "memory/notes.md").text).toBe(`ONE${one}four\n`);
-  });
-
-  it("hands back the write's own result when the journal cannot read the file", () => {
-    expect(journalTurnWrite("bad/id", "memory/log/2026-10-13.md", "t1", () => "written")).toBe("written");
   });
 
   it("never throws when a workspace vanished mid-turn", () => {

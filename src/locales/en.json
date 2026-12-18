@@ -1683,7 +1683,7 @@
   "settings.profile.general.restore": "Restore",
   "settings.profile.general.tidy": "Tidy up now",
   "settings.profile.general.tidying": "Tidying up…",
-  "settings.profile.general.tidyHint": "Merges repeated facts, keeps the newest of two that disagree, and moves lasting facts about you out of each bot's own notes. It also runs once a night.",
+  "settings.profile.general.tidyHint": "Merges repeated facts and keeps the newest of two that disagree. It also runs once a night.",
   "settings.profile.general.error": "Could not update general memory. Try again.",
   "settings.theme.title": "Theme",
   "settings.theme.light": "Light",

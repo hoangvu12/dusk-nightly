@@ -9,7 +9,6 @@ export const RECENT_WORK_WINDOW_MS = 48 * 60 * 60_000;
 export const RECENT_WORK_MAX_LINES = 10;
 export const RECENT_WORK_MAX_CHARS = 1_400;
 const SAID_CHARS = 160;
-const OUTCOME_CHARS = 240;
 
 export interface BotThread {
   threadId: string;
@@ -197,14 +196,6 @@ export function teammatesWorkPrompt(lines: readonly TeammateWorkLine[], now = Da
     text += entry;
   }
   return text;
-}
-
-export function turnOutcomeLine(input: { ok: boolean; reply?: string | null; stopReason?: string | null; tools: readonly string[] }): string | null {
-  const head = input.reply ? fold(input.reply, OUTCOME_CHARS) : "";
-  if (!head && input.ok) return null;
-  const tools = [...new Set(input.tools)].filter(Boolean).slice(0, 6);
-  const status = input.ok ? "" : `(turn failed${input.stopReason ? `: ${fold(input.stopReason, 80)}` : ""}) `;
-  return `${status}${head || "no reply"}${tools.length ? ` [tools: ${tools.join(", ")}]` : ""}`;
 }
 
 export function parseSince(value: string, now = Date.now()): number | null {
