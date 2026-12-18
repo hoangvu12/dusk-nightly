@@ -44,9 +44,9 @@ it("remembers at once, adds nothing on its own, forgets, and words a routine pla
     const { bot } = await cli("new-bot", "--name", "Memo");
 
     // Every bot is told how to talk: the preview and a real turn's prompt both carry it, with the memory habits.
-    // quick updates are on by default, so the app owns the ack and the second message
+    // quick updates are off by default, so the bot writes its own ack
     const preview = await api<{ sections: Array<{ id: string; text: string }> }>(`/api/bots/${bot.id}/system-prompt`);
-    expect(preview.sections.find((section) => section.id === "reply-habits")?.text).toContain(workHabitsPrompt(true).trimStart());
+    expect(preview.sections.find((section) => section.id === "reply-habits")?.text).toContain(workHabitsPrompt(false).trimStart());
     expect(preview.sections.find((section) => section.id === "talk-habits")?.text).toBe(TALK_HABITS_PROMPT);
     // a vague "yes" gets a warm question: the rule is in the prompt once
     expect(preview.sections.map((section) => section.text).join("\n").split("never quote it back or sound impatient").length).toBe(2);
@@ -63,7 +63,7 @@ it("remembers at once, adds nothing on its own, forgets, and words a routine pla
     // 1. Questions and tasks are not facts about the person.
     const asked = await turn(bot, "What are the 3 best AI meeting note-takers for a 10-person startup right now? Price and a one-line verdict each.", [],
       "For most 10-person teams, Fathom. Checked today on each vendor's site.");
-    expect(asked.system).toContain(workHabitsPrompt(true).trimStart());
+    expect(asked.system).toContain(workHabitsPrompt(false).trimStart());
     expect(asked.system).toContain(TALK_HABITS_PROMPT);
     expect(asked.system).toContain(REMEMBER_AND_FORGET);
     await turn(bot, "Write a one-page launch plan for an open-source AI agent app, with a 7-day timeline.", [], "Goal: 1,000 stars in week one.");
