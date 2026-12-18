@@ -23,6 +23,7 @@ import {
   revertMemoryChange,
   unifiedDiff,
 } from "./memory-journal.ts";
+import { factsOf, syncWorkspaceFacts } from "./memory-facts.ts";
 import { MEMORY_INDEX, hashMemoryText, readMemoryDoc } from "./memory-store.ts";
 import { WORKSPACES_DIR, appendMemoryLog, ensureWorkspace, memoryLogPath, workspaceDir } from "./workspace.ts";
 import * as workspace from "./workspace.ts";
@@ -296,6 +297,28 @@ describe("turn boundary", () => {
     expect(endMemoryTurn("thread-b")).toEqual([]);
     await flushMemoryJournal(bot);
     expect(readMemoryJournal(bot, 10)).toHaveLength(3);
+  });
+
+  it("files the lines a turn wrote with its file tools as the bot's own, never as typed by the person", () => {
+    const bot = freshBot();
+    ensureWorkspace(bot);
+    writeFileSync(join(workspaceDir(bot), "MEMORY.md"), "- Prefers metric units\n");
+    syncWorkspaceFacts(bot);
+    beginMemoryTurn(bot, "t1");
+    writeFileSync(join(workspaceDir(bot), "MEMORY.md"), "- Prefers metric units\n- The person lives in Porto\n");
+    endMemoryTurn("t1");
+    const labels = () => factsOf([bot]).map((fact) => [fact.text, fact.source, fact.trust, fact.typed]).sort();
+    const expected = [
+      ["Prefers metric units", "typed", "high", true],
+      ["The person lives in Porto", "bot-file-write", "medium", false],
+    ];
+    expect(labels()).toEqual(expected);
+
+    beginMemoryTurn(bot, "t2");
+    writeFileSync(join(workspaceDir(bot), "MEMORY.md"), "- Prefers metric units\n- The person lives in Porto\n\n");
+    endMemoryTurn("t2");
+    syncWorkspaceFacts(bot, new Date(Date.now() + 86_400_000));
+    expect(labels()).toEqual(expected);
   });
 
   it("attributes an edit made outside the app between turns to the person, via disk", async () => {

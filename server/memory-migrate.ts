@@ -3,13 +3,16 @@
 // backup is for undoing anything later steps change. Runs once; a crash midway runs it again on the next start.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 
 import { writeFileAtomic } from "./atomic.ts";
-import { aboutOwner, factStats, parseAboutFacts, parseFactFile, syncAboutFacts, syncWorkspaceFacts } from "./memory-facts.ts";
+import { aboutOwner, factStats, markBotWritten, parseAboutFacts, parseFactFile, syncAboutFacts, syncWorkspaceFacts } from "./memory-facts.ts";
+import { readMemoryJournal, rotatedJournalFile, type MemoryJournalEntry } from "./memory-journal.ts";
 import { isMemoryTopicName, memoryDate, WORKSPACES_DIR } from "./workspace.ts";
 
 export const MIGRATION_FILE = "memory-v2.json";
 export const BACKUP_DIR = "memory-v1-backup";
+export const BOT_LINES_REPAIRED_MARKER = "memory-bot-lines.json";
 
 export interface MigrationReport {
   at: number;
@@ -38,6 +41,10 @@ function copyTree(from: string, to: string, keep: (name: string) => boolean): nu
   return copied;
 }
 
+function workspaceIds(): string[] {
+  return existsSync(WORKSPACES_DIR) ? readdirSync(WORKSPACES_DIR).filter((name) => statSync(join(WORKSPACES_DIR, name)).isDirectory()) : [];
+}
+
 /** `aboutMe`: the server's About me text, or null on a Team Cloud (each person's lives with them). */
 export function migrateMemory(dataDir: string, input: { botIds: readonly string[]; aboutMe: string | null; now?: Date }): MigrationReport | null {
   const marker = join(dataDir, MIGRATION_FILE);
@@ -47,7 +54,7 @@ export function migrateMemory(dataDir: string, input: { botIds: readonly string[
   const backup = join(dataDir, BACKUP_DIR, stamp);
   mkdirSync(backup, { recursive: true, mode: 0o700 });
   let files = 0;
-  const workspaces = existsSync(WORKSPACES_DIR) ? readdirSync(WORKSPACES_DIR).filter((name) => statSync(join(WORKSPACES_DIR, name)).isDirectory()) : [];
+  const workspaces = workspaceIds();
   for (const id of workspaces) {
     const dir = join(WORKSPACES_DIR, id);
     const memory = existsSync(join(dir, "MEMORY.md")) ? 1 : 0;
@@ -96,4 +103,32 @@ export function migrateMemory(dataDir: string, input: { botIds: readonly string[
   const report: MigrationReport = { at: now.getTime(), backup, bots: input.botIds.length, files, lines, facts };
   writeFileAtomic(marker, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
   return report;
+}
+
+function rotatedRows(botId: string): MemoryJournalEntry[] {
+  try {
+    return gunzipSync(readFileSync(rotatedJournalFile(botId))).toString("utf8").split("\n").flatMap((line) => {
+      try {
+        return line ? [JSON.parse(line) as MemoryJournalEntry] : [];
+      } catch {
+        return [];
+      }
+    });
+  } catch {
+    return [];
+  }
+}
+
+const addedLines = (diff: string) => diff.split("\n").filter((line) => line.startsWith("+") && !line.startsWith("+++")).map((line) => line.slice(1));
+
+export function repairBotWrittenLines(dataDir: string, now = new Date()): number | null {
+  const marker = join(dataDir, BOT_LINES_REPAIRED_MARKER);
+  if (existsSync(marker)) return null;
+  let marked = 0;
+  for (const id of workspaceIds()) {
+    const rows = [...rotatedRows(id), ...readMemoryJournal(id, 500)].filter((row) => row.actor === "bot");
+    if (rows.length) marked += markBotWritten(id, rows.map((row) => ({ file: row.path, lines: addedLines(row.diff) })), now);
+  }
+  writeFileAtomic(marker, `${JSON.stringify({ at: now.getTime(), marked }, null, 2)}\n`, { mode: 0o600 });
+  return marked;
 }

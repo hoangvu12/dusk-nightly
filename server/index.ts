@@ -127,7 +127,7 @@ import { BOT_LIMIT_CODE } from "../shared/bot-limit.ts"; import { createBotLimit
 import { buildRecall, otherRoomsHidden, recallRooms, recallThreadIds, withRecalled } from "./recall.ts";
 import { heldMemory, releaseHeldMemory, takeMemoryDelta } from "./memory-snapshot.ts";
 import { aboutOwner, embedPendingFacts, hasPendingFactsToEmbed } from "./memory-facts.ts";
-import { migrateMemory } from "./memory-migrate.ts";
+import { migrateMemory, repairBotWrittenLines } from "./memory-migrate.ts";
 import { keepLegacyWaitingImports } from "./import-distill.ts";
 import { personsOwnWords, readOutsideContent } from "./memory-trust.ts"; import { skillAppliesNow, skillTrustWarnings } from "./skill-write-trust.ts";
 import { embedderSettled, stopEmbedder, warmEmbedder } from "./memory-embed.ts";
@@ -16698,6 +16698,7 @@ const firstSnapshot = whenFirstSnapshotServed(server); server.listen(PORT, "127.
     console.warn(`memory: could not build the fact store now; recall builds it as it goes: ${(error as Error).message}`);
   }
   try { keepLegacyWaitingImports(DATA_DIR, (id) => store.bots.some((bot) => bot.id === id)); } catch (error) { console.warn(`memory: could not keep the imported notes still waiting: ${(error as Error).message}`); }
+  try { repairBotWrittenLines(DATA_DIR); } catch (error) { console.warn(`memory: could not label the lines bots wrote themselves: ${(error as Error).message}`); }
   void afterFirstPaint([
     () => startUpkeep({ bots: () => store.bots, retentionDays: () => threadEventLogRetentionDays(cfg), busy: threadBusy, openDirectHandoff: (threadId) => coordinator.activeDirect(threadId) }),
     () => moveFreeze.hold(() => { routines!.start(); botWaits.start(); proactive.start(); offers.start(); }, () => { routines!.stop(); botWaits.stop(); proactive.stop(); offers.stop(); }),

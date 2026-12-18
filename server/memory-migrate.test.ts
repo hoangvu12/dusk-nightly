@@ -3,8 +3,9 @@ import { join } from "node:path";
 import { beforeEach, expect, it } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
-import { aboutOwner, factsOf } from "./memory-facts.ts";
-import { BACKUP_DIR, MIGRATION_FILE, migrateMemory } from "./memory-migrate.ts";
+import { aboutOwner, factsOf, syncWorkspaceFacts } from "./memory-facts.ts";
+import { flushMemoryJournal, recordMemoryChange } from "./memory-journal.ts";
+import { BACKUP_DIR, MIGRATION_FILE, migrateMemory, repairBotWrittenLines } from "./memory-migrate.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { appendMemoryLog, workspaceDir, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
 
@@ -56,4 +57,21 @@ it("copies every file as it was, reads every line into the store once, and never
 
   expect(migrateMemory(DATA_DIR, { botIds: ["bot-a"], aboutMe, now: new Date() })).toBeNull();
   expect(JSON.parse(readFileSync(join(DATA_DIR, MIGRATION_FILE), "utf8"))).toMatchObject({ lines: report.lines, facts: report.facts });
+});
+
+it("files the lines a bot's turn wrote, by its journal, as the bot's own once, and leaves the files as they were", async () => {
+  const before = "- Prefers metric units\n";
+  const after = `${before}- The person lives in Porto\n`;
+  writeMemoryFile("bot-a", after);
+  recordMemoryChange("bot-a", { path: "MEMORY.md", actor: "bot", via: "turn", threadId: "t1", before, after });
+  await flushMemoryJournal("bot-a");
+  syncWorkspaceFacts("bot-a");
+
+  expect(repairBotWrittenLines(DATA_DIR)).toBe(1);
+  expect(readFileSync(join(workspaceDir("bot-a"), "MEMORY.md"), "utf8")).toBe(after);
+  expect(factsOf(["bot-a"]).map((fact) => [fact.text, fact.source, fact.trust, fact.typed]).sort()).toEqual([
+    ["Prefers metric units", "typed", "high", true],
+    ["The person lives in Porto", "bot-file-write", "medium", false],
+  ]);
+  expect(repairBotWrittenLines(DATA_DIR)).toBeNull();
 });

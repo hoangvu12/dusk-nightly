@@ -19,7 +19,7 @@ import { isArchiveTopic, isMemorySeed, listMemoryTopics, memoryDate, readMemoryT
 export type FactStatus = "active" | "superseded" | "merged" | "expired" | "suppressed";
 /** Where a fact came from. Only `typed` and `person-said` may describe the person in always-loaded memory. */
 /** "routine" and "handoff": an outcome the bot verified in a turn a routine or another bot opened, never the person's words. */
-export type FactSource = "typed" | "person-said" | "bot-verified" | "routine" | "handoff" | "other-person" | "tool" | "web" | "other-bot" | "import" | "legacy";
+export type FactSource = "typed" | "person-said" | "bot-verified" | "routine" | "handoff" | "other-person" | "tool" | "web" | "other-bot" | "import" | "bot-file-write" | "legacy";
 export type FactTrust = "high" | "medium" | "low";
 export const ABOUT_FILE = "about-me";
 /** Lines that left About me: replaced or merged ones are history, ones trimmed for size still hold. */
@@ -52,7 +52,7 @@ export interface FactRow {
 
 export function trustOf(source: FactSource): FactTrust {
   if (source === "typed" || source === "person-said") return "high";
-  if (source === "bot-verified" || source === "routine" || source === "handoff" || source === "other-person" || source === "import" || source === "legacy") return "medium";
+  if (source === "bot-verified" || source === "routine" || source === "handoff" || source === "other-person" || source === "import" || source === "bot-file-write" || source === "legacy") return "medium";
   return "low";
 }
 
@@ -203,8 +203,9 @@ function reconcile(database: DatabaseSync, owner: string, files: ReadonlyMap<str
       const known = byKey.get(key) ?? vanished.get(fact.ident)?.shift();
       if (known) {
         const status: FactStatus = fact.status === "active" && known.status === "merged" ? "merged" : fact.status;
-        if (known.file !== file || known.text !== fact.text || known.keys !== fact.keys || known.status !== status || known.validUntil !== until || known.typed !== fact.typed) {
-          update.run(file, fact.text, fact.keys, status, until, status === "active" ? null : known.retiredAt ?? retired, fact.typed ? 1 : 0, known.id);
+        const typed = fact.typed && known.source !== "bot-file-write";
+        if (known.file !== file || known.text !== fact.text || known.keys !== fact.keys || known.status !== status || known.validUntil !== until || known.typed !== typed) {
+          update.run(file, fact.text, fact.keys, status, until, status === "active" ? null : known.retiredAt ?? retired, typed ? 1 : 0, known.id);
         }
         continue;
       }
@@ -273,6 +274,19 @@ export function syncWorkspaceFacts(memoryId: string, now = new Date()): void {
       if (stamp) save.run(memoryId, file, stamp);
       else forget.run(memoryId, file);
     }
+  });
+}
+
+export function markBotWritten(owner: string, added: ReadonlyArray<{ file: string; lines: readonly string[] }>, now = new Date()): number {
+  const today = memoryDate(now);
+  const idents = added
+    .filter(({ file }) => file === "MEMORY.md" || /^memory\/[^/]+\.md$/.test(file))
+    .flatMap(({ file, lines }) => parseFactFile(file, lines.join("\n"), today).map((fact) => ({ file, ident: fact.ident })));
+  if (!idents.length) return 0;
+  syncWorkspaceFacts(owner, now);
+  return inTransaction((tx) => {
+    const mark = tx.prepare("UPDATE memory_facts SET source = 'bot-file-write', trust = ?, typed = 0 WHERE owner = ? AND file = ? AND ident = ? AND source IN ('typed', 'legacy')");
+    return idents.reduce((count, { file, ident }) => count + Number(mark.run(trustOf("bot-file-write"), owner, file, ident).changes), 0);
   });
 }
 
