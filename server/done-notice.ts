@@ -25,6 +25,7 @@ export function createDoneNotice(deps: DoneNoticeDeps) {
         return "hold";
       }
       if (turn.review) return owed.delete(turn.threadId) && turn.ok ? "notify" : "quiet";
+      if (!turn.ok) return "quiet";
       return deps.queuedFollowUp(turn.botId, turn.threadId) ? "hold" : "notify";
     },
     /** A new person turn replaces whatever the last job owed: a hand-off that was stopped never pings later. */

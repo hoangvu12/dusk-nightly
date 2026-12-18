@@ -45,6 +45,10 @@ describe("when a turn's end is news", () => {
     expect(done.owes("t")).toBe(false);
   });
 
+  it("sends no done for a turn that failed after writing some text: its failure is reported on its own", () => {
+    expect(notice().atTurnEnd(turn({ ok: false }))).toBe("quiet");
+  });
+
   it("holds the done of a turn the person's queued message continues", () => {
     expect(notice({ queued: new Set(["t"]) }).atTurnEnd(turn())).toBe("hold");
   });
