@@ -205,7 +205,7 @@ export function createDesktopViewer(deps: {
     if (botId === null && threadId !== undefined && !match[1].startsWith("vps/")) return json(res, 400, { error: "threadId needs botId and controlLeaseId" });
     // A saved or constructed socket URL must not bypass the join refusal: a bot's lease does not exclude other users of a shared desktop.
     if (botId !== null && (match[1] === "local/shared" || match[1].startsWith("local/pool-"))) {
-      return json(res, 409, { error: "Phone control requires a per-bot Local VM. Select per-bot mode in Settings → Computers." });
+      return json(res, 409, { error: "Phone control requires a per-bot Local VM. Choose Per bot under Isolation in Settings → Computer → Advanced → Where bots work → Setup and options." });
     }
     // the direct path answers only where it can: a server with the native module, for a viewer on another machine
     if (direct && (!deps.direct?.available() || stopped)) return json(res, 503, { error: "direct path is off", reason: "server-off" });

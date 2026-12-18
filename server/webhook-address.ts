@@ -37,7 +37,7 @@ export function webhookAddress(webhooks: Pick<WebhookManager, "currentSecret">, 
   const reach = LOOPBACK.test(credential.endpointUrl) ? "is on this computer"
     : TAILNET.test(credential.endpointUrl) ? "works from this computer and the person's other Devices on their tailnet only" : null;
   const local = reach
-    ? ` This address ${reach}, so an app on the internet (a form, a store) can't reach it yet. In the desktop app, turning on Settings > Remote access gives it an internet address: ask for the address again after. Until then, still test the steps with trigger run_now and a sample payload, and tell the person this one step plainly.`
+    ? ` This address ${reach}, so an app on the internet (a form, a store) can't reach it yet. In the desktop app, turning on Settings > Phone > Advanced > Remote access gives it an internet address: ask for the address again after. Until then, still test the steps with trigger run_now and a sample payload, and tell the person this one step plainly.`
     : "";
   return {
     url: credential.url,

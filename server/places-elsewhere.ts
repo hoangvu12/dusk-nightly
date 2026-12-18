@@ -40,10 +40,10 @@ function bringTogether(place: Place, self: Elsewhere["self"], to: "bot" | "perso
   if (place.kind === "team") return moveToTeam(place, self, to);
   const home = place.kind === "computer" ? self : self.kind === "computer" ? place : null;
   if (!home || home.kind === "computer") {
-    return `To bring ${to === "bot" ? "their" : "your"} bots together by hand, export a backup in Settings → Backups on one place and import it on the other.`;
+    return `To bring ${to === "bot" ? "their" : "your"} bots together by hand, export a backup in Settings → Advanced → Storage and backups on one place and import it on the other.`;
   }
   const how = home.kind === "cloud"
-    ? `in the app, choose "Bring them together", or turn off "Keep this computer's bots on this computer" in Settings → dusk cloud`
+    ? `in the app, choose "Bring them together", or "Move your bots to dusk cloud" in Settings → Computer`
     : `in the app, right-click ${home.name}'s icon on the left of the app and choose "Make ${home.name} my home"`;
   return to === "bot" ? `Offer to bring their bots together on ${home.name}: ${how}.` : `To bring your bots together on ${home.name}, ${how}.`;
 }

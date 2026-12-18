@@ -81,6 +81,6 @@ describe("container memory", () => {
   });
 
   it("explains the state in plain words", () => {
-    expect(outOfMemoryText(parseContainerMemory("7.18GiB / 7.2GiB\t355")!)).toMatch(/^The shared computer is out of memory \(7\.2 of 7\.2 GB.*restart the shared computer in Settings > Computers\.$/);
+    expect(outOfMemoryText(parseContainerMemory("7.18GiB / 7.2GiB\t355")!)).toMatch(/^The shared computer is out of memory \(7\.2 of 7\.2 GB.*restart the shared computer in Settings > Computer > Advanced > Where bots work\.$/);
   });
 });

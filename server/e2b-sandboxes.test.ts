@@ -136,7 +136,7 @@ describe("E2B sandboxes", () => {
   });
 
   it("names the API key when E2B rejects it", async () => {
-    await expect(provider("wrong").wake("bot-a")).rejects.toThrow("E2B did not accept the API key. Check the E2B key in Settings > Computers.");
+    await expect(provider("wrong").wake("bot-a")).rejects.toThrow("E2B did not accept the API key. Check the E2B key in Settings > Computer.");
     expect(fake.sandboxes.size).toBe(0);
   });
 

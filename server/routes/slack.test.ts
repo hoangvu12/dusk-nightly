@@ -230,7 +230,7 @@ describe("Slack routes", () => {
   });
 
   it.each([
-    [new SlackApiError("needs_reconnect"), 409, "Connect the Slack workspace again in Settings, Connections.", "needs_reconnect"],
+    [new SlackApiError("needs_reconnect"), 409, "Connect the Slack workspace again in Settings → Models → API keys → Slack workspace.", "needs_reconnect"],
     [new SlackApiError("ratelimited"), 429, "Slack is busy. Try again in a minute.", "ratelimited"],
     [new SlackApiError("network"), 502, "Slack couldn't be reached. Try again.", "network"],
     [new SlackSecretsUnavailable(), 503, "Slack settings are still loading. Try again in a moment.", "unavailable"],

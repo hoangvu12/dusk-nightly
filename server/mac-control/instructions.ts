@@ -39,11 +39,11 @@ export const CLOUD_MAC_SCREEN_PROMPT =
   "Use the screen only for what a command or file cannot do, and keep your own web work in your own browser.";
 
 export const CLOUD_MAC_NO_SCREEN_PROMPT =
-  "You cannot see or use the Mac's screen: when a task needs it, say in one sentence that they can allow it in the dusk bot app on the Mac, Settings > Your computer > Let them use this Mac's screen.";
+  "You cannot see or use the Mac's screen: when a task needs it, say in one sentence that they can allow it in the dusk bot app on the Mac, Settings > Computer > Advanced > Where bots work > Let them use this Mac's screen.";
 
 /** A screen tool called while the person has not let cloud bots use the Mac's screen. */
 export const SCREEN_OFF_TEXT =
-  "The person has not let you use their Mac's screen. Tell them in one sentence they can allow it in the dusk bot app on the Mac: Settings > Your computer > Let them use this Mac's screen.";
+  "The person has not let you use their Mac's screen. Tell them in one sentence they can allow it in the dusk bot app on the Mac: Settings > Computer > Advanced > Where bots work > Let them use this Mac's screen.";
 
 function cloudMacLimits({ mode, limited, folders }: CloudMacLimits): string {
   return [
@@ -76,7 +76,7 @@ export function cloudMacPrompt(limits: CloudMacLimits): string {
 /** A dusk cloud whose owner has not let it use their Mac yet: the bot says how instead of saying it has no access. */
 export const CLOUD_MAC_UNLINKED_PROMPT =
   " The person's own Mac is not connected to you yet, so you cannot act on it now. When they ask for something on their Mac or computer, do what you can here, " +
-  "and say in one short sentence that they can let you use their Mac: in the dusk bot app on it, Settings > Your computer > Let my cloud bots use this Mac. " +
+  "and say in one short sentence that they can let you use their Mac: in the dusk bot app on it, Settings > Computer > Advanced > Where bots work > Let my cloud bots use this Mac. " +
   "This works only from a Mac for now: if they are on a Windows PC, say the dusk bot app on Windows cannot lend you that PC yet, and never send them looking for that switch there.";
 
 export const MAC_OFFLINE_TEXT = "The person's Mac is offline: the dusk bot app on it is closed or not linked to this server right now. Ask them to open it.";

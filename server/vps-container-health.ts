@@ -98,7 +98,7 @@ const gb = (value: number) => (value / 1024 ** 3).toFixed(1);
 
 export function outOfMemoryText(memory: ContainerMemory): string {
   return `The shared computer is out of memory (${gb(memory.usedBytes)} of ${gb(memory.limitBytes)} GB in use by the bots already on it), so this bot cannot open its own screen there now. ` +
-    "It can start once another bot finishes, or restart the shared computer in Settings > Computers.";
+    "It can start once another bot finishes, or restart the shared computer in Settings > Computer > Advanced > Where bots work.";
 }
 
 /** Remembers each probe briefly: a burst of turns asks Docker once. A probe that fails reads as unknown, never as full. */

@@ -2,9 +2,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import en from "../../src/locales/en.json" with { type: "json" };
 import { ACTION_CATALOG, BORDERLINE, NOT_ACTIONS, findAction } from "./index.ts";
 
 const SERVER = new URL("..", import.meta.url).pathname;
+const RAIL_PANES = [
+  "settings.section.general", "settings.voice.title", "settings.pane.artifacts", "settings.grok.group.phone", "settings.simple.page.computer",
+  "settings.pane.permissions", "settings.w6.pane.vault", "settings.pane.models", "settings.pane.usage", "settings.simple.page.updates", "settings.pane.advanced",
+] as const;
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -83,6 +88,13 @@ describe("the Action catalog", () => {
     expect(personOnly("POST", "/api/bots/:id/computer/join")).toBe(true);
     expect(personOnly("POST", "/api/bots/:id/browser/action")).toBe(true);
     expect(findAction("card.respond")?.personOnly?.doneIn).toBeTruthy();
+  });
+
+  it("sends the person into Settings by a pane its rail shows", () => {
+    const panes = new Set(RAIL_PANES.map((key) => en[key]));
+    const places = ACTION_CATALOG.flatMap((action) => action.personOnly?.doneIn.startsWith("Settings → ") ? [action.personOnly.doneIn] : []);
+    expect(places.length).toBeGreaterThan(5);
+    expect(places.filter((place) => !panes.has(place.split(" → ")[1]!))).toEqual([]);
   });
 
   it("refuses a key typed into a settings change that isn't Person-only", () => {

@@ -34,7 +34,7 @@ const OAUTH_ERROR = "This Slack link is not valid.";
 const APP_TOKEN_ERROR = "Paste the app-level token.";
 
 const errorAnswers = new Map<string, readonly [number, string]>([
-  ["needs_reconnect", [409, "Connect the Slack workspace again in Settings, Connections."]],
+  ["needs_reconnect", [409, "Connect the Slack workspace again in Settings → Models → API keys → Slack workspace."]],
   ["bad_state", [400, "This Slack link was already used or is not valid. Click Add to Slack again."]],
   ["expired_state", [400, "This Slack link expired. Click Add to Slack again."]],
   ["bad_code", [400, OAUTH_ERROR]],

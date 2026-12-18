@@ -70,7 +70,7 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
   const botDir = (botId: string) => join(dir, botHash(botId));
   const api = async (): Promise<{ api: E2bApi; key: string }> => {
     const key = (await options.apiKey()).trim();
-    if (!key) throw new Error("E2B is not set up: add E2B in Settings > Computers.");
+    if (!key) throw new Error("E2B is not set up: add E2B in Settings > Computer.");
     return { api: createE2bApi(endpoints, key), key };
   };
 
@@ -243,7 +243,7 @@ function apiMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const KEY_REFUSED = "E2B did not accept the API key. Check the E2B key in Settings > Computers.";
+const KEY_REFUSED = "E2B did not accept the API key. Check the E2B key in Settings > Computer.";
 const keyRefused = (error: unknown) => error instanceof E2bApiError && error.status === 401;
 
 function createRefusal(error: unknown): string {
