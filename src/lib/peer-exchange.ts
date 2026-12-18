@@ -24,10 +24,11 @@ export type ExchangeSummary =
 const peerKey = (peer: PeerRef) => peer.id ?? `name:${peer.name}`;
 
 /** A row another bot sent here, or one this chat's bot sent to another bot. Rows that need the person stay out. */
-function activityEntry(m: Message): PeerEntry | null {
+function activityEntry(m: Message, threadBotId?: string): PeerEntry | null {
   const tool = m.tool;
   if (m.kind !== "activity" || !tool || m.relay || m.threadRef?.device || m.threadRef?.subagent || (!m.threadRef && !m.comm)) return null;
   const target = m.threadRef?.botId ?? m.comm?.withBotId;
+  if (m.threadRef && threadBotId && target === threadBotId) return null;
   if (m.roomRequest?.phase === "result") {
     const id = m.from?.botId ?? target;
     return { direction: "inbound", as: "answer", peer: { id, name: m.from?.name ?? m.comm?.withName ?? "", color: m.from?.color ?? m.comm?.withColor } };
@@ -84,7 +85,7 @@ export function exchangeEntries(messages: readonly Message[], threadBotId?: stri
         continue;
       }
     }
-    const activity = activityEntry(m);
+    const activity = activityEntry(m, threadBotId);
     if (activity) {
       entries.set(m.id, activity);
       lastResult = activity.direction === "inbound" ? activity.peer : null;

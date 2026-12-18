@@ -80,6 +80,12 @@ describe("exchangeEntries", () => {
     expect(exchangeEntries(rows, "me").size).toBe(0);
   });
 
+  it("keeps each thread the bot opened on itself as its own chip, while a thread opened on a teammate still folds", () => {
+    const opened = (id: string, botId: string) => msg(id, { kind: "activity", tool: { name: `Opened thread #${id}`, ok: true }, threadRef: { botId, threadId: id, title: id } });
+    const entries = exchangeEntries([opened("own-a", "me"), opened("own-b", "me"), opened("theirs", "ghosty")], "me");
+    expect([...entries.keys()]).toEqual(["theirs"]);
+  });
+
   it("leaves a subagent's view unfolded: the ask came from the bot itself, not a teammate", () => {
     const rows = [
       msg("ask", { role: "user", text: "Run the API tests and report.", peerAsk: { botId: "me", name: "Me" } }),
