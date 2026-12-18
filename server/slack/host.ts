@@ -62,7 +62,7 @@ export function createSlackHost(deps: SlackHostDeps) {
   const tools = createSlackToolRoutes({ api, link, markOutside: deps.markOutside, log });
   // a sleeping cloud desktop's hosted wake edge hands back what came in while it slept (opt-in, see handover.ts)
   const handover = createSlackHandover({ dataDir: deps.dataDir, env: deps.env ?? process.env, log,
-    bots: () => (store.ready() ? store.bots() : []).flatMap((one) => one.botToken && one.appToken && one.botUserId ? [{ botId: one.botId, appId: one.appId, botUserId: one.botUserId, appToken: one.appToken }] : []),
+    bots: () => (store.ready() ? store.bots() : []).flatMap((one) => one.botToken && one.appToken && one.botUserId && !deps.bot(one.botId)?.moved ? [{ botId: one.botId, appId: one.appId, botUserId: one.botUserId, appToken: one.appToken }] : []),
     deliver: (botId, payload) => bridge.handleEvent(botId, payload) });
 
   function botStatus(botId: string): SlackBotStatus {
@@ -154,6 +154,7 @@ export function createSlackHost(deps: SlackHostDeps) {
     if (deps.bot(botId)?.moved) {
       sockets.stop(botId);
       socketStates.delete(botId);
+      void handover.sync();
     }
     clearTimeout(updates.get(botId));
     updates.set(botId, setTimeout(() => {

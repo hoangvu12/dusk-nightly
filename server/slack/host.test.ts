@@ -1,4 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -46,9 +49,9 @@ afterEach(async () => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-function start(): void {
+function start(env: NodeJS.ProcessEnv = {}): void {
   host = createSlackHost({
-    dataDir, key, env: { DUSK_SLACK_API_URL: fake.url }, log: () => {},
+    dataDir, key, env: { DUSK_SLACK_API_URL: fake.url, ...env }, log: () => {},
     bot: (id) => (id === "bot-nova" ? { id, name: "Nova", moved } : id === "bot-orion" ? { id, name: "Orion" } : null),
     messages: () => [],
     onStoreChange: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
@@ -73,5 +76,34 @@ describe("Slack host for a bot that moved away", () => {
     await fake.socket.waitForConnection(otherAppId);
     expect(fake.callsTo("apps.connections.open").map((call) => call.token)).not.toContain(appToken);
     expect(fake.socket.connections(appId)).toBe(0);
+  });
+
+  it("on a Cloud home, drops the bot from the bots it gives the Slack wake edge as soon as it moves", async () => {
+    const listed: string[][] = [];
+    const dashboard = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => {
+        const sent = JSON.parse(body) as { bots?: Array<{ botId: string }> };
+        if (sent.bots) listed.push(sent.bots.map((bot) => bot.botId).sort());
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ enabled: true, events: [], needTokens: [] }));
+      });
+    });
+    await new Promise<void>((resolve) => dashboard.listen(0, "127.0.0.1", resolve));
+    try {
+      const privateKey = generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "der" }).toString("base64");
+      writeFileSync(join(dataDir, "dashboard-link.json"), JSON.stringify({ url: `http://127.0.0.1:${(dashboard.address() as AddressInfo).port}`, workspaceId: "ws_1", privateKey }));
+      start({ DUSK_CLOUD_ROLE: "home" });
+      await expect.poll(() => listed.at(-1)).toEqual(["bot-nova", "bot-orion"]);
+      moved = true;
+      for (const listener of listeners) listener({ type: "bot", botId: "bot-nova" });
+      await expect.poll(() => listed.at(-1)).toEqual(["bot-orion"]);
+    } finally {
+      host?.stop();
+      host = null;
+      dashboard.closeAllConnections();
+      await new Promise<void>((resolve) => dashboard.close(() => resolve()));
+    }
   });
 });
