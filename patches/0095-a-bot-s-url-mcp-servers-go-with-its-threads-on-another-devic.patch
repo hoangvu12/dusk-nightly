@@ -1,0 +1,172 @@
+From 9f34306afb14adffb89873db0bbcfef15d4b1843 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Wed, 16 Dec 2026 20:53:57 +0000
+Subject: [PATCH] A bot's URL MCP servers go with its threads on another Device
+
+---
+ server/index.ts                          |  9 ++++---
+ server/remote-thread-persona.e2e.test.ts | 32 ++++++++++++++++++++++++
+ server/remote-threads/persona.ts         | 25 ++++++++++++------
+ server/remote-threads/remote-threads.ts  |  1 +
+ 4 files changed, 56 insertions(+), 11 deletions(-)
+
+diff --git a/server/index.ts b/server/index.ts
+index 7b4a2eb2038c3d627cae39beda109028842b8326..f5527b142788ca0b3c730bd90ca7ae762ccad885 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -9004,12 +9004,13 @@ async function beginTurn(
+         skills,
+       );
+       if (phoneOffered) integrations.phone = phoneIntegration(bot.id, threadId, dispatchClaimId);
+-      if (bot.composio !== false && composio.configured(cfg) && instance.adapter.capabilities.composioMcp === true) {
+-        Object.assign(integrations, await teamConnections.appsIntegrations(bot, threadId, dispatchClaimId, instance.adapter.capabilities.mcpToolsFoundByName ? "dotted" : "plain"));
++      const appsBot = carried ? { ...bot, composio: carried.apps.composio, connectorTools: carried.apps.connectorTools, connectorScopes: carried.apps.connectorScopes } : bot;
++      if (appsBot.composio !== false && composio.configured(cfg) && instance.adapter.capabilities.composioMcp === true) {
++        Object.assign(integrations, await teamConnections.appsIntegrations(appsBot, threadId, dispatchClaimId, instance.adapter.capabilities.mcpToolsFoundByName ? "dotted" : "plain"));
+       }
+       // User MCP servers' tools are never pre-allowed: every call rides the normal permission flow.
+       if (instance.adapter.capabilities.customMcp === true && !proactive.fence.confines(threadId) && !botApiThread(threadId)) {
+-        const custom = await mcpServersHost.prepare(bot).then(() => teamConnections.turnMcp(bot, threadId, dispatchClaimId));
++        const custom = carried ? carried.mcp : await mcpServersHost.prepare(bot).then(() => teamConnections.turnMcp(bot, threadId, dispatchClaimId));
+         attachCustomMcp(integrations, custom, cfg, { botId: bot.id, threadId });
+         if (integrations.custom && routineGuard.dryRun(routines?.runForThread(threadId) ?? null)) integrations.custom = testRunMounts(integrations.custom);
+         if (Object.keys(custom).length) Object.assign(integrations, chatAppsMcp.turnMounts(custom, toolScope));
+@@ -13300,7 +13301,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+ ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
+ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
+-const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes, createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR })); let home: ReturnType<typeof startHome> | undefined; const homeIndex = startDeviceBots({ link: deviceLink, routes: ROUTES, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, home: () => home?.home() ?? null }); const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => homeIndex.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends }); ROUTES.push(remoteThreads.routes);
++const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes, createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR })); let home: ReturnType<typeof startHome> | undefined; const homeIndex = startDeviceBots({ link: deviceLink, routes: ROUTES, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, home: () => home?.home() ?? null }); const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => homeIndex.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends }); ROUTES.push(remoteThreads.routes);
+ // `routines` is assigned at boot, so it is read per request.
+ serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
+   store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
+diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
+index 05ee3787c84707b2219d2ec4f22c6a83611db653..0d159152936a5b58386f4d135d28bc3f899e80a4 100644
+--- a/server/remote-thread-persona.e2e.test.ts
++++ b/server/remote-thread-persona.e2e.test.ts
+@@ -7,9 +7,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+ import type { DevicesView } from "../shared/device-link.ts";
+ import { runControlDusk } from "../scripts/control-dusk.ts";
+ import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
++import { startFakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
+ import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ 
+ const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-claude-cli.ts");
++const FAKE_MCP = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-mcp-server.ts");
++const ALMANAC_KEY = "almanac-key-for-the-test";
+ const INSTRUCTION = "Sign every reply with the word Quillfeather.";
+ const REMEMBERED = "The person's sister Odalys lives in Lisbon.";
+ const SKILL = "When asked for a haiku, count syllables on your fingers first.";
+@@ -242,6 +245,35 @@ describe("a bot's thread on another device", () => {
+     expect(await sgResult("Forbidden note")).toContain('"ok":false');
+   }, 90_000);
+ 
++  it("gets the bot's own link MCP servers from its device, not the other device's, and no command or other bot's server", async () => {
++    const almanac = await startFakeHttpMcp({ tools: [{ name: "read_notes", inputSchema: { type: "object", properties: {} } }], requireHeader: { name: "x-almanac-key", value: ALMANAC_KEY } });
++    const sgOwn = await startFakeHttpMcp();
++    try {
++      const { bot: vega } = await (await fetch(`${pc.url}/api/bots`, { method: "POST", ...json({ name: "Vega" }) })).json() as { bot: Bot };
++      const add = async (server: LinkedServer, body: Record<string, unknown>) => {
++        expect((await fetch(`${server.url}/api/mcp/servers`, { method: "POST", ...json(body) })).status).toBe(201);
++        expect((await fetch(`${server.url}/api/mcp/servers/${body.name}`, { method: "PATCH", ...json({ enabled: true }) })).status).toBe(200);
++      };
++      await add(pc, { name: "almanac", type: "http", url: almanac.url, headers: { "X-Almanac-Key": ALMANAC_KEY } });
++      await add(pc, { name: "pcnotes", command: process.execPath, args: ["--experimental-strip-types", "--no-warnings", FAKE_MCP] });
++      await add(pc, { name: "vegas", type: "http", url: almanac.url, headers: { "X-Almanac-Key": ALMANAC_KEY }, bot: vega.id });
++      await add(sg, { name: "sgown", type: "http", url: sgOwn.url });
++      const sgList = async () => ((await (await fetch(`${sg.url}/api/mcp/servers`)).json()) as { servers: Array<{ name: string; url?: string; command?: string }> }).servers
++        .map(({ name, url, command }) => ({ name, url, command }));
++      const before = await sgList();
++
++      await startAs("Reader", {}, [{ server: "almanac", name: "read_notes", input: {} }]);
++      const { mcpConfig } = JSON.parse(await dumpOf("Reader")) as { mcpConfig: { mcpServers: Record<string, unknown> } };
++      expect(Object.keys(mcpConfig.mcpServers)).toContain("almanac");
++      for (const absent of ["pcnotes", "vegas", "sgown"]) expect(Object.keys(mcpConfig.mcpServers)).not.toContain(absent);
++      expect(await sgResult('"server":"almanac"')).toContain("remote execution recorded");
++      expect(almanac.calls).toHaveLength(1);
++      expect(await sgList()).toEqual(before);
++    } finally {
++      await Promise.all([almanac.close(), sgOwn.close()]);
++    }
++  }, 120_000);
++
+   it("shows a refusal for late memory and results when the bot moved", async () => {
+     const { bot, threadId } = await startAs("Travelling", {}, [{ name: "Bash", input: { command: "true" }, hold: true }, { server: "agents", name: "memory_update", input: { action: "append", text: "Late garden note" } }]);
+     const route = `${pc.url}/api/device-moves/${bot.id}`;
+diff --git a/server/remote-threads/persona.ts b/server/remote-threads/persona.ts
+index e54686c30eb987f5c7d3d50f3511e71e9fe1dd75..979ab3be176bfd37133a0290494953aae38cafd5 100644
+--- a/server/remote-threads/persona.ts
++++ b/server/remote-threads/persona.ts
+@@ -1,6 +1,7 @@
+ import { z } from "zod";
+ 
+ import { botMoveRefusal } from "../bot-moves.ts";
++import type { McpServerSpec, RemoteMcpSpec } from "../contracts.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
+ import { botMemoryUpdate, type WriteTrust } from "../memory-forget.ts";
+@@ -25,22 +26,28 @@ const saveForPersona = linkRoute("remote-persona-memory",
+ 
+ const readPersona = linkRoute("remote-persona-read",
+   z.object({ botId: z.string().min(1) }),
+-  z.object({ name: z.string(), persona: z.string(), soul: z.string(), memory: z.string(), skills: z.array(z.object({ name: z.string(), text: z.string() })) }));
++  z.object({
++    name: z.string(), persona: z.string(), soul: z.string(), memory: z.string(), skills: z.array(z.object({ name: z.string(), text: z.string() })),
++    mcp: z.record(z.string(), z.object({ type: z.enum(["http", "sse"]), url: z.string(), headers: z.record(z.string(), z.string()) })),
++    apps: z.object({ composio: z.boolean().optional(), connectorTools: z.custom<BotRecord["connectorTools"]>().optional(), connectorScopes: z.custom<BotRecord["connectorScopes"]>().optional() }),
++  }));
+ 
+ type ReadPersona = z.output<typeof readPersona.output>;
+-export interface TurnPersona { name?: string; persona: string; soul: string; memory: string; skills: string }
++type BotApps = Pick<BotRecord, "composio" | "connectorTools" | "connectorScopes">;
++export interface TurnPersona { name?: string; persona: string; soul: string; memory: string; skills: string; mcp: Record<string, RemoteMcpSpec>; apps: BotApps }
+ 
+ export interface PersonasDeps {
+   link: DeviceLink;
+   store: Pick<Store, "bot">;
+   skills: { listBotSkills(bot: BotRecord): Array<{ name: string; enabled: boolean }>; readBotSkillFile(bot: BotRecord, name: string): string | null };
++  mcp(bot: BotRecord): Promise<Record<string, McpServerSpec>>;
+ }
+ 
+-const PLAIN: TurnPersona = { persona: "You run one task another device sent here.", soul: "", memory: "", skills: "" };
++const PLAIN: TurnPersona = { persona: "You run one task another device sent here.", soul: "", memory: "", skills: "", mcp: {}, apps: {} };
+ 
+ const statusOf = (result: Record<string, unknown>) => result.ok === true ? 200 : result.code === "conflict" || result.code === "ambiguous" ? 409 : 400;
+ 
+-export function createPersonas({ link, store, skills }: PersonasDeps, hosted: (threadId: string) => { bot?: HostedBot; plain?: boolean } | undefined) {
++export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hosted: (threadId: string) => { bot?: HostedBot; plain?: boolean } | undefined) {
+   const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
+   const thisTurn = new Map<string, TurnPersona>();
+ 
+@@ -68,12 +75,16 @@ export function createPersonas({ link, store, skills }: PersonasDeps, hosted: (t
+       room -= text.length;
+       return [{ name: skill.name, text }];
+     });
+-    return { name: bot.name, persona: botPersona(bot), soul: bot.soul ?? "", memory: bot.memoryEnabled === false ? "" : loadMemory(bot.id)?.text ?? "", skills: enabled };
++    return {
++      name: bot.name, persona: botPersona(bot), soul: bot.soul ?? "", memory: bot.memoryEnabled === false ? "" : loadMemory(bot.id)?.text ?? "", skills: enabled,
++      mcp: Object.fromEntries(Object.entries(await mcp(bot)).filter((entry): entry is [string, RemoteMcpSpec] => "url" in entry[1])),
++      apps: { composio: bot.composio, connectorTools: bot.connectorTools, connectorScopes: bot.connectorScopes },
++    };
+   });
+ 
+-  function shown(owner: string, { name, persona, soul, memory, skills: enabled }: ReadPersona): TurnPersona {
++  function shown(owner: string, { name, persona, soul, memory, skills: enabled, mcp, apps }: ReadPersona): TurnPersona {
+     return {
+-      name,
++      name, mcp, apps,
+       persona: `${persona} This thread runs on this device for you; you live on ${owner}.`,
+       soul,
+       memory: ` Your memory lives on ${owner}. memory_update and memory_log save there; when ${owner} is offline they report the note as not saved, so put it in your result instead.` +
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index 8355a30e4e618774381acf12472b4251ec569ea0..7c9eec91921b7fc7aa96282f754ca31ae1feabae 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -65,6 +65,7 @@ export interface RemoteThreadsDeps {
+   link: DeviceLink;
+   store: Pick<Store, "bots" | "bot" | "createBot" | "patchBot" | "botByThread" | "groupByThread" | "createTask" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
+   skills: PersonasDeps["skills"];
++  mcp: PersonasDeps["mcp"];
+   indexedTitle(threadId: string): string | undefined;
+   openThread(botId: string, threadId: string, text: string, origin: WorkOrigin): Promise<Opened>;
+   sourceApprovalMode(botId: string, threadId: string): z.infer<typeof startRemoteThread.input>["approvalMode"];

@@ -1,0 +1,1087 @@
+From a79776d0520f9fefa79990613dba149828cee5aa Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Wed, 16 Dec 2026 19:58:53 +0000
+Subject: [PATCH] The Action catalog
+
+---
+ server/action-catalog/action.ts       |  75 +++++++++++
+ server/action-catalog/borderline.ts   |  21 ++++
+ server/action-catalog/bots.ts         | 153 +++++++++++++++++++++++
+ server/action-catalog/catalog.test.ts | 111 +++++++++++++++++
+ server/action-catalog/chats.ts        |  92 ++++++++++++++
+ server/action-catalog/computers.ts    |  77 ++++++++++++
+ server/action-catalog/devices.ts      |  61 +++++++++
+ server/action-catalog/index.ts        | 172 ++++++++++++++++++++++++++
+ server/action-catalog/keys.ts         |  87 +++++++++++++
+ server/action-catalog/mcp.ts          |  82 ++++++++++++
+ server/action-catalog/people.ts       |  60 +++++++++
+ 11 files changed, 991 insertions(+)
+ create mode 100644 server/action-catalog/action.ts
+ create mode 100644 server/action-catalog/borderline.ts
+ create mode 100644 server/action-catalog/bots.ts
+ create mode 100644 server/action-catalog/catalog.test.ts
+ create mode 100644 server/action-catalog/chats.ts
+ create mode 100644 server/action-catalog/computers.ts
+ create mode 100644 server/action-catalog/devices.ts
+ create mode 100644 server/action-catalog/index.ts
+ create mode 100644 server/action-catalog/keys.ts
+ create mode 100644 server/action-catalog/mcp.ts
+ create mode 100644 server/action-catalog/people.ts
+
+diff --git a/server/action-catalog/action.ts b/server/action-catalog/action.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d234c42fee6fc4ee8f29919570624664bcebda70
+--- /dev/null
++++ b/server/action-catalog/action.ts
+@@ -0,0 +1,75 @@
++import { z } from "zod";
++
++import { CONFIG_SECRET_MAPS, CONFIG_SECRET_PATHS, configSecrets } from "../../shared/saved-secrets.ts";
++import { BORDERLINE } from "./borderline.ts";
++
++export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
++export type Risk = "everyday" | "approval";
++
++export interface Action {
++  id: string;
++  title: string;
++  method: Method;
++  path: string;
++  input: z.ZodObject;
++  queryFields: readonly string[];
++  body: "json" | "base64-field";
++  risk: Risk;
++  personOnly: { doneIn: string } | null;
++  otherDevice: boolean;
++}
++
++interface Options {
++  risk: Risk | "borderline";
++  personOnly?: string;
++  otherDevice?: true;
++  query?: readonly string[];
++  body?: "base64-field";
++}
++
++const KEY_TYPED_BY_PERSON = "A key is typed by the person, in Settings, never sent by a bot.";
++
++export function action(id: string, route: `${Method} /api/${string}`, title: string, fields: Record<string, z.ZodType>, options: Options): Action {
++  const [method, path] = route.split(" ") as [Method, string];
++  const params = Object.fromEntries([...path.matchAll(/:(\w+)/g)].map(([, name]) => [name!, z.string().min(1)]));
++  const strict = z.strictObject({ ...params, ...fields });
++  const input = path === "/api/config" && !options.personOnly
++    ? strict.refine((body) => configSecrets(body).size === 0, KEY_TYPED_BY_PERSON)
++    : strict;
++  return {
++    id,
++    title,
++    method,
++    path,
++    input,
++    queryFields: method === "GET" ? Object.keys(fields) : options.query ?? [],
++    body: options.body ?? "json",
++    risk: riskOf(id, options.risk),
++    personOnly: options.personOnly ? { doneIn: options.personOnly } : null,
++    otherDevice: options.otherDevice ?? false,
++  };
++}
++
++function riskOf(id: string, risk: Risk | "borderline"): Risk {
++  const decided = Object.hasOwn(BORDERLINE, id) ? BORDERLINE[id as keyof typeof BORDERLINE] : undefined;
++  if (risk !== "borderline") {
++    if (decided) throw new Error(`${id} has a fixed risk, so take it out of BORDERLINE`);
++    return risk;
++  }
++  if (!decided) throw new Error(`${id} is borderline: decide its risk in BORDERLINE`);
++  return decided.risk;
++}
++
++function keyFields(value: z.ZodType): Record<string, z.ZodType> {
++  const groups = new Map<string, Record<string, z.ZodType>>();
++  const add = (path: string, field: z.ZodType) => {
++    const [group, name] = path.split(".") as [string, string];
++    groups.set(group, { ...groups.get(group), [name]: field.optional() });
++  };
++  for (const path of CONFIG_SECRET_PATHS) add(path, value);
++  for (const path of CONFIG_SECRET_MAPS) add(path, z.record(z.string(), value));
++  return Object.fromEntries([...groups].map(([group, shape]) => [group, z.strictObject(shape).optional()]));
++}
++
++export const SECRET_KEYS = keyFields(z.string().min(1));
++export const REMOVED_KEYS = keyFields(z.literal(""));
+diff --git a/server/action-catalog/borderline.ts b/server/action-catalog/borderline.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..10dedacdea40dd2020fcf40ace9bd06e7a21fa48
+--- /dev/null
++++ b/server/action-catalog/borderline.ts
+@@ -0,0 +1,21 @@
++import type { Risk } from "./action.ts";
++
++export const BORDERLINE: Readonly<Record<string, { risk: Risk; why: string }>> = {
++  "bot.hide": { risk: "approval", why: "Hiding dusk bot clears its default role and a Chief loses the Chief role; unhiding brings neither back" },
++  "bot.set-section": { risk: "everyday", why: "Undone by moving it back; the server itself refuses the move while a shared team computer is busy" },
++  "section.set-members": { risk: "everyday", why: "Same as moving one bot between sections" },
++  "bot.set-browser": { risk: "approval", why: "Widens what the bot can reach" },
++  "bot.access-request": { risk: "approval", why: "Puts a card in other people's inbox" },
++  "about.learned-remove": { risk: "approval", why: "Deletes a fact from About me, which every bot reads" },
++  "computer.provision": { risk: "approval", why: "Waking a VPS or E2B desktop costs money" },
++  "computer.sleep": { risk: "approval", why: "On a shared team computer it locks every bot on that team out" },
++  "thread.undo": { risk: "approval", why: "Can reverse a permission or sharing change" },
++  "watch-suggestion.answer": { risk: "approval", why: "\"On\" starts recurring runs that cost money" },
++  "thread.set-surface": { risk: "approval", why: "Moves a thread's work to another computer, like the bot's default computer" },
++  "folder.delete": { risk: "everyday", why: "Its threads are only ungrouped, nothing is lost" },
++  "browser-engine.install": { risk: "everyday", why: "A download that loses nothing and changes no access" },
++  "config.set-browser-profiles": { risk: "approval", why: "One route creates, renames and deletes profiles, and a delete erases that profile's logins" },
++  "pairing.cancel": { risk: "everyday", why: "Only narrows access, and a new code can be made" },
++  "device.set-name": { risk: "everyday", why: "A rename is everyday, and doing it on another Device doesn't change that" },
++  "feedback.send": { risk: "approval", why: "Sends the person's words to the dusk team, outside their Devices" },
++};
+diff --git a/server/action-catalog/bots.ts b/server/action-catalog/bots.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..7463d8e75d2df13eacc65463410f1d245835c168
+--- /dev/null
++++ b/server/action-catalog/bots.ts
+@@ -0,0 +1,153 @@
++import { z } from "zod";
++
++import { action, type Action } from "./action.ts";
++export const BOTS: readonly Action[] = [
++  action("bot.list", "GET /api/bots", "See every bot with its threads", { messages: z.number().optional(), selected: z.string().optional() }, { risk: "everyday" }),
++  action("bot.overview", "GET /api/bots/:id/overview", "See a bot's overview", {}, { risk: "everyday" }),
++  action("bot.create", "POST /api/bots", "Create a bot", { name: z.string(), title: z.string().optional(), description: z.string().optional(), soul: z.string().optional(), color: z.string().optional(), section: z.string().optional(), modelSelection: z.unknown().optional(), requireAvailableModel: z.boolean().optional(), preset: z.string().optional() }, { risk: "everyday" }),
++  action("bot-defaults.get", "GET /api/bot-defaults", "Read the new-bot defaults and a suggested name", {}, { risk: "everyday" }),
++  action("bot-defaults.preview-skills", "POST /api/bot-defaults/skills/preview", "Preview skills from a link for a new bot", { source: z.string() }, { risk: "everyday" }),
++  action("bot-defaults.avatar", "POST /api/bot-defaults/avatar", "Make an AI avatar preview for a new bot", { prompt: z.string().optional() }, { risk: "approval" }),
++  action("preset.list", "GET /api/bot-presets", "List bot presets", {}, { risk: "everyday" }),
++  action("preset.delete", "DELETE /api/bot-presets/:id", "Delete a file preset", {}, { risk: "approval" }),
++  action("bot.reorder", "PUT /api/bots/order", "Reorder bots in the sidebar", { botIds: z.array(z.string()) }, { risk: "everyday" }),
++  action("bot.set-section", "PATCH /api/bots/:id", "Move a bot to a sidebar section", { section: z.string().nullable() }, { risk: "borderline" }),
++  action("bot.set-pinned", "PATCH /api/bots/:id", "Pin or unpin a bot", { pinned: z.boolean() }, { risk: "everyday" }),
++  action("bot.hide", "PATCH /api/bots/:id", "Hide a bot", { hidden: z.literal(true), chiefOfStaff: z.literal(false).optional() }, { risk: "borderline" }),
++  action("bot.unhide", "PATCH /api/bots/:id", "Unhide a bot", { hidden: z.literal(false) }, { risk: "everyday" }),
++  action("bot.mark-read", "POST /api/bots/:id/read", "Mark a bot's chat read", { threadId: z.string().optional() }, { risk: "everyday" }),
++  action("bot.mark-unread", "PATCH /api/bots/:id", "Mark a bot unread", { unread: z.boolean() }, { risk: "everyday" }),
++  action("bot.set-main-thread", "PATCH /api/bots/:id", "Choose a bot's main conversation", { mainThreadChoice: z.unknown() }, { risk: "everyday" }),
++  action("bot.pin-message", "PATCH /api/bots/:id", "Pin a message in a bot's chat", { pinnedMessageId: z.string() }, { risk: "everyday" }),
++  action("bot.set-sidebar-hidden", "PATCH /api/bots/:id", "Show or hide dusk bot in the sidebar", { sidebarHidden: z.boolean() }, { risk: "everyday" }),
++  action("bot.delete", "DELETE /api/bots/:id", "Delete a bot", {}, { risk: "approval" }),
++  action("bot.set-name", "PATCH /api/bots/:id/profile", "Rename a bot", { name: z.string() }, { risk: "everyday" }),
++  action("bot.set-title", "PATCH /api/bots/:id/profile", "Change a bot's role or description", { title: z.string().optional(), description: z.string().optional() }, { risk: "everyday" }),
++  action("bot.set-soul", "PATCH /api/bots/:id", "Edit a bot's standing instructions", { soul: z.string() }, { risk: "everyday" }),
++  action("bot.soul", "GET /api/bots/:id/soul", "Read a bot's instructions and edits made on disk", {}, { risk: "everyday" }),
++  action("bot.soul-apply-file", "POST /api/bots/:id/soul/apply-file", "Accept SOUL.md edited on disk", { expectedRevision: z.unknown() }, { risk: "approval" }),
++  action("bot.soul-discard-file", "POST /api/bots/:id/soul/discard-file", "Discard SOUL.md edits made on disk", {}, { risk: "everyday" }),
++  action("bot.history", "GET /api/bots/:id/history", "See a bot's profile change history", {}, { risk: "everyday" }),
++  action("bot.history-rollback", "POST /api/bots/:id/history/rollback", "Undo an instructions change", { id: z.string().optional() }, { risk: "everyday" }),
++  action("bot.system-prompt", "GET /api/bots/:id/system-prompt", "Preview a bot's system prompt", {}, { risk: "everyday" }),
++  action("bot.set-color", "PATCH /api/bots/:id", "Change a bot's colour", { color: z.string() }, { risk: "everyday" }),
++  action("bot.set-avatar", "PATCH /api/bots/:id/profile", "Set or crop a bot's avatar", { avatarUrl: z.string().optional(), avatarCrop: z.unknown().optional() }, { risk: "everyday" }),
++  action("bot.set-mascot", "PATCH /api/bots/:id", "Change a bot's mascot", { mascotBody: z.unknown().optional(), mascotExpression: z.unknown().optional() }, { risk: "everyday" }),
++  action("bot.avatar-generate", "POST /api/bots/:id/avatar/generate", "Generate a bot avatar with AI", { prompt: z.string().optional() }, { risk: "approval" }),
++  action("bot.set-reply-style", "PATCH /api/bots/:id", "Change a bot's reply style", { replyStyle: z.unknown() }, { risk: "everyday" }),
++  action("bot.set-voice", "PATCH /api/bots/:id", "Change a bot's voice, spoken replies and voice notes", { voice: z.string().optional(), speakReplies: z.boolean().optional(), voiceNotes: z.boolean().optional() }, { risk: "everyday" }),
++  action("bot.set-notifications", "PATCH /api/bots/:id", "Turn a bot's notifications on or off", { notifications: z.boolean() }, { risk: "everyday" }),
++  action("bot.set-model", "PATCH /api/bots/:id", "Change a bot's default model or effort", { modelSelection: z.unknown(), keepThreadModels: z.boolean().optional() }, { risk: "everyday" }),
++  action("bot.set-model-route", "PATCH /api/bots/:id/model", "Change a bot's default model through the model route", { modelSelection: z.unknown() }, { risk: "everyday" }),
++  action("bot.set-fallback", "PATCH /api/bots/:id", "Set a bot's backup AIs", { fallback: z.unknown() }, { risk: "everyday" }),
++  action("bot.set-limit-mode", "PATCH /api/bots/:id", "Choose what a bot does at a usage limit", { limitMode: z.enum(["wait", "ask", "free"]) }, { risk: "everyday" }),
++  action("bot.set-helper-model", "PATCH /api/bots/:id", "Turn a bot's helper model on or off", { helperModel: z.unknown() }, { risk: "everyday" }),
++  action("bot.set-sessions", "PATCH /api/bots/:id", "Set a bot's fresh session and auto-compact", { freshSession: z.unknown().optional(), compactAt: z.unknown().optional() }, { risk: "everyday" }),
++  action("bot.set-cache-keep-warm", "PATCH /api/bots/:id", "Keep a bot's cache warm", { cacheKeepWarm: z.unknown() }, { risk: "everyday" }),
++  action("bot.set-memory", "PATCH /api/bots/:id", "Turn a bot's memory on or off", { memoryEnabled: z.boolean() }, { risk: "everyday" }),
++  action("bot.set-memory-upkeep", "PATCH /api/bots/:id", "Turn a bot's memory upkeep on or off", { memoryUpkeep: z.boolean() }, { risk: "everyday" }),
++  action("bot.set-suggestions", "PATCH /api/bots/:id", "Turn a bot's suggestions on or off", { suggestions: z.boolean() }, { risk: "everyday" }),
++  action("bot.set-browser", "PATCH /api/bots/:id", "Turn a bot's browser on or off", { browser: z.boolean() }, { risk: "borderline" }),
++  action("bot.set-x-research", "PATCH /api/bots/:id", "Turn a bot's research and X tools on or off", { xResearch: z.boolean() }, { risk: "approval" }),
++  action("bot.set-record-browser-steps", "PATCH /api/bots/:id", "Record a bot's browser steps", { recordBrowserSteps: z.boolean() }, { risk: "everyday" }),
++  action("bot.set-cwd", "PATCH /api/bots/:id", "Set a bot's working folder", { cwd: z.string() }, { risk: "approval" }),
++  action("bot.set-park-direct-messages", "PATCH /api/bots/:id", "Queue direct messages behind delegated work", { parkDirectMessages: z.boolean() }, { risk: "everyday" }),
++  action("bot.set-chief", "PATCH /api/bots/:id", "Make or remove the Chief of Staff", { chiefOfStaff: z.boolean() }, { risk: "approval" }),
++  action("bot.set-approval-mode", "PATCH /api/bots/:id", "Set a bot's approval level", { approvalMode: z.string(), applyToAllThreads: z.boolean().optional(), acknowledgeLocalAuto: z.boolean().optional() }, { risk: "approval" }),
++  action("bot.set-computer", "PATCH /api/bots/:id", "Choose where a bot works by default", { computer: z.unknown(), acknowledgeLocalAuto: z.boolean().optional() }, { risk: "approval" }),
++  action("bot.set-vps-alias", "PATCH /api/bots/:id", "Move a bot's cloud desktop to another VPS server", { vpsAlias: z.string() }, { risk: "approval" }),
++  action("bot.set-cloud-backend", "PATCH /api/bots/:id", "Choose a bot's cloud backend", { cloudBackend: z.unknown() }, { risk: "approval" }),
++  action("bot.set-auto-start-vps", "PATCH /api/bots/:id", "Start a bot's VPS desktop when it needs one", { autoStartVps: z.boolean() }, { risk: "approval" }),
++  action("bot.set-browser-profile", "PATCH /api/bots/:id", "Choose a bot's browser profile", { browserProfile: z.string().nullable() }, { risk: "approval" }),
++  action("bot.set-connector-scopes", "PATCH /api/bots/:id", "Choose which apps a bot may use", { connectorScopes: z.unknown() }, { risk: "approval" }),
++  action("bot.set-connector-tools", "PATCH /api/bots/:id", "Choose which app tools a bot may call", { connectorTools: z.unknown() }, { risk: "approval" }),
++  action("bot.set-composio", "PATCH /api/bots/:id", "Turn connected apps on or off for a bot", { composio: z.boolean() }, { risk: "approval" }),
++  action("bot.set-phone-apps", "PATCH /api/bots/:id", "Choose which phone apps a bot may use", { phoneApps: z.unknown() }, { risk: "approval", otherDevice: true }),
++  action("bot.set-mac-control", "PATCH /api/bots/:id", "Let a bot use the owner's Mac", { macControl: z.unknown() }, { risk: "approval", otherDevice: true }),
++  action("bot.set-mcp-servers", "PATCH /api/bots/:id", "Choose which MCP servers a bot uses", { mcpServers: z.array(z.string()) }, { risk: "approval" }),
++  action("bot.set-tool-scope", "PATCH /api/bots/:id", "Set a bot's tool selection", { toolScope: z.unknown() }, { risk: "approval" }),
++  action("bot.set-always-allow", "PATCH /api/bots/:id", "Edit a bot's always-allowed tools", { alwaysAllow: z.unknown() }, { risk: "approval" }),
++  action("bot.always-allow", "POST /api/bots/:id/always-allow", "Always allow a tool from an approval card", { requestId: z.string(), threadId: z.string().optional() }, { risk: "approval", personOnly: "Approval card in the chat" }),
++  action("bot.command-allowlist", "GET /api/bots/:id/command-allowlist", "See a bot's command allowlist", {}, { risk: "everyday" }),
++  action("bot.command-allowlist-add", "POST /api/bots/:id/command-allowlist", "Add a command to a bot's allowlist", { command: z.string() }, { risk: "approval" }),
++  action("bot.command-allowlist-remove", "DELETE /api/bots/:id/command-allowlist/:entryId", "Remove a command from a bot's allowlist", {}, { risk: "approval" }),
++  action("bot.set-outbound", "PATCH /api/bots/:id", "Set a bot's outbound sending policy", { outbound: z.unknown() }, { risk: "approval" }),
++  action("bot.outbound", "GET /api/bots/:id/outbound", "See a bot's outbound policy and today's count", {}, { risk: "everyday" }),
++  action("bot.set-peers", "PATCH /api/bots/:id", "Choose which bots a bot may talk to", { peers: z.unknown().optional(), approvePeerComms: z.boolean().optional(), acknowledgePeerScope: z.boolean().optional() }, { risk: "approval" }),
++  action("bot.set-reads-other-chats", "PATCH /api/bots/:id", "Let a bot read other chats", { readsOtherChats: z.boolean() }, { risk: "approval" }),
++  action("bot.set-visibility", "PATCH /api/bots/:id", "Set who can see a bot", { visibility: z.unknown() }, { risk: "approval" }),
++  action("bot.set-access", "PUT /api/bots/:id/access", "Share a bot with the team or a person", { everyone: z.unknown().optional(), people: z.unknown().optional() }, { risk: "approval" }),
++  action("bot.set-reports-to", "PUT /api/bots/:id/reports-to", "Change who a bot reports to", { email: z.string() }, { risk: "approval" }),
++  action("bot.access-request", "POST /api/bots/:id/access-request", "Ask to chat with a team bot", {}, { risk: "borderline" }),
++  action("bot.bot-api", "GET /api/bots/:id/bot-api", "See a bot's API status", {}, { risk: "everyday" }),
++  action("bot.bot-api-set", "POST /api/bots/:id/bot-api", "Switch a bot's API on or off", { enabled: z.boolean() }, { risk: "approval" }),
++  action("bot.bot-api-new-key", "POST /api/bots/:id/bot-api/new-key", "Mint a new key for a bot's API", {}, { risk: "approval" }),
++  action("bot-move.cloud-start", "POST /api/bot-moves/:id", "Move a bot into a team on My Cloud", {}, { risk: "approval" }),
++  action("bot-move.cancel", "DELETE /api/bot-moves/:id", "Cancel a bot move", {}, { risk: "approval" }),
++  action("device-move.start", "POST /api/device-moves/:botId", "Move a bot to another device", { deviceId: z.string() }, { risk: "approval", otherDevice: true }),
++  action("skill.list", "GET /api/bots/:id/skills", "List a bot's skills", {}, { risk: "everyday" }),
++  action("skill.read", "GET /api/bots/:id/skills/:name", "Read one of a bot's skills", {}, { risk: "everyday" }),
++  action("skill.import", "POST /api/bots/:id/skills", "Import a skill from a link", { source: z.string() }, { risk: "everyday" }),
++  action("skill.add-text", "POST /api/bots/:id/skill-template", "Add a skill from text", { name: z.string().optional(), text: z.string() }, { risk: "everyday" }),
++  action("skill.set-enabled", "PATCH /api/bots/:id/skills/:name", "Switch a skill on or off", { enabled: z.boolean() }, { risk: "everyday" }),
++  action("skill.remove", "DELETE /api/bots/:id/skills/:name", "Remove a skill", {}, { risk: "approval" }),
++  action("library.list", "GET /api/skills-library", "Browse the skills library", {}, { risk: "everyday" }),
++  action("library.read", "GET /api/skills-library/:name", "Read a library skill", {}, { risk: "everyday" }),
++  action("library.import", "POST /api/skills-library", "Import a skill into the library", { source: z.string() }, { risk: "everyday" }),
++  action("library.set", "PATCH /api/skills-library/:name", "Approve a library skill or give it to every bot", { enabled: z.boolean().optional(), everyBot: z.boolean().optional() }, { risk: "approval" }),
++  action("library.assign", "PUT /api/bots/:id/skills-library", "Assign library skills to a bot", { names: z.array(z.string()) }, { risk: "everyday" }),
++  action("memory.list", "GET /api/bots/:id/memory", "View a bot's memory notes", { notes: z.unknown().optional() }, { risk: "everyday" }),
++  action("memory.read-file", "GET /api/bots/:id/memory/file", "Read one memory file", { path: z.string() }, { risk: "everyday" }),
++  action("memory.write-file", "PUT /api/bots/:id/memory/file", "Edit and save a memory file", { path: z.string(), text: z.string(), expectedHash: z.string().optional() }, { risk: "everyday" }),
++  action("memory.delete-file", "DELETE /api/bots/:id/memory/file", "Delete a memory file", { path: z.string() }, { risk: "approval" }),
++  action("memory.mine", "GET /api/bots/:id/memory/mine", "See my own layer of a team bot's memory", {}, { risk: "everyday" }),
++  action("memory.mine-read-file", "GET /api/bots/:id/memory/mine/file", "Read a file in my own memory layer", { path: z.string() }, { risk: "everyday" }),
++  action("memory.mine-write-file", "PUT /api/bots/:id/memory/mine/file", "Save a file in my own memory layer", { path: z.string(), text: z.string(), expectedHash: z.string().optional() }, { risk: "everyday" }),
++  action("memory.mine-delete-file", "DELETE /api/bots/:id/memory/mine/file", "Delete a file in my own memory layer", { path: z.string() }, { risk: "approval" }),
++  action("memory.journal", "GET /api/bots/:id/memory/journal", "See a bot's memory change log", {}, { risk: "everyday" }),
++  action("memory.revert", "POST /api/bots/:id/memory/journal/:entryId/revert", "Undo a memory change", {}, { risk: "everyday" }),
++  action("memory.upkeep", "GET /api/bots/:id/memory/upkeep", "See memory upkeep status", {}, { risk: "everyday" }),
++  action("memory.tidy", "POST /api/bots/:id/memory/tidy", "Tidy a bot's memory now", {}, { risk: "everyday" }),
++  action("memory.open", "POST /api/bots/:id/memory/open", "Open the memory folder or Obsidian", { target: z.string() }, { risk: "everyday" }),
++  action("memory.import-distill", "POST /api/bots/:id/memory/import-distill", "Bring memory in from another app", { text: z.string() }, { risk: "everyday" }),
++  action("about.learned", "GET /api/profile/learned", "See learned About me facts", {}, { risk: "everyday" }),
++  action("about.learned-remove", "POST /api/profile/learned/:id/remove", "Remove a learned fact", {}, { risk: "borderline" }),
++  action("about.general", "GET /api/profile/general", "See general memory history", {}, { risk: "everyday" }),
++  action("about.general-restore", "POST /api/profile/general/history/:id/restore", "Restore a line of general memory", {}, { risk: "everyday" }),
++  action("about.general-consolidate", "POST /api/profile/general/consolidate", "Consolidate general memory", {}, { risk: "everyday" }),
++  action("doc.list", "GET /api/bots/:id/documents", "List a bot's files", {}, { risk: "everyday" }),
++  action("doc.read", "GET /api/bots/:id/documents/:docId", "Open a bot's file", {}, { risk: "everyday" }),
++  action("doc.update", "PATCH /api/bots/:id/documents/:docId", "Edit a bot's file", { title: z.string().optional(), content: z.unknown().optional(), expectedVersion: z.number() }, { risk: "everyday" }),
++  action("doc.restore", "POST /api/bots/:id/documents/:docId/restore", "Restore an older version of a bot's file", { version: z.number() }, { risk: "everyday" }),
++  action("doc.delete", "DELETE /api/bots/:id/documents/:docId", "Delete a bot's file", {}, { risk: "approval" }),
++  action("msg.send", "POST /api/bots/:id/messages", "Send a message to a bot", { text: z.string(), threadId: z.string().optional(), sendId: z.string().optional(), replyToId: z.string().optional(), followUp: z.enum(["steer", "queue", "restart"]).optional(), mentions: z.unknown().optional(), refs: z.unknown().optional() }, { risk: "everyday" }),
++  action("msg.edit", "POST /api/bots/:id/messages/:messageId/edit", "Edit and resend a message", { text: z.string(), threadId: z.string().optional(), sendId: z.string().optional() }, { risk: "everyday" }),
++  action("msg.truncate", "POST /api/bots/:id/messages/:messageId/truncate", "Delete messages from here down", { threadId: z.string().optional() }, { risk: "approval" }),
++  action("msg.active-branch", "POST /api/bots/:id/active-branch", "Switch between reply versions", { messageId: z.string(), threadId: z.string().optional() }, { risk: "everyday" }),
++  action("queue.cancel", "DELETE /api/bots/:id/queue/:queueId", "Cancel a queued message", { threadId: z.string().optional() }, { risk: "everyday" }),
++  action("queue.steer", "POST /api/bots/:id/queue/:queueId/steer", "Send a queued message into the running turn", { threadId: z.string().optional() }, { risk: "everyday" }),
++  action("thread.compact", "POST /api/bots/:id/compact", "Compact a conversation", { threadId: z.string().optional(), focus: z.string().optional() }, { risk: "everyday" }),
++  action("bot.interrupt", "POST /api/bots/:id/interrupt", "Stop a bot's running turn", { threadId: z.string().optional(), turnId: z.string().optional() }, { risk: "everyday" }),
++  action("bot.cancel-tool", "POST /api/bots/:id/cancel-tool", "Cancel one running tool", { threadId: z.string().optional(), itemId: z.string() }, { risk: "everyday" }),
++  action("card.respond-bot", "POST /api/bots/:id/respond", "Answer an approval card in a bot's chat", { requestId: z.string(), behavior: z.string(), threadId: z.string().optional() }, { risk: "approval", personOnly: "Approval card in the chat" }),
++  action("card.respond", "POST /api/threads/:id/respond", "Answer an approval card", { requestId: z.string(), behavior: z.string(), rememberCommand: z.boolean().optional(), reviewedSha256: z.string().optional() }, { risk: "approval", personOnly: "Approval card in the chat" }),
++  action("card.mark", "PATCH /api/bots/:id/cards/:messageId", "Mark an options card answered or dismissed", { answered: z.unknown().optional(), dismissed: z.boolean().optional(), threadId: z.string().optional() }, { risk: "everyday" }),
++  action("connector-card.authorize", "POST /api/bots/:id/connector-cards/:messageId/authorize", "Connect an app from a Connect card", {}, { risk: "approval", personOnly: "Connect card in the chat" }),
++  action("connector-card.status", "GET /api/bots/:id/connector-cards/:messageId/status", "Check a Connect card", {}, { risk: "everyday" }),
++  action("connector-card.resume", "POST /api/bots/:id/connector-cards/:messageId/resume", "Continue from a Connect card", {}, { risk: "approval", personOnly: "Connect card in the chat" }),
++  action("connector-card.dismiss", "POST /api/bots/:id/connector-cards/:messageId/dismiss", "Dismiss a Connect card", {}, { risk: "everyday" }),
++  action("setup-card.pick", "POST /api/bots/:id/setup-request", "Pick from the setup card under a new bot's hello", { threadId: z.string(), text: z.string().optional() }, { risk: "everyday" }),
++  action("setup-card.dismiss", "DELETE /api/bots/:id/setup-request", "Dismiss the setup card", { threadId: z.string() }, { risk: "everyday" }),
++  action("helper-suggestion.not-now", "POST /api/helpers/suggestion/not-now", "Dismiss the add-a-key suggestion", {}, { risk: "everyday" }),
++  action("thread.delete-many", "POST /api/bots/:id/tasks/delete", "Delete several of a bot's conversations", { threadIds: z.array(z.string()) }, { risk: "approval" }),
++  action("local-computer.interrupt", "POST /api/local-computer/interrupt", "Stop every bot using this computer", {}, { risk: "everyday" }),
++  action("computer.status", "GET /api/bots/:id/computer", "See a bot's computer and whether it is ready", { threadId: z.string().optional() }, { risk: "everyday" }),
++  action("computer.control", "GET /api/bots/:id/computer/control", "Check who holds a bot's desktop", {}, { risk: "everyday" }),
++  action("computer.control-set", "POST /api/bots/:id/computer/control", "Take control of a bot's desktop or hand it back", { action: z.enum(["take", "release", "check"]), controlLeaseId: z.string().optional() }, { risk: "approval", personOnly: "Computer panel: Take control" }),
++  action("computer.provision", "POST /api/bots/:id/computer/provision", "Wake a bot's cloud desktop", { threadId: z.string().optional() }, { risk: "borderline", query: ["threadId"] }),
++  action("computer.join", "POST /api/bots/:id/computer/join", "Open a bot's live desktop", {}, { risk: "approval", personOnly: "Computer panel: Open live desktop" }),
++  action("computer.viewer-close", "POST /api/bots/:id/computer/viewer-close", "Close a bot's desktop viewer", {}, { risk: "everyday" }),
++  action("computer.screenshot", "POST /api/bots/:id/computer/screenshot", "Preview a bot's screen", { threadId: z.string().optional() }, { risk: "everyday", query: ["threadId"] }),
++  action("computer.sleep", "POST /api/bots/:id/computer/sleep", "Put a bot's cloud desktop to sleep", {}, { risk: "borderline" }),
++  action("computer.remove", "POST /api/bots/:id/computer/remove", "Delete a bot's cloud desktop", {}, { risk: "approval" }),
++];
+diff --git a/server/action-catalog/catalog.test.ts b/server/action-catalog/catalog.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..0cb4a44960866962d8b2dedbe695cacb7c088449
+--- /dev/null
++++ b/server/action-catalog/catalog.test.ts
+@@ -0,0 +1,111 @@
++import { readdirSync, readFileSync } from "node:fs";
++import { join } from "node:path";
++import { describe, expect, it } from "vitest";
++
++import { ACTION_CATALOG, BORDERLINE, NOT_ACTIONS, findAction } from "./index.ts";
++
++const SERVER = new URL("..", import.meta.url).pathname;
++
++function sourceFiles(dir: string): string[] {
++  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
++    const path = join(dir, entry.name);
++    if (entry.isDirectory()) return entry.name === "testing" || entry.name === "action-catalog" ? [] : sourceFiles(path);
++    return entry.name.endsWith(".ts") && !entry.name.includes(".test.") ? [path] : [];
++  });
++}
++
++const escape = (text: string) => text.replace(/[.*+?^()|[\]\\{}$]/g, "\\$&");
++
++interface SourceRoute { shown: string; matches: RegExp }
++
++function serverRoutes(): SourceRoute[] {
++  const found = new Map<string, RegExp>();
++  for (const file of sourceFiles(SERVER)) {
++    const text = readFileSync(file, "utf8");
++    const constants = new Map([...text.matchAll(/const ([A-Z_][A-Z0-9_]*) = "(\/api\/[^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
++    for (const m of text.matchAll(/["'`](?:(?:GET|POST|PUT|PATCH|DELETE) )?(\/api\/[^"'`\s?$]*)/g)) {
++      const path = m[1]!;
++      const after = text.slice(m.index + m[0].length);
++      if (path.endsWith("/") && /^["'`]\.length/.test(after)) found.set(path, new RegExp(`^${escape(path)}[^/]+$`));
++      if (path.endsWith("/") || after.startsWith("$")) continue;
++      found.set(path, new RegExp(`^${escape(path)}$`));
++    }
++    for (const m of text.matchAll(/`(\$\{[A-Z_][A-Z0-9_]*\}[^`\s?]*|\/api\/[^`\s?]*)`/g)) {
++      const path = m[1]!.replace(/^\$\{([A-Z_][A-Z0-9_]*)\}/, (whole, name: string) => constants.get(name) ?? whole).replace(/(?<!\/)\$\{[^}]+\}.*$/, "");
++      if (!path.startsWith("/api/")) continue;
++      found.set(path, new RegExp(`^${path.split(/\$\{[^}]+\}/).map(escape).join("[^/]+")}$`));
++    }
++    for (const m of text.matchAll(/\/(\^\\\/api\\\/(?:\\.|\[[^\]\n]*\]|[^/\\[\n])*\$)\/[a-z]*/g)) {
++      found.set(m[1]!.slice(1, -1).replaceAll("\\/", "/"), new RegExp(m[1]!));
++    }
++  }
++  return [...found].map(([shown, matches]) => ({ shown, matches }));
++}
++
++const SAMPLES: Record<string, string> = {
++  accountId: "0123456789abcdef", address: "ada@example.com", app: "github", computerId: "0123456789ab", docId: "d_0123456789ab",
++  flowId: "00000000-0000-4000-8000-000000000000", generation: "abcdefgh", handle: "0123456789abcdef0123456789abcdef", index: "0",
++  packageId: "00000000-0000-4000-8000-000000000000", pageId: "abcdefghij0123456789", personId: "p_0123456789abcdefghijkl",
++  platform: "telegram", requestId: "abcdefghijklmnop", step: "step-000001.jpg",
++};
++const samplePath = (path: string) => path.replace(/:([A-Za-z]+)/g, (_, name: string) => SAMPLES[name] ?? "x1");
++
++describe("the Action catalog", () => {
++  const routes = serverRoutes();
++  const handled = (path: string) => routes.some((route) => route.matches.test(samplePath(path)));
++
++  it("names only routes the server has", () => {
++    const missing = ACTION_CATALOG.filter((action) => !handled(action.path)).map((action) => `${action.id}: ${action.method} ${action.path}`);
++    expect(missing).toEqual([]);
++  });
++
++  it("covers every server route, or says why a route is not an Action", () => {
++    const covers = (left: (typeof NOT_ACTIONS)[number], shown: string) => "prefix" in left ? shown.startsWith(left.prefix) : shown === left.route;
++    const stale = NOT_ACTIONS.filter((left) => !routes.some((route) => covers(left, route.shown)));
++    expect(stale, "listed as not an Action, but the server has no such route").toEqual([]);
++    const uncovered = routes
++      .filter((route) => !ACTION_CATALOG.some((action) => route.matches.test(samplePath(action.path))))
++      .filter((route) => !NOT_ACTIONS.some((left) => covers(left, route.shown)))
++      .map((route) => route.shown)
++      .sort();
++    expect(uncovered, "add an entry to the Action catalog, or list the route in NOT_ACTIONS with the reason").toEqual([]);
++  });
++
++  it("keeps answering approval cards, typing secrets, confirming purchases and live screen control for the person", () => {
++    const personOnly = (method: string, path: string) =>
++      ACTION_CATALOG.filter((action) => action.method === method && action.path === path).every((action) => action.personOnly !== null);
++    expect(personOnly("POST", "/api/threads/:id/respond")).toBe(true);
++    expect(personOnly("POST", "/api/bots/:id/respond")).toBe(true);
++    expect(personOnly("POST", "/api/bots/:id/secret-cards/:messageId/save")).toBe(true);
++    expect(personOnly("POST", "/api/logins")).toBe(true);
++    expect(personOnly("POST", "/api/bots/:id/computer/control")).toBe(true);
++    expect(personOnly("POST", "/api/bots/:id/computer/join")).toBe(true);
++    expect(personOnly("POST", "/api/bots/:id/browser/action")).toBe(true);
++    expect(findAction("card.respond")?.personOnly?.doneIn).toBeTruthy();
++  });
++
++  it("refuses a key typed into a settings change that isn't Person-only", () => {
++    const decider = findAction("config.set-decider")!;
++    expect(decider.input.safeParse({ decider: { model: "m1" } }).success).toBe(true);
++    expect(decider.input.safeParse({ decider: { model: "m1", key: "sk-secret" } }).success).toBe(false);
++    expect(findAction("config.set-key")!.input.safeParse({ xai: { key: "xai-secret" } }).success).toBe(true);
++    expect(findAction("config.remove-key")!.input.safeParse({ xai: { key: "" } }).success).toBe(true);
++    expect(findAction("config.remove-key")!.input.safeParse({ xai: { key: "xai-secret" } }).success).toBe(false);
++  });
++
++  it("takes no field an entry doesn't name, so an everyday entry can't carry a risky change", () => {
++    const pin = findAction("bot.set-pinned")!;
++    expect(pin.input.safeParse({ id: "b1", pinned: true }).success).toBe(true);
++    expect(pin.input.safeParse({ id: "b1", pinned: true, approvalMode: "full" }).success).toBe(false);
++    const features = findAction("config.set-features")!;
++    expect(features.input.safeParse({ features: { quickUpdates: true } }).success).toBe(true);
++    expect(features.input.safeParse({ features: { quickUpdates: true, browser: true } }).success).toBe(false);
++  });
++
++  it("gives every entry a unique id, and decides each borderline entry in one place", () => {
++    const ids = ACTION_CATALOG.map((action) => action.id);
++    expect(ids.length).toBe(new Set(ids).size);
++    expect(Object.keys(BORDERLINE).filter((id) => !ids.includes(id))).toEqual([]);
++    expect(findAction("folder.delete")?.risk).toBe("everyday");
++  });
++});
+diff --git a/server/action-catalog/chats.ts b/server/action-catalog/chats.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..49b0b0fa2e67e2ac3266dd453a46d73ba000bdbf
+--- /dev/null
++++ b/server/action-catalog/chats.ts
+@@ -0,0 +1,92 @@
++import { z } from "zod";
++
++import { action, type Action } from "./action.ts";
++export const CHATS: readonly Action[] = [
++  action("thread.open", "POST /api/bots/:id/tasks/:threadId", "Open a chat and make it the bot's current one", { messages: z.number().optional() }, { risk: "everyday", query: ["messages"] }),
++  action("thread.messages", "GET /api/threads/:id/messages", "Read a conversation's messages", { limit: z.number().optional(), before: z.string().optional(), around: z.string().optional() }, { risk: "everyday" }),
++  action("transcript.list", "GET /api/transcripts", "Read conversation transcripts", {}, { risk: "everyday" }),
++  action("search", "GET /api/search", "Search every chat", { q: z.string(), threadId: z.string().optional(), limit: z.number().optional() }, { risk: "everyday" }),
++  action("msg.tool-output", "GET /api/threads/:id/messages/:messageId/tool", "See a tool call's full output", {}, { risk: "everyday" }),
++  action("msg.image", "GET /api/threads/:id/messages/:messageId/image", "See a message's screenshot", {}, { risk: "everyday" }),
++  action("msg.file", "POST /api/threads/:id/messages/:messageId/file", "Open or list a file a message shares", { path: z.string().optional(), entry: z.string().optional(), listFolder: z.boolean().optional() }, { risk: "everyday" }),
++  action("msg.file-preview", "GET /api/threads/:id/messages/:messageId/file", "Download or preview a file a message shares", { preview: z.string().optional(), ref: z.number().optional() }, { risk: "everyday" }),
++  action("thread.export", "GET /api/threads/:id/export", "Export a conversation", { format: z.enum(["markdown", "json"]).optional() }, { risk: "everyday" }),
++  action("thread.job", "GET /api/threads/:id/job", "Check how handed-off work is going", { scope: z.enum(["job", "turn"]).optional(), since: z.string().optional(), wait: z.unknown().optional(), version: z.unknown().optional(), full: z.unknown().optional() }, { risk: "everyday" }),
++  action("thread.reference-files", "GET /api/threads/:id/reference-files", "Browse this computer's files to reference", { q: z.string().optional() }, { risk: "approval" }),
++  action("room.send", "POST /api/groups/:id/messages", "Send a message in a room", { text: z.string(), mode: z.enum(["chat", "goal"]).optional(), threadId: z.string().optional(), mentions: z.unknown().optional(), refs: z.unknown().optional(), replyToId: z.string().optional(), sendId: z.string().optional() }, { risk: "everyday" }),
++  action("room.queue-cancel", "DELETE /api/groups/:id/queue/:queueId", "Cancel a queued room message", {}, { risk: "everyday" }),
++  action("room.queue-steer", "POST /api/groups/:id/queue/:queueId/steer", "Steer a queued room message into the running turn", { threadId: z.string().optional() }, { risk: "everyday" }),
++  action("room.interrupt", "POST /api/groups/:id/interrupt", "Stop a room", { threadId: z.string().optional() }, { risk: "everyday" }),
++  action("request.status", "GET /api/bots/:id/requests/:requestId", "Check a guarded continuation request", { threadId: z.string().optional() }, { risk: "everyday" }),
++  action("request.interrupt", "POST /api/bots/:id/requests/:requestId/interrupt", "Stop a guarded continuation request", { threadId: z.string(), messageId: z.string(), expectedActiveLeafId: z.string().optional(), expectedTurnId: z.string().optional(), expectedExecutionId: z.string().optional() }, { risk: "everyday" }),
++  action("room.member-compact", "POST /api/groups/:id/members/:botId/compact", "Compact one member's context in a room", {}, { risk: "everyday" }),
++  action("attachment.upload", "POST /api/attachments", "Upload a picture to attach", { uploadId: z.string().optional(), base64: z.string() }, { risk: "everyday", query: ["uploadId"], body: "base64-field" }),
++  action("file.upload", "POST /api/files", "Upload a file to attach", { name: z.string(), uploadId: z.string().optional(), base64: z.string() }, { risk: "everyday", query: ["name", "uploadId"], body: "base64-field" }),
++  action("attachment.remove", "DELETE /api/attachments/:name", "Remove an uploaded attachment before sending", {}, { risk: "everyday" }),
++  action("attachment-storage", "GET /api/attachment-storage", "See stored attachments", {}, { risk: "everyday" }),
++  action("attachment-storage.clear", "POST /api/attachment-storage", "Clear stored attachments", {}, { risk: "approval" }),
++  action("thread.undo", "POST /api/threads/:id/undo", "Undo an applied change", { requestId: z.string() }, { risk: "borderline" }),
++  action("msg.react", "POST /api/threads/:id/messages/:messageId/reactions", "React to a message", { emoji: z.string(), on: z.boolean() }, { risk: "everyday" }),
++  action("thread.pin-message", "PATCH /api/bots/:id/tasks/:threadId", "Pin a message in a bot chat", { pinnedMessageId: z.string() }, { risk: "everyday" }),
++  action("room.pin-message", "PATCH /api/groups/:id", "Pin a message in a room", { pinnedMessageId: z.string() }, { risk: "everyday" }),
++  action("proactive.stop", "POST /api/proactive/stop", "Stop an automation's messages", { threadId: z.string(), messageId: z.string() }, { risk: "everyday" }),
++  action("watch-suggestion.answer", "POST /api/watch/suggestion", "Answer the keep-an-eye-on-my-day suggestion", { threadId: z.string(), messageId: z.string(), answer: z.enum(["on", "notNow"]) }, { risk: "borderline" }),
++  action("thread.create", "POST /api/bots/:id/tasks", "Start a new chat with a bot", { title: z.string().optional(), projectId: z.string().optional(), from: z.unknown().optional(), select: z.boolean().optional(), greet: z.boolean().optional() }, { risk: "everyday" }),
++  action("thread.create-with-cwd", "POST /api/bots/:id/tasks", "Start a new chat with a bot in a working folder", { cwd: z.string(), title: z.string().optional(), projectId: z.string().optional(), from: z.unknown().optional(), select: z.boolean().optional(), greet: z.boolean().optional() }, { risk: "approval" }),
++  action("thread.set-title", "PATCH /api/bots/:id/tasks/:threadId", "Rename a thread", { title: z.string() }, { risk: "everyday" }),
++  action("thread.regenerate-title", "POST /api/bots/:id/tasks/:threadId/title", "Regenerate a thread's title with AI", {}, { risk: "everyday" }),
++  action("thread.set-archived", "PATCH /api/bots/:id/tasks/:threadId", "Archive or unarchive a thread", { archivedAt: z.number().nullable() }, { risk: "everyday" }),
++  action("thread.set-pinned", "PATCH /api/bots/:id/tasks/:threadId", "Pin or unpin a thread", { pinned: z.boolean() }, { risk: "everyday" }),
++  action("thread.set-snoozed", "PATCH /api/bots/:id/tasks/:threadId", "Snooze a thread or wake it", { snoozedUntil: z.number().nullable() }, { risk: "everyday" }),
++  action("thread.set-link", "PATCH /api/bots/:id/tasks/:threadId", "Attach or remove a link on a thread", { link: z.string().nullable() }, { risk: "everyday" }),
++  action("thread.set-folder", "PATCH /api/bots/:id/tasks/:threadId", "Move a thread into or out of a folder", { projectId: z.string().nullable() }, { risk: "everyday" }),
++  action("thread.delete", "DELETE /api/bots/:id/tasks/:threadId", "Delete a thread", {}, { risk: "approval" }),
++  action("room.thread-delete-many", "POST /api/groups/:id/tasks/delete", "Delete several room threads", { threadIds: z.array(z.string()) }, { risk: "approval" }),
++  action("thread.set-model", "PATCH /api/bots/:id/tasks/:threadId", "Change a thread's model", { modelSelection: z.unknown(), nextTurn: z.boolean().optional(), updateBotDefault: z.boolean().optional(), requireAvailableModel: z.boolean().optional() }, { risk: "everyday" }),
++  action("thread.set-model-reset-approval", "PATCH /api/bots/:id/tasks/:threadId", "Change a thread's model and put its approval back to Ask", { modelSelection: z.unknown(), resetApprovalToAsk: z.literal(true), nextTurn: z.boolean().optional(), updateBotDefault: z.boolean().optional(), requireAvailableModel: z.boolean().optional() }, { risk: "approval" }),
++  action("thread.follow-model", "POST /api/bots/:id/threads/follow-model", "Put threads back on the bot's model", { threadIds: z.array(z.string()).optional() }, { risk: "everyday" }),
++  action("thread.set-fallback", "PATCH /api/bots/:id/tasks/:threadId", "Set a thread's backup models", { fallback: z.unknown() }, { risk: "everyday" }),
++  action("thread.set-surface", "PATCH /api/bots/:id/tasks/:threadId", "Change where a thread does computer work", { surface: z.enum(["cloud", "vm", "local", "browser"]).nullable() }, { risk: "borderline" }),
++  action("thread.set-approval-mode", "PATCH /api/bots/:id/tasks/:threadId", "Change a thread's approval level", { approvalMode: z.string(), autoApprove: z.unknown().optional(), acknowledgeLocalAuto: z.boolean().optional() }, { risk: "approval", personOnly: "Thread approval control" }),
++  action("thread.refresh-permissions", "PATCH /api/bots/:id/tasks/:threadId", "Refresh a thread's permissions to the bot's", { refreshPermissions: z.boolean() }, { risk: "approval", personOnly: "Thread row menu: Refresh permissions" }),
++  action("device-thread.start", "POST /api/bots/:id/device-threads", "Start a thread on another device", { device: z.string(), threadId: z.string().optional(), message: z.string() }, { risk: "approval", otherDevice: true }),
++  action("folder.create", "POST /api/bots/:id/projects", "Create a folder", { name: z.string(), emoji: z.string().optional() }, { risk: "everyday" }),
++  action("folder.update", "PATCH /api/bots/:id/projects/:projectId", "Rename a folder or change its emoji", { name: z.string().optional(), emoji: z.string().optional() }, { risk: "everyday" }),
++  action("folder.delete", "DELETE /api/bots/:id/projects/:projectId", "Delete a folder", {}, { risk: "borderline" }),
++  action("folder.reorder", "PATCH /api/bots/:id/projects/order", "Reorder folders", { projectIds: z.array(z.string()) }, { risk: "everyday" }),
++  action("room.create", "POST /api/groups", "Create a room", { memberIds: z.array(z.string()), name: z.string().optional(), section: z.string().optional(), defaultResponder: z.string().optional(), setup: z.unknown().optional() }, { risk: "everyday" }),
++  action("room.setup", "PATCH /api/groups/:id/setup", "Finish or skip room setup", { action: z.enum(["complete", "skip"]), bulletin: z.string().optional(), defaultResponder: z.string().optional() }, { risk: "everyday" }),
++  action("room.setup-with-cwd", "PATCH /api/groups/:id/setup", "Finish room setup with a working folder", { action: z.enum(["complete", "skip"]), cwd: z.string(), bulletin: z.string().optional(), defaultResponder: z.string().optional() }, { risk: "approval" }),
++  action("room.set-name", "PATCH /api/groups/:id", "Rename a room", { name: z.string() }, { risk: "everyday" }),
++  action("room.set-description", "PATCH /api/groups/:id", "Set a room's description", { description: z.string() }, { risk: "everyday" }),
++  action("room.set-bulletin", "PATCH /api/groups/:id", "Edit a room's bulletin", { bulletin: z.string() }, { risk: "everyday" }),
++  action("room.set-responder", "PATCH /api/groups/:id", "Change who answers in a room", { defaultResponder: z.string() }, { risk: "everyday" }),
++  action("room.set-members", "PATCH /api/groups/:id", "Change a room's members", { memberIds: z.array(z.string()) }, { risk: "everyday" }),
++  action("room.set-section", "PATCH /api/groups/:id", "Move a room to a sidebar section", { section: z.string().nullable() }, { risk: "everyday" }),
++  action("room.set-cwd", "PATCH /api/groups/:id", "Set a room's working folder", { cwd: z.string() }, { risk: "approval" }),
++  action("room.reset-audience", "PATCH /api/groups/:id", "Widen a room's audience again", { resetAudience: z.boolean() }, { risk: "approval" }),
++  action("room.mark-read", "POST /api/groups/:id/read", "Mark a room read", {}, { risk: "everyday" }),
++  action("room.mark-unread", "PATCH /api/groups/:id", "Mark a room unread", { unread: z.boolean() }, { risk: "everyday" }),
++  action("room.delete", "DELETE /api/groups/:id", "Delete a room", {}, { risk: "approval" }),
++  action("room.thread-create", "POST /api/groups/:id/tasks", "Start a new thread in a room", { title: z.string().optional() }, { risk: "everyday" }),
++  action("room.thread-open", "POST /api/groups/:id/tasks/:threadId", "Switch to another room thread", { messages: z.number().optional() }, { risk: "everyday", query: ["messages"] }),
++  action("room.thread-set-title", "PATCH /api/groups/:id/tasks/:threadId", "Rename a room thread", { title: z.string() }, { risk: "everyday" }),
++  action("room.thread-set-pinned", "PATCH /api/groups/:id/tasks/:threadId", "Pin a room thread", { pinned: z.boolean() }, { risk: "everyday" }),
++  action("room.thread-set-archived", "PATCH /api/groups/:id/tasks/:threadId", "Archive a room thread", { archivedAt: z.number().nullable() }, { risk: "everyday" }),
++  action("room.thread-delete", "DELETE /api/groups/:id/tasks/:threadId", "Delete a room thread", {}, { risk: "approval" }),
++  action("room.thread-set-turn-timeout", "PATCH /api/groups/:id/tasks/:threadId", "Set a room thread's turn time limit", { turnTimeoutMinutes: z.number() }, { risk: "everyday" }),
++  action("room.set-turn-timeout", "PATCH /api/groups/:id", "Set a bot-to-bot channel's turn time limit", { turnTimeoutMinutes: z.number() }, { risk: "everyday" }),
++  action("room.hold", "POST /api/groups/:id/holds", "Hold or release a room member", { botId: z.string(), held: z.boolean() }, { risk: "everyday" }),
++  action("decider.models", "GET /api/decider/models", "List models for the room routing helper", { provider: z.string().optional() }, { risk: "approval" }),
++  action("decider.test", "POST /api/decider/test", "Test the room routing helper", { provider: z.string().optional(), model: z.string().optional() }, { risk: "approval" }),
++  action("config.set-decider", "PATCH /api/config", "Set up the room routing helper", { decider: z.unknown() }, { risk: "approval" }),
++  action("section.create", "POST /api/sidebar-sections", "Create a sidebar section with bots", { name: z.string(), botIds: z.array(z.string()) }, { risk: "everyday" }),
++  action("section.rename", "PATCH /api/sidebar-sections", "Rename a sidebar section", { section: z.string(), name: z.string() }, { risk: "everyday", query: ["section"] }),
++  action("section.delete", "DELETE /api/sidebar-sections", "Delete a sidebar section", { section: z.string() }, { risk: "approval" }),
++  action("section.set-members", "PUT /api/sidebar-sections", "Change a section's bots in one go", { section: z.string(), addBotIds: z.array(z.string()).optional(), removeBotIds: z.array(z.string()).optional() }, { risk: "borderline", query: ["section"] }),
++  action("waits.list", "GET /api/waits", "See bots' waits", {}, { risk: "everyday" }),
++  action("waits.cancel", "POST /api/waits/:id/cancel", "Cancel a wait", {}, { risk: "everyday" }),
++  action("routine-run.cancel", "POST /api/routine-runs/:id/cancel", "Cancel one automation run", {}, { risk: "everyday" }),
++  action("notification.read", "POST /api/notifications/:id/read", "Mark a notification read", {}, { risk: "everyday" }),
++  action("notification.read-all", "POST /api/notifications/read-all", "Mark every notification read", {}, { risk: "everyday" }),
++];
+diff --git a/server/action-catalog/computers.ts b/server/action-catalog/computers.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b51346c3d10d0c7aaab140fe22f82b4d4712ddcd
+--- /dev/null
++++ b/server/action-catalog/computers.ts
+@@ -0,0 +1,77 @@
++import { z } from "zod";
++
++import { action, type Action } from "./action.ts";
++export const COMPUTERS: readonly Action[] = [
++  action("local-computer.bot-status", "GET /api/bots/:id/local-computer", "See a bot's private desktop", { threadId: z.string().optional() }, { risk: "everyday" }),
++  action("config.set-computer-name", "PATCH /api/config", "Name this computer", { computerName: z.string() }, { risk: "everyday" }),
++  action("local-computer.bot-screenshot", "POST /api/bots/:id/local-computer/screenshot", "Preview a bot's private desktop", { threadId: z.string().optional() }, { risk: "everyday", query: ["threadId"] }),
++  action("local-computer.screenshot", "POST /api/local-computer/screenshot", "Preview the shared private desktop", {}, { risk: "everyday" }),
++  action("local-computer.join", "POST /api/bots/:id/local-computer/join", "Control a bot's private desktop from a phone", { controlLeaseId: z.string() }, { risk: "approval", personOnly: "Phone app: the bot's desktop", query: ["controlLeaseId"] }),
++  action("local-computer.bot-run", "POST /api/bots/:id/local-computer/run", "Create a bot's private desktop", {}, { risk: "approval" }),
++  action("local-computer.bot-start", "POST /api/bots/:id/local-computer/start", "Start a bot's private desktop", {}, { risk: "everyday" }),
++  action("local-computer.start", "POST /api/local-computer/start", "Start the shared private desktop", {}, { risk: "everyday" }),
++  action("local-computer.bot-stop", "POST /api/bots/:id/local-computer/stop", "Stop a bot's private desktop", {}, { risk: "everyday" }),
++  action("local-computer.stop", "POST /api/local-computer/stop", "Stop the shared private desktop", {}, { risk: "everyday" }),
++  action("local-computer.bot-remove", "POST /api/bots/:id/local-computer/remove", "Delete a bot's private desktop", {}, { risk: "approval" }),
++  action("local-computer.remove", "POST /api/local-computer/remove", "Delete the shared private desktop", {}, { risk: "approval" }),
++  action("vps.list", "GET /api/computers/vps", "List the desktops on your VPS servers", {}, { risk: "everyday" }),
++  action("vps.restart", "POST /api/computers/vps/:name/restart", "Restart a VPS desktop", {}, { risk: "approval" }),
++  action("vps.remove", "POST /api/computers/vps/:name/remove", "Remove a VPS desktop and its leftovers", { confirmName: z.string(), alias: z.string().optional() }, { risk: "approval" }),
++  action("local-computer.status", "GET /api/local-computer", "See the shared private desktop and its setup", {}, { risk: "everyday" }),
++  action("local-computer.instances", "GET /api/local-computer/instances", "List per-bot private desktops", {}, { risk: "everyday" }),
++  action("local-computer.pull", "POST /api/local-computer/pull", "Prepare the Cua desktop image", {}, { risk: "approval" }),
++  action("local-computer.run", "POST /api/local-computer/run", "Create and start the shared private desktop", {}, { risk: "approval" }),
++  action("config.set-local-vm", "PATCH /api/config", "Set private desktop isolation and limits", { localVm: z.strictObject({ mode: z.enum(["shared", "per-bot", "pool"]).optional(), maxInstances: z.number().optional() }) }, { risk: "approval" }),
++  action("config.set-local-vm-idle", "PATCH /api/config", "Stop idle private desktops after some minutes", { localVm: z.strictObject({ idleTimeoutMinutes: z.number() }) }, { risk: "everyday" }),
++  action("config.set-vps", "PATCH /api/config", "Change VPS desktop preferences", { vps: z.unknown() }, { risk: "approval" }),
++  action("computer-host.add-ssh", "POST /api/computers", "Add an SSH computer", { kind: z.literal("ssh"), name: z.string(), address: z.string(), login: z.string(), secret: z.string() }, { risk: "approval", personOnly: "Settings → Computer → Add a computer" }),
++  action("computer-host.add-e2b", "POST /api/computers", "Add an E2B account", { kind: z.literal("e2b"), name: z.string(), secret: z.string() }, { risk: "approval", personOnly: "Settings → Computer → Add E2B" }),
++  action("computer-host.remove", "DELETE /api/computers/:computerId", "Remove an added computer", {}, { risk: "approval" }),
++  action("computer-host.list", "GET /api/computers", "See the added computers", {}, { risk: "everyday" }),
++  action("egress", "GET /api/computer/egress", "See whether traffic goes through this computer", {}, { risk: "everyday" }),
++  action("egress.set", "PUT /api/computer/egress", "Route bots' traffic through this computer", { enabled: z.boolean().optional(), blockedSitesEnabled: z.boolean().optional() }, { risk: "approval" }),
++  action("mac", "GET /api/mac", "See whether bots may use your Mac", {}, { risk: "everyday" }),
++  action("mac.set", "PUT /api/mac", "Let bots use your Mac", { enabled: z.boolean() }, { risk: "approval", otherDevice: true }),
++  action("team-computer.list", "GET /api/team-computers", "List team computers", {}, { risk: "everyday" }),
++  action("team-computer.create", "POST /api/team-computers", "Create a team computer", { requestId: z.string(), name: z.string(), acknowledgeCost: z.boolean() }, { risk: "approval" }),
++  action("team-computer.assign", "PATCH /api/team-computers/:id", "Assign a team computer to a team", { section: z.string().nullable(), acknowledgeSharedAccess: z.boolean().optional() }, { risk: "approval" }),
++  action("team-computer.provision", "POST /api/team-computers/:id/provision", "Set a team computer up again", { acknowledgeCost: z.boolean() }, { risk: "approval" }),
++  action("team-computer.sleep", "POST /api/team-computers/:id/sleep", "Put a team computer to sleep", {}, { risk: "approval" }),
++  action("team-computer.control", "GET /api/team-computers/:id/control", "Check who holds a team computer", {}, { risk: "everyday" }),
++  action("team-computer.control-set", "POST /api/team-computers/:id/control", "Take or release control of a team computer", { action: z.enum(["take", "release"]), controlLeaseId: z.string().optional() }, { risk: "approval", personOnly: "Team computer screen" }),
++  action("team-computer.join", "POST /api/team-computers/:id/join", "Open a team computer's screen", {}, { risk: "approval", personOnly: "Team computer screen" }),
++  action("computer.frames", "GET /api/computers/frames", "See computers with live thumbnails", { have: z.string().optional() }, { risk: "everyday" }),
++  action("computer.usage", "GET /api/computers/usage", "Count cloud and team computers", {}, { risk: "everyday" }),
++  action("config.set-browser-feature", "PATCH /api/config", "Turn the built-in browser on or off for everyone", { features: z.strictObject({ browser: z.boolean() }) }, { risk: "approval" }),
++  action("config.set-browser-egress", "PATCH /api/config", "Let bots' browsers open sites on this server and the local network", { browserEngine: z.strictObject({ egress: z.strictObject({ localNetwork: z.boolean() }) }) }, { risk: "approval" }),
++  action("browser-engine.install", "POST /api/browser-engine/install", "Install the browser engine", {}, { risk: "borderline" }),
++  action("config.set-browser-engine", "PATCH /api/config", "Change browser engine settings", { browserEngine: z.strictObject({ engine: z.string().optional(), idleTimeoutMinutes: z.number().optional(), attachCdpUrl: z.string().optional() }) }, { risk: "approval" }),
++  action("browser.live", "GET /api/bots/:id/browser/live", "Watch a bot's live browser", { threadId: z.string().optional() }, { risk: "approval", personOnly: "Browser panel" }),
++  action("browser.stream", "GET /api/bots/:id/browser/stream", "Open a bot's browser stream", {}, { risk: "approval", personOnly: "Browser panel" }),
++  action("browser.action", "POST /api/bots/:id/browser/action", "Take or hand back a bot's browser, or steer it", { viewerId: z.string(), type: z.string(), url: z.string().optional() }, { risk: "approval", personOnly: "Browser bar: Take control" }),
++  action("browser.upload", "POST /api/bots/:id/browser/upload", "Give files to a page's file picker", { chooser: z.string(), base64: z.string() }, { risk: "everyday", query: ["chooser"], body: "base64-field" }),
++  action("browser.download", "GET /api/bots/:id/browser/download/:downloadId", "Save a file the page downloaded", {}, { risk: "everyday" }),
++  action("browser.close", "POST /api/bots/:id/browser/close", "Close a bot's browser", { threadId: z.string().optional() }, { risk: "everyday", query: ["threadId"] }),
++  action("browser.recent", "GET /api/bots/:id/browser/recent", "See what a closed browser had open", {}, { risk: "everyday" }),
++  action("browser.recent-picture", "GET /api/bots/:id/browser/recent/:index", "See a picture of a closed browser tab", {}, { risk: "everyday" }),
++  action("config.set-browser-profiles", "PATCH /api/config", "Create, rename, delete or change browser profiles", { browserProfiles: z.unknown(), expectedBrowserProfiles: z.unknown() }, { risk: "borderline" }),
++  action("browser-sites", "GET /api/browser-sites", "See which sites a browser is signed in to", { profile: z.string().optional(), bot: z.string().optional(), threadId: z.string().optional() }, { risk: "everyday" }),
++  action("browser-sites.sign-out", "POST /api/browser-sites/sign-out", "Sign a browser out of one site or all", { profile: z.string().optional(), bot: z.string().optional(), site: z.string().optional(), threadId: z.string().optional() }, { risk: "approval" }),
++  action("evidence.list", "GET /api/threads/:id/evidence", "List recorded browser steps", { generation: z.unknown().optional(), after: z.unknown().optional(), limit: z.number().optional() }, { risk: "everyday" }),
++  action("evidence.step", "GET /api/threads/:id/evidence/:generation/:step", "See one recorded browser step", {}, { risk: "everyday" }),
++  action("evidence.archive", "GET /api/threads/:id/evidence.tar", "Download the browser steps archive", {}, { risk: "everyday" }),
++  action("web-panel.framing", "GET /api/web-panels/framing", "Check whether a page can show in a web panel", { url: z.string(), origin: z.string().optional() }, { risk: "everyday" }),
++  action("device.list", "GET /api/devices", "See your devices", {}, { risk: "everyday" }),
++  action("device.bot-devices", "GET /api/bots/:id/devices", "See the devices a bot can start work on", {}, { risk: "everyday" }),
++  action("phone.list", "GET /api/phones", "See paired phones and their apps", {}, { risk: "everyday" }),
++  action("phone.remove", "DELETE /api/phones/:key", "Remove a phone", {}, { risk: "approval" }),
++  action("mobile.pairing", "POST /api/mobile/pairing", "Pair a phone with this computer", {}, { risk: "approval" }),
++  action("mobile.devices", "GET /api/mobile/devices", "See paired mobile devices", {}, { risk: "everyday" }),
++  action("mobile.unpair", "DELETE /api/mobile/devices/:id", "Unpair a phone", {}, { risk: "approval" }),
++  action("pairing.create", "POST /api/auth/pairing", "Create a pairing code", { scopes: z.unknown().optional(), label: z.string().optional() }, { risk: "approval" }),
++  action("pairing.list", "GET /api/auth/pairing", "List open pairing codes", {}, { risk: "everyday" }),
++  action("pairing.cancel", "DELETE /api/auth/pairing/:id", "Cancel a pairing code", {}, { risk: "borderline" }),
++  action("team-phone.pair", "POST /api/team/phone-pairing", "Open the team on your phone", {}, { risk: "approval" }),
++  action("team-phone.list", "GET /api/team/phones", "See phones opened as team members", {}, { risk: "everyday" }),
++  action("team-phone.remove", "DELETE /api/team/phones/:id", "Sign a team phone out", {}, { risk: "approval" }),
++];
+diff --git a/server/action-catalog/devices.ts b/server/action-catalog/devices.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a87b8210a021abb57dd91d9f476c927019b01a85
+--- /dev/null
++++ b/server/action-catalog/devices.ts
+@@ -0,0 +1,61 @@
++import { z } from "zod";
++
++import { ADVANCED_FEATURE_KEYS } from "../../shared/advanced-features.ts";
++import { action, type Action } from "./action.ts";
++
++const EVERYDAY_FEATURES = z.strictObject({
++  quickUpdates: z.boolean().optional(),
++  suggestions: z.boolean().optional(),
++  suggestionsPerDay: z.number().optional(),
++  advancedMode: z.boolean().optional(),
++  acpPlanLines: z.boolean().optional(),
++  ...Object.fromEntries(ADVANCED_FEATURE_KEYS.map((key) => [key, z.boolean().optional()])),
++});
++
++export const DEVICES: readonly Action[] = [
++  action("device.set-name", "PATCH /api/devices/:id", "Rename a device", { name: z.string() }, { risk: "borderline", otherDevice: true }),
++  action("device.set-always-on", "PATCH /api/devices/:id", "Mark a device always on", { alwaysOn: z.boolean() }, { risk: "approval", otherDevice: true }),
++  action("home.set", "PUT /api/home", "Choose which device is Home", { home: z.string() }, { risk: "approval", otherDevice: true }),
++  action("home.get", "GET /api/home", "See whether Home can be reached", {}, { risk: "everyday" }),
++  action("device-move.status", "GET /api/device-moves/:botId", "See a bot's move to another device", {}, { risk: "everyday" }),
++  action("bot.create-on-device", "POST /api/bots", "Create a bot on another device", { onDevice: z.string(), name: z.string(), title: z.string().optional(), description: z.string().optional(), soul: z.string().optional(), color: z.string().optional(), section: z.string().optional(), modelSelection: z.unknown().optional() }, { risk: "approval", otherDevice: true, query: ["onDevice"] }),
++  action("session.list", "GET /api/auth/sessions", "See signed-in devices", {}, { risk: "everyday" }),
++  action("session.revoke", "DELETE /api/auth/sessions/:id", "Sign a device out", {}, { risk: "approval" }),
++  action("move-freeze.status", "GET /api/move/freeze", "See who is still busy before a move", {}, { risk: "everyday" }),
++  action("move-freeze.lift", "DELETE /api/move/freeze", "Lift a move freeze", { automations: z.literal("off").optional() }, { risk: "approval" }),
++  action("cloud-send.preview", "GET /api/cloud-send", "See what would move to My Cloud", { item: z.string().optional(), bot: z.string().optional(), move: z.string().optional() }, { risk: "everyday" }),
++  action("cloud-send.manifest", "GET /api/cloud-send/manifest", "See the manifest of a move to My Cloud", {}, { risk: "everyday" }),
++  action("places.elsewhere", "GET /api/places/elsewhere", "See the bots this place knows about elsewhere", {}, { risk: "everyday" }),
++  action("places.set-elsewhere", "PUT /api/places/elsewhere", "Tell this place about bots in other places", { places: z.unknown() }, { risk: "everyday" }),
++  action("sync.stop-folder", "DELETE /api/sync/folders/:id", "Stop sharing a folder with My Cloud", { keepCloudCopy: z.enum(["0", "1"]).optional() }, { risk: "approval", query: ["keepCloudCopy"] }),
++  action("sync.summary", "GET /api/sync", "See the files shared with My Cloud", {}, { risk: "everyday" }),
++  action("sync.files", "GET /api/sync/folders/:id/files", "List a shared folder's files", {}, { risk: "everyday" }),
++  action("sync.file", "GET /api/sync/folders/:id/file", "Download a shared file", { path: z.string() }, { risk: "everyday" }),
++  action("sync.trash", "GET /api/sync/trash", "List the Cloud trash", {}, { risk: "everyday" }),
++  action("sync.trash-restore", "POST /api/sync/trash/restore", "Restore a file from the Cloud trash", { entryId: z.string() }, { risk: "everyday" }),
++  action("updates.check", "GET /api/updates/check", "Check for server updates", {}, { risk: "everyday" }),
++  action("updates.apply", "POST /api/updates/apply", "Install a server update now", {}, { risk: "approval" }),
++  action("updates.set-automatic", "POST /api/updates/automatic", "Turn automatic server updates on or off", { enabled: z.boolean() }, { risk: "approval" }),
++  action("updates.progress", "GET /api/updates/compose", "Watch a server update's progress", {}, { risk: "everyday" }),
++  action("updates.changelog", "GET /api/updates/changelog", "Read what's new", {}, { risk: "everyday" }),
++  action("updates.digest", "GET /api/updates/digest", "See the updated line", {}, { risk: "everyday" }),
++  action("updates.digest-seen", "POST /api/updates/digest/seen", "Dismiss the updated line", {}, { risk: "everyday" }),
++  action("feedback.send", "POST /api/feedback", "Send feedback to the dusk team", { text: z.string(), pictures: z.unknown().optional() }, { risk: "borderline" }),
++  action("config.set-profile", "PATCH /api/config", "Edit my profile", { profile: z.unknown() }, { risk: "everyday" }),
++  action("ui.set", "PUT /api/settings-sync/ui", "Change a synced screen preference", { values: z.unknown() }, { risk: "everyday" }),
++  action("config.set-talking-style", "PATCH /api/config", "Change the talking style", { talkingStyle: z.string() }, { risk: "everyday" }),
++  action("config.set-language", "PATCH /api/config", "Set the language the server writes in", { language: z.string() }, { risk: "everyday" }),
++  action("config.set-features", "PATCH /api/config", "Change quick updates, suggestions and advanced mode", { features: EVERYDAY_FEATURES }, { risk: "everyday" }),
++  action("usage-signals.set", "PUT /api/dashboard/usage-signals", "Turn usage signals and session notes on or off", { enabled: z.boolean().optional(), notes: z.boolean().optional() }, { risk: "approval" }),
++  action("usage-shared", "GET /api/dashboard/usage-shared", "See what has been shared", {}, { risk: "everyday" }),
++  action("usage-shared.delete", "DELETE /api/dashboard/usage-shared", "Delete what has been shared", {}, { risk: "approval" }),
++  action("setup-import.scan", "GET /api/setup-import", "Look for things to bring in from other apps", {}, { risk: "everyday" }),
++  action("setup-import.bots", "GET /api/setup-import/bots", "Look for bots to bring in", {}, { risk: "everyday" }),
++  action("setup-import.grok", "GET /api/setup-import/grok", "Look for a Grok export to bring in", { downloads: z.string().optional() }, { risk: "everyday" }),
++  action("setup-import.apply", "POST /api/setup-import", "Bring in skills, tools, instructions or memory", { skills: z.unknown().optional(), tools: z.unknown().optional(), instructions: z.unknown().optional(), memory: z.unknown().optional(), memoryBot: z.string().optional(), sources: z.unknown().optional() }, { risk: "approval" }),
++  action("setup-import.channels", "POST /api/setup-import/channels", "Reconnect a moved bot to its Telegram or Discord", { ref: z.string(), botId: z.string() }, { risk: "approval" }),
++  action("setup-import.notes", "GET /api/setup-import/notes", "Pick up notes another AI saved", { since: z.string().optional() }, { risk: "everyday" }),
++  action("time-zone", "GET /api/time-zone", "See the server's time zone", {}, { risk: "everyday" }),
++  action("time-zone.set", "PUT /api/time-zone", "Set the server's time zone", { timeZone: z.string() }, { risk: "everyday" }),
++  action("cloud.wake", "POST /api/cloud/wake", "Wake a sleeping Cloud", {}, { risk: "everyday" }),
++];
+diff --git a/server/action-catalog/index.ts b/server/action-catalog/index.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c101e1ba40b48839563137b91f8390806ef262f1
+--- /dev/null
++++ b/server/action-catalog/index.ts
+@@ -0,0 +1,172 @@
++import type { Action } from "./action.ts";
++import { BOTS } from "./bots.ts";
++import { CHATS } from "./chats.ts";
++import { COMPUTERS } from "./computers.ts";
++import { DEVICES } from "./devices.ts";
++import { KEYS } from "./keys.ts";
++import { MCP } from "./mcp.ts";
++import { PEOPLE } from "./people.ts";
++
++export type { Action, Method, Risk } from "./action.ts";
++export { BORDERLINE } from "./borderline.ts";
++
++export const ACTION_CATALOG: readonly Action[] = [...BOTS, ...CHATS, ...COMPUTERS, ...DEVICES, ...KEYS, ...MCP, ...PEOPLE];
++
++const BY_ID = new Map(ACTION_CATALOG.map((action) => [action.id, action]));
++
++export function findAction(id: string): Action | undefined {
++  return BY_ID.get(id);
++}
++
++export const ACTIONS_WITHOUT_ENTRY: readonly { reason: string; actions: readonly string[] }[] = [
++  {
++    reason: "Kept by the page itself; the server never sees it",
++    actions: [
++      "Reorder sidebar sections", "Live viewer controls (pop out, full screen, zoom, reconnect)", "Reload after a server update",
++      "Open About", "Show keyboard shortcuts", "Open the help center", "See feedback I've sent", "Sidebar bot order (recent or custom)",
++      "Show the feedback button", "Show usage as used or left", "Copy someone's invite link", "Voice input settings",
++    ],
++  },
++  {
++    reason: "Set inside the desktop app, with no server route yet",
++    actions: [
++      "Linux local control", "Add your own server", "Let my cloud bots use this Mac", "Reach the linked server over SSH",
++      "Connect this app to another computer", "Switch workspace", "Remove a workspace", "Add a workspace", "Forget a linked server",
++      "Back up a linked server", "Restore a linked server's backup", "Answer files deleted on the Cloud", "Locate or open a shared folder",
++      "Send bots' outputs to this computer", "Download a desktop app update", "Restart the desktop app to update",
++      "Move the app to Applications", "Export diagnostics or open the logs folder", "Export the usage log for support",
++      "Add, switch or sign out of an account", "Island on or off", "Island size", "Bot dock on or off", "Island and dock display",
++      "Hold-to-talk on or off", "Hold-to-talk key", "Talk shortcut", "Open at login", "App menu entry", "Keep the Mac awake before routines",
++      "Keep the Mac awake while plugged in", "Cancel a pending Cloud purchase or sign-in", "Open the account dashboard",
++      "Sign in to or out of the dusk cloud account", "Set the workspace colour", "Move this computer's bots to My Cloud",
++      "Move a server's bots to My Cloud", "Bring bots back home", "Share a folder with My Cloud",
++    ],
++  },
++  {
++    reason: "Paid in the browser on a real click; there is no server route to call",
++    actions: [
++      "Add a cloud desktop", "Get dusk cloud", "Get more space", "Buy dusk cloud", "Upgrade the plan", "Manage plan or billing",
++      "Get more pages",
++    ],
++  },
++  {
++    reason: "Needs the person at their own device: an OS permission, the microphone, or typing into a live screen",
++    actions: [
++      "Allow dusk bot to control this Mac's screen", "Start a live voice call", "Device notifications when work finishes",
++      "Allow device notifications and pick the sound", "Type text or a code into the live browser", "Sign in to a site in the bot's browser",
++    ],
++  },
++  {
++    reason: "Done by a bot tool through its own route; dusk bot calls the tool",
++    actions: [
++      "Move bots onto a newly connected key", "Sign in to a site with a saved login", "Ask the person for a secret",
++      "Ask the person to sign in", "Have the bot buy something", "Show shopping results", "Send a teammate a message",
++      "Tell bots what to ping you about", "Make an artifact", "Change an artifact", "Export an artifact", "Publish a page from a file",
++      "Export a document",
++    ],
++  },
++  {
++    reason: "The app does it by itself",
++    actions: [
++      "Lend this computer's connection to My Cloud", "Delete the frozen copy after a move", "Report that the person is active",
++      "Tell a Cloud its window is focused",
++    ],
++  },
++  { reason: "Carries sign-in tokens, which never go through a bot", actions: ["Carry this computer's AI sign-ins to dusk cloud"] },
++  { reason: "Not one Action: every bot and thread route already reaches the Device the bot lives on", actions: ["Use a bot on another device"] },
++  { reason: "Driven by an app's frame inside the chat", actions: ["Use an MCP App inside a chat"] },
++  { reason: "Happens on an outside website", actions: ["Invite someone to a Team Cloud", "Share an artifact"] },
++  { reason: "No route lists them yet", actions: ["List every published page"] },
++];
++
++export const NOT_ACTIONS: readonly ({ route: string; reason: string } | { prefix: string; reason: string })[] = [
++  { prefix: "/api/internal/", reason: "a bot tool's own route" },
++  { prefix: "/api/testing/", reason: "exists only in tests" },
++  { prefix: "/api/cloud/", reason: "the Admin's signed calls to a Cloud" },
++  { prefix: "/api/cloud-send/", reason: "the desktop app moving a computer to My Cloud" },
++  { route: "/api/cloud-move", reason: "the desktop app moving a computer to My Cloud" },
++  { prefix: "/api/cloud-move/", reason: "the desktop app moving a computer to My Cloud" },
++  { route: "/api/move/forget", reason: "the desktop app cleaning up after a move" },
++  { route: "/api/team-move-in", reason: "a bot arriving on a Team Cloud" },
++  { prefix: "/api/team-move-in/", reason: "a bot arriving on a Team Cloud" },
++  { prefix: "/api/sync/", reason: "the desktop app syncing shared folders" },
++  { route: "/api/settings-sync", reason: "the desktop app carrying settings between places" },
++  { prefix: "/api/settings-sync/", reason: "the desktop app carrying settings between places" },
++  { route: "/api/connector-sync", reason: "sign-ins lent between Devices" },
++  { prefix: "/api/connector-sync/", reason: "sign-ins lent between Devices" },
++  { route: "/api/phones/self", reason: "the phone app's own jobs" },
++  { prefix: "/api/phones/self/", reason: "the phone app's own jobs" },
++  { route: "/api/mac/self", reason: "the Mac app's own jobs" },
++  { prefix: "/api/mac/self/", reason: "the Mac app's own jobs" },
++  { prefix: "/api/mobile/", reason: "the companion app's plumbing" },
++  { route: "/api/live/device-revoked", reason: "the companion app's plumbing" },
++  { route: "/api/computer/egress/agent", reason: "the link agent" },
++  { route: "/api/computer/egress/link", reason: "the desktop app lending its connection" },
++  { route: "/api/computer/screen-transport", reason: "a live screen's stream" },
++  { prefix: "/api/desktop-viewer/", reason: "a live desktop's stream, opened after computer.join" },
++  { route: "/api/events", reason: "the app's event stream" },
++  { route: "/api/threads/([\\w-]+)/events", reason: "the app's event stream" },
++  { route: "/api/threads/([\\w-]+)/messages/([\\w-]+)/app", reason: "an MCP App's frame inside the chat" },
++  { route: "/api/threads/[\\w-]+/messages/[\\w-]+/app", reason: "an MCP App's frame inside the chat" },
++  { prefix: "/api/bots/([\\w-]+)/apps/", reason: "an MCP App's frame inside the chat" },
++  { prefix: "/api/bots/[\\w-]+/apps/", reason: "an MCP App's frame inside the chat" },
++  { route: "/api/bots/([\\w-]+)/intro", reason: "posted by the app after a bot is made" },
++  { route: "/api/bots/([\\w-]+)/import-note", reason: "posted by the app after an import" },
++  { route: "/api/bots/[\\w-]+/import-note", reason: "posted by the app after an import" },
++  { route: "/api/bots/([\\w-]+)/helper-followup", reason: "posted by the app after a key is added" },
++  { route: "/api/bots/[\\w-]+/helper-followup", reason: "posted by the app after a key is added" },
++  { route: "/api/bots/[\\w-]+/messages/guarded", reason: "for outside interfaces such as the Slack worker" },
++  { route: "/api/boot", reason: "app start" },
++  { route: "/api/health", reason: "health check" },
++  { route: "/api/version", reason: "app start" },
++  { route: "/api/seal-key", reason: "the key a client seals secrets to" },
++  { prefix: "/api/auth/", reason: "signing in a browser or app" },
++  { route: "/api/pair", reason: "redeeming a pairing code on the new device" },
++  { route: "/api/session", reason: "the desktop app's own sign-in" },
++  { route: "/api/presence/active", reason: "sent by the app as the person uses it" },
++  { route: "/api/link-preview", reason: "fetched when a link is shown" },
++  { route: "/api/link-preview(?:/image/[a-f0-9]{32})?", reason: "fetched when a link is shown" },
++  { route: "/api/site-icon", reason: "fetched when a site is shown" },
++  { route: "/api/stop-line", reason: "a check the app runs before an @everyone send" },
++  { route: "/api/voice/clean", reason: "runs while the person dictates" },
++  { route: "/api/tts/transcribe", reason: "runs while the person dictates" },
++  { route: "/api/voice/local/transcribe", reason: "runs while the person dictates" },
++  { route: "/api/live/session", reason: "needs the device's microphone" },
++  { route: "/api/updates/busy", reason: "the server's own updater" },
++  { route: "/api/updates/compose/host", reason: "the server's own updater" },
++  { route: "/api/webhooks/public-origin", reason: "set by the desktop app" },
++  { route: "/api/dashboard/experience", reason: "sent by the app on its own" },
++  { route: "/api/dashboard/usage-notes", reason: "sent by the app on its own" },
++  { route: "/api/team-map", reason: "no screen calls it" },
++  { route: "/api/app-tokens/callback", reason: "an OAuth callback" },
++  { route: "/api/app-tokens", reason: "a prefix check; its routes are entries" },
++  { prefix: "/api/logins/1password/", reason: "a prefix check; its routes are entries" },
++  { prefix: "/api/team/my-connections/", reason: "a prefix check; its routes are entries" },
++  { route: "/api/slack", reason: "a prefix check; its routes are entries" },
++  { prefix: "/api/page-files/", reason: "serves a published page's files" },
++  { route: "/api/threads/<id>", reason: "text in a message, not a route" },
++  { prefix: "/api/v1/", reason: "a model provider's API, called by the server" },
++  { route: "/api/bug-reports", reason: "the dusk team's endpoint, called by the server" },
++  { route: "/api/bug-reports/status", reason: "the dusk team's endpoint, called by the server" },
++  { prefix: "/api/opencode/", reason: "a dweb server's API, called by the server" },
++  { route: "/api/repo/status", reason: "a dweb server's API, called by the server" },
++  { route: "/api/command", reason: "a relay's API, called by the server" },
++  { route: "/api/routines", reason: "automations: not in the action maps yet" },
++  { prefix: "/api/routines/", reason: "automations: not in the action maps yet" },
++  { prefix: "/api/routine-runs/", reason: "automations: not in the action maps yet" },
++  { route: "/api/app-triggers", reason: "automations: not in the action maps yet" },
++  { prefix: "/api/app-triggers/", reason: "automations: not in the action maps yet" },
++  { route: "/api/admin-activity", reason: "activity logs: not in the action maps yet" },
++  { route: "/api/admin-activity.csv", reason: "activity logs: not in the action maps yet" },
++  { route: "/api/decisions", reason: "activity logs: not in the action maps yet" },
++  { route: "/api/decisions.csv", reason: "activity logs: not in the action maps yet" },
++  { route: "/api/bots/([\\w-]+)/activity", reason: "activity logs: not in the action maps yet" },
++  { route: "/api/bots/([\\w-]+)/data(?:/(.+))?", reason: "a bot's data store: not in the action maps yet" },
++  { route: "/api/workspace-backup", reason: "workspace backups: not in the action maps yet" },
++  { prefix: "/api/workspace-backup/", reason: "workspace backups: not in the action maps yet" },
++  { route: "/api/storage", reason: "storage cleanup: not in the action maps yet" },
++  { route: "/api/storage/clean", reason: "storage cleanup: not in the action maps yet" },
++  { route: "/api/settings/custom-domain", reason: "custom domain: not in the action maps yet" },
++  { route: "/api/start-fresh", reason: "start fresh: not in the action maps yet" },
++  { route: "/api/instances/([\\w.-]+)/leftover-files(/remove)?", reason: "engine leftovers: not in the action maps yet" },
++];
+diff --git a/server/action-catalog/keys.ts b/server/action-catalog/keys.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..906e05310a6abacc07aeb8b11f6f8c5ff11c7d4a
+--- /dev/null
++++ b/server/action-catalog/keys.ts
+@@ -0,0 +1,87 @@
++import { z } from "zod";
++
++import { REMOVED_KEYS, SECRET_KEYS, action, type Action } from "./action.ts";
++export const KEYS: readonly Action[] = [
++  action("engine.list", "GET /api/instances", "See connected engines, their state and models", { fresh: z.string().optional() }, { risk: "everyday" }),
++  action("engine.sign-in-start", "POST /api/instances/:id/auth/start", "Start signing in to an engine", { browser: z.boolean().optional() }, { risk: "approval" }),
++  action("engine.sign-in-status", "GET /api/instances/:id/auth/status", "Check an engine sign-in", { flowId: z.string() }, { risk: "approval" }),
++  action("engine.sign-in-complete", "POST /api/instances/:id/auth/complete", "Finish an engine sign-in with the pasted code", { flowId: z.string(), code: z.string().optional(), callbackUrl: z.string().optional() }, { risk: "approval", personOnly: "Settings → Model providers → Sign in" }),
++  action("engine.sign-in-cancel", "POST /api/instances/:id/auth/cancel", "Cancel an engine sign-in", { flowId: z.string().optional(), why: z.string().optional(), pending: z.boolean().optional() }, { risk: "everyday" }),
++  action("engine.sign-out", "POST /api/instances/:id/auth/sign-out", "Sign out of an engine", {}, { risk: "approval" }),
++  action("engine.add-chatgpt", "POST /api/instances/chatgpt-accounts", "Add another ChatGPT account", { displayName: z.string() }, { risk: "approval" }),
++  action("engine.add-claude", "POST /api/instances/claude-accounts", "Add another Claude account", { displayName: z.string(), configDir: z.string().optional() }, { risk: "approval" }),
++  action("engine.add-antigravity", "POST /api/instances/antigravity-accounts", "Add another Antigravity account", { displayName: z.string(), sourceInstanceId: z.string() }, { risk: "approval" }),
++  action("engine.rename", "PATCH /api/instances/:id", "Rename an engine account", { displayName: z.string() }, { risk: "everyday" }),
++  action("engine.set-config-dir", "PATCH /api/instances/:id", "Change a Claude account's config folder", { configDir: z.string() }, { risk: "approval" }),
++  action("engine.remove", "DELETE /api/instances/:id", "Remove an added engine account", {}, { risk: "approval" }),
++  action("engine.hide", "PATCH /api/instances/:id", "Disconnect (hide) a provider", { hidden: z.literal(true) }, { risk: "approval" }),
++  action("engine.hidden", "GET /api/instances/hidden", "See hidden providers", {}, { risk: "everyday" }),
++  action("engine.unhide", "PATCH /api/instances/:id", "Reconnect a hidden provider or use a found AI", { hidden: z.literal(false).optional(), chosen: z.literal(true).optional() }, { risk: "everyday" }),
++  action("engine.install", "POST /api/instances/:id/install", "Install an engine's runtime", {}, { risk: "approval" }),
++  action("engine.install-progress", "GET /api/instances/:id/install", "Watch an engine install", {}, { risk: "everyday" }),
++  action("engine.check", "POST /api/instances/:id/check", "Check an engine answers", {}, { risk: "everyday" }),
++  action("engine.refresh-models", "POST /api/instances/:id/refresh-models", "Refresh an engine's model list", {}, { risk: "everyday" }),
++  action("engine.claude-update", "POST /api/instances/:id/claude-update", "Update Claude Code", {}, { risk: "approval" }),
++  action("cli.candidates", "GET /api/cli-candidates", "Find CLI binaries for an engine", { name: z.string() }, { risk: "everyday" }),
++  action("cli.test", "POST /api/cli-test", "Test a CLI binary", { path: z.string() }, { risk: "approval" }),
++  action("engine.set-cli", "PATCH /api/instances/:id", "Choose which CLI binary an engine runs", { cli: z.string() }, { risk: "approval" }),
++  action("engine.set-tools", "PATCH /api/instances/:id", "Turn tools on or off for an API engine", { tools: z.unknown() }, { risk: "approval" }),
++  action("engine.set-reply-wait", "PATCH /api/instances/:id", "Set the reply wait for an OpenAI-compatible server", { replyWaitMinutes: z.number() }, { risk: "everyday" }),
++  action("engine.set-icon", "PATCH /api/instances/:id/icon", "Set a provider's icon", { icon: z.unknown() }, { risk: "everyday" }),
++  action("provider.list", "GET /api/model-providers", "Browse model providers", {}, { risk: "everyday" }),
++  action("provider.search", "GET /api/model-providers/search", "Search every model", { q: z.string() }, { risk: "everyday" }),
++  action("provider.models", "POST /api/model-providers/models", "List a provider's models before connecting", { provider: z.string(), fields: z.unknown().optional() }, { risk: "everyday" }),
++  action("provider.connect-key", "POST /api/model-providers/connect", "Connect a provider with an API key", { provider: z.string(), key: z.string(), fields: z.unknown().optional(), models: z.unknown().optional(), displayName: z.string().optional() }, { risk: "approval", personOnly: "Settings → Models → Connect" }),
++  action("provider.connect", "POST /api/model-providers/connect", "Connect a local or keyless provider", { provider: z.string(), fields: z.unknown().optional(), models: z.unknown().optional(), displayName: z.string().optional() }, { risk: "everyday" }),
++  action("engine.add-openai-compat", "POST /api/instances/openai-compat", "Add an OpenAI-compatible server", { displayName: z.string(), url: z.string(), key: z.string(), models: z.unknown().optional() }, { risk: "approval", personOnly: "Settings → Models → OpenAI-compatible servers" }),
++  action("config.set-new-bot-defaults", "PATCH /api/config", "Set the default model for new bots", { defaultModelSelection: z.unknown().optional(), newBotDefaults: z.unknown().optional() }, { risk: "everyday" }),
++  action("config.set-automatic-recovery", "PATCH /api/config", "Set the automatic recovery backup engine", { automaticRecovery: z.unknown() }, { risk: "everyday" }),
++  action("config.get", "GET /api/config", "See settings and which keys are set", {}, { risk: "everyday" }),
++  action("config.set-key", "PATCH /api/config", "Save or replace a key", SECRET_KEYS, { risk: "approval", personOnly: "Settings → Models → API keys" }),
++  action("config.remove-key", "PATCH /api/config", "Remove a key", REMOVED_KEYS, { risk: "approval" }),
++  action("key.test", "POST /api/keys/test", "Test a saved key", { provider: z.string(), url: z.string().optional(), model: z.string().optional() }, { risk: "everyday" }),
++  action("config.set-anthropic-every-claude-bot", "PATCH /api/config", "Use the Anthropic key for every Claude bot", { anthropic: z.strictObject({ everyClaudeBot: z.boolean() }) }, { risk: "approval" }),
++  action("login.list", "GET /api/logins", "See saved logins and 1Password status", {}, { risk: "everyday" }),
++  action("login.add", "POST /api/logins", "Add a login", { site: z.string(), username: z.string(), password: z.string(), totp: z.string().optional(), bots: z.unknown().optional(), exactHost: z.boolean().optional() }, { risk: "approval", personOnly: "Settings → Vault → New → Login" }),
++  action("login.update", "PATCH /api/logins/:id", "Change a login", { username: z.string().optional(), password: z.string().optional(), totp: z.string().optional(), exactHost: z.boolean().optional() }, { risk: "approval", personOnly: "Settings → Vault → the login" }),
++  action("login.set-bots", "PATCH /api/logins/:id", "Change which bots may use a login", { bots: z.unknown() }, { risk: "approval" }),
++  action("login.delete", "DELETE /api/logins/:id", "Delete a login", {}, { risk: "approval" }),
++  action("onepassword.connect", "POST /api/logins/1password", "Connect 1Password", { token: z.string() }, { risk: "approval", personOnly: "Settings → Vault → New → 1Password" }),
++  action("onepassword.refresh", "POST /api/logins/1password/refresh", "Re-read 1Password vaults", {}, { risk: "everyday" }),
++  action("onepassword.disconnect", "DELETE /api/logins/1password", "Disconnect 1Password", {}, { risk: "approval" }),
++  action("onepassword.set-vault-bots", "PATCH /api/logins/1password/vaults/:vaultId", "Choose which bots may use a 1Password vault", { bots: z.unknown() }, { risk: "approval" }),
++  action("secret.list", "GET /api/saved-secrets", "See saved secrets", {}, { risk: "everyday" }),
++  action("secret.remove", "DELETE /api/saved-secrets/:id", "Remove a saved secret", {}, { risk: "approval" }),
++  action("secret-card.save", "POST /api/bots/:id/secret-cards/:messageId/save", "Type a secret into a secret card", { threadId: z.string(), value: z.string().optional(), sealed: z.unknown().optional(), remember: z.boolean().optional(), username: z.string().optional(), prepare: z.boolean().optional() }, { risk: "approval", personOnly: "Secret card in the chat" }),
++  action("vault-copy.export", "POST /api/vault-copy/export", "Copy Vault items to another computer", { source: z.unknown() }, { risk: "approval", personOnly: "Settings → Vault → Copy" }),
++  action("secret-card.provide", "POST /api/bots/:id/secret-cards/:messageId/provide", "Enter a secret from the paired phone", { envelope: z.unknown() }, { risk: "approval", personOnly: "Phone app: secret card" }),
++  action("secret-card.provided", "POST /api/bots/:id/secret-cards/:messageId/provided", "Mark a secret card provided", { threadId: z.string() }, { risk: "approval", personOnly: "Secret card in the chat" }),
++  action("secret-card.resume", "POST /api/bots/:id/secret-cards/:messageId/resume", "Resume a secret card", { threadId: z.string() }, { risk: "approval", personOnly: "Secret card in the chat" }),
++  action("secret-card.dismiss", "POST /api/bots/:id/secret-cards/:messageId/dismiss", "Dismiss a secret card", { threadId: z.string() }, { risk: "approval", personOnly: "Secret card in the chat" }),
++  action("sign-in-card.done", "POST /api/bots/:id/sign-in-cards/:messageId/done", "Answer a sign-in card: Done", { threadId: z.string() }, { risk: "approval", personOnly: "Sign-in card in the chat" }),
++  action("sign-in-card.cancel", "POST /api/bots/:id/sign-in-cards/:messageId/cancel", "Answer a sign-in card: Cancel", { threadId: z.string() }, { risk: "approval", personOnly: "Sign-in card in the chat" }),
++  action("sign-in-card.save-login-prepare", "GET /api/bots/:id/sign-in-cards/:messageId/save-login", "Prepare to save the login typed on a sign-in card", { threadId: z.string() }, { risk: "approval", personOnly: "Sign-in card in the chat" }),
++  action("sign-in-card.save-login", "POST /api/bots/:id/sign-in-cards/:messageId/save-login", "Save the login typed on a sign-in card", { threadId: z.string(), password: z.unknown(), totp: z.unknown().optional() }, { risk: "approval", personOnly: "Sign-in card in the chat" }),
++  action("limits", "GET /api/limit-resets", "See each AI account's limits", { refresh: z.string().optional() }, { risk: "everyday" }),
++  action("plan-usage", "GET /api/plan-usage", "See the plan's usage", { refresh: z.string().optional() }, { risk: "everyday" }),
++  action("limits.continue", "POST /api/limit-resets/continue", "Continue a chat when the limit resets", { botId: z.string(), threadId: z.string() }, { risk: "everyday" }),
++  action("limits.after-reset", "POST /api/limit-resets/after-reset", "Push an automation's next run past a limit reset", { routineId: z.string(), engine: z.string() }, { risk: "everyday" }),
++  action("usage", "GET /api/usage", "See usage and cost", { from: z.string().optional(), to: z.string().optional(), groupBy: z.string().optional() }, { risk: "everyday" }),
++  action("usage.csv", "GET /api/usage.csv", "Export usage as CSV", { from: z.string().optional(), to: z.string().optional() }, { risk: "everyday" }),
++  action("usage.traces", "GET /api/usage/traces", "Look at turn traces", { from: z.string().optional(), to: z.string().optional(), offset: z.string().optional(), limit: z.string().optional() }, { risk: "everyday" }),
++  action("usage.trace", "GET /api/usage/traces/:id", "Look at one turn trace", { at: z.string().optional() }, { risk: "everyday" }),
++  action("usage.battery", "GET /api/usage/battery", "See the spend battery", {}, { risk: "everyday" }),
++  action("usage.daily", "GET /api/usage/daily", "See daily spend", { days: z.string().optional(), tz: z.string().optional() }, { risk: "everyday" }),
++  action("routine.forecast", "GET /api/routines/:id/forecast", "See what an automation will cost", {}, { risk: "everyday" }),
++  action("spend.set-cap", "PUT /api/usage/caps", "Set or remove a spending cap", { kind: z.enum(["bot", "routine"]), id: z.string(), usd: z.number().nullable() }, { risk: "approval" }),
++  action("allowance", "GET /api/usage/allowance", "See the weekly allowance", {}, { risk: "everyday" }),
++  action("allowance.notice", "GET /api/usage/allowance/notice", "See the allowance notice", {}, { risk: "everyday" }),
++  action("allowance.set", "PUT /api/usage/allowance", "Set or remove the weekly allowance", { usd: z.number().nullable() }, { risk: "approval" }),
++  action("allowance.top-up", "POST /api/usage/allowance/top-up", "Add money for this week", { usd: z.number() }, { risk: "approval" }),
++  action("allowance.saver", "POST /api/usage/allowance/saver", "Turn Saver mode on or off", { on: z.boolean() }, { risk: "approval" }),
++  action("allowance.auto", "PUT /api/usage/allowance/auto", "Set auto top-up", { on: z.boolean(), stepUsd: z.number().optional(), monthlyCeilingUsd: z.number().optional() }, { risk: "approval" }),
++  action("allowance.dismiss", "POST /api/usage/allowance/dismiss", "Dismiss the allowance warning", {}, { risk: "everyday" }),
++  action("allowance.notice-seen", "POST /api/usage/allowance/notice/seen", "Mark the allowance notice seen", {}, { risk: "everyday" }),
++  action("routine.set-enabled", "PATCH /api/routines/:id", "Pause or resume an automation", { enabled: z.boolean() }, { risk: "everyday" }),
++  action("offer.answer", "POST /api/offers/answer", "Answer a suggestion", { threadId: z.string(), messageId: z.string(), offerId: z.string(), answer: z.string() }, { risk: "everyday" }),
++];
+diff --git a/server/action-catalog/mcp.ts b/server/action-catalog/mcp.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..72507bd86d35fa12c7fcc64c809fd556581f5ad7
+--- /dev/null
++++ b/server/action-catalog/mcp.ts
+@@ -0,0 +1,82 @@
++import { z } from "zod";
++
++import { action, type Action } from "./action.ts";
++export const MCP: readonly Action[] = [
++  action("mcp.list", "GET /api/mcp/servers", "See all MCP servers and their state", {}, { risk: "everyday" }),
++  action("mcp.add", "POST /api/mcp/servers", "Add an MCP server", { name: z.string(), command: z.string().optional(), args: z.array(z.string()).optional(), env: z.unknown().optional(), url: z.string().optional(), headers: z.unknown().optional(), oauth: z.unknown().optional(), ownerBotId: z.string().optional() }, { risk: "approval" }),
++  action("mcp.import", "POST /api/mcp/servers/import", "Import MCP servers from a JSON block", { mcpServers: z.unknown() }, { risk: "approval" }),
++  action("mcp.update", "PUT /api/mcp/servers/:name", "Edit an MCP server", { command: z.string().optional(), args: z.array(z.string()).optional(), env: z.unknown().optional(), url: z.string().optional(), headers: z.unknown().optional(), oauth: z.unknown().optional() }, { risk: "approval" }),
++  action("mcp.set-enabled", "PATCH /api/mcp/servers/:name", "Turn an MCP server on", { enabled: z.literal(true) }, { risk: "approval" }),
++  action("mcp.disable", "PATCH /api/mcp/servers/:name", "Turn an MCP server off for every bot", { enabled: z.literal(false) }, { risk: "everyday" }),
++  action("mcp.set-apps", "PATCH /api/mcp/servers/:name", "Turn MCP Apps on or off for a server", { apps: z.boolean() }, { risk: "everyday" }),
++  action("mcp.test", "POST /api/mcp/servers/:name/test", "Test an MCP server", {}, { risk: "everyday" }),
++  action("mcp.sign-in", "POST /api/mcp/servers/:name/sign-in", "Start signing in to an MCP server", {}, { risk: "approval" }),
++  action("mcp.sign-in-status", "GET /api/mcp/servers/:name/sign-in/:flowId", "Check an MCP sign-in", {}, { risk: "everyday" }),
++  action("mcp.sign-in-finish", "POST /api/mcp/servers/:name/sign-in/:flowId", "Finish an MCP sign-in with the callback URL", { callbackUrl: z.string() }, { risk: "approval" }),
++  action("mcp.sign-in-cancel", "DELETE /api/mcp/servers/:name/sign-in", "Cancel an MCP sign-in", {}, { risk: "everyday" }),
++  action("mcp.sign-in-cancel-flow", "DELETE /api/mcp/servers/:name/sign-in/:flowId", "Cancel one MCP sign-in flow", {}, { risk: "everyday" }),
++  action("mcp.sign-out", "POST /api/mcp/servers/:name/sign-out", "Sign out of an MCP server", {}, { risk: "everyday" }),
++  action("mcp.remove", "DELETE /api/mcp/servers/:name", "Remove an MCP server", {}, { risk: "approval" }),
++  action("bot.mcp-servers", "GET /api/bots/:id/mcp-servers", "See one bot's MCP servers", {}, { risk: "everyday" }),
++  action("bot.tool-budget", "GET /api/bots/:id/tool-budget", "See a bot's tool budget", {}, { risk: "everyday" }),
++  action("team.set-connection-scopes", "PUT /api/team/connection-scopes", "Make a connection the team's or each person's", { kind: z.enum(["mcp", "app"]), name: z.string(), scope: z.string() }, { risk: "approval" }),
++  action("team.my-mcp-key", "PUT /api/team/my-connections/mcp/:name/key", "Save my own key for a per-person MCP server", { key: z.string() }, { risk: "approval", personOnly: "Settings → MCP servers → my key" }),
++  action("team.my-mcp-sign-in", "POST /api/team/my-connections/mcp/:name/sign-in", "Sign in to a per-person MCP server as myself", {}, { risk: "approval" }),
++  action("team.my-mcp-disconnect", "DELETE /api/team/my-connections/mcp/:name", "Disconnect my own per-person MCP server", {}, { risk: "approval" }),
++  action("team.my-connections", "GET /api/team/my-connections", "See my own team connections", {}, { risk: "everyday" }),
++  action("connector.catalog", "GET /api/connectors/catalog", "Browse the app catalog", {}, { risk: "everyday" }),
++  action("connector.directory", "GET /api/connectors/directory", "Browse the remote MCP directory", {}, { risk: "everyday" }),
++  action("connector.list", "GET /api/connectors", "See apps and their accounts", { services: z.string().optional() }, { risk: "everyday" }),
++  action("connector.connected", "GET /api/connectors/connected", "See connected apps", {}, { risk: "everyday" }),
++  action("connector.authorize", "POST /api/connectors/:slug/authorize", "Connect an app", { alias: z.string().optional() }, { risk: "approval" }),
++  action("connector.remove-account", "DELETE /api/connectors/:slug/accounts/:accountId", "Remove one app account", {}, { risk: "approval" }),
++  action("connector.disconnect", "DELETE /api/connectors/:slug", "Disconnect an app", {}, { risk: "approval" }),
++  action("connector.account-choices", "GET /api/connectors/account-choices", "See default app accounts", {}, { risk: "everyday" }),
++  action("connector.set-account-choice", "PUT /api/connectors/:slug/account-choice", "Pick the default account for an app", { accountId: z.string().nullable(), botId: z.string().optional() }, { risk: "approval" }),
++  action("composio-connect", "GET /api/connectors/composio-connect", "See Composio Connect", {}, { risk: "everyday" }),
++  action("composio-connect.app", "GET /api/connectors/composio-connect/apps/:slug", "See an app in Composio Connect", {}, { risk: "everyday" }),
++  action("composio-connect.connect", "POST /api/connectors/composio-connect/apps/:slug", "Connect an app through Composio Connect", {}, { risk: "approval" }),
++  action("app-token.connect", "POST /api/app-tokens/:app", "Connect an app with a personal token", { token: z.string() }, { risk: "approval", personOnly: "Apps window → the app" }),
++  action("app-token.device-start", "POST /api/app-tokens/:app/device", "Connect an app by device code", {}, { risk: "approval" }),
++  action("app-token.device-poll", "GET /api/app-tokens/device/:handle", "Check a device-code sign-in", {}, { risk: "approval" }),
++  action("app-token.remove", "DELETE /api/app-tokens/accounts/:accountId", "Remove a token-app account", {}, { risk: "approval" }),
++  action("connector.tools", "GET /api/connectors/tools", "See every app's tool list", {}, { risk: "everyday" }),
++  action("team.my-app-connect", "POST /api/team/my-connections/apps/:slug/connect", "Connect my own account of a per-person app", {}, { risk: "approval" }),
++  action("team.my-app-disconnect", "DELETE /api/team/my-connections/apps/:slug", "Disconnect my own app", {}, { risk: "approval" }),
++  action("email.list", "GET /api/email", "See connected mailboxes", {}, { risk: "everyday" }),
++  action("email.connect", "POST /api/email/accounts", "Connect a mailbox", { address: z.string(), password: z.string(), imap: z.unknown().optional(), smtp: z.unknown().optional() }, { risk: "approval", personOnly: "Apps window → Email" }),
++  action("email.disconnect", "DELETE /api/email/accounts/:address", "Disconnect a mailbox", {}, { risk: "approval" }),
++  action("webhook.mail", "GET /api/webhooks/mail/:botId", "See a bot's mail address and mail routes", {}, { risk: "everyday" }),
++  action("slack.workspace", "GET /api/slack/workspace", "See Slack workspace status", {}, { risk: "everyday" }),
++  action("slack.connect", "PUT /api/slack/workspace", "Connect a Slack workspace", { configToken: z.string(), refreshToken: z.string() }, { risk: "approval", personOnly: "Settings → Connections → Slack" }),
++  action("slack.disconnect", "DELETE /api/slack/workspace", "Disconnect the Slack workspace", {}, { risk: "approval" }),
++  action("slack.provision", "POST /api/slack/bots/:id/provision", "Add a bot to Slack", {}, { risk: "approval" }),
++  action("slack.oauth", "POST /api/slack/oauth", "Finish adding a bot to Slack", { url: z.string() }, { risk: "approval" }),
++  action("slack.app-token", "POST /api/slack/bots/:id/app-token", "Save a bot's Slack app-level token", { token: z.string() }, { risk: "approval", personOnly: "Bot panel → Slack" }),
++  action("slack.bot", "GET /api/slack/bots/:id", "See a bot's Slack status", {}, { risk: "everyday" }),
++  action("slack.remove", "DELETE /api/slack/bots/:id", "Remove a bot from Slack", {}, { risk: "approval" }),
++  action("messenger.list", "GET /api/bots/:id/messengers", "See a bot's chat apps", {}, { risk: "everyday" }),
++  action("messenger.get", "GET /api/bots/:id/messengers/:platform", "See one of a bot's chat apps", {}, { risk: "everyday" }),
++  action("messenger.connect-token", "PUT /api/bots/:id/messengers/:platform", "Connect a Telegram or Discord bot token", { token: z.string() }, { risk: "approval", personOnly: "The person's own message to the bot" }),
++  action("messenger.connect-sms", "PUT /api/bots/:id/messengers/sms", "Connect SMS through Twilio", { accountSid: z.string(), authToken: z.string(), phoneNumber: z.string().optional() }, { risk: "approval", personOnly: "The person's own message to the bot" }),
++  action("messenger.connect-email", "PUT /api/bots/:id/messengers/email", "Turn on a bot's chat email address", { mailbox: z.string().optional() }, { risk: "approval" }),
++  action("messenger.allow", "POST /api/bots/:id/messengers/:platform/allowed", "Let a person or group reach a bot's chat app", { id: z.string(), kind: z.enum(["person", "chat"]).optional() }, { risk: "approval" }),
++  action("messenger.remove-access", "DELETE /api/bots/:id/messengers/:platform/allowed/:personId", "Remove someone's access to a bot's chat app", {}, { risk: "approval" }),
++  action("messenger.disconnect", "DELETE /api/bots/:id/messengers/:platform", "Disconnect a chat app", {}, { risk: "approval" }),
++  action("webhook.list", "GET /api/webhooks", "See webhook automations", {}, { risk: "everyday" }),
++  action("webhook.create", "POST /api/webhooks", "Create a webhook automation", { name: z.string(), instructions: z.string().optional(), botId: z.string(), eventTypes: z.unknown().optional(), maxPending: z.number().optional() }, { risk: "everyday" }),
++  action("webhook.update", "PATCH /api/webhooks/:id", "Edit a webhook automation", { name: z.string().optional(), instructions: z.string().optional(), botId: z.string().optional(), eventTypes: z.unknown().optional(), maxPending: z.number().optional(), runsOn: z.unknown().optional() }, { risk: "everyday" }),
++  action("webhook.set-enabled", "PATCH /api/webhooks/:id", "Pause or resume a webhook", { enabled: z.boolean() }, { risk: "everyday" }),
++  action("webhook.test", "POST /api/webhooks/:id/test", "Send a webhook a test event", { payload: z.unknown().optional() }, { risk: "everyday" }),
++  action("webhook.address", "GET /api/webhooks/:id/address", "Copy a webhook's address", {}, { risk: "approval" }),
++  action("webhook.for-routine", "POST /api/webhooks", "Give a routine its own address", { routineId: z.string() }, { risk: "approval" }),
++  action("webhook.rotate", "POST /api/webhooks/:id/rotate", "Get a new webhook address", {}, { risk: "approval" }),
++  action("webhook.set-signing", "POST /api/webhooks/:id/signing", "Set a webhook's signing secret", {}, { risk: "approval" }),
++  action("webhook.remove-signing", "DELETE /api/webhooks/:id/signing", "Remove a webhook's signing secret", {}, { risk: "approval" }),
++  action("webhook.delete", "DELETE /api/webhooks/:id", "Delete a webhook", {}, { risk: "approval" }),
++  action("x.status", "GET /api/x/status", "See X status and this month's calls", { refresh: z.string().optional() }, { risk: "everyday" }),
++  action("cloud-connections", "GET /api/cloud-connections", "List connections to move to My Cloud", {}, { risk: "everyday" }),
++  action("cloud-connections.connected-apps", "POST /api/cloud-connections/connected-apps", "Move the connected-apps account to My Cloud", { shareCode: z.string().optional() }, { risk: "approval" }),
++  action("cloud-connections.mcp-sign-in", "PUT /api/cloud-connections/mcp/:name/sign-in", "Move an MCP sign-in to My Cloud", { replaces: z.string().optional() }, { risk: "approval", query: ["replaces"] }),
++  action("cloud-connections.email", "PUT /api/cloud-connections/email", "Move mailboxes to My Cloud", {}, { risk: "approval" }),
++];
+diff --git a/server/action-catalog/people.ts b/server/action-catalog/people.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e6c956b634f5b4762e5182640ea974f443f60994
+--- /dev/null
++++ b/server/action-catalog/people.ts
+@@ -0,0 +1,60 @@
++import { z } from "zod";
++
++import { action, type Action } from "./action.ts";
++export const PEOPLE: readonly Action[] = [
++  action("team.people", "GET /api/team/people", "See who is on the team", {}, { risk: "everyday" }),
++  action("team.person-picture", "GET /api/team/people/:personId/picture", "See a teammate's picture", {}, { risk: "everyday" }),
++  action("team.set-reports-to", "PUT /api/team/reports-to", "Set who a section's bots report to", { botIds: z.array(z.string()), email: z.string() }, { risk: "approval" }),
++  action("config.set-sign-in", "PUT /api/config", "Invite, promote or remove people", { signIn: z.unknown() }, { risk: "approval" }),
++  action("me.set", "PUT /api/me", "Change my name, picture or About me on a team", { name: z.string().optional(), avatarUrl: z.string().optional(), aboutMe: z.string().optional() }, { risk: "everyday" }),
++  action("notification.list", "GET /api/notifications", "See notifications", {}, { risk: "everyday" }),
++  action("inbox", "GET /api/inbox", "Open my inbox", {}, { risk: "everyday" }),
++  action("inbox.count", "GET /api/inbox/count", "Count my inbox", {}, { risk: "everyday" }),
++  action("inbox.read", "POST /api/inbox/:id/read", "Mark an inbox line read", {}, { risk: "everyday" }),
++  action("inbox.done", "POST /api/inbox/:id/done", "Mark news done", {}, { risk: "everyday" }),
++  action("needs-you", "GET /api/needs-you", "See what needs me now", {}, { risk: "everyday" }),
++  action("today", "GET /api/today", "Read the today report", { since: z.string().optional() }, { risk: "everyday" }),
++  action("team-library.catalog", "GET /api/team-library/catalog", "Browse ready-made teams and bots", {}, { risk: "everyday" }),
++  action("team-library.team", "GET /api/team-library/teams/:id", "Preview a ready-made team", {}, { risk: "everyday" }),
++  action("team.import-library", "POST /api/teams/import", "Add a ready-made team or bot", { mode: z.literal("add"), team: z.string().optional(), bot: z.string().optional() }, { risk: "everyday", query: ["mode"] }),
++  action("team-library.github", "POST /api/team-library/github", "Load a team from a GitHub link", { url: z.string() }, { risk: "approval" }),
++  action("team.import-file", "POST /api/teams/import", "Import a team or bot package file", { mode: z.literal("add"), visibility: z.string().optional(), package: z.unknown() }, { risk: "approval", query: ["mode", "visibility"] }),
++  action("team.import-backup", "POST /api/teams/import", "Restore bots from a team backup", { mode: z.literal("add"), backup: z.unknown() }, { risk: "approval", query: ["mode"] }),
++  action("team.scout", "GET /api/teams/scout", "Suggest a team for a project folder", { cwd: z.string() }, { risk: "everyday" }),
++  action("team.scout-directory", "GET /api/teams/scout/directory", "List a project folder for team suggestions", { cwd: z.string() }, { risk: "everyday" }),
++  action("team.import-project", "POST /api/teams/import", "Create the suggested project team", { mode: z.literal("project"), cwd: z.string(), room: z.string().optional(), team: z.unknown() }, { risk: "approval", query: ["mode", "cwd", "room"] }),
++  action("org-library", "GET /api/org-library", "Browse my organization's library", {}, { risk: "everyday" }),
++  action("org-library.package", "GET /api/org-library/packages/:packageId", "See an organization package", {}, { risk: "everyday" }),
++  action("org-library.add", "POST /api/org-library/add", "Add an organization package", { id: z.string() }, { risk: "approval" }),
++  action("org-library.skills", "GET /api/org-library/skills", "See organization skills", {}, { risk: "everyday" }),
++  action("org-library.add-skill", "POST /api/org-library/skills", "Add an organization skill to a bot", { botId: z.string(), name: z.string() }, { risk: "everyday" }),
++  action("team.export", "POST /api/teams/export", "Export the team as a template", { format: z.enum(["manifest", "package"]).optional(), botIds: z.array(z.string()).optional() }, { risk: "everyday" }),
++  action("team.export-backup", "POST /api/teams/export", "Export a team backup with chats", { format: z.literal("backup"), botIds: z.array(z.string()).optional() }, { risk: "approval" }),
++  action("team.share-setup", "POST /api/teams/export", "Share my new-bot setup to the library", { format: z.literal("package"), version: z.number(), kind: z.literal("library"), dryRun: z.boolean().optional() }, { risk: "approval" }),
++  action("thread.share-skill", "POST /api/threads/:id/share-skill", "Share a skill a bot learned with the team", { requestId: z.string() }, { risk: "approval" }),
++  action("skill.share", "POST /api/bots/:id/skills/:name/share", "Share a bot's skill", {}, { risk: "approval" }),
++  action("config.set-share-learned-skills", "PATCH /api/config", "Choose how learned skills are shared", { features: z.strictObject({ shareLearnedSkills: z.enum(["off", "ask", "auto"]) }) }, { risk: "approval" }),
++  action("artifact.list", "GET /api/artifacts", "Browse all artifacts", {}, { risk: "everyday" }),
++  action("page.publish", "POST /api/threads/:id/messages/:messageId/app/publish", "Publish a page shown in the chat", { rev: z.unknown() }, { risk: "approval" }),
++  action("page.unpublish", "POST /api/published-pages/:pageId/unpublish", "Unpublish a page", {}, { risk: "approval" }),
++  action("tts.voices", "GET /api/tts/voices", "Search voices", { q: z.string().optional(), current: z.string().optional() }, { risk: "everyday" }),
++  action("tts.add-voice", "POST /api/tts/voices/add", "Add a Voice Library voice to My Voices", { voiceId: z.string() }, { risk: "approval" }),
++  action("config.set-tts-provider", "PUT /api/config", "Choose the voice provider and model", { tts: z.strictObject({ provider: z.string().optional(), model: z.string().optional(), fishModel: z.string().optional(), voice: z.string().optional() }) }, { risk: "everyday" }),
++  action("config.set-tts-server", "PUT /api/config", "Set the speech server address", { tts: z.strictObject({ baseUrl: z.string(), model: z.string().optional() }) }, { risk: "approval" }),
++  action("tts.prepare", "POST /api/tts/prepare", "Prepare a line to read aloud", { text: z.string(), botId: z.string().optional() }, { risk: "everyday" }),
++  action("tts.speak", "POST /api/tts/speak", "Read a line aloud", { text: z.string(), botId: z.string().optional() }, { risk: "everyday" }),
++  action("voice.local-speak", "POST /api/voice/local/speak", "Read a line aloud with the built-in voice", { text: z.string() }, { risk: "everyday" }),
++  action("voice.local", "GET /api/voice/local", "See the built-in voice", {}, { risk: "everyday" }),
++  action("voice.local-prepare", "POST /api/voice/local/prepare", "Set up the built-in voice", {}, { risk: "everyday" }),
++  action("voice.hear", "GET /api/voice/local/hear", "See hearing models", {}, { risk: "everyday" }),
++  action("voice.hear-prepare", "POST /api/voice/local/hear/prepare", "Download a hearing model", { model: z.string().optional() }, { risk: "everyday" }),
++  action("voice.hear-remove", "DELETE /api/voice/local/hear/:model", "Remove a hearing model", {}, { risk: "approval" }),
++  action("live.end", "POST /api/live/call/end", "End a live call", { callId: z.string() }, { risk: "everyday" }),
++  action("live.call", "GET /api/live/call", "See the live call", {}, { risk: "everyday" }),
++  action("live.settings", "PATCH /api/live/settings", "Change live call settings", { voice: z.string().optional(), readTypedReplies: z.boolean().optional(), idleMinutes: z.number().optional() }, { risk: "everyday" }),
++  action("live.set-provider", "PATCH /api/live/settings", "Choose the live call provider", { provider: z.string(), azureEndpoint: z.string().optional(), azureDeployment: z.string().optional() }, { risk: "approval" }),
++  action("workspace.set-banner", "PUT /api/workspace/banner", "Set the workspace banner picture", { base64: z.string() }, { risk: "approval", body: "base64-field" }),
++  action("workspace.remove-banner", "DELETE /api/workspace/banner", "Remove the workspace banner", {}, { risk: "approval" }),
++  action("dashboard.link", "POST /api/dashboard/link", "Connect this workspace to the account dashboard", {}, { risk: "approval" }),
++  action("dashboard.unlink", "DELETE /api/dashboard/link", "Disconnect from the account dashboard", {}, { risk: "approval" }),
++];

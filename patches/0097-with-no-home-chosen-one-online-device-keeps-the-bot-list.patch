@@ -1,0 +1,143 @@
+From e617bb3a2ae5c31ab67954040e7aa80421cacdf1 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Wed, 16 Dec 2026 21:06:06 +0000
+Subject: [PATCH] With no Home chosen, one online Device keeps the bot list
+
+---
+ server/device-bots/start.ts |  6 +++---
+ server/home-index/device.ts | 10 ++++++++--
+ server/home/home.ts         |  3 +--
+ server/index.ts             |  6 +++---
+ shared/home.ts              |  4 ++--
+ src/locales/en.json         |  1 -
+ 6 files changed, 17 insertions(+), 13 deletions(-)
+
+diff --git a/server/device-bots/start.ts b/server/device-bots/start.ts
+index 0e5629f13ed3152a284bf9a0770cc850971af7cd..ae670e2dce80ced2a3c7b6a42aae9c86f9939bcb 100644
+--- a/server/device-bots/start.ts
++++ b/server/device-bots/start.ts
+@@ -1,15 +1,15 @@
+ import type { DeviceLink } from "../device-link/link.ts";
+-import type { HomeIndex } from "../home-index/device.ts";
++import { indexHome, type HomeIndex } from "../home-index/device.ts";
+ import type { RouteHandler } from "../routes/table.ts";
+ import type { Store } from "../store.ts";
+ import { createDeviceBotRoutes } from "./routes.ts";
+ import { serveOwnApp } from "./serve.ts";
+ 
+ export function startDeviceBots(deps: { link: DeviceLink; routes: RouteHandler[]; port: number; ownerToken: () => string | undefined;
+-  broadcast: (payload: Record<string, unknown>) => void; here: (botId: string) => boolean; store: Pick<Store, "bots" | "reorderBots" | "onChange">; home(): string | null }): HomeIndex {
++  broadcast: (payload: Record<string, unknown>) => void; here: (botId: string) => boolean; store: Pick<Store, "bots" | "reorderBots" | "onChange">; chosenHome(): string | null }): HomeIndex {
+   const own = { port: deps.port, ownerToken: deps.ownerToken };
+   serveOwnApp(deps.link, own);
+-  const { routes, index } = createDeviceBotRoutes({ link: deps.link, broadcast: deps.broadcast, here: deps.here, store: deps.store, own, home: deps.home });
++  const { routes, index } = createDeviceBotRoutes({ link: deps.link, broadcast: deps.broadcast, here: deps.here, store: deps.store, own, home: () => indexHome(deps.link, deps.chosenHome()) });
+   deps.routes.unshift(routes);
+   return index;
+ }
+diff --git a/server/home-index/device.ts b/server/home-index/device.ts
+index 5e8140269add15cfa968dcf0047a8a46e1a3169e..0731239d4170c11f72efa56c546729aca78b0378 100644
+--- a/server/home-index/device.ts
++++ b/server/home-index/device.ts
+@@ -7,6 +7,13 @@ const WATCH_WAIT_MS = 15_000;
+ const READ_TIMEOUT_MS = 2_500;
+ const RETRY_MS = 2_000;
+ 
++export function indexHome(link: Pick<DeviceLink, "devices">, chosen: string | null): string | null {
++  const devices = link.devices();
++  if (chosen) return chosen;
++  if (!devices.some((device) => !device.self)) return null;
++  return devices.filter((device) => device.online).map((device) => device.id).sort()[0] ?? null;
++}
++
+ export interface HomeIndex {
+   lastRead(): IndexView | null;
+   gap(): SharedListGap;
+@@ -79,8 +86,7 @@ export function startHomeIndex(deps: {
+     lastRead: () => mirror,
+     gap() {
+       const home = deps.home();
+-      if (!home) return "no-home";
+-      return reachedHome === home ? null : "home-unreachable";
++      return !home || reachedHome === home ? null : "home-unreachable";
+     },
+     writeOwnRowsSoon,
+     async placeBotsKeepingOthers(botIds) {
+diff --git a/server/home/home.ts b/server/home/home.ts
+index bedb50ec60c16621dbe5e59a80e5f5a3e4dfb566..cd52ae9f39159f8ca83ab1ae48eaad6367a8078a 100644
+--- a/server/home/home.ts
++++ b/server/home/home.ts
+@@ -43,7 +43,7 @@ function load(file: string): State {
+ 
+ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+ 
+-export function startHome(deps: { dataDir: string; link: DeviceLink; docs: SharedDoc[]; now?(): number }): { routes: RouteHandler; home(): string | null; isHome(): boolean } {
++export function startHome(deps: { dataDir: string; link: DeviceLink; docs: SharedDoc[]; now?(): number }): { routes: RouteHandler; home(): string | null } {
+   const { link, docs } = deps;
+   const now = deps.now ?? Date.now;
+   const file = join(deps.dataDir, "home.json");
+@@ -224,7 +224,6 @@ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: Share
+ 
+   return {
+     home: () => state.home,
+-    isHome,
+     routes: async ({ req, res, path, method, json, readBody }) => {
+       if (path !== "/api/home") return PASS;
+       if (method === "GET") return json(res, 200, view());
+diff --git a/server/index.ts b/server/index.ts
+index 9228702f13e5230b861c559a9b3bed2b6b5224d9..3ad79cb80f69283d5f416c3d0a4ccba922238461 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -674,7 +674,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
+ import { createWebhookRoutes } from "./routes/webhooks.ts";
+ import { withBrowserFallback, withScopeHint } from "./connector-scope-hint.ts";
+ import { connectorRequestItems } from "./connector-request-items.ts";
+-import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts"; import { serveIndexOnHome } from "./home-index/on-home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts";
++import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts"; import { serveIndexOnHome } from "./home-index/on-home.ts"; import { indexHome } from "./home-index/device.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { offersThisComputer, winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts";
+ import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
+ 
+ let recheckRemoteViewers = () => {};
+@@ -13305,7 +13305,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+ ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
+ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
+-const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes, createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR })); let home: ReturnType<typeof startHome> | undefined; const homeIndex = startDeviceBots({ link: deviceLink, routes: ROUTES, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, home: () => home?.home() ?? null }); const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => homeIndex.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends }); ROUTES.push(remoteThreads.routes);
++const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes, createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR })); let home: ReturnType<typeof startHome> | undefined; const homeIndex = startDeviceBots({ link: deviceLink, routes: ROUTES, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, chosenHome: () => home?.home() ?? null }); const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => homeIndex.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends }); ROUTES.push(remoteThreads.routes);
+ // `routines` is assigned at boot, so it is read per request.
+ serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
+   store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
+@@ -13641,7 +13641,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+   place: { id: ENVIRONMENT_ID, label: (process.env.DUSK_ENVIRONMENT_LABEL?.trim() || hostname()).slice(0, 120).trim() || "dusk bot" },
+   // the desktop brings the person's other places level at once
+   changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });
+-settingsSyncRef = settingsSync; const computers = startComputers({ dataDir: DATA_DIR, vault: savedSecrets, store, language: appLanguage, botChanged: (bot) => broadcast({ kind: "bot", bot: wireBot(bot) }) }); home = startHome({ dataDir: DATA_DIR, link: deviceLink, docs: [...sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, store, connectors: connectorSync, settings: settingsSync, tokenApps }), computers.doc] }); ROUTES.push(computers.routes, home.routes); serveIndexOnHome({ dataDir: DATA_DIR, link: deviceLink, isHome: home.isHome, store }); shareComposioKey({ vault: savedSecrets, cfg });
++settingsSyncRef = settingsSync; const computers = startComputers({ dataDir: DATA_DIR, vault: savedSecrets, store, language: appLanguage, botChanged: (bot) => broadcast({ kind: "bot", bot: wireBot(bot) }) }); home = startHome({ dataDir: DATA_DIR, link: deviceLink, docs: [...sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, store, connectors: connectorSync, settings: settingsSync, tokenApps }), computers.doc] }); ROUTES.push(computers.routes, home.routes); serveIndexOnHome({ dataDir: DATA_DIR, link: deviceLink, isHome: () => indexHome(deviceLink, home!.home()) === deviceLink.id, store }); shareComposioKey({ vault: savedSecrets, cfg });
+ const appSettings = createAppSettings({ sync: () => (CLOUD_TEAM ? null : settingsSync), changed: () => broadcast({ kind: "ui-prefs" }),
+   refusal: ownerControl }); const duskManage = createDuskManage({ bot: (id) => store.bot(id) ?? undefined, bots: () => store.bots, refusal: ownerControl, frozen: () => moveFreeze.frozen(), route: ownerRoute, config: () => cfg as unknown as Record<string, unknown>,
+     engines: async () => selectableInstances(await registry.describe()), decided: ({ asked, ...row }) => appendDecision(DATA_DIR, { ...row, decision: asked === "allow" ? "user-approved" : "auto-approved", source: asked === "allow" ? "user" : asked === "allowed-by-full-access" ? "full-access" : "level" }) }); const botSkillManage = createBotSkillManage({ bots: () => store.bots, refusal: ownerControl });
+diff --git a/shared/home.ts b/shared/home.ts
+index 40465d12ff1ea40ebd6e6c1e96a9e84a9974750b..d6637dda14f6bae95fc0603f0308a9a2b797c341 100644
+--- a/shared/home.ts
++++ b/shared/home.ts
+@@ -1,7 +1,7 @@
+ import type { WireDevice } from "./device-link.ts";
+ 
+-/** Why `GET /api/bots` lists only this Device's bots: no Home is chosen, or Home does not answer. Null when it lists every Device's. */
+-export type SharedListGap = "no-home" | "home-unreachable" | null;
++/** Why `GET /api/bots` lists only this Device's bots: the Device keeping the shared list does not answer. Null when it lists every Device's. */
++export type SharedListGap = "home-unreachable" | null;
+ 
+ /** `GET /api/home`: the Device that holds the shared settings, and this Device's list of Devices. */
+ export interface HomeView {
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 17e674eb6e57f5e8cda6e76a015b5747075b8c31..17072d3909cd13107238da2276262021e0b64e05 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -1951,7 +1951,6 @@
+   "sidebar.bot.unpin": "Unpin",
+   "sidebar.bot.offline": "Offline",
+   "sidebar.sharedList.home-unreachable": "Home can't be reached, so only this device's bots are listed.",
+-  "sidebar.sharedList.no-home": "Choose a Home in Settings to list your other devices' bots here.",
+   "sidebar.bot.makeChief": "Make chief of staff",
+   "sidebar.bot.removeChief": "Remove chief of staff",
+   "sidebar.bot.chiefNeedsEngine": "Choose Claude or an ACP model provider first",

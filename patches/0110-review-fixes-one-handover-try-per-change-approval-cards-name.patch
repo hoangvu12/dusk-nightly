@@ -1,0 +1,947 @@
+From 4758661a178292df53765d3500f67d679b6f7c5b Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 00:13:15 +0000
+Subject: [PATCH] Review fixes: one handover try per change, approval cards
+ name the thing, SSH add is the person's, typed movedTo, saved state that
+ doesn't parse is logged
+
+---
+ server/action-catalog/catalog.test.ts   |  1 +
+ server/action-catalog/computers.ts      |  2 +-
+ server/atomic.test.ts                   | 25 +++++++++++++++++-
+ server/atomic.ts                        | 18 +++++++++++++
+ server/bot-moves.ts                     | 26 +++++++++----------
+ server/browser-live-routes.test.ts      |  7 +++--
+ server/computers/computers.ts           | 14 +++-------
+ server/device-bots/routes.ts            |  2 +-
+ server/device-link/link.ts              | 11 ++------
+ server/device-move/device-moves.ts      |  5 ++--
+ server/device-move/receive.ts           | 18 +++++--------
+ server/device-move/send.ts              | 25 ++++++++++--------
+ server/devs-reports.e2e.test.ts         |  1 -
+ server/dusk-action.e2e.test.ts          | 34 +++++++++++++++----------
+ server/home-index/rows.ts               |  6 +++++
+ server/home/app-settings-file.ts        | 12 +++------
+ server/home/home.ts                     | 11 ++------
+ server/home/sidebar-on-home.ts          |  4 +--
+ server/host/dusk-actions.ts             | 16 +++++++++++-
+ server/index.ts                         | 10 ++++++++
+ server/one-dusk-bot.e2e.test.ts         | 29 ++++++++++++++++++++-
+ server/one-dusk-bot.ts                  |  5 ++--
+ server/remote-threads/remote-threads.ts | 12 +++------
+ server/section-context.ts               |  5 ++--
+ server/store.ts                         |  5 ++--
+ src/state/config-status.ts              |  3 +--
+ src/types/duskDesktop.d.ts              |  2 +-
+ 27 files changed, 188 insertions(+), 121 deletions(-)
+
+diff --git a/server/action-catalog/catalog.test.ts b/server/action-catalog/catalog.test.ts
+index 882f7cc2d5302f88a0502a9b4ec35f1b81226a3d..a3ad49919600735c5247018a027ba142b707b919 100644
+--- a/server/action-catalog/catalog.test.ts
++++ b/server/action-catalog/catalog.test.ts
+@@ -78,6 +78,7 @@ describe("the Action catalog", () => {
+     expect(personOnly("POST", "/api/bots/:id/respond")).toBe(true);
+     expect(personOnly("POST", "/api/bots/:id/secret-cards/:messageId/save")).toBe(true);
+     expect(personOnly("POST", "/api/logins")).toBe(true);
++    expect(personOnly("POST", "/api/computers")).toBe(true);
+     expect(personOnly("POST", "/api/bots/:id/computer/control")).toBe(true);
+     expect(personOnly("POST", "/api/bots/:id/computer/join")).toBe(true);
+     expect(personOnly("POST", "/api/bots/:id/browser/action")).toBe(true);
+diff --git a/server/action-catalog/computers.ts b/server/action-catalog/computers.ts
+index 169b60b4f3b5b969bb279ef5ae18f77ccf8da736..b34ee272120a2d63d08233d48f623990074019dc 100644
+--- a/server/action-catalog/computers.ts
++++ b/server/action-catalog/computers.ts
+@@ -24,7 +24,7 @@ export const COMPUTERS: readonly Action[] = [
+   action("config.set-local-vm", "PATCH /api/config", "Set private desktop isolation and limits", { localVm: z.strictObject({ mode: z.enum(["shared", "per-bot", "pool"]).optional(), maxInstances: z.number().optional() }) }, { risk: "approval" }),
+   action("config.set-local-vm-idle", "PATCH /api/config", "Stop idle private desktops after some minutes", { localVm: z.strictObject({ idleTimeoutMinutes: z.number() }) }, { risk: "everyday" }),
+   action("config.set-vps", "PATCH /api/config", "Change VPS desktop preferences", { vps: z.unknown() }, { risk: "approval" }),
+-  action("computer-host.add-ssh", "POST /api/computers", "Add an SSH computer", { kind: z.literal("ssh"), name: z.string(), address: z.string(), login: z.string(), secret: z.string() }, { risk: "approval" }),
++  action("computer-host.add-ssh", "POST /api/computers", "Add an SSH computer", { kind: z.literal("ssh"), name: z.string(), address: z.string(), login: z.string(), secret: z.string() }, { risk: "approval", personOnly: "Settings → Computer → Add a computer" }),
+   action("computer-host.add-e2b", "POST /api/computers", "Add an E2B account", { kind: z.literal("e2b"), name: z.string(), secret: z.string() }, { risk: "approval", personOnly: "Settings → Computer → Add E2B" }),
+   action("computer-host.remove", "DELETE /api/computers/:computerId", "Remove an added computer", {}, { risk: "approval" }),
+   action("computer-host.list", "GET /api/computers", "See the added computers", {}, { risk: "everyday" }),
+diff --git a/server/atomic.test.ts b/server/atomic.test.ts
+index c7ffc21e298378fe7990a243075d3e0802bde96b..c9f84fc146f21cd186eeac5afb7c1bd4d53420a1 100644
+--- a/server/atomic.test.ts
++++ b/server/atomic.test.ts
+@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { z } from "zod";
+ 
+ // Spied, not replaced: every call still reaches the real filesystem, and the
+ // tests can count the fsyncs and reads a save costs. The shared test setup
+@@ -24,7 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ vi.mock("node:fs", { spy: true });
+ vi.resetModules();
+ const spied = await import("node:fs");
+-const { renameWithRetry, writeFileAtomic, writeFileAtomicIfChanged } = await import("./atomic.ts");
++const { readSavedStateOrEmpty, renameWithRetry, writeFileAtomic, writeFileAtomicIfChanged } = await import("./atomic.ts");
+ 
+ describe("writeFileAtomic", () => {
+   let dir: string;
+@@ -250,3 +251,25 @@ describe("renameWithRetry", () => {
+     }
+   });
+ });
++
++describe("readSavedStateOrEmpty", () => {
++  const schema = z.record(z.string(), z.number());
++  let dir: string;
++  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "dusk-saved-")); });
++  afterEach(() => { rmSync(dir, { recursive: true, force: true }); vi.restoreAllMocks(); });
++
++  it("reads what was saved, and empty with nothing said when there is no file yet", () => {
++    const said = vi.spyOn(console, "error").mockImplementation(() => {});
++    writeFileSync(join(dir, "saved.json"), '{"a":1}');
++    expect(readSavedStateOrEmpty(join(dir, "saved.json"), schema, {})).toEqual({ a: 1 });
++    expect(readSavedStateOrEmpty(join(dir, "none.json"), schema, {})).toEqual({});
++    expect(said).not.toHaveBeenCalled();
++  });
++
++  it("says which file it couldn't read when the file is damaged", () => {
++    const said = vi.spyOn(console, "error").mockImplementation(() => {});
++    writeFileSync(join(dir, "moves.json"), '{"a":');
++    expect(readSavedStateOrEmpty(join(dir, "moves.json"), schema, {})).toEqual({});
++    expect(said).toHaveBeenCalledWith(expect.stringContaining(join(dir, "moves.json")));
++  });
++});
+diff --git a/server/atomic.ts b/server/atomic.ts
+index b4b14ee71c46ed5f8c9704ad2840c4842449aec4..29493adff73d0a1903ade7fffc83ac715208f2fa 100644
+--- a/server/atomic.ts
++++ b/server/atomic.ts
+@@ -14,6 +14,8 @@ import {
+   unlinkSync,
+   writeFileSync,
+ } from "node:fs";
++import type { z } from "zod";
++
+ import { withRoom } from "./disk-room.ts";
+ 
+ export type AtomicWriteOptions = {
+@@ -139,3 +141,19 @@ export class OwnedFile {
+     return true;
+   }
+ }
++
++export function readSavedStateOrEmpty<T>(path: string, schema: z.ZodType<T>, empty: T): T {
++  let text: string;
++  try {
++    text = readFileSync(path, "utf8");
++  } catch (error) {
++    if ((error as NodeJS.ErrnoException).code === "ENOENT") return empty;
++    throw error;
++  }
++  try {
++    return schema.parse(JSON.parse(text));
++  } catch (error) {
++    console.error(`${path} could not be read, so it starts empty: ${error instanceof Error ? error.message : String(error)}`);
++    return empty;
++  }
++}
+diff --git a/server/bot-moves.ts b/server/bot-moves.ts
+index cd3f811f0f61db51c1ee97049c6595e0e4d652c5..f0137677fd61983f6da7f4931079c0f9f2b0228f 100644
+--- a/server/bot-moves.ts
++++ b/server/bot-moves.ts
+@@ -22,18 +22,17 @@ export interface BotMovesDeps {
+ }
+ 
+ type Team = BotMovedTo["team"];
+-/** What the move switched off here, by key ("routine:<id>"), to switch back on if it stops. */
+-type Held = BotMovedTo & { held?: string[] };
++type Held = NonNullable<BotRecord["movedTo"]>;
+ 
+ /** Why this bot takes no turn here, or null. */
+-export function botMoveRefusal(bot: Pick<BotRecord, "name"> & { movedTo?: BotMovedTo } | null | undefined): string | null {
++export function botMoveRefusal(bot: Pick<BotRecord, "name" | "movedTo"> | null | undefined): string | null {
+   const moved = bot?.movedTo;
+   if (!moved) return null;
+   return moved.state === "moved" ? `${bot!.name} lives in ${moved.team.name} now.` : `${bot!.name} is moving to ${moved.team.name}. It's ready there in a moment.`;
+ }
+ 
+ /** A turn of this bot starts here only while it is not moving or moved. */
+-export function assertBotHere(bot: Pick<BotRecord, "name"> & { movedTo?: BotMovedTo } | null | undefined): void {
++export function assertBotHere(bot: Pick<BotRecord, "name" | "movedTo"> | null | undefined): void {
+   const said = botMoveRefusal(bot);
+   if (said) throw Object.assign(new Error(said), { status: 409, code: "moved" });
+ }
+@@ -51,7 +50,6 @@ export function createBotMoves(deps: BotMovesDeps) {
+     else if (kind === "webhook") deps.webhooks()?.update(id, { enabled: on });
+     else if (kind === "app-event") await deps.appEvents()?.update(id, { enabled: on });
+   }
+-  const movedOf = (bot: BotRecord | null | undefined): Held | undefined => (bot as (BotRecord & { movedTo?: Held }) | null | undefined)?.movedTo;
+   const cancelWaits = (botId: string) => {
+     const waits = deps.waits();
+     for (const wait of waits?.all() ?? []) if (wait.botId === botId) waits!.cancel(wait.id, botId);
+@@ -64,44 +62,44 @@ export function createBotMoves(deps: BotMovesDeps) {
+       const bot = deps.store.bot(botId);
+       if (!bot) return { refused: "This bot is no longer here." };
+       if (bot.defaultBot && !deps.duskMoves) return { refused: `${bot.name} stays here: everyone on a team gets their own.` };
+-      const held = movedOf(bot);
++      const held = bot.movedTo;
+       if (held?.state === "moved") return held.team.id === team.id ? { movedTo: held } : { refused: botMoveRefusal(bot)! };
+       if (held && held.team.id !== team.id) return { refused: botMoveRefusal(bot)! };
+       if (!held && deps.busy(botId)) return { busy: bot.name };
+       const off = held?.held ?? [];
+       const next: Held = { team, state: "moving", at: held?.at ?? now(), held: off };
+-      deps.store.patchBot(botId, { movedTo: next } as Partial<BotRecord>);
++      deps.store.patchBot(botId, { movedTo: next });
+       for (const automation of automations(botId)) {
+         if (!automation.on) continue;
+         // Kept before it is switched off, so a stop half-way still switches it back on.
+         if (!off.includes(automation.key)) off.push(automation.key);
+-        deps.store.patchBot(botId, { movedTo: { ...next, held: [...off] } } as Partial<BotRecord>);
++        deps.store.patchBot(botId, { movedTo: { ...next, held: [...off] } });
+         await switchTo(automation.key, false);
+       }
+       cancelWaits(botId);
+-      return { movedTo: movedOf(deps.store.bot(botId))! };
++      return { movedTo: deps.store.bot(botId)?.movedTo! };
+     },
+     /** The move stopped before the bot arrived: it is here again as it was, its automations back on. */
+     async release(botId: string): Promise<{ released: true } | { refused: string }> {
+       const bot = deps.store.bot(botId);
+-      const held = movedOf(bot);
++      const held = bot?.movedTo;
+       if (!bot || !held) return { released: true };
+       if (held.state === "moved") return { refused: botMoveRefusal(bot)! };
+       for (const key of held.held ?? []) await switchTo(key, true);
+-      deps.store.patchBot(botId, { movedTo: undefined } as Partial<BotRecord>);
++      deps.store.patchBot(botId, { movedTo: undefined });
+       return { released: true };
+     },
+     /** The bot lives in the team now: archived here as the line that opens it there, its routines and waits gone from here. */
+     moved(botId: string, team: Team): { movedTo: Held } | { refused: string } {
+       const bot = deps.store.bot(botId);
+-      const held = movedOf(bot);
++      const held = bot?.movedTo;
+       if (!bot || !held || held.team.id !== team.id) return { refused: "This bot is not moving to that team." };
+       if (held.state !== "moved") {
+         deps.routines()?.removeForBot(botId);
+         cancelWaits(botId);
+-        deps.store.patchBot(botId, { movedTo: { ...held, state: "moved", at: now() }, hidden: true } as Partial<BotRecord>);
++        deps.store.patchBot(botId, { movedTo: { ...held, state: "moved", at: now() }, hidden: true });
+       }
+-      return { movedTo: movedOf(deps.store.bot(botId))! };
++      return { movedTo: deps.store.bot(botId)?.movedTo! };
+     },
+   };
+ }
+diff --git a/server/browser-live-routes.test.ts b/server/browser-live-routes.test.ts
+index 955c31eb3ed82be04750e370a565cd8ecfc84de0..b95c89112032a89769d162d25df4c4df8b0ddfd0 100644
+--- a/server/browser-live-routes.test.ts
++++ b/server/browser-live-routes.test.ts
+@@ -50,11 +50,10 @@ describe("live browser route authorization", () => {
+     const crossOrigin = await call(method, path, body, { ...remote, cookie: ownerCookie, origin: "https://attacker.invalid" });
+     expect(crossOrigin.status).toBe(403);
+     expect(crossOrigin.body.error).toContain("cross-origin");
+-    // The fixture names an agent-browser that is not there, so with the built-in browser on the first gate met is the missing engine.
+     expect((await call("PATCH", "/api/config", { features: { browser: true } })).status).toBe(200);
+-    const onByDefault = await call(method, path, body, { ...remote, cookie: ownerCookie });
+-    expect(onByDefault.status).toBe(503);
+-    expect(onByDefault.body.error).toContain("Install the browser");
++    const noEngine = await call(method, path, body, { ...remote, cookie: ownerCookie });
++    expect(noEngine.status).toBe(503);
++    expect(noEngine.body.error).toContain("Install the browser");
+     expect((await call("PATCH", "/api/config", { features: { browser: false } })).status).toBe(200);
+     const owner = await call(method, path, body, { ...remote, cookie: ownerCookie });
+     expect(owner.status).toBe(409);
+diff --git a/server/computers/computers.ts b/server/computers/computers.ts
+index 1f1432b4c1c146f9bd173bef06e6c0cc6e79a3b7..08a48996c9a60bdd6b8f47a1bda1fd4ea3bfc155 100644
+--- a/server/computers/computers.ts
++++ b/server/computers/computers.ts
+@@ -10,7 +10,7 @@ import { createAutoComputer, probeBox, type Trouble } from "./auto-computer.ts";
+ import { createE2bComputers, type SandboxPlan } from "./e2b-computers.ts";
+ import { installKeyWithPassword } from "./ssh-password.ts";
+ import { createComputerChoice } from "./computer-choice.ts";
+-import { writeFileAtomicIfChanged } from "../atomic.ts";
++import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
+ import type { SharedDoc } from "../home/docs.ts";
+ import type { HomeVault } from "../home/vault.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+@@ -105,13 +105,7 @@ export function startComputers(deps: ComputersDeps) {
+   const file = join(deps.dataDir, "computers.json");
+   const sshDir = join(deps.dataDir, VPS_SSH_DIR);
+ 
+-  const load = (): List => {
+-    try {
+-      return listSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+-    } catch {
+-      return listSchema.parse({});
+-    }
+-  };
++  const load = (): List => readSavedStateOrEmpty(file, listSchema, listSchema.parse({}));
+   const save = (list: List) => writeFileAtomicIfChanged(file, `${JSON.stringify(list, null, 2)}\n`);
+   const secretOf = (computerId: string): string | null => {
+     try { return deps.homeStore.find(secretLabel({ id: computerId }), VAULT_OWNER)?.value ?? null; }
+@@ -249,7 +243,7 @@ export function startComputers(deps: ComputersDeps) {
+ 
+   let settling: Promise<void> | null = null;
+   const sandboxPlan = (computerId: string, botId: string): SandboxPlan => {
+-    const bot = deps.store.bot(botId) as (BotRecord & { movedTo?: unknown }) | null | undefined;
++    const bot = deps.store.bot(botId);
+     if (!bot) return "remove";
+     if (bot.movedTo) return "leave";
+     const onCloud = bot.computer === undefined || bot.computer === "cloud";
+@@ -337,5 +331,5 @@ export function startComputers(deps: ComputersDeps) {
+     return json(res, removed.status, removed.body);
+   };
+ 
+-  return { doc, routes, choice: choice.route };
++  return { doc, routes, choice: choice.route, computerName: (computerId: string) => current().computers.find((one) => one.id === computerId)?.name };
+ }
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+index 8f0d999aa9383eecb196a76aead9b22c7f84a229..56bcb912a77c10ff91627305f8516769e8ecc42d 100644
+--- a/server/device-bots/routes.ts
++++ b/server/device-bots/routes.ts
+@@ -114,7 +114,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+ 
+   const shown = ({ owner, ...row }: ListedRow): Wire => ({ ...elsewhere(row, owner), chiefOfStaff: undefined, deviceOffline: !isOnline(owner) });
+   const remoteBots = (view: IndexView | null) => (view?.bots ?? []).filter((row) => row.owner !== link.id && !here(row.id));
+-  const listedElsewhere = (view: IndexView | null) => remoteBots(view).filter((row) => (row.movedTo as { state?: string } | undefined)?.state !== "moved");
++  const listedElsewhere = (view: IndexView | null) => remoteBots(view).filter((row) => row.movedTo?.state !== "moved");
+   const remoteGroups = (view: IndexView | null) => (view?.groups ?? []).filter((row) => row.owner !== link.id);
+   const inOrder = <T extends { id: string }>(bots: readonly T[], view: IndexView | null) => reorderStable(bots, view?.order ?? []);
+   const everyBot = (view: IndexView | null) => inOrder([...store.bots.filter((bot) => here(bot.id)), ...remoteBots(view)].map(({ id }) => ({ id })), view);
+diff --git a/server/device-link/link.ts b/server/device-link/link.ts
+index 78073fbf39d6f22538898d78ebcd93531ea6e882..385db2a2b87c8c4edca9abddb7e283cf477697f1 100644
+--- a/server/device-link/link.ts
++++ b/server/device-link/link.ts
+@@ -1,11 +1,10 @@
+-import { readFileSync } from "node:fs";
+ import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+ import { hostname } from "node:os";
+ import { join } from "node:path";
+ import { z } from "zod";
+ 
+ import type { DeviceSettings, DevicesView, WireDevice } from "../../shared/device-link.ts";
+-import { writeFileAtomicIfChanged } from "../atomic.ts";
++import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
+ import { json, readBody } from "../harness/http.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+ import { DeviceLinkError, deviceIdentity, deviceSettings, linkRoute, type LinkCaller, type LinkRoute } from "./route.ts";
+@@ -51,13 +50,7 @@ function linkPort(): number {
+   return Number.isInteger(port) && port > 0 && port < 65_536 ? port : DEFAULT_LINK_PORT;
+ }
+ 
+-function loadSaved(file: string): z.infer<typeof savedSchema> {
+-  try {
+-    return savedSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+-  } catch {
+-    return savedSchema.parse({});
+-  }
+-}
++const loadSaved = (file: string): z.infer<typeof savedSchema> => readSavedStateOrEmpty(file, savedSchema, savedSchema.parse({}));
+ 
+ function errorText(body: unknown): string | null {
+   const error = body && typeof body === "object" ? Reflect.get(body, "error") : undefined;
+diff --git a/server/device-move/device-moves.ts b/server/device-move/device-moves.ts
+index 09d88857630bfa94994db256986d7fe66fa7080e..0b3f41d862aefc41850bf5a6154b2785e6590cc4 100644
+--- a/server/device-move/device-moves.ts
++++ b/server/device-move/device-moves.ts
+@@ -1,6 +1,5 @@
+-import type { BotMovedTo } from "../../shared/wire.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+-import type { BotRecord, Store } from "../store.ts";
++import type { Store } from "../store.ts";
+ import { startReceiving, type ReceiveDeps } from "./receive.ts";
+ import { revokeLeftOverSessions } from "./self-api.ts";
+ import { createDeviceMoveSender, type SendDeps } from "./send.ts";
+@@ -13,7 +12,7 @@ export function createDeviceMoves(deps: Omit<SendDeps, "link"> & Omit<ReceiveDep
+ 
+ export function botRunsHere(store: Pick<Store, "bot">, deviceId: string): (botId: string) => boolean {
+   return (botId) => {
+-    const bot = store.bot(botId) as (BotRecord & { movedTo?: BotMovedTo }) | null | undefined;
++    const bot = store.bot(botId);
+     if (!bot) return false;
+     return bot.movedTo?.state !== "moved" && bot.movedTo?.team.id !== deviceId;
+   };
+diff --git a/server/device-move/receive.ts b/server/device-move/receive.ts
+index 67a3b61bec55492b9b06c5a1ba47d5e1e55a0de3..82032f675575a72fb635f3d7bf9953d87d993da4 100644
+--- a/server/device-move/receive.ts
++++ b/server/device-move/receive.ts
+@@ -2,12 +2,11 @@ import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync
+ import { join } from "node:path";
+ import { z } from "zod";
+ 
+-import type { BotMovedTo } from "../../shared/wire.ts";
+-import { writeFileAtomic } from "../atomic.ts";
++import { readSavedStateOrEmpty, writeFileAtomic } from "../atomic.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
+ import type { RoutineManager } from "../routines.ts";
+-import type { BotRecord, Store } from "../store.ts";
++import type { Store } from "../store.ts";
+ import { moveInRefusal } from "../team-move-in.ts";
+ import { moveAbandon, moveBegin, moveDone, movePart, moveRequest } from "./link-routes.ts";
+ import { openSelfApi, type SelfApi, type SelfSessions } from "./self-api.ts";
+@@ -43,10 +42,7 @@ function refusal(bot: string, method: string, route: string): string | null {
+ export function startReceiving(deps: ReceiveDeps): void {
+   const file = join(deps.dataDir, "device-moves-in.json");
+   const staging = join(deps.dataDir, "tmp", "device-move");
+-  const read = (): Record<string, Arrival> => {
+-    try { return fileSchema.parse(JSON.parse(readFileSync(file, "utf8"))); } catch { return {}; }
+-  };
+-  const arrivals = read();
++  const arrivals: Record<string, Arrival> = readSavedStateOrEmpty(file, fileSchema, {});
+   const save = () => writeFileAtomic(file, `${JSON.stringify(arrivals)}\n`, { mode: 0o600 });
+   const apis = new Map<string, SelfApi>();
+   const selfName = () => deps.link.devices().find((device) => device.self)?.name ?? "this device";
+@@ -66,7 +62,7 @@ export function startReceiving(deps: ReceiveDeps): void {
+   };
+ 
+   function remove(bot: string): void {
+-    const held = deps.store.bot(bot) as (BotRecord & { movedTo?: BotMovedTo }) | null | undefined;
++    const held = deps.store.bot(bot);
+     if (held?.movedTo?.state === "moving" && held.movedTo.team.id === deps.link.id) deps.store.deleteBot(bot);
+     closeApi(bot);
+     for (const name of readdirSync(staging, { withFileTypes: true }).filter((entry) => entry.name.startsWith(`${bot}-`))) rmSync(join(staging, name.name), { force: true });
+@@ -86,7 +82,7 @@ export function startReceiving(deps: ReceiveDeps): void {
+ 
+   deps.link.handle(moveBegin, async ({ bot }, caller) => {
+     if (arrivals[bot]?.state === "arriving" && arrivals[bot].from === caller.id) return {};
+-    const held = deps.store.bot(bot) as (BotRecord & { movedTo?: BotMovedTo }) | null | undefined;
++    const held = deps.store.bot(bot);
+     const leftBehindByEarlierMoveOut = held?.movedTo?.state === "moved";
+     if (leftBehindByEarlierMoveOut) deps.store.deleteBot(bot);
+     else if (held) throw new DeviceLinkError(409, `${selfName()} already has this bot.`);
+@@ -118,7 +114,7 @@ export function startReceiving(deps: ReceiveDeps): void {
+     let parsed: unknown = null;
+     try { parsed = JSON.parse(text); } catch { parsed = null; }
+     if (method === "POST" && route === "/api/bots" && response.ok) {
+-      deps.store.patchBot(bot, { movedTo: { team: { id: deps.link.id, name: selfName() }, state: "moving", at: Date.now() } } as Partial<BotRecord>);
++      deps.store.patchBot(bot, { movedTo: { team: { id: deps.link.id, name: selfName() }, state: "moving", at: Date.now() } });
+     }
+     return { status: response.status, body: parsed };
+   });
+@@ -135,7 +131,7 @@ export function startReceiving(deps: ReceiveDeps): void {
+       const routine = id ? routines?.listRoutines().find((held) => held.id === id && held.botId === bot) : undefined;
+       if (routine && !routine.enabled && routines!.update(routine.id, { enabled: true })) switched++;
+     }
+-    deps.store.patchBot(bot, { movedTo: undefined } as Partial<BotRecord>);
++    deps.store.patchBot(bot, { movedTo: undefined });
+     arrivals[bot] = { ...arrival!, state: "done", at: Date.now() };
+     save();
+     closeApi(bot);
+diff --git a/server/device-move/send.ts b/server/device-move/send.ts
+index 5a42b542194e8a7fe63ec3f2f5c035c0fe006a3d..9cd18be7c3e140aaf3decc0db499be70609f8f1f 100644
+--- a/server/device-move/send.ts
++++ b/server/device-move/send.ts
+@@ -1,16 +1,13 @@
+ import { randomUUID } from "node:crypto";
+-import { readFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { z } from "zod";
+ 
+ import { createCloudSend, type CloudSendSession } from "../../electron/cloud-send.mjs";
+-import type { BotMovedTo } from "../../shared/wire.ts";
+-import { writeFileAtomic } from "../atomic.ts";
++import { readSavedStateOrEmpty, writeFileAtomic } from "../atomic.ts";
+ import { botMoveRefusal, createBotMoves, type BotMovesDeps } from "../bot-moves.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+-import type { BotRecord } from "../store.ts";
+ import { moveAbandon, moveBegin, moveDone, movePart, moveRequest } from "./link-routes.ts";
+ import { openSelfApi, type SelfSessions } from "./self-api.ts";
+ 
+@@ -27,20 +24,21 @@ const CHECK_PASSES = 3;
+ const BUSY_POLL_MS = 2_000;
+ const BUSY_WAIT_MS = 120_000;
+ const RETRY_MS = 30_000;
++const DEVICE_SEEN_MS = 2_000;
+ 
+ const journalSchema = z.record(z.string(), z.object({ to: z.string(), name: z.string(), phase: z.enum(["copy", "switch", "abandon"]) }));
+ type Journal = z.infer<typeof journalSchema>;
+ export type MoveView = { state: "moving" | "moved" | "failed"; device: { id: string; name: string }; error?: string };
+ 
+-const held = (bot: BotRecord | null | undefined) => (bot as (BotRecord & { movedTo?: BotMovedTo & { held?: string[] } }) | null | undefined)?.movedTo;
+ const sentence = (error: unknown) => (error instanceof Error && error.message.trim() ? error.message.trim().slice(0, 300) : "The move stopped.");
+ 
+ export function createDeviceMoveSender(deps: SendDeps): { routes: RouteHandler; moveDuskTo(bot: string, deviceId: string): void } {
+   const file = join(deps.dataDir, "device-moves-out.json");
+-  const journal: Journal = (() => { try { return journalSchema.parse(JSON.parse(readFileSync(file, "utf8"))); } catch { return {}; } })();
++  const journal: Journal = readSavedStateOrEmpty(file, journalSchema, {});
+   const save = () => writeFileAtomic(file, `${JSON.stringify(journal)}\n`, { mode: 0o600 });
+   const outcomes = new Map<string, MoveView>();
+   const running = new Set<string>();
++  const duskFailedTo = new Map<string, string>();
+   const moves = createBotMoves({ ...deps, duskMoves: true });
+ 
+   function failFastSession(to: string, bot: string): CloudSendSession & { lost(): DeviceLinkError | null } {
+@@ -108,6 +106,7 @@ export function createDeviceMoveSender(deps: SendDeps): { routes: RouteHandler;
+   async function failed(bot: string, error: unknown): Promise<void> {
+     const move = journal[bot]!;
+     await moves.release(bot);
++    console.warn(`device move: ${bot} did not move to ${move.name}: ${sentence(error)}`);
+     outcomes.set(bot, { state: "failed", device: { id: move.to, name: move.name }, error: sentence(error) });
+     await abandon(bot);
+   }
+@@ -115,7 +114,7 @@ export function createDeviceMoveSender(deps: SendDeps): { routes: RouteHandler;
+   async function finish(bot: string): Promise<void> {
+     const move = journal[bot]!;
+     const team = { id: move.to, name: move.name };
+-    const on = (held(deps.store.bot(bot))?.held ?? []).filter((key) => key.startsWith("routine:"));
++    const on = (deps.store.bot(bot)?.movedTo?.held ?? []).filter((key) => key.startsWith("routine:"));
+     try {
+       await deps.link.call(move.to, moveDone, { bot, on }, { timeoutMs: REQUEST_MS });
+     } catch (error) {
+@@ -177,6 +176,9 @@ export function createDeviceMoveSender(deps: SendDeps): { routes: RouteHandler;
+     if (move.phase !== "copy") continue;
+     go(bot, async () => { await moves.release(bot); await abandon(bot); });
+   }
++  setInterval(() => {
++    for (const [bot, deviceId] of duskFailedTo) if (!deps.link.devices().some((device) => device.id === deviceId && device.online)) duskFailedTo.delete(bot);
++  }, DEVICE_SEEN_MS).unref();
+   setInterval(() => {
+     for (const [bot, move] of Object.entries(journal)) {
+       if (move.phase === "abandon") go(bot, () => abandon(bot));
+@@ -189,16 +191,17 @@ export function createDeviceMoveSender(deps: SendDeps): { routes: RouteHandler;
+     return move && move.phase !== "abandon" ? { state: "moving", device: { id: move.to, name: move.name } } : outcomes.get(bot) ?? null;
+   };
+ 
+-  const begin = (bot: string, device: { id: string; name: string }) => {
++  const begin = (bot: string, device: { id: string; name: string }, after = () => {}) => {
+     journal[bot] = { to: device.id, name: device.name, phase: "copy" };
+     save();
+     outcomes.delete(bot);
+-    go(bot, () => run(bot));
++    go(bot, async () => { await run(bot); after(); });
+   };
+ 
+   const moveDuskTo = (bot: string, deviceId: string) => {
++    if (duskFailedTo.get(bot) === deviceId) return;
+     const device = deps.link.devices().find((candidate) => candidate.id === deviceId && candidate.online);
+-    if (device && !journal[bot] && !running.has(bot)) begin(bot, device);
++    if (device && !journal[bot] && !running.has(bot)) begin(bot, device, () => { if (outcomes.get(bot)?.state === "failed") duskFailedTo.set(bot, deviceId); });
+   };
+ 
+   const routes: RouteHandler = async ({ req, res, path, method, json, readBody }) => {
+@@ -215,7 +218,7 @@ export function createDeviceMoveSender(deps: SendDeps): { routes: RouteHandler;
+     if (device.self) return json(res, 400, { error: `${record.name} is on ${device.name} already.` });
+     if (!device.online) return json(res, 409, { error: `${device.name} is offline. A bot moves only to a device that is on.` });
+     if (record.defaultBot) return json(res, 409, { error: `${record.name} is this device's own bot, so it stays here.` });
+-    const refusal = journal[bot] && journal[bot].phase !== "abandon" ? `${record.name} is moving to ${journal[bot].name}.` : botMoveRefusal(held(record) ? { name: record.name, movedTo: held(record) } : null);
++    const refusal = journal[bot] && journal[bot].phase !== "abandon" ? `${record.name} is moving to ${journal[bot].name}.` : botMoveRefusal(record);
+     if (refusal) return json(res, 409, { error: refusal });
+     begin(bot, device);
+     return json(res, 202, { move: view(bot) });
+diff --git a/server/devs-reports.e2e.test.ts b/server/devs-reports.e2e.test.ts
+index 26e2fdde6cad77a9e4fd3711499bbac26c5b6f27..c0e9bd53fdb3cad877c015422c4fccff2c646089 100644
+--- a/server/devs-reports.e2e.test.ts
++++ b/server/devs-reports.e2e.test.ts
+@@ -163,7 +163,6 @@ it("shows each report's status on the message that sent it, and once the team fi
+   expect(questions.at(-1)!.body.ids.sort()).toEqual(["report-1", "report-2"]);
+   expect(questions.at(-1)!.body.installId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+   expect(questions.every((question) => !question.signed)).toBe(true);
+-  // The team marks both fixed in a release this server includes.
+   Object.assign(team, { status: "fixed", fixedIn: RELEASE_IN_THIS_BUILD });
+   const line = `notice: Fixed in ${RELEASE_IN_THIS_BUILD}. Want to try again?`;
+   await until(async () => (await rows()).filter((row) => row.kind === "activity" && row.tool?.name === line).length === 2, 20_000);
+diff --git a/server/dusk-action.e2e.test.ts b/server/dusk-action.e2e.test.ts
+index 8ed2465096e5a8fa4a217001af0c903347bc59a8..06f223789c3d11ea78e2d5bd8fcdde0799f13ad0 100644
+--- a/server/dusk-action.e2e.test.ts
++++ b/server/dusk-action.e2e.test.ts
+@@ -42,7 +42,7 @@ beforeAll(async () => {
+   expect((await api(sg, "PUT", "/api/home", { home: sg.id })).status).toBe(200);
+   scout = (await api(laptop, "POST", "/api/bots", { name: "Scout" })).body.bot;
+   duskBot = (await ownBots(sg)).find((bot) => bot.defaultBot)!;
+-  expect((await api(sg, "PATCH", `/api/bots/${duskBot.id}`, { approvalMode: "ask", applyToAllThreads: true, memoryUpkeep: false, computer: "off" })).status).toBe(200);
++  expect((await api(sg, "PATCH", `/api/bots/${duskBot.id}`, { approvalMode: "ask", applyToAllThreads: true })).status).toBe(200);
+   await vi.waitFor(async () => {
+     if (!(await api(sg, "GET", "/api/bots?messages=0")).body.bots.some((bot: { id: string }) => bot.id === scout.id)) throw new Error("Scout is not listed on Home yet");
+   }, { timeout: 20_000, interval: 100 });
+@@ -55,23 +55,31 @@ afterAll(async () => {
+ }, 60_000);
+ 
+ describe("dusk_action", () => {
+-  it("adds an SSH computer only after the person approves the card naming it", async () => {
+-    const turn = duskBotTurn("T30-SSH", [
++  it("is refused adding an SSH computer, which takes a secret, and told where the person does it", async () => {
++    const [found, refused] = await duskBotTurn("T30-SSH", [
+       { tool: "dusk_action", arguments: { search: "add ssh computer" } },
+-      { tool: "dusk_action", arguments: { action: "computer-host.add-ssh", input: { kind: "ssh", name: "Build box", address: "me@10.0.0.9", login: "key", secret: KEY } } },
++      { tool: "dusk_action", arguments: { action: "computer-host.add-ssh", input: { kind: "ssh", name: "Build box", address: "me@10.0.0.9", login: "key", secret: KEY } }, expectError: true },
++    ]);
++    expect(found).toContain("computer-host.add-ssh: Add an SSH computer (the person's to do, in Settings → Computer → Add a computer");
++    expect(refused).toContain("is the person's to do, never a bot's");
++    expect(refused).toContain("Settings → Computer → Add a computer");
++    expect(await openCard()).toBeUndefined();
++    expect(await computers()).not.toContain("Build box");
++  }, 120_000);
++
++  it("turns a bot's browser on only after the person approves the card naming that bot", async () => {
++    const turn = duskBotTurn("T30-BROWSER-ON", [
++      { tool: "dusk_action", arguments: { action: "bot.set-browser", input: { id: scout.id, browser: true } } },
+     ]);
+     await expect.poll(openCard, { timeout: 60_000 }).toBeDefined();
+     const card = (await openCard())!;
+-    expect(card.title).toBe("Add an SSH computer");
+-    expect(card.subtitle).toContain("name: \"Build box\"");
+-    expect(card.subtitle).toContain("address: \"me@10.0.0.9\"");
+-    expect(card.subtitle).not.toContain("fake");
+-    expect(await computers()).not.toContain("Build box");
++    expect(card.title).toBe("Turn a bot's browser on or off");
++    expect(card.subtitle).toContain("bot: Scout");
++    expect(card.subtitle).not.toContain(scout.id);
+     expect((await api(sg, "POST", `/api/threads/${duskBot.threadId}/respond`, { requestId: card.requestId, behavior: "allow" })).status).toBeLessThan(300);
+-    const [found, added] = await turn;
+-    expect(found).toContain("computer-host.add-ssh: Add an SSH computer (asks the person first");
+-    expect(added).toContain("Add an SSH computer: done.");
+-    expect(await computers()).toContain("Build box");
++    const [on] = await turn;
++    expect(on).toContain("Turn a bot's browser on or off: done.");
++    expect((await ownBots(laptop)).find((bot) => bot.id === scout.id)).toMatchObject({ browser: true });
+   }, 120_000);
+ 
+   it("renames a thread on another Device at once, with no card", async () => {
+diff --git a/server/home-index/rows.ts b/server/home-index/rows.ts
+index 3e52289e117d2853ae4fc4bc2f2da345fba0d051..61cc3cc5689cfa4877f36b6f7416b735563a4449 100644
+--- a/server/home-index/rows.ts
++++ b/server/home-index/rows.ts
+@@ -15,7 +15,13 @@ export type ThreadRow = z.infer<typeof threadRow>;
+ export const ownRows = z.object({ bots: z.array(listedRow), groups: z.array(listedRow), threads: z.array(threadRow) });
+ export type OwnRows = z.infer<typeof ownRows>;
+ 
++const botRow = owned.extend({
++  defaultBot: z.object({ person: z.string().optional() }).passthrough().optional(),
++  movedTo: z.object({ state: z.enum(["moving", "moved"]) }).passthrough().optional(),
++}).passthrough();
++
+ export const indexView = ownRows.extend({
++  bots: z.array(botRow),
+   version: z.number(),
+   devices: z.array(deviceRow),
+   order: z.array(z.string()),
+diff --git a/server/home/app-settings-file.ts b/server/home/app-settings-file.ts
+index c71584adf68a52c04c4132d7990a0aacad2739d6..de69d3b2a2f009bdc48d63918add0b03547cb521 100644
+--- a/server/home/app-settings-file.ts
++++ b/server/home/app-settings-file.ts
+@@ -1,21 +1,15 @@
+-import { existsSync, readFileSync, rmSync } from "node:fs";
++import { existsSync, rmSync } from "node:fs";
+ import { join } from "node:path";
+ import { z } from "zod";
+ 
+ import type { AppSettings } from "../../shared/app-settings.ts";
+-import { writeFileAtomicIfChanged } from "../atomic.ts";
++import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
+ 
+ export const APP_SETTINGS_FILE = "app-settings.json";
+ export const appSettingsSchema = z.object({ claudeUserMcp: z.boolean().default(false), claudeUserSkills: z.boolean().default(false) });
+ export const SAFE_APP_SETTINGS: AppSettings = appSettingsSchema.parse({});
+ 
+-export function readAppSettingsFile(dataDir: string): AppSettings {
+-  try {
+-    return appSettingsSchema.parse(JSON.parse(readFileSync(join(dataDir, APP_SETTINGS_FILE), "utf8")));
+-  } catch {
+-    return SAFE_APP_SETTINGS;
+-  }
+-}
++export const readAppSettingsFile = (dataDir: string): AppSettings => readSavedStateOrEmpty(join(dataDir, APP_SETTINGS_FILE), appSettingsSchema, SAFE_APP_SETTINGS);
+ 
+ export function writeAppSettingsFile(dataDir: string, settings: AppSettings): AppSettings {
+   writeFileAtomicIfChanged(join(dataDir, APP_SETTINGS_FILE), `${JSON.stringify(settings, null, 2)}\n`);
+diff --git a/server/home/home.ts b/server/home/home.ts
+index f570445ab0442a08ab4d34f7bac46ad3cff7ccbf..ad4b9ab01a2598f31db23e83260927f7bca85131 100644
+--- a/server/home/home.ts
++++ b/server/home/home.ts
+@@ -1,9 +1,8 @@
+-import { readFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { z } from "zod";
+ 
+ import type { HomeView } from "../../shared/home.ts";
+-import { writeFileAtomicIfChanged } from "../atomic.ts";
++import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+@@ -34,13 +33,7 @@ const stateSchema = z.object({
+ });
+ type State = z.infer<typeof stateSchema>;
+ 
+-function load(file: string): State {
+-  try {
+-    return stateSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+-  } catch {
+-    return stateSchema.parse({});
+-  }
+-}
++const load = (file: string): State => readSavedStateOrEmpty(file, stateSchema, stateSchema.parse({}));
+ 
+ export const savedHome = (dataDir: string): string | null => load(join(dataDir, "home.json")).home;
+ 
+diff --git a/server/home/sidebar-on-home.ts b/server/home/sidebar-on-home.ts
+index e5438052990cf894a0b41b46691d6ac7bad632b7..05d65df178806f415e561aa4d42e9868bcc280f9 100644
+--- a/server/home/sidebar-on-home.ts
++++ b/server/home/sidebar-on-home.ts
+@@ -104,8 +104,8 @@ export function startSidebarOnHome(deps: {
+ 
+   store.keepSectionsIn({
+     read: () => (ownedHere() ? FILE_SECTIONS.read() : mirrored()),
+-    add(added) {
+-      if (ownedHere()) return FILE_SECTIONS.add(added);
++    addedNew(added) {
++      if (ownedHere()) return FILE_SECTIONS.addedNew(added);
+       const here = mirrored();
+       const fresh = added.map((one) => one?.trim() ?? "").filter((one) => one && !here.includes(one));
+       if (!fresh.length) return false;
+diff --git a/server/host/dusk-actions.ts b/server/host/dusk-actions.ts
+index e902324b3c105a03971c2755740e6320c7664072..dfb13810124d0333f27418199720bab1279d8bdd 100644
+--- a/server/host/dusk-actions.ts
++++ b/server/host/dusk-actions.ts
+@@ -13,6 +13,12 @@ import type { RequestAuth } from "../request-auth.ts";
+ const MAX_ANSWER = 6_000;
+ const HIDDEN_FIELDS: ReadonlySet<string> = new Set(["secret", "base64"]);
+ 
++export type NamedKind = "bot" | "room" | "conversation" | "computer" | "device" | "engine account";
++const NAMED_BY_SEGMENT: Readonly<Record<string, NamedKind>> = {
++  bots: "bot", "bot-moves": "bot", "device-moves": "bot", groups: "room", threads: "conversation", tasks: "conversation",
++  computers: "computer", devices: "device", instances: "engine account",
++};
++
+ const bodySchema = z.union([
+   z.strictObject({ search: z.string().min(1).max(200) }),
+   z.strictObject({ action: z.string().min(1).max(80), input: z.record(z.string(), z.unknown()).default({}), device: z.string().min(1).max(128).optional() }),
+@@ -23,6 +29,7 @@ export interface DuskActionsDeps {
+   workspaceMoving(): boolean;
+   actingAs(threadId: string, generation: string): { auth: RequestAuth; person: boolean } | { refused: string };
+   device(nameOrId: string): { id: string; name: string } | undefined;
++  nameOf(kind: NamedKind, id: string): string | undefined;
+   answer(auth: RequestAuth, call: RouteCall): Promise<RouteAnswer>;
+   decided(row: { threadId: string; botId: string; botName: string; tool: string; summary: string; asked?: Exclude<AskFirstOutcome, "deny"> }): void;
+ }
+@@ -41,6 +48,7 @@ export interface DuskActionsContext {
+ 
+ const NOT_ALLOWED = "The person did not allow this, so nothing changed. Do not ask again in chat unless they bring it up.";
+ const shown = (name: string, value: unknown) => `${name}: ${HIDDEN_FIELDS.has(name) ? "(hidden)" : JSON.stringify(value).slice(0, 300)}`;
++const kindsByParam = (path: string) => new Map([...path.matchAll(/\/([\w-]+)\/:(\w+)/g)].flatMap(([, segment, param]) => NAMED_BY_SEGMENT[segment!] ? [[param!, NAMED_BY_SEGMENT[segment!]!] as const] : []));
+ const answerText = (answer: RouteAnswer) => (typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body)).slice(0, MAX_ANSWER);
+ const errorOf = (answer: RouteAnswer) => {
+   const error = (answer.body as { error?: unknown } | null)?.error;
+@@ -72,7 +80,13 @@ export function createDuskActions(deps: DuskActionsDeps) {
+       if (refused) return ctx.json(ctx.res, 403, { error: refused });
+       const writes = action.method !== "GET";
+       if (writes && deps.workspaceMoving()) return ctx.json(ctx.res, 409, { error: "dusk bot is moving or restoring this workspace; try again when it is done." });
+-      const change = [...Object.entries(input.data).map(([name, value]) => shown(name, value)), ...(device ? [`on: ${device.name}`] : [])].join("\n");
++      const kinds = kindsByParam(action.path);
++      const line = (name: string, value: unknown) => {
++        const kind = kinds.get(name);
++        const named = kind && typeof value === "string" ? deps.nameOf(kind, value) : undefined;
++        return named ? `${kind}: ${named}` : shown(name, value);
++      };
++      const change = [...Object.entries(input.data).map(([name, value]) => line(name, value)), ...(device ? [`on: ${device.name}`] : [])].join("\n");
+       const asked = action.asksFirst(input.data) ? await ctx.ask({ tool: DUSK_ACTION_CARD, subject: action.title, change }) : undefined;
+       if (asked === "deny") return ctx.json(ctx.res, 403, { error: NOT_ALLOWED });
+       const answer = await deps.answer(acting.auth, routeCall(action, input.data, device?.id));
+diff --git a/server/index.ts b/server/index.ts
+index e636a82febf5610b5b66249c611a542501207696..41ce73cf9400bc0ea9dc683be7bceb534c6d4721 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -13680,6 +13680,16 @@ const duskActions = createDuskActions({ refusal: ownerControl, workspaceMoving:
+     return session ? { auth: { kind: "session", session, via: "bearer", scopes: session.scopes }, person: true } : { refused: "No one person's own request started this turn, so it acts for nobody on this team. Tell the person what to do in the app." };
+   },
+   device: (wanted) => deviceLink.devices().find((device) => device.id === wanted || device.name.toLowerCase() === wanted.toLowerCase()),
++  nameOf(kind, id) {
++    const view = deviceBots.index.lastRead();
++    const listed = (rows: readonly { id: string; name?: unknown }[] | undefined) => { const name = rows?.find((row) => row.id === id)?.name; return typeof name === "string" ? name : undefined; };
++    if (kind === "bot") return store.bot(id)?.name ?? listed(view?.bots);
++    if (kind === "room") return store.group(id)?.name ?? listed(view?.groups);
++    if (kind === "conversation") { const bot = store.botByThread(id); return (bot && store.taskByThread(bot.id, id)?.title) ?? view?.threads.find((row) => row.id === id)?.title; }
++    if (kind === "computer") return computers.computerName(id);
++    if (kind === "device") return deviceLink.devices().find((device) => device.id === id)?.name;
++    return registry.get(id)?.displayName;
++  },
+   decided: ({ asked, ...row }) => appendDecision(DATA_DIR, { ...row, decision: asked === "allow" ? "user-approved" : "auto-approved", source: asked === "allow" ? "user" : asked === "allowed-by-full-access" ? "full-access" : "level" }) }); const botSkillManage = createBotSkillManage({ bots: () => store.bots, refusal: ownerControl });
+ // after the save's own reload of cfg, which the same tick finishes
+ onConfigSaved(() => { setImmediate(() => settingsSync.touch()); });
+diff --git a/server/one-dusk-bot.e2e.test.ts b/server/one-dusk-bot.e2e.test.ts
+index dd351a8d07c1391fd8fd7553bca2a5130551a3eb..ea9c733992a55fbcd256140fc692ef41d024038c 100644
+--- a/server/one-dusk-bot.e2e.test.ts
++++ b/server/one-dusk-bot.e2e.test.ts
+@@ -1,3 +1,6 @@
++import { readFileSync, writeFileSync } from "node:fs";
++import { dirname, join } from "node:path";
++
+ import { afterAll, beforeAll, describe, expect, it } from "vitest";
+ 
+ import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+@@ -28,6 +31,8 @@ async function opened(server: LinkedServer, botId: string, threadId: string): Pr
+   return { bot: answer.body.bot, texts: (answer.body.bot.messages as Array<{ text?: string }>).map((message) => message.text ?? "") };
+ }
+ const texts = async (server: LinkedServer, botId: string, threadId: string) => (await opened(server, botId, threadId)).texts;
++const devices = async (server: LinkedServer): Promise<Array<{ id: string; online: boolean }>> => (await api(server, "GET", "/api/devices")).body.devices;
++const failedMoves = (server: LinkedServer) => readFileSync(server.logPath, "utf8").split("\n").filter((line) => line.startsWith("device move: ") && line.includes(" did not move to "));
+ 
+ beforeAll(async () => {
+   linked = await launchLinkedServers(["home", "laptop", "linux-sg"]);
+@@ -100,13 +105,35 @@ describe("one dusk bot, on Home", () => {
+     expect((await ownRecords(home)).find((bot) => bot.id === nova.id)?.tasks?.map((task) => task.threadId)).not.toContain(threadId);
+   }, 180_000);
+ 
+-  it("moves the dusk bot, with its chats, to a cleaned-up Device chosen as the new Home", async () => {
++  it("moves the dusk bot, with its chats, to a cleaned-up Device chosen as the new Home, trying again only once that Device has been away", async () => {
+     const homeChat = `Water the basil ${Date.now()}`;
+     const ownThread = (await ownRecords(home)).find((bot) => bot.id === homeDusk)!.threadId;
+     expect((await api(home, "POST", `/api/bots/${homeDusk}/messages`, { text: homeChat, threadId: ownThread })).status).toBeLessThan(300);
+     await expect.poll(() => texts(home, homeDusk, ownThread), POLL).toContain(homeChat);
+ 
++    const laptopBots = join(laptop.dataDir, "bots.json");
++    const before = readFileSync(laptopBots, "utf8");
++    const tailnet = join(dirname(dirname(laptop.dataDir)), "tailnet.json");
++    const laptopOnline = (online: boolean) => {
++      const { nodes } = JSON.parse(readFileSync(tailnet, "utf8")) as { nodes: Array<{ host: string; online?: boolean }> };
++      writeFileSync(tailnet, JSON.stringify({ nodes: nodes.map((node) => (node.host === laptop.host ? { ...node, online } : node)) }));
++    };
++    const homeRecord = (JSON.parse(readFileSync(join(home.dataDir, "bots.json"), "utf8")) as Listed[]).find((bot) => bot.id === homeDusk)!;
++    await laptop.stop();
++    writeFileSync(laptopBots, JSON.stringify([...JSON.parse(before), { ...homeRecord, defaultBot: undefined, chiefOfStaff: undefined, name: "Same id" }]));
++    await laptop.start();
++    await expect.poll(async () => (await devices(home)).find((device) => device.id === laptop.id)?.online, POLL).toBe(true);
++
+     expect((await api(home, "PUT", "/api/home", { home: laptop.id })).status).toBe(200);
++    await expect.poll(async () => (await api(home, "GET", `/api/device-moves/${homeDusk}`)).body.move, { ...POLL, timeout: 60_000 }).toMatchObject({ state: "failed" });
++    await new Promise((resolve) => setTimeout(resolve, 8_000));
++    expect(failedMoves(home)).toHaveLength(1);
++
++    expect((await api(laptop, "DELETE", `/api/bots/${homeDusk}`)).status).toBeLessThan(300);
++    expect(failedMoves(home)).toHaveLength(1);
++    laptopOnline(false);
++    await expect.poll(async () => (await devices(home)).find((device) => device.id === laptop.id)?.online, POLL).toBe(false);
++    laptopOnline(true);
+ 
+     await expect.poll(async () => (await ownRecords(laptop)).filter((bot) => bot.defaultBot).map((bot) => bot.id), { ...POLL, timeout: 90_000 }).toEqual([homeDusk]);
+     for (const server of [home, laptop, sg]) {
+diff --git a/server/one-dusk-bot.ts b/server/one-dusk-bot.ts
+index ddeaa454066beafbf57aa7737643bcc7816df9e5..cf23c9c5d45087ad88528e5f486873652959c1bd 100644
+--- a/server/one-dusk-bot.ts
++++ b/server/one-dusk-bot.ts
+@@ -1,7 +1,6 @@
+ import { randomUUID } from "node:crypto";
+ 
+ import { defaultBotPerson } from "../shared/default-bot.ts";
+-import type { BotMovedTo } from "../shared/wire.ts";
+ import type { HomeIndex } from "./home-index/device.ts";
+ import type { HostedBot } from "./remote-threads/persona.ts";
+ import type { BotRecord, Store } from "./store.ts";
+@@ -19,11 +18,11 @@ export function retireDuskBotOffHome(deps: {
+   const { store } = deps;
+   const home = deps.chosenHome();
+   if (!home || !homeElsewhere(home, deps.self)) return;
+-  const own = store.bots.find((bot) => bot.defaultBot && !defaultBotPerson(bot) && !(bot as BotRecord & { movedTo?: BotMovedTo }).movedTo);
++  const own = store.bots.find((bot) => bot.defaultBot && !defaultBotPerson(bot) && !bot.movedTo);
+   if (!own) return;
+   const view = deps.index.lastRead();
+   if (!view || deps.index.gap()) return;
+-  const homeDusk = view.bots.find((row) => row.owner === home && row.defaultBot && !(row.defaultBot as { person?: string }).person);
++  const homeDusk = view.bots.find((row) => row.owner === home && row.defaultBot && !defaultBotPerson(row));
+   if (!homeDusk) {
+     if (view.devices.some((device) => device.id === home)) deps.moveTo(own.id, home);
+     return;
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index d7fcff78bd6edfc67ce9ecae6fe3d96cf13cd6ff..4a55f0feef5f02bde91c9806e2f97e32f5b81db9 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -1,10 +1,10 @@
+-import { readFileSync, rmSync } from "node:fs";
++import { rmSync } from "node:fs";
+ import { join } from "node:path";
+ import { z } from "zod";
+ 
+ import { DEVICE_THREAD_CARD } from "../../shared/ask-first.ts";
+ import type { AskFirstOutcome, AskFirstRequest } from "../ask-first.ts";
+-import { writeFileAtomicIfChanged } from "../atomic.ts";
++import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
+ import { botMoveRefusal } from "../bot-moves.ts";
+ import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
+@@ -78,13 +78,7 @@ export interface RemoteThreadsDeps {
+   roomReply(groupId: string, threadId: string, botId: string, text: string): boolean;
+ }
+ 
+-function load(file: string): z.infer<typeof savedSchema> {
+-  try {
+-    return savedSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+-  } catch {
+-    return savedSchema.parse({});
+-  }
+-}
++const load = (file: string): z.infer<typeof savedSchema> => readSavedStateOrEmpty(file, savedSchema, savedSchema.parse({}));
+ 
+ function lastOutcome(path: readonly Message[]): { messageId: string; ok: boolean; result: string } | null {
+   const sent = path.findLastIndex((message) => message.role === "user");
+diff --git a/server/section-context.ts b/server/section-context.ts
+index d850d04660ee0995af5dfff449969c22b80b9a95..c3b90dd756be47f314388c94d0372e54cf529759 100644
+--- a/server/section-context.ts
++++ b/server/section-context.ts
+@@ -90,9 +90,8 @@ export function changeEmptySection(name: string, nextName: string | null): void
+ 
+ export interface SectionList {
+   read(): string[];
+-  /** True when one of `names` was new. */
+-  add(names: (string | undefined)[]): boolean;
++  addedNew(names: (string | undefined)[]): boolean;
+   change(name: string, nextName: string | null): void;
+ }
+ 
+-export const FILE_SECTIONS: SectionList = { read: readSections, add: ensureSections, change: changeEmptySection };
++export const FILE_SECTIONS: SectionList = { read: readSections, addedNew: ensureSections, change: changeEmptySection };
+diff --git a/server/store.ts b/server/store.ts
+index eb82d8a64aa5549455d4465e1727546b8a4005bf..31f2981916f8897421fd236dd6525abe820355ee 100644
+--- a/server/store.ts
++++ b/server/store.ts
+@@ -40,7 +40,7 @@ import type {
+   TaskClosedBy, TaskOpenedBy, TaskUsage, WireBot, WireGroup,
+   WireMessage, WireTask, BotProject as BotProjectRecord,
+ } from "../shared/wire.ts";
+-import { apartThread, movesThreadToTop, nextOpenThread } from "../shared/wire.ts";
++import { apartThread, movesThreadToTop, nextOpenThread, type BotMovedTo } from "../shared/wire.ts";
+ import { parseConnectorTools } from "./connector-tools.ts";
+ import { sameModelSelection } from "../shared/thread-model.ts";
+ import { initialGreetingMessage } from "./initial-greeting.ts"; import { createDefaultBot, defaultBotRefusal } from "./default-bot.ts";
+@@ -142,6 +142,7 @@ export { UNTITLED_TASK, UNTITLED_THREAD, threadTitleFrom, titleFromMessage, titl
+ export interface BotRecord extends Omit<WireBot, "avatarUrl" | "tasks"> {
+   tasks?: TaskRecord[];
+   avatarUrl?: string;
++  movedTo?: BotMovedTo & { held?: string[] };
+   resumeCursors: Record<string, unknown>; mainThreadChoice?: string; // mainThreadChoice ("Set as main thread") is host-only; clients get mainThreadId.
+   /** Elevation journal: Full/Custom runs as Ask until Electron confirms the prepared reply; a marker surviving a restart is revoked on load. */
+   approvalGrant?: {
+@@ -678,7 +679,7 @@ export class Store {
+ 
+   rememberSections(names: (string | undefined)[]) {
+     try {
+-      if (this.sectionList.add(names)) this.emit({ type: "sections" });
++      if (this.sectionList.addedNew(names)) this.emit({ type: "sections" });
+     } catch (error) {
+       if (!this.registeringInitialSections) throw error;
+       console.warn(`[teams] Startup could not register team names; saved teams and shared instructions were left unchanged: ${(error as Error).message}`);
+diff --git a/src/state/config-status.ts b/src/state/config-status.ts
+index 4e85380607012e840a5b9eda446bf1fadaacbeb6..8eea75cbef59a3ab99484dc87fda4e2b79887ea0 100644
+--- a/src/state/config-status.ts
++++ b/src/state/config-status.ts
+@@ -159,8 +159,7 @@ export interface ConfigStatus {
+   /** This server is a dusk bot Cloud home: it offers no "this computer" and no
+    * Local VM (server/cloud-home.ts). Absent everywhere else. */
+   cloudHome?: boolean;
+-  /** False on a Linux server the desktop app did not launch: it has no screen to offer as "this computer". Absent from
+-   * older servers. */
++  /** False on a Linux server the desktop app did not launch: it has no screen to offer as "this computer". */
+   offersThisComputer?: boolean;
+   /** Present on a Windows server whose "this computer" is winuse, because no computer-use driver was handed to it;
+    * `installed` says whether winuse.exe is there yet. */
+diff --git a/src/types/duskDesktop.d.ts b/src/types/duskDesktop.d.ts
+index 898350a72717629aa3d1e61ca3d638b814b60456..b074dfcc724e4a24c0df1d262844759e2e1ca5a5 100644
+--- a/src/types/duskDesktop.d.ts
++++ b/src/types/duskDesktop.d.ts
+@@ -586,7 +586,7 @@ const __APP_VERSION__: string;
+       openAtLogin?: {
+         state(): Promise<{ available: boolean; on: boolean }>;
+         set(on: boolean): Promise<{ available: boolean; on: boolean }>;
+-        /** Changed from anywhere: this switch, the app menu, or this computer's own server. Older apps lack it. */
++        /** Changed from anywhere: this switch, the app menu, or this computer's own server. */
+         onChanged?(cb: (state: { available: boolean; on: boolean }) => void): () => void;
+       };
+       /** An AppImage's entry in this computer's app menu. `available`: false anywhere else (and with the .deb installed). */

@@ -1,0 +1,867 @@
+From e1a90ec846f11d067dbe42d0460955ce03e20463 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Wed, 16 Dec 2026 22:26:25 +0000
+Subject: [PATCH] One dusk bot on Home, and threads on another Device open
+ under their own bot
+
+---
+ server/child-threads.e2e.test.ts         |  18 ++-
+ server/device-bots/routes.ts             | 139 ++++++++++++++++++++---
+ server/device-bots/serve.ts              |   9 +-
+ server/device-bots/start.ts              |   8 +-
+ server/device-picker.e2e.test.ts         |   7 +-
+ server/home-index/rows.ts                |   2 +-
+ server/home/home.ts                      |   2 +
+ server/index.ts                          |  18 ++-
+ server/one-dusk-bot.e2e.test.ts          | 102 +++++++++++++++++
+ server/one-dusk-bot.ts                   |  29 +++++
+ server/remote-thread-persona.e2e.test.ts |   8 +-
+ server/remote-threads.e2e.test.ts        |   9 +-
+ server/remote-threads/link-routes.ts     |   1 +
+ server/remote-threads/remote-threads.ts  |  36 ++++--
+ server/thread-messages.e2e.test.ts       |  18 +--
+ shared/wire.ts                           |   2 +
+ 16 files changed, 336 insertions(+), 72 deletions(-)
+ create mode 100644 server/one-dusk-bot.e2e.test.ts
+ create mode 100644 server/one-dusk-bot.ts
+
+diff --git a/server/child-threads.e2e.test.ts b/server/child-threads.e2e.test.ts
+index 041399f2b4578102989ebf15fd7759ed58f8f5dd..c7e5a1c7c6dcd2e6efe3d248721c1e6ec68a83c7 100644
+--- a/server/child-threads.e2e.test.ts
++++ b/server/child-threads.e2e.test.ts
+@@ -85,24 +85,20 @@ describe("child threads", () => {
+       { tool: "start_thread", arguments: { title: "Count files", message: "Do Count files.", device: "linux-sg" } },
+     ]);
+     const remote = /thread id: ([\w-]+)/.exec(said[2]!)![1]!;
+-    const sgHolder = (await bots(sg)).find((bot) => bot.hostsThreads)!.id;
+-
+     await expect.poll(async () => (await childrenOf(pc, parent)).map((child) => [child.title, child.botId]), POLL)
+-      .toEqual([["Changelog", helper.id], ["Count files", sgHolder], ["Release notes", helper.id]]);
++      .toEqual([["Changelog", helper.id], ["Count files", helper.id], ["Release notes", helper.id]]);
+     const tree = await childrenOf(pc, parent);
+-    expect(tree).toContainEqual({ botId: sgHolder, threadId: remote, title: "Count files" });
++    expect(tree).toContainEqual({ botId: helper.id, threadId: remote, title: "Count files" });
+     await expect.poll(() => childrenOf(sg, parent), POLL).toEqual(tree);
+ 
+-    const listedOnPc = (await bots(pc)).find((bot) => bot.id === sgHolder)!;
+-    expect(listedOnPc).toMatchObject({ hidden: true, hostsThreads: true });
+-    expect(listedOnPc.defaultBot).toBeUndefined();
++    expect((await bots(pc)).filter((bot) => bot.hostsThreads)).toEqual([]);
+     expect((await bots(pc)).filter((bot) => bot.defaultBot).map((bot) => bot.id)).toEqual([helper.id]);
+ 
+     const chip = (await messages(pc, parent)).find((message) => message.threadRef?.threadId === remote);
+-    expect(chip).toMatchObject({ kind: "activity", threadRef: { botId: sgHolder, title: "Count files", device: "linux-sg" }, from: { botId: helper.id } });
+-    expect((await fetch(`${pc.url}/api/bots/${sgHolder}/tasks/${remote}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(200);
+-    await expect.poll(async () => (await bots(sg)).find((bot) => bot.id === sgHolder)!.threadId, POLL).toBe(remote);
+-    expect((await bots(sg)).find((bot) => bot.id === sgHolder)!.mainThreadId).not.toBe(remote);
++    expect(chip).toMatchObject({ kind: "activity", threadRef: { botId: helper.id, title: "Count files", device: "linux-sg" }, from: { botId: helper.id } });
++    const opened = await fetch(`${pc.url}/api/bots/${helper.id}/tasks/${remote}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
++    expect(opened.status).toBe(200);
++    expect(((await opened.json()) as { bot: Bot }).bot).toMatchObject({ id: helper.id, name: helper.name, threadId: remote });
+     expect((await messages(pc, remote)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Do Count files."]);
+ 
+     await Promise.all([pc.stop(), sg.stop()]);
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+index 0a76653fcf3bfa2fa64f6484b3d94c4fa121efc4..8f0d999aa9383eecb196a76aead9b22c7f84a229 100644
+--- a/server/device-bots/routes.ts
++++ b/server/device-bots/routes.ts
+@@ -13,9 +13,9 @@ import { reorderStable } from "../../shared/bot-order.ts";
+ import { ON_DEVICE_PARAM } from "../../shared/device-link.ts";
+ import type { SharedListGap } from "../../shared/home.ts";
+ import { startHomeIndex, type HomeIndex } from "../home-index/device.ts";
+-import type { IndexView, ListedRow, OwnRows } from "../home-index/rows.ts";
++import type { IndexView, ListedRow, OwnRows, ThreadRow } from "../home-index/rows.ts";
+ import type { Store, StoreChange } from "../store.ts";
+-import { appEvents, appRequest, ownRequest, OWN_ONLY_HEADER, RELAYED_FIELD, type Loopback } from "./serve.ts";
++import { appEvents, appRequest, ownRequest, OWN_ONLY_HEADER, RELAYED_FIELD, THREAD_ROUTED_HEADER, type Loopback } from "./serve.ts";
+ 
+ type Wire = Record<string, unknown> & { id: string };
+ interface Chat { bots?: Wire[]; groups?: Wire[]; sections?: string[] }
+@@ -29,10 +29,16 @@ const INDEXED_CHANGES = new Set<StoreChange["type"]>(["bot", "bot.deleted", "gro
+ const MAX_FORWARD_BYTES = 700_000;
+ const ATTACHED = /<attached-(?:image|file) path="([^"]+)" name="([^"]*)"/g;
+ 
+-const threadIds = (owner: Wire): string[] => [owner.threadId, owner.mainThreadId, ...(Array.isArray(owner.tasks) ? owner.tasks.map((task: { threadId?: unknown }) => task.threadId) : [])]
++type Task = { threadId?: unknown; hostedOn?: unknown };
++const ownTasks = (owner: Wire): Task[] => (Array.isArray(owner.tasks) ? owner.tasks as Task[] : []).filter((task) => task.hostedOn === undefined);
++const threadIds = (owner: Wire): string[] => [owner.threadId, owner.mainThreadId, ...ownTasks(owner).map((task) => task.threadId)]
+   .filter((id): id is string => typeof id === "string");
+ 
+-const elsewhere = (bot: Wire): Wire => bot.defaultBot ? { ...bot, defaultBot: undefined, sidebarHidden: true } : bot;
++export interface HostedHere {
++  botOf(threadId: string): { botId: string } | undefined;
++  hosts(botId: string): boolean;
++  holderId(): string | undefined;
++}
+ 
+ function rowOf(bot: Wire): Wire {
+   const { messages: _messages, previewMessages: _preview, hasMore: _hasMore, activeLeafId: _leaf, soul: _soul, ...kept } = bot;
+@@ -54,8 +60,10 @@ function rawBody(req: IncomingMessage): Promise<Buffer> {
+ }
+ 
+ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payload: Record<string, unknown>) => void; here: (botId: string) => boolean;
+-  store: Pick<Store, "bots" | "reorderBots" | "onChange">; own: Loopback; home(): string | null }): { routes: RouteHandler; index: HomeIndex; botsElsewhere(): ListedRow[] } {
+-  const { link, broadcast, here, store } = deps;
++  store: Pick<Store, "bots" | "reorderBots" | "onChange">; own: Loopback; home(): string | null; chosenHome(): string | null;
++  hostedHere: HostedHere; localBot(id: string): object | null }):
++  { routes: RouteHandler; index: HomeIndex; botsElsewhere(): ListedRow[]; shapeFrame(payload: Record<string, unknown>): Record<string, unknown> | null } {
++  const { link, broadcast, here, store, hostedHere } = deps;
+   const online = new Set<string>();
+   const heard = new Set<string>();
+   const isOnline = (deviceId: string) => heard.has(deviceId) ? online.has(deviceId) : link.devices().some((device) => device.id === deviceId && device.online);
+@@ -63,6 +71,26 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+   const owners = { bots: new Map<string, string>(), groups: new Map<string, string>(), threads: new Map<string, string>() };
+   const threadBots = new Map<string, string>();
+   const inboxLines = new Map<string, string>();
++  const hostedRows = new Map<string, ThreadRow>();
++  const hostedTasks = new Map<string, Task[]>();
++
++  const elsewhere = (bot: Wire, owner: string): Wire => bot.defaultBot && owner !== deps.chosenHome() ? { ...bot, defaultBot: undefined, sidebarHidden: true } : bot;
++
++  const hostedMap = (view: IndexView | null) => {
++    const byBot = new Map<string, Task[]>();
++    for (const row of view?.threads ?? []) {
++      if (row.hostedTask) byBot.set(row.botId, [...byBot.get(row.botId) ?? [], { ...row.hostedTask, hostedOn: row.owner }]);
++    }
++    return byBot;
++  };
++
++  function withHosted(bot: Wire): Wire {
++    const hosted = hostedTasks.get(bot.id);
++    if (!hosted) return bot;
++    const ids = new Set(hosted.map((task) => task.threadId));
++    const tasks = (Array.isArray(bot.tasks) ? bot.tasks as Task[] : []).filter((task) => !ids.has(task.threadId));
++    return { ...bot, tasks: [...tasks, ...hosted] };
++  }
+ 
+   const ownerMaps = (view: IndexView | null) => {
+     for (const map of [...Object.values(owners), threadBots]) map.clear();
+@@ -76,9 +104,15 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+       owners.groups.set(group.id, group.owner);
+       for (const id of threadIds(group)) owners.threads.set(id, group.owner);
+     }
++    hostedRows.clear();
++    for (const row of view?.threads ?? []) {
++      if (!row.hostedTask) continue;
++      hostedRows.set(row.id, row);
++      if (row.owner !== link.id) owners.threads.set(row.id, row.owner);
++    }
+   };
+ 
+-  const shown = ({ owner, ...row }: ListedRow): Wire => ({ ...elsewhere(row), chiefOfStaff: undefined, deviceOffline: !isOnline(owner) });
++  const shown = ({ owner, ...row }: ListedRow): Wire => ({ ...elsewhere(row, owner), chiefOfStaff: undefined, deviceOffline: !isOnline(owner) });
+   const remoteBots = (view: IndexView | null) => (view?.bots ?? []).filter((row) => row.owner !== link.id && !here(row.id));
+   const listedElsewhere = (view: IndexView | null) => remoteBots(view).filter((row) => (row.movedTo as { state?: string } | undefined)?.state !== "moved");
+   const remoteGroups = (view: IndexView | null) => (view?.groups ?? []).filter((row) => row.owner !== link.id);
+@@ -94,6 +128,15 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+   function indexChanged(view: IndexView | null, before: IndexView | null): void {
+     ownerMaps(view);
+     if (!view) return;
++    const hosted = hostedMap(view);
++    const moved = [...new Set([...hosted.keys(), ...hostedTasks.keys()])].filter((botId) => JSON.stringify(hosted.get(botId)) !== JSON.stringify(hostedTasks.get(botId)));
++    hostedTasks.clear();
++    for (const [botId, tasks] of hosted) hostedTasks.set(botId, tasks);
++    for (const botId of moved) {
++      const row = here(botId) ? null : remoteBots(view).find((one) => one.id === botId);
++      const bot = row ? shown(row) : deps.localBot(botId);
++      if (bot) broadcast({ kind: "bot", bot, ...(row ? { [RELAYED_FIELD]: row.owner } : {}) });
++    }
+     const now = new Set([...remoteBots(view)].map((row) => row.id));
+     for (const gone of remoteBots(before).filter((row) => !now.has(row.id))) broadcast({ kind: "bot.deleted", botId: gone.id, [RELAYED_FIELD]: gone.owner });
+     for (const row of remoteBots(view)) {
+@@ -109,11 +152,15 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     if (answer.status !== 200) throw new Error(`/api/bots answered ${answer.status}`);
+     const chat = JSON.parse(Buffer.from(answer.body, "base64").toString("utf8")) as Chat;
+     const row = (entry: Wire): ListedRow => ({ ...rowOf(entry), owner: link.id });
+-    const bots = (chat.bots ?? []).filter((bot) => here(bot.id)).map(row);
++    const bots = (chat.bots ?? []).filter((bot) => here(bot.id) && !bot.hostsThreads).map(row);
+     const groups = (chat.groups ?? []).map(row);
+     const titleOf = (owner: Wire, threadId: string) =>
+       (Array.isArray(owner.tasks) ? owner.tasks.find((task: { threadId?: unknown }) => task.threadId === threadId)?.title : undefined) ?? String(owner.name ?? "");
+-    const threads = [...bots, ...groups].flatMap((owner) => threadIds(owner).map((id) => ({ id, owner: link.id, botId: owner.id, title: titleOf(owner, id) })));
++    const threads: ThreadRow[] = [...bots, ...groups].flatMap((owner) => threadIds(owner).map((id) => ({ id, owner: link.id, botId: owner.id, title: titleOf(owner, id) })));
++    for (const task of (chat.bots ?? []).filter((bot) => bot.hostsThreads).flatMap((holder) => holder.tasks as Array<Wire & { threadId: string; title: string }>)) {
++      const bot = hostedHere.botOf(task.threadId);
++      if (bot) threads.push({ id: task.threadId, owner: link.id, botId: bot.botId, title: task.title, hostedTask: task });
++    }
+     return { bots, groups, threads };
+   }
+ 
+@@ -152,13 +199,14 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+       if (here(bot.id)) return;
+       owners.bots.set(bot.id, deviceId);
+       for (const id of threadIds(bot)) { owners.threads.set(id, deviceId); threadBots.set(id, bot.id); }
+-      broadcast({ ...payload, bot: { ...elsewhere(bot), chiefOfStaff: undefined, deviceOffline: false }, [RELAYED_FIELD]: deviceId });
++      broadcast({ ...payload, bot: { ...elsewhere(bot, deviceId), chiefOfStaff: undefined, deviceOffline: false }, [RELAYED_FIELD]: deviceId });
+       return;
+     }
+     if (kind === "group") owners.groups.set((payload.group as Wire).id, deviceId);
++    const hostedThere = typeof payload.threadId === "string" && hostedRows.get(payload.threadId)?.owner === deviceId;
+     const about = typeof payload.botId === "string" ? payload.botId : typeof payload.threadId === "string" ? threadBots.get(payload.threadId) : undefined;
+     if (typeof payload.threadId === "string") owners.threads.set(payload.threadId, deviceId);
+-    if (!about || !here(about)) broadcast({ ...payload, [RELAYED_FIELD]: deviceId });
++    if (hostedThere || !about || !here(about)) broadcast({ ...payload, [RELAYED_FIELD]: deviceId });
+   }
+ 
+   async function follow(deviceId: string): Promise<void> {
+@@ -224,9 +272,9 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     return text === message.text ? body : Buffer.from(JSON.stringify({ ...message, text }));
+   }
+ 
+-  async function forward(deviceId: string, { req, res, url, method }: RouteContext): Promise<void> {
++  async function forward(deviceId: string, { req, res, url, method }: RouteContext, read?: Buffer): Promise<void> {
+     try {
+-      const raw = method === "GET" || method === "HEAD" ? undefined : await rawBody(req);
++      const raw = read ?? (method === "GET" || method === "HEAD" ? undefined : await rawBody(req));
+       const body = raw && url.pathname.endsWith("/messages") && String(req.headers["content-type"]).startsWith("application/json") ? await withAttachmentsThere(deviceId, raw) : raw;
+       const answer = await ask(deviceId, method, `${url.pathname}${url.search}`, { body, type: req.headers["content-type"] });
+       res.writeHead(answer.status, { "content-type": answer.type });
+@@ -258,7 +306,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+       const runElsewhere = new Set(bots.map((bot) => bot.id));
+       return {
+         ...chat,
+-        bots: inOrder([...chat.bots.filter((bot) => !runElsewhere.has(bot.id)), ...bots], view),
++        bots: inOrder([...chat.bots.filter((bot) => !runElsewhere.has(bot.id) && !bot.hostsThreads), ...bots].map(withHosted), view),
+         groups: [...(chat.groups ?? []), ...remoteGroups(view).map((row) => ({ ...shown(row), ...emptyTranscript }))],
+         sections: view?.sections ?? chat.sections,
+         sharedList: gap,
+@@ -334,9 +382,68 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     return json(res, 200, { botIds: everyBot(index.lastRead()).map((bot) => bot.id) });
+   }
+ 
++  function hostOf(botId: string, threadId: string): string | undefined {
++    if (hostedHere.botOf(threadId)?.botId === botId && hostedHere.holderId()) return link.id;
++    const row = hostedRows.get(threadId);
++    return row && row.botId === botId && row.owner !== link.id ? row.owner : undefined;
++  }
++
++  function asHostedBot(botId: string, holder: Wire): Wire {
++    const row = here(botId) ? null : remoteBots(index.lastRead()).find((one) => one.id === botId);
++    const bot = row ? shown(row) : deps.localBot(botId) as Wire | null;
++    const { threadId, messages, hasMore, activeLeafId } = holder;
++    return { ...(bot ? withHosted(bot) : {}), id: botId, threadId, messages, hasMore, activeLeafId };
++  }
++
++  async function answerHere(ctx: RouteContext, path: string, body: Buffer | undefined, botId?: string): Promise<void> {
++    const answer = await ownRequest(deps.own, { method: ctx.method, path, ...(ctx.req.headers["content-type"] ? { type: ctx.req.headers["content-type"] } : {}), ...(body?.length ? { body: body.toString("base64") } : {}) }, true);
++    let bytes = Buffer.from(answer.body, "base64");
++    if (botId && answer.type.startsWith("application/json")) {
++      const { bot, ...rest } = JSON.parse(bytes.toString("utf8")) as { bot?: Wire };
++      if (bot && bot.id === hostedHere.holderId()) bytes = Buffer.from(JSON.stringify({ ...rest, bot: asHostedBot(botId, bot) }));
++    }
++    ctx.res.writeHead(answer.status, { "content-type": answer.type });
++    ctx.res.end(bytes);
++  }
++
++  async function routeByThread(ctx: RouteContext): Promise<typeof PASS | void> {
++    const asked = /^\/api\/bots\/([^/]+)(\/.*)$/.exec(ctx.path);
++    if (!asked) return PASS;
++    const botId = decodeURIComponent(asked[1]!);
++    if (!hostedTasks.has(botId) && !hostedHere.hosts(botId)) return PASS;
++    const inPath = /^\/tasks\/([^/]+)/.exec(asked[2]!)?.[1];
++    let threadId: unknown = inPath === undefined ? undefined : decodeURIComponent(inPath);
++    let body: Buffer | undefined;
++    if (threadId === undefined) {
++      if (ctx.method === "GET" || ctx.method === "HEAD" || !String(ctx.req.headers["content-type"]).startsWith("application/json")) return PASS;
++      body = await rawBody(ctx.req);
++      try { threadId = (JSON.parse(body.toString("utf8")) as { threadId?: unknown }).threadId; } catch {}
++    }
++    const host = typeof threadId === "string" ? hostOf(botId, threadId) : undefined;
++    const ownOnly = Boolean(ctx.req.headers[OWN_ONLY_HEADER]);
++    if (host === link.id) return answerHere(ctx, `/api/bots/${encodeURIComponent(hostedHere.holderId()!)}${asked[2]}${ctx.url.search}`, body, botId);
++    if (host && !ownOnly) return forward(host, ctx, body);
++    if (!body) return PASS;
++    const owner = ownOnly || here(botId) ? undefined : owners.bots.get(botId);
++    return owner ? forward(owner, ctx, body) : answerHere(ctx, `${ctx.path}${ctx.url.search}`, body);
++  }
++
++  function shapeFrame(payload: Record<string, unknown>): Record<string, unknown> | null {
++    if (payload.kind === "bot") {
++      const bot = payload.bot as Wire;
++      return bot.hostsThreads ? null : { ...payload, bot: withHosted(bot) };
++    }
++    const holder = hostedHere.holderId();
++    if (!holder || payload.botId !== holder || typeof payload.threadId !== "string") return payload;
++    const bot = hostedHere.botOf(payload.threadId);
++    return bot ? { ...payload, botId: bot.botId } : payload;
++  }
++
+   const routes: RouteHandler = async (ctx) => {
+     const { req, path, method, auth } = ctx;
+-    if (!path.startsWith("/api/") || req.headers[OWN_ONLY_HEADER] || !ownerOrAdmin(auth)) return PASS;
++    if (!path.startsWith("/api/") || !ownerOrAdmin(auth)) return PASS;
++    if (!req.headers[THREAD_ROUTED_HEADER] && (await routeByThread(ctx)) !== PASS) return;
++    if (req.headers[OWN_ONLY_HEADER]) return PASS;
+     if (path === "/api/bots/order" && method === "PUT" && deps.home()) return reorder(ctx);
+     const owned = /^\/api\/(bots|groups|threads)\/([^/]+)/.exec(path);
+     const id = owned ? decodeURIComponent(owned[2]!) : undefined;
+@@ -352,5 +459,5 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     if (path === "/api/needs-you" || path === "/api/today") return needsYou(ctx);
+     return PASS;
+   };
+-  return { routes, index, botsElsewhere: () => (listGap() ? [] : listedElsewhere(index.lastRead())) };
++  return { routes, index, shapeFrame, botsElsewhere: () => (listGap() ? [] : listedElsewhere(index.lastRead())) };
+ }
+diff --git a/server/device-bots/serve.ts b/server/device-bots/serve.ts
+index f67d126162b5da7a933f27efbf860bce90bd1972..bb137a8795367ef5a00179974edfe71f53b3c5c0 100644
+--- a/server/device-bots/serve.ts
++++ b/server/device-bots/serve.ts
+@@ -6,6 +6,7 @@ import type { DeviceLink } from "../device-link/link.ts";
+ import { linkRoute } from "../device-link/route.ts";
+ 
+ export const OWN_ONLY_HEADER = "x-dusk-own-only";
++export const THREAD_ROUTED_HEADER = "x-dusk-thread-routed";
+ export const RELAYED_FIELD = "relayedFrom";
+ 
+ export const appRequest = linkRoute("app-request",
+@@ -25,15 +26,15 @@ export interface Loopback {
+   ownerToken: () => string | undefined;
+ }
+ 
+-function headersFor(own: Loopback, type?: string): Record<string, string> {
++function headersFor(own: Loopback, type?: string, threadRouted = false): Record<string, string> {
+   const token = own.ownerToken();
+-  return { host: `127.0.0.1:${own.port}`, [OWN_ONLY_HEADER]: "1", ...(type ? { "content-type": type } : {}), ...(token ? { "x-dusk-desktop-owner": token } : {}) };
++  return { host: `127.0.0.1:${own.port}`, [OWN_ONLY_HEADER]: "1", ...(threadRouted ? { [THREAD_ROUTED_HEADER]: "1" } : {}), ...(type ? { "content-type": type } : {}), ...(token ? { "x-dusk-desktop-owner": token } : {}) };
+ }
+ 
+-export function ownRequest(own: Loopback, input: z.output<typeof appRequest.input>): Promise<z.input<typeof appRequest.output>> {
++export function ownRequest(own: Loopback, input: z.output<typeof appRequest.input>, threadRouted = false): Promise<z.input<typeof appRequest.output>> {
+   const body = input.body === undefined ? undefined : Buffer.from(input.body, "base64");
+   return new Promise((resolve, reject) => {
+-    const req = request({ host: "127.0.0.1", port: own.port, path: input.path, method: input.method, headers: headersFor(own, input.type) }, (res) => {
++    const req = request({ host: "127.0.0.1", port: own.port, path: input.path, method: input.method, headers: headersFor(own, input.type, threadRouted) }, (res) => {
+       const chunks: Buffer[] = [];
+       res.on("data", (chunk: Buffer) => chunks.push(chunk));
+       res.on("error", reject);
+diff --git a/server/device-bots/start.ts b/server/device-bots/start.ts
+index e5ce24a83edb3d5ffae473d4128c8744213afd60..fa5067637cd4bddcfd252fd5ff93ea51a6be10ca 100644
+--- a/server/device-bots/start.ts
++++ b/server/device-bots/start.ts
+@@ -2,14 +2,16 @@ import type { DeviceLink } from "../device-link/link.ts";
+ import { indexHome } from "../home-index/device.ts";
+ import type { RouteHandler } from "../routes/table.ts";
+ import type { Store } from "../store.ts";
+-import { createDeviceBotRoutes } from "./routes.ts";
++import { createDeviceBotRoutes, type HostedHere } from "./routes.ts";
+ import { serveOwnApp } from "./serve.ts";
+ 
+ export function startDeviceBots(deps: { link: DeviceLink; routes: RouteHandler[]; port: number; ownerToken: () => string | undefined;
+-  broadcast: (payload: Record<string, unknown>) => void; here: (botId: string) => boolean; store: Pick<Store, "bots" | "reorderBots" | "onChange">; chosenHome(): string | null }): Omit<ReturnType<typeof createDeviceBotRoutes>, "routes"> {
++  broadcast: (payload: Record<string, unknown>) => void; here: (botId: string) => boolean; store: Pick<Store, "bots" | "reorderBots" | "onChange">; chosenHome(): string | null;
++  hostedHere: HostedHere; localBot(id: string): object | null }): Omit<ReturnType<typeof createDeviceBotRoutes>, "routes"> {
+   const own = { port: deps.port, ownerToken: deps.ownerToken };
+   serveOwnApp(deps.link, own);
+-  const { routes, ...rest } = createDeviceBotRoutes({ link: deps.link, broadcast: deps.broadcast, here: deps.here, store: deps.store, own, home: () => indexHome(deps.link, deps.chosenHome()) });
++  const { routes, ...rest } = createDeviceBotRoutes({ link: deps.link, broadcast: deps.broadcast, here: deps.here, store: deps.store, own,
++    home: () => indexHome(deps.link, deps.chosenHome()), chosenHome: deps.chosenHome, hostedHere: deps.hostedHere, localBot: deps.localBot });
+   deps.routes.unshift(routes);
+   return rest;
+ }
+diff --git a/server/device-picker.e2e.test.ts b/server/device-picker.e2e.test.ts
+index 54cb4e1cd3c4802f8e438423d57e4189bed13020..ac4b978cf2701d127c59ae418acffd4b59865f41 100644
+--- a/server/device-picker.e2e.test.ts
++++ b/server/device-picker.e2e.test.ts
+@@ -10,7 +10,7 @@ let linked: LinkedServers;
+ let laptop: LinkedServer;
+ let sg: LinkedServer;
+ 
+-type ListedBot = { id: string; name: string; threadId: string; description?: string; deviceOffline?: boolean; defaultBot?: unknown; hostsThreads?: true; tasks?: Array<{ threadId: string; title: string }> };
++type ListedBot = { id: string; name: string; threadId: string; description?: string; deviceOffline?: boolean; defaultBot?: unknown; tasks?: Array<{ threadId: string; title: string }> };
+ type Line = { role: string; kind: string; text?: string; tool?: { name: string } };
+ 
+ async function api(server: LinkedServer, method: string, path: string, body?: unknown): Promise<any> {
+@@ -62,8 +62,7 @@ describe("choosing the Device for a new bot or thread", () => {
+     const started = await api(laptop, "POST", `/api/bots/${stays.id}/device-threads`, { device: sg.id, threadId: stays.threadId, message: "Count the files\nin the downloads folder." });
+     expect(started).toMatchObject({ status: 201, device: "linux-sg", title: "Count the files" });
+ 
+-    const holder = (await bots(sg)).find((bot) => bot.hostsThreads)!;
+-    expect(holder.tasks!.find((task) => task.threadId === started.threadId)).toMatchObject({ title: "Count the files" });
++    await expect.poll(async () => (await named(sg, "Stays"))?.tasks?.find((task) => task.threadId === started.threadId), POLL).toMatchObject({ title: "Count the files" });
+     expect((await lines(sg, started.threadId)).filter((line) => line.role === "user").map((line) => line.text)).toEqual(["Count the files\nin the downloads folder."]);
+ 
+     await expect.poll(async () => (await lines(laptop, stays.threadId)).some((line) => line.role === "user" && line.text?.startsWith(`#Count the files on linux-sg finished [thread id: ${started.threadId}]:`)), POLL).toBe(true);
+@@ -82,7 +81,7 @@ describe("choosing the Device for a new bot or thread", () => {
+     await expect.poll(async () => (await api(laptop, "GET", "/api/devices")).devices.find((device: WireDevice) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
+ 
+     const refused = await create("Nowhere", sg.id);
+-    expect(refused).toMatchObject({ status: 502, error: "linux-sg did not answer." });
++    expect(refused).toMatchObject({ status: 503, error: "linux-sg is offline, so nothing was changed." });
+     expect(await named(laptop, "Nowhere")).toBeUndefined();
+     expect(await api(laptop, "POST", `/api/bots/${stays.id}/device-threads`, { device: sg.id, threadId: stays.threadId, message: "Go" }))
+       .toMatchObject({ status: 503, error: "linux-sg is offline." });
+diff --git a/server/home-index/rows.ts b/server/home-index/rows.ts
+index 2b0aaeda420d4d6bdd2ee7a7c3d35eb349c474fe..3e52289e117d2853ae4fc4bc2f2da345fba0d051 100644
+--- a/server/home-index/rows.ts
++++ b/server/home-index/rows.ts
+@@ -6,7 +6,7 @@ const owned = z.object({ id: z.string().min(1), owner: z.string().min(1) });
+ 
+ export const deviceRow = z.object({ id: z.string().min(1), name: z.string(), alwaysOn: z.boolean() });
+ export const listedRow = owned.passthrough();
+-export const threadRow = owned.extend({ botId: z.string().min(1), title: z.string() });
++export const threadRow = owned.extend({ botId: z.string().min(1), title: z.string(), hostedTask: z.object({ threadId: z.string() }).passthrough().optional() });
+ 
+ export type DeviceRow = z.infer<typeof deviceRow>;
+ export type ListedRow = z.infer<typeof listedRow>;
+diff --git a/server/home/home.ts b/server/home/home.ts
+index e1e69da0908ff8c5651a49f935918516c926ce2c..f570445ab0442a08ab4d34f7bac46ad3cff7ccbf 100644
+--- a/server/home/home.ts
++++ b/server/home/home.ts
+@@ -42,6 +42,8 @@ function load(file: string): State {
+   }
+ }
+ 
++export const savedHome = (dataDir: string): string | null => load(join(dataDir, "home.json")).home;
++
+ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+ 
+ export function startHome(deps: { dataDir: string; link: DeviceLink; docs: SharedDoc[]; tookOver?(previousHome: string): Promise<void>; now?(): number }): { routes: RouteHandler; state(): HomeState; home(): string | null } {
+diff --git a/server/index.ts b/server/index.ts
+index a144b7a341fcc4f231dc6aeab26fe5826602c6ce..4fa2e93bb9f6a3a0a97e264d4821d00a80e801d9 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -673,7 +673,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
+ import { createWebhookRoutes } from "./routes/webhooks.ts";
+ import { withBrowserFallback, withScopeHint } from "./connector-scope-hint.ts";
+ import { connectorRequestItems } from "./connector-request-items.ts";
+-import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts"; import { serveIndexOnHome } from "./home-index/on-home.ts"; import { indexHome } from "./home-index/device.ts"; import { startAppSettings } from "./home/app-settings.ts"; import { startSidebarOnHome } from "./home/sidebar-on-home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { homeVault } from "./home/vault.ts"; import { vaultOps } from "./vault-ops.ts"; import { receiveLoginHandoff } from "./login-handoff.ts"; import { sshForConnection } from "./vps-ssh.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts";
++import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { savedHome, startHome } from "./home/home.ts"; import { homeElsewhere, retireDuskBotOffHome } from "./one-dusk-bot.ts"; import { serveIndexOnHome } from "./home-index/on-home.ts"; import { indexHome } from "./home-index/device.ts"; import { startAppSettings } from "./home/app-settings.ts"; import { startSidebarOnHome } from "./home/sidebar-on-home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { homeVault } from "./home/vault.ts"; import { vaultOps } from "./vault-ops.ts"; import { receiveLoginHandoff } from "./login-handoff.ts"; import { sshForConnection } from "./vps-ssh.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts";
+ import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
+ 
+ let recheckRemoteViewers = () => {};
+@@ -3091,7 +3091,7 @@ for (const pending of startupCatalogs) {
+     broadcast({ kind: "config", ...configStatus() });
+   }, () => {});
+ }
+-renameLegacyDefaultBots(store); testedAi.seed({ defaultBot: !CLOUD_TEAM }); moveFreeze.hold(() => { if (!CLOUD_TEAM) ensureDefaultBot(store, { dataDir: DATA_DIR }); }, () => {}); if (CLOUD_TEAM) readTeamRolesWith((email) => sessions.list().filter((session) => session.email?.toLowerCase() === email && session.teamRole).sort((a, b) => b.createdAt - a.createdAt)[0]?.teamRole ?? null); if (CLOUD_TEAM) void duskOwnChat.claimAll();
++const joinedHome = homeElsewhere(savedHome(DATA_DIR), ENVIRONMENT_ID); renameLegacyDefaultBots(store); if (!joinedHome) testedAi.seed({ defaultBot: !CLOUD_TEAM }); moveFreeze.hold(() => { if (!CLOUD_TEAM && !joinedHome) ensureDefaultBot(store, { dataDir: DATA_DIR }); }, () => {}); if (CLOUD_TEAM) readTeamRolesWith((email) => sessions.list().filter((session) => session.email?.toLowerCase() === email && session.teamRole).sort((a, b) => b.createdAt - a.createdAt)[0]?.teamRole ?? null); if (CLOUD_TEAM) void duskOwnChat.claimAll();
+ if (skillsLibraryEnabled(cfg)) {
+   try {
+     const sweep = runSkillsLibraryBootSweep({
+@@ -5026,8 +5026,12 @@ function cursorSeq(raw: string | string[] | undefined): number | null {
+   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+ }
+ 
++let shapeFrame: (payload: Record<string, unknown>) => Record<string, unknown> | null = (payload) => payload;
++
+ /** `adminOnly` frames are withheld from client sessions, live and on replay; a `person`'s frames reach only their streams. */
+-function broadcast(payload: Record<string, unknown>, options: { adminOnly?: boolean; person?: string } = {}) {
++function broadcast(sent: Record<string, unknown>, options: { adminOnly?: boolean; person?: string } = {}) {
++  const payload = shapeFrame(sent);
++  if (!payload) return;
+   if (payload.kind === "config") recheckRemoteViewers(); else if (payload.kind === "notify") notifyPhones(payload.notification, options); else if (payload.kind === "notifications.read") readOnPhones(payload.ids);
+   // Close stale email streams before any further workspace data is delivered.
+   sessions.recheckMembership();
+@@ -8336,9 +8340,9 @@ async function startOrQueueOpenedThread(
+   threadId: string,
+   text: string,
+   unattended: boolean,
+-  origin: WorkOrigin, queued?: (queuedId: string) => void,
++  origin: WorkOrigin, queued?: (queuedId: string) => void, asker = { botId, name: store.bot(botId)!.name },
+ ): Promise<{ state: "running" } | { state: "queued"; position: number } | { state: "failed"; error: string }> {
+-  const peerAsk = { botId, name: store.bot(botId)!.name, unattended: unattended || undefined };
++  const peerAsk = { ...asker, unattended: unattended || undefined };
+   const decision = admit("opened-thread", {}, {
+     atCapacity: botAtThreadCapacity(botId, threadId, true),
+     groupTurn: Boolean(activeGroupTurnForBot(botId)),
+@@ -13324,7 +13328,9 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+ ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
+ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
+-const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes, createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR })); let home: ReturnType<typeof startHome> | undefined; const deviceBots = startDeviceBots({ link: deviceLink, routes: ROUTES, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, chosenHome: () => home?.home() ?? null }); const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends }); ROUTES.push(remoteThreads.routes);
++const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes, createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR })); let home: ReturnType<typeof startHome> | undefined; const deviceBots = startDeviceBots({ link: deviceLink, routes: ROUTES, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, chosenHome: () => home?.home() ?? null,
++  hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), holderId: () => remoteThreads.holderId() }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; } }); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends }); ROUTES.push(remoteThreads.routes);
++setInterval(() => retireDuskBotOffHome({ store, self: deviceLink.id, chosenHome: () => home?.home() ?? null, index: deviceBots.index, keepUnder: remoteThreads.keepUnder }), 2_000).unref();
+ // `routines` is assigned at boot, so it is read per request.
+ serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
+   store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
+diff --git a/server/one-dusk-bot.e2e.test.ts b/server/one-dusk-bot.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..800afd2249b76f3297a802ad78d6aae619ab1ad4
+--- /dev/null
++++ b/server/one-dusk-bot.e2e.test.ts
+@@ -0,0 +1,102 @@
++import { afterAll, beforeAll, describe, expect, it } from "vitest";
++
++import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { openSse } from "./testing/sse.ts";
++
++const POLL = { timeout: 30_000, interval: 200 };
++const OLD_CHAT = "Remember the tomato seeds 4f1a.";
++
++let linked: LinkedServers;
++let home: LinkedServer;
++let laptop: LinkedServer;
++let sg: LinkedServer;
++
++type Task = { threadId: string; title: string; archivedAt?: number; hostedOn?: string };
++type Listed = { id: string; name: string; threadId: string; defaultBot?: object; hidden?: boolean; hostsThreads?: true; color?: string; tasks?: Task[] };
++
++async function api(server: LinkedServer, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
++  const response = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json", ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
++  const text = await response.text();
++  return { status: response.status, body: text ? JSON.parse(text) : null };
++}
++const shown = async (server: LinkedServer): Promise<Listed[]> => (await api(server, "GET", "/api/bots?messages=0")).body.bots;
++const ownRecords = async (server: LinkedServer): Promise<Listed[]> => (await api(server, "GET", "/api/bots?messages=0", undefined, { "x-dusk-own-only": "1" })).body.bots;
++const duskBots = async (server: LinkedServer) => (await shown(server)).filter((bot) => bot.defaultBot && !bot.hidden);
++async function opened(server: LinkedServer, botId: string, threadId: string): Promise<{ bot: Listed; texts: string[] }> {
++  const answer = await api(server, "POST", `/api/bots/${botId}/tasks/${threadId}?messages=50`);
++  expect(answer.status).toBe(200);
++  return { bot: answer.body.bot, texts: (answer.body.bot.messages as Array<{ text?: string }>).map((message) => message.text ?? "") };
++}
++const texts = async (server: LinkedServer, botId: string, threadId: string) => (await opened(server, botId, threadId)).texts;
++
++beforeAll(async () => {
++  linked = await launchLinkedServers(["home", "laptop", "linux-sg"]);
++  [home, laptop, sg] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
++}, 120_000);
++
++afterAll(async () => {
++  await linked?.close();
++}, 60_000);
++
++describe("one dusk bot, on Home", () => {
++  let oldThread: string;
++  let homeDusk: string;
++
++  it("keeps an old Device's dusk bot chats under Home's dusk bot, readable from every app, and removes that bot", async () => {
++    const sgDusk = (await ownRecords(sg)).find((bot) => bot.defaultBot)!;
++    oldThread = sgDusk.threadId;
++    expect((await api(sg, "POST", `/api/bots/${sgDusk.id}/messages`, { text: OLD_CHAT, threadId: oldThread })).status).toBeLessThan(300);
++    await expect.poll(() => texts(sg, sgDusk.id, oldThread), POLL).toContain(OLD_CHAT);
++    homeDusk = (await ownRecords(home)).find((bot) => bot.defaultBot)!.id;
++
++    expect((await api(home, "PUT", "/api/home", { home: home.id })).status).toBe(200);
++
++    await expect.poll(async () => (await ownRecords(sg)).filter((bot) => bot.defaultBot || bot.id === sgDusk.id), POLL).toEqual([]);
++    for (const server of [home, laptop, sg]) {
++      await expect.poll(async () => (await shown(server)).find((bot) => bot.id === homeDusk)?.tasks?.find((task) => task.threadId === oldThread), POLL)
++        .toMatchObject({ hostedOn: sg.id, archivedAt: expect.any(Number) });
++      expect(await opened(server, homeDusk, oldThread)).toMatchObject({ bot: { id: homeDusk, threadId: oldThread }, texts: expect.arrayContaining([OLD_CHAT]) });
++    }
++  }, 120_000);
++
++  it("leaves a fresh Device joining Home with no dusk bot of its own, also after a restart", async () => {
++    await expect.poll(async () => (await ownRecords(laptop)).filter((bot) => bot.defaultBot), POLL).toEqual([]);
++    await laptop.stop();
++    await laptop.start();
++    expect((await ownRecords(laptop)).filter((bot) => bot.defaultBot)).toEqual([]);
++  }, 120_000);
++
++  it("shows exactly one dusk bot, Home's, on every app", async () => {
++    for (const server of [home, laptop, sg]) {
++      await expect.poll(async () => (await duskBots(server)).map((bot) => bot.id), POLL).toEqual([homeDusk]);
++    }
++  }, 60_000);
++
++  it("opens a thread Nova started on another Device as Nova's, from every app, and it still runs there", async () => {
++    const { bot: nova } = (await api(home, "POST", "/api/bots", { name: "Nova" })).body as { bot: Listed };
++    const live = await Promise.all([home, laptop].map((server) => openSse(`${server.url}/api/events`)));
++    const started = await api(home, "POST", `/api/bots/${nova.id}/device-threads`, { device: sg.id, threadId: nova.threadId, message: "UI cards: implement-spec" });
++    expect(started.status).toBe(201);
++    const threadId = started.body.threadId as string;
++    const novaWithThread = (frame: { kind: string; bot?: Listed }) => frame.kind === "bot" && frame.bot?.id === nova.id && frame.bot.name === "Nova"
++      && Boolean(frame.bot.tasks?.some((task) => task.threadId === threadId && task.hostedOn === sg.id));
++    for (const stream of live) {
++      await stream.until(novaWithThread, 30_000);
++      stream.close();
++    }
++
++    for (const server of [home, sg, laptop]) {
++      await expect.poll(async () => (await shown(server)).find((bot) => bot.id === nova.id)?.tasks?.find((task) => task.threadId === threadId), POLL)
++        .toMatchObject({ title: "UI cards: implement-spec", hostedOn: sg.id });
++      const listed = await shown(server);
++      expect(listed.filter((bot) => bot.tasks?.some((task) => task.threadId === threadId)).map((bot) => bot.id)).toEqual([nova.id]);
++      expect(listed.filter((bot) => bot.hostsThreads)).toEqual([]);
++      expect(await opened(server, nova.id, threadId)).toMatchObject({ bot: { id: nova.id, name: "Nova", color: nova.color, threadId }, texts: expect.arrayContaining(["UI cards: implement-spec"]) });
++    }
++
++    const reply = `From the laptop app ${Date.now()}`;
++    expect((await api(laptop, "POST", `/api/bots/${nova.id}/messages`, { text: reply, threadId })).status).toBeLessThan(300);
++    await expect.poll(() => texts(home, nova.id, threadId), POLL).toContain(reply);
++    expect((await ownRecords(home)).find((bot) => bot.id === nova.id)?.tasks?.map((task) => task.threadId)).not.toContain(threadId);
++  }, 180_000);
++});
+diff --git a/server/one-dusk-bot.ts b/server/one-dusk-bot.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..0739e94b21441027c5684a614bb760468bc3dc6a
+--- /dev/null
++++ b/server/one-dusk-bot.ts
+@@ -0,0 +1,29 @@
++import { randomUUID } from "node:crypto";
++
++import { defaultBotPerson } from "../shared/default-bot.ts";
++import type { HomeIndex } from "./home-index/device.ts";
++import type { HostedBot } from "./remote-threads/persona.ts";
++import type { BotRecord, Store } from "./store.ts";
++
++export const homeElsewhere = (chosenHome: string | null, self: string): boolean => chosenHome !== null && chosenHome !== self;
++
++export function retireDuskBotOffHome(deps: {
++  store: Pick<Store, "bots" | "bot" | "patchBot" | "deleteBot" | "messagesFor">;
++  self: string;
++  chosenHome(): string | null;
++  index: Pick<HomeIndex, "lastRead">;
++  keepUnder(bot: HostedBot, from: BotRecord, threadIds: string[]): void;
++}): void {
++  const { store } = deps;
++  const home = deps.chosenHome();
++  if (!home || !homeElsewhere(home, deps.self)) return;
++  const own = store.bots.find((bot) => bot.defaultBot && !defaultBotPerson(bot));
++  if (!own) return;
++  const homeDusk = deps.index.lastRead()?.bots.find((row) => row.owner === home && row.defaultBot && !(row.defaultBot as { person?: string }).person);
++  if (!homeDusk) return;
++  const used = (own.tasks ?? []).filter((task) => store.messagesFor(task.threadId).some((message) => message.role === "user")).map((task) => task.threadId);
++  deps.keepUnder({ ownerDeviceId: home, botId: homeDusk.id }, own, used);
++  const left = store.bot(own.id)!;
++  store.patchBot(own.id, { defaultBot: undefined, chiefOfStaff: undefined, sidebarHidden: undefined, threadId: left.tasks?.[0]?.threadId ?? randomUUID() });
++  store.deleteBot(own.id);
++}
+diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
+index 0d159152936a5b58386f4d135d28bc3f899e80a4..c8d3a5ada47c948aa5b2cf97a9e84ea7097581ec 100644
+--- a/server/remote-thread-persona.e2e.test.ts
++++ b/server/remote-thread-persona.e2e.test.ts
+@@ -32,7 +32,7 @@ const files = () => ({
+   sgDumps: join(scratch, "sg-dumps"), sgResults: join(scratch, "sg-results.jsonl"), release: join(scratch, "sg-release"),
+ });
+ 
+-type Bot = { id: string; threadId: string; hostsThreads?: true; modelSelection: { instanceId: string; model: string } };
++type Bot = { id: string; threadId: string; hostsThreads?: true; modelSelection: { instanceId: string; model: string }; tasks: Array<{ threadId: string; busy?: boolean }> };
+ const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
+ const messages = async (server: LinkedServer, botId: string, threadId: string): Promise<Array<{ role: string; text?: string }>> =>
+   ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: never[] }).messages;
+@@ -57,7 +57,7 @@ async function pcTurn(calls: Array<Record<string, unknown>>, name = "start_threa
+ const startOnSg = (title: string, instanceId: string, extra: Record<string, unknown> = {}) =>
+   ({ title, message: `Do ${title}.`, device: "linux-sg", model_selection: { instanceId, model: "claude-opus-5" }, ...extra });
+ 
+-const holder = async () => (await bots(sg)).find((bot) => bot.hostsThreads)!;
++const holder = async () => ((await (await fetch(`${sg.url}/api/bots?messages=0`, { headers: { "x-dusk-own-only": "1" } })).json()) as { bots: Bot[] }).bots.find((bot) => bot.hostsThreads)!;
+ const threadIdOf = (receipt: string | undefined) => /thread id: ([\w-]+)/.exec(receipt!)![1]!;
+ const dumpOf = (title: string) => dumpWith(`Do ${title}.`);
+ 
+@@ -76,8 +76,8 @@ async function sgResult(fragment: string): Promise<string> {
+ }
+ 
+ async function followUp(threadId: string, text: string): Promise<Response> {
+-  await runControlDusk(["wait", "--bot", (await holder()).id, "--task", threadId, "--timeout", "60", "--url", sg.url]);
+-  return fetch(`${sg.url}/api/bots/${(await holder()).id}/messages`, { method: "POST", ...json({ threadId, text }) });
++  await expect.poll(async () => (await holder()).tasks.find((task) => task.threadId === threadId)?.busy, { timeout: 60_000 }).toBe(false);
++  return fetch(`${sg.url}/api/bots/${nova}/messages`, { method: "POST", ...json({ threadId, text }) });
+ }
+ 
+ function filesUnder(dir: string): string[] {
+diff --git a/server/remote-threads.e2e.test.ts b/server/remote-threads.e2e.test.ts
+index a27b12cf1f68be984135e62035a1695dba27975f..76fd37e5daad2dafff3a036c84598472bbad8098 100644
+--- a/server/remote-threads.e2e.test.ts
++++ b/server/remote-threads.e2e.test.ts
+@@ -25,9 +25,10 @@ const files = () => ({
+ type Bot = { id: string; name: string; threadId: string; hostsThreads?: true; tasks: Array<{ threadId: string; title: string; busy?: boolean; modelSelection?: { instanceId: string; model: string } }> };
+ 
+ const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
+-const sgHolder = async () => (await bots(sg)).find((bot) => bot.hostsThreads)!;
++const sgRecords = async (): Promise<Bot[]> => ((await (await fetch(`${sg.url}/api/bots?messages=0`, { headers: { "x-dusk-own-only": "1" } })).json()) as { bots: Bot[] }).bots;
++const sgHolder = async () => (await sgRecords()).find((bot) => bot.hostsThreads)!;
+ const sgTasks = async () => (await sgHolder()).tasks;
+-const sgTitles = async () => ((await bots(sg)).find((bot) => bot.hostsThreads)?.tasks ?? []).map((task) => task.title);
++const sgTitles = async () => ((await sgRecords()).find((bot) => bot.hostsThreads)?.tasks ?? []).map((task) => task.title);
+ const messages = async (server: LinkedServer, botId: string, threadId: string): Promise<Array<{ role: string; kind: string; text?: string }>> =>
+   ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: never[] }).messages;
+ 
+@@ -125,7 +126,7 @@ describe("threads on another device", () => {
+     await expect.poll(() => existsSync(files().sgDumps) ? readdirSync(files().sgDumps).length : 0, { timeout: 30_000 }).toBeGreaterThan(0);
+     const dump = JSON.parse(readFileSync(join(files().sgDumps, readdirSync(files().sgDumps)[0]!), "utf8")) as { argv: string[] };
+     expect(dump.argv[dump.argv.indexOf("--model") + 1]).toBe(CHOSEN.model);
+-    expect((await messages(sg, (await sgHolder()).id, threadId)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Do Count files."]);
++    await expect.poll(async () => (await messages(sg, pcBot, threadId).catch(() => [])).filter((message) => message.role === "user").map((message) => message.text), { timeout: 10_000 }).toEqual(["Do Count files."]);
+ 
+     expect((await pcTurn([{ tool: "list_threads" }]))[0]).toContain(`#Count files (on device linux-sg, running) [thread id: ${threadId}]`);
+ 
+@@ -156,7 +157,7 @@ describe("threads on another device", () => {
+     writeFileSync(files().release, "");
+     for (const title of queued) {
+       const task = (await batch()).find((one) => one.title === title)!;
+-      await expect.poll(async () => (await messages(sg, (await sgHolder()).id, task.threadId)).some((message) => message.role === "bot" && message.text === "released"), { timeout: 60_000 }).toBe(true);
++      await expect.poll(async () => (await messages(sg, pcBot, task.threadId)).some((message) => message.role === "bot" && message.text === "released"), { timeout: 60_000 }).toBe(true);
+     }
+     await expect.poll(async () => (await batch()).filter((task) => task.busy).length, { timeout: 60_000 }).toBe(0);
+     await expect.poll(async () => ((await pcTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device linux-sg, done\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
+diff --git a/server/remote-threads/link-routes.ts b/server/remote-threads/link-routes.ts
+index 0284ea94dd8da68d83a1d27e62261ad20858feab..1281814f4b84aec7bbdba5d6ab2359c709532222 100644
+--- a/server/remote-threads/link-routes.ts
++++ b/server/remote-threads/link-routes.ts
+@@ -20,6 +20,7 @@ export const startRemoteThread = linkRoute("remote-thread-start",
+     modelSelection,
+     origin: workOriginSchema,
+     botId: z.string().min(1),
++    botName: z.string(),
+     plain: z.boolean(),
+     approvalMode: z.enum(APPROVAL_MODES),
+     toolScope: remoteScope.optional(),
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index 7c9eec91921b7fc7aa96282f754ca31ae1feabae..d7fcff78bd6edfc67ce9ecae6fe3d96cf13cd6ff 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -16,7 +16,7 @@ import { hasQueuedSteeredMessages, queuedThreadPosition, queueSteeredMessage } f
+ import type { BotRecord, Message, Store } from "../store.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+ import { remoteParent, remoteScope, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
+-import { createPersonas, hostedBot, type PersonasDeps } from "./persona.ts";
++import { createPersonas, hostedBot, type HostedBot, type PersonasDeps } from "./persona.ts";
+ import { createThreadMessages } from "./thread-messages.ts";
+ 
+ const REDELIVER_MS = 10_000;
+@@ -45,7 +45,9 @@ const hostedSchema = z.object({
+   reported: z.object({ messageId: z.string(), ok: z.boolean(), result: z.string(), delivered: z.boolean() }).optional(),
+ });
+ 
+-const savedSchema = z.object({ started: z.array(startedSchema).default([]), hosted: z.array(hostedSchema).default([]) });
++const keptSchema = z.object({ threadId: z.string(), bot: hostedBot });
++
++const savedSchema = z.object({ started: z.array(startedSchema).default([]), hosted: z.array(hostedSchema).default([]), kept: z.array(keptSchema).default([]) });
+ 
+ type HostedRemoteThread = z.infer<typeof hostedSchema>;
+ 
+@@ -63,11 +65,11 @@ type Opened = { state: "running" } | { state: "queued"; position: number } | { s
+ export interface RemoteThreadsDeps {
+   dataDir: string;
+   link: DeviceLink;
+-  store: Pick<Store, "bots" | "bot" | "createBot" | "patchBot" | "botByThread" | "groupByThread" | "createTask" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
++  store: Pick<Store, "bots" | "bot" | "createBot" | "patchBot" | "patchTask" | "botByThread" | "groupByThread" | "createTask" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
+   skills: PersonasDeps["skills"];
+   mcp: PersonasDeps["mcp"];
+   indexedTitle(threadId: string): string | undefined;
+-  openThread(botId: string, threadId: string, text: string, origin: WorkOrigin): Promise<Opened>;
++  openThread(botId: string, threadId: string, text: string, origin: WorkOrigin, asker: { botId: string; name: string }): Promise<Opened>;
+   sourceApprovalMode(botId: string, threadId: string): z.infer<typeof startRemoteThread.input>["approvalMode"];
+   checkModel(raw: unknown): { ok: true; selection: { instanceId: string; model: string } } | { ok: false; error: string };
+   threadBusy(botId: string, threadId: string): boolean;
+@@ -190,14 +192,14 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     hosted.set(task.threadId, record);
+     unsettled.add(task.threadId);
+     save();
+-    const opened = await deps.openThread(holder.id, task.threadId, input.message, input.origin);
++    const opened = await deps.openThread(holder.id, task.threadId, input.message, input.origin, { botId: input.botId, name: input.botName });
+     if (opened.state === "failed") {
+       record.reported = { messageId: "not-started", ok: false, result: opened.error, delivered: true };
+       unsettled.delete(task.threadId);
+       save();
+-      return { threadId: task.threadId, botId: holder.id, title: task.title, state: "failed" as const, error: opened.error };
++      return { threadId: task.threadId, botId: input.botId, title: task.title, state: "failed" as const, error: opened.error };
+     }
+-    return { threadId: task.threadId, botId: holder.id, title: task.title, state: opened.state, ...(opened.state === "queued" ? { position: opened.position } : {}) };
++    return { threadId: task.threadId, botId: input.botId, title: task.title, state: opened.state, ...(opened.state === "queued" ? { position: opened.position } : {}) };
+   });
+ 
+   link.handle(reportRemoteThread, async (input, caller) => {
+@@ -252,7 +254,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     try {
+       const threadId = worker === from ? fromThreadId : worker.threadId;
+       const approvalMode = deps.sourceApprovalMode(worker.id, threadId);
+-      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, botId: worker.id, plain: body.plain === true, modelSelection: (body.modelSelection as { instanceId: string; model: string } | undefined) ?? { instanceId: worker.modelSelection.instanceId, model: worker.modelSelection.model } });
++      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, botId: worker.id, botName: worker.name, plain: body.plain === true, modelSelection: (body.modelSelection as { instanceId: string; model: string } | undefined) ?? { instanceId: worker.modelSelection.instanceId, model: worker.modelSelection.model } });
+     } catch (error) {
+       if (!(error instanceof DeviceLinkError)) throw error;
+       const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;
+@@ -325,6 +327,20 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     return json(res, started.status, started.body);
+   };
+ 
+-  const hostedFor = (threadId: string) => hosted.get(threadId)?.bot;
+-  return { internalRoutes, personas, routes, slotOwner, toolScope, hostedFor };
++  const hostedFor = (threadId: string) => hosted.get(threadId)?.bot ?? saved.kept.find((record) => record.threadId === threadId)?.bot;
++
++  function keepUnder(bot: HostedBot, from: BotRecord, threadIds: string[]): void {
++    const moving = (from.tasks ?? []).filter((task) => threadIds.includes(task.threadId));
++    if (!moving.length) return;
++    const holder = threadHolder();
++    const archivedAt = Date.now();
++    store.patchBot(holder.id, { tasks: [...holder.tasks ?? [], ...moving.map((task) => ({ ...task, archivedAt: task.archivedAt ?? archivedAt }))] });
++    store.patchBot(from.id, { tasks: (from.tasks ?? []).filter((task) => !threadIds.includes(task.threadId)) });
++    saved.kept.push(...moving.map((task) => ({ threadId: task.threadId, bot })));
++    save();
++  }
++
++  const holderId = () => store.bots.find((bot) => bot.hostsThreads)?.id;
++  const hosts = (botId: string) => [...hosted.values(), ...saved.kept].some((record) => record.bot?.botId === botId);
++  return { internalRoutes, personas, routes, slotOwner, toolScope, hostedFor, holderId, hosts, keepUnder };
+ }
+diff --git a/server/thread-messages.e2e.test.ts b/server/thread-messages.e2e.test.ts
+index 9433fc81814661565299bb2ec2e69dfc0f7c56d1..37b397f86ee37de73df696b4441225fa752834e1 100644
+--- a/server/thread-messages.e2e.test.ts
++++ b/server/thread-messages.e2e.test.ts
+@@ -25,7 +25,7 @@ const file = (name: string) => join(scratch, name);
+ const bots = async (host: Host): Promise<Bot[]> => ((await (await fetch(`${servers[host].url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
+ const history = async (host: Host, botId: string, threadId: string): Promise<Line[]> =>
+   ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", servers[host].url])) as { messages: Line[] }).messages;
+-const holder = async (host: Host) => (await bots(host)).find((bot) => bot.hostsThreads)!;
++const holder = async (host: Host) => ((await (await fetch(`${servers[host].url}/api/bots?messages=0`, { headers: { "x-dusk-own-only": "1" } })).json()) as { bots: Bot[] }).bots.find((bot) => bot.hostsThreads)!;
+ const userLines = async (host: Host, botId: string, threadId: string) => (await history(host, botId, threadId)).filter((line) => line.role === "user").map((line) => line.text ?? "");
+ const activities = async (host: Host, botId: string, threadId: string) => (await history(host, botId, threadId)).filter((line) => line.kind === "activity").map((line) => line.tool?.name ?? "");
+ const threadLabel = async (host: Host, threadId: string) => {
+@@ -117,9 +117,9 @@ describe("messages between threads on different devices", () => {
+     expect(await activities("pc", parent.id, parent.threadId)).toContain("Sent a message to #Steer me on linux-sg");
+ 
+     const line = `From your parent thread ${await threadLabel("pc", parent.threadId)} on pc [thread id: ${parent.threadId}]:\n\nAlso count the folders.`;
+-    expect(await userLines("sg", (await holder("sg")).id, steered)).not.toContain(line);
++    expect(await userLines("sg", helpers.pc.id, steered)).not.toContain(line);
+     writeFileSync(file("release"), "");
+-    await expect.poll(async () => userLines("sg", (await holder("sg")).id, steered), { timeout: 30_000 }).toContain(line);
++    await expect.poll(async () => userLines("sg", helpers.pc.id, steered), { timeout: 30_000 }).toContain(line);
+     const page = (await (await fetch(`${servers.sg.url}/api/threads/${steered}/messages?limit=200`)).json()) as { messages: Line[] };
+     expect(page.messages.find((one) => one.text === line)?.peerAsk?.name).toBe(parent.name);
+     await expect.poll(() => readdirSync(file("sg-dumps")).some((name) => readFileSync(join(file("sg-dumps"), name), "utf8").includes("Also count the folders.")), { timeout: 30_000 }).toBe(true);
+@@ -133,7 +133,7 @@ describe("messages between threads on different devices", () => {
+     const [sent] = await pcTurn(parent, [message(steered, "One more: name the biggest file.")]);
+     expect(sent).toBe("Sent to #Steer me on linux-sg. It was not running, so this starts a new turn there.");
+     await expect.poll(async () => {
+-      const lines = await history("sg", (await holder("sg")).id, steered);
++      const lines = await history("sg", helpers.pc.id, steered);
+       const asked = lines.findIndex((one) => one.role === "user" && one.text?.endsWith("\n\nOne more: name the biggest file."));
+       return asked >= 0 && lines.slice(asked + 1).some((one) => one.role === "bot" && one.kind === "text");
+     }, { timeout: 30_000 }).toBe(true);
+@@ -148,8 +148,8 @@ describe("messages between threads on different devices", () => {
+ 
+     const [leftSaid] = await scripted("sg", [message(right, "I take files A to M.")], () => pcTurn(parent, [message(left, "Agree a split with Right.")]));
+     expect(leftSaid).toBe("Sent to #Right on linux-us. It was not running, so this starts a new turn there.");
+-    await expect.poll(async () => userLines("us", (await holder("us")).id, right), { timeout: 30_000 }).toContain(`From your sibling thread #Left on linux-sg [thread id: ${left}]:\n\nI take files A to M.`);
+-    expect(await activities("sg", (await holder("sg")).id, left)).toContain("Sent a message to #Right on linux-us");
++    await expect.poll(async () => userLines("us", helpers.pc.id, right), { timeout: 30_000 }).toContain(`From your sibling thread #Left on linux-sg [thread id: ${left}]:\n\nI take files A to M.`);
++    expect(await activities("sg", helpers.pc.id, left)).toContain("Sent a message to #Right on linux-us");
+     await quiet();
+ 
+     const said = await scripted("us", [message(left, "Fine, I take N to Z."), message(parent.threadId, "We split the files.")], () => pcTurn(parent, [message(right, "Answer Left.")]));
+@@ -157,9 +157,9 @@ describe("messages between threads on different devices", () => {
+       "Sent to #Left on linux-sg. It was not running, so this starts a new turn there.",
+       `Sent to ${await threadLabel("pc", parent.threadId)} on pc. It was not running, so this starts a new turn there.`,
+     ]);
+-    await expect.poll(async () => userLines("sg", (await holder("sg")).id, left), { timeout: 30_000 }).toContain(`From your sibling thread #Right on linux-us [thread id: ${right}]:\n\nFine, I take N to Z.`);
++    await expect.poll(async () => userLines("sg", helpers.pc.id, left), { timeout: 30_000 }).toContain(`From your sibling thread #Right on linux-us [thread id: ${right}]:\n\nFine, I take N to Z.`);
+     await expect.poll(() => userLines("pc", parent.id, parent.threadId), { timeout: 30_000 }).toContain(`From your child thread #Right on linux-us [thread id: ${right}]:\n\nWe split the files.`);
+-    expect(await activities("us", (await holder("us")).id, right)).toEqual(expect.arrayContaining(["Sent a message to #Left on linux-sg", `Sent a message to ${await threadLabel("pc", parent.threadId)} on pc`]));
++    expect(await activities("us", helpers.pc.id, right)).toEqual(expect.arrayContaining(["Sent a message to #Left on linux-sg", `Sent a message to ${await threadLabel("pc", parent.threadId)} on pc`]));
+   }, 240_000);
+ 
+   it("a child messages its parent in a room and reports its result there", async () => {
+@@ -185,7 +185,7 @@ describe("messages between threads on different devices", () => {
+     expect(await scripted("sg", [message(stranger, "Hi."), message(helpers.sg.threadId, "Hi.")], () => pcTurn(parent, [message(left, "Say hi around.")])))
+       .toEqual([refusal(stranger), refusal(helpers.sg.threadId)]);
+     await quiet();
+-    expect((await userLines("sg", (await holder("sg")).id, stranger)).filter((text) => text.startsWith("From "))).toEqual([]);
++    expect((await userLines("sg", other.id, stranger)).filter((text) => text.startsWith("From "))).toEqual([]);
+     expect((await userLines("sg", helpers.sg.id, helpers.sg.threadId)).filter((text) => text.startsWith("From "))).toEqual([]);
+   }, 240_000);
+ });
+diff --git a/shared/wire.ts b/shared/wire.ts
+index 68f65915a4b145c9aefa2869a89000bb3e581c57..e99f00d4618c2432f088696bef92ffc585a5fd82 100644
+--- a/shared/wire.ts
++++ b/shared/wire.ts
+@@ -160,6 +160,8 @@ export interface WireTask extends InboxTask {
+   /** Set by close_thread; absent while the thread is open. */
+   closedBy?: TaskClosedBy;
+   archivedAt?: number;
++  /** The id of the Device that hosts this thread for a bot that lives on another Device. */
++  hostedOn?: string;
+   /** Only true is stored; absent means unpinned. */
+   pinned?: boolean;
+   link?: string;

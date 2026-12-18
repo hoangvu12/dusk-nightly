@@ -1,0 +1,90 @@
+From c66ff142fb199e6ad38351332304814b1df27c0f Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 17:13:41 +0000
+Subject: [PATCH] The Windows firewall commands are added by
+ windows-firewall.mjs and the update link check lives in app-update.mjs, so
+ electron/main.mjs stays within its size number
+
+---
+ electron/app-update.d.mts     |  1 +
+ electron/app-update.mjs       |  1 +
+ electron/main.mjs             | 14 ++++----------
+ electron/windows-firewall.mjs |  5 +++++
+ 4 files changed, 11 insertions(+), 10 deletions(-)
+
+diff --git a/electron/app-update.d.mts b/electron/app-update.d.mts
+index ddc401a5613444391bceab6ecf4f579a041828d0..e45d89b08c5edf4e1be60734da7c47ea5491a141 100644
+--- a/electron/app-update.d.mts
++++ b/electron/app-update.d.mts
+@@ -39,6 +39,7 @@ export declare function createPolicyGuard(options: { fetchImpl?: typeof fetch; k
+ export declare function sumsUrl(version: string): string;
+ export declare function zipUrl(version: string, name: string): string;
+ export declare const DOWNLOAD_PAGE: string;
++export declare function releaseLinkOrDownloadPage(url: unknown): string;
+ export declare function zipSources(version: string, name: string): string[];
+ export declare function installerIn(sums: string, version: string, platform: string, options?: { appImage?: boolean }): string | null;
+ export declare function installerUrl(version: string, name: string | null, fetchImpl?: typeof fetch): Promise<string>;
+diff --git a/electron/app-update.mjs b/electron/app-update.mjs
+index f3c4a2cef5f99fe3c2ad6d8c8ad61e5d27fc57ff..96687e914a6337b65195955d1e6fe6acaa76e8c6 100644
+--- a/electron/app-update.mjs
++++ b/electron/app-update.mjs
+@@ -295,6 +295,7 @@ export function justUpdated(memory, current, installedHere = () => false) {
+ }
+ 
+ export const DOWNLOAD_PAGE = RELEASES;
++export const releaseLinkOrDownloadPage = (url) => (typeof url === "string" && /^https:\/\/(dusk\.bot|github\.com)\//.test(url) ? url : DOWNLOAD_PAGE);
+ export const zipSources = (version, name) => [zipUrl(version, name)];
+ export const blocksSources = (version, name) => [zipUrl(version, name)];
+ 
+diff --git a/electron/main.mjs b/electron/main.mjs
+index 0b3d6191f9249c89bf4f4e32581fcfb7b4382922..bccc95ac1e1469005829f662172694e4b29f15c6 100644
+--- a/electron/main.mjs
++++ b/electron/main.mjs
+@@ -33,8 +33,7 @@ import { activateExistingWindow, bringToFront, windowToReveal } from "./single-i
+ import { createWindowPlacement } from "./window-placement.mjs";
+ import { bootFailureMessage, listeningSignal, pollServerIdentity, SERVER_BOOT_TIMEOUT_MS, SERVER_LISTENING_GRACE_MS, SERVER_STARTING_GRACE_MS } from "./server-boot-probe.mjs";
+ import { createServerSupervisor } from "./server-supervisor.mjs";
+-import { createDesktopCommands } from "./desktop-commands.mjs";
+-import { createWindowsFirewall } from "./windows-firewall.mjs";
++import { createDesktopCommands } from "./desktop-commands.mjs"; import { addFirewallCommands } from "./windows-firewall.mjs";
+ import { createBrowsersFlush, installSessionEndFlush } from "./browser-flush.mjs";
+ import { serverChildLaunch } from "./server-child-launch.mjs"; import { answerHarnessProxy } from "./harness-proxy.mjs";
+ import { savedVpsStartupTarget, startPackagedAlongsideVps, waitForLocalStartup } from "./saved-vps-startup.mjs";
+@@ -99,7 +98,7 @@ import {
+ import capabilitiesModule from "./capabilities.cjs";
+ import environmentsModule from "./environments.cjs";
+ import localOriginModule from "./local-origin.cjs"; import { createLocalOriginAnswer } from "./local-origin-answer.mjs";
+-import { aboutPanelOptions, buildApplicationMenu } from "./menu.mjs"; import { installDesktopBots } from "./desktop-bots.mjs"; import { installReloadKeys } from "./reload-keys.mjs"; import { startDesktopErrorReporting } from "./desktop-errors.mjs"; import { createUpdateNotice } from "./update-notice.mjs"; import { createAppUpdater, createPolicyGuard, storedBucket, developerIdSigned, macBundleId, quietNow, squirrelBytes, squirrelInstaller, justUpdated, updatePlace, setupIn, setupSources, DOWNLOAD_PAGE } from "./app-update.mjs"; import { nsisInstaller, startAfterWindowsInstall, TRIED, windowsPlace } from "./app-update-windows.mjs"; import { appImageUpdates, swappedVersion } from "./app-update-linux.mjs"; import { createAppImageMenuEntry, installAppImageMenuEntry } from "./appimage-menu-entry.mjs"; import { quietSignals } from "./update-when-quiet-main.mjs"; import { createDemoUpdater, demoUpdateFlag } from "./app-update-demo.mjs";
++import { aboutPanelOptions, buildApplicationMenu } from "./menu.mjs"; import { installDesktopBots } from "./desktop-bots.mjs"; import { installReloadKeys } from "./reload-keys.mjs"; import { startDesktopErrorReporting } from "./desktop-errors.mjs"; import { createUpdateNotice } from "./update-notice.mjs"; import { createAppUpdater, createPolicyGuard, storedBucket, developerIdSigned, macBundleId, quietNow, squirrelBytes, squirrelInstaller, justUpdated, updatePlace, setupIn, setupSources, DOWNLOAD_PAGE, releaseLinkOrDownloadPage } from "./app-update.mjs"; import { nsisInstaller, startAfterWindowsInstall, TRIED, windowsPlace } from "./app-update-windows.mjs"; import { appImageUpdates, swappedVersion } from "./app-update-linux.mjs"; import { createAppImageMenuEntry, installAppImageMenuEntry } from "./appimage-menu-entry.mjs"; import { quietSignals } from "./update-when-quiet-main.mjs"; import { createDemoUpdater, demoUpdateFlag } from "./app-update-demo.mjs";
+ import { acquireDataDirLease } from "./data-dir-lease.mjs";
+ import { offerMoveToApplications } from "./move-to-applications.mjs";
+ import { switchLocalEnvironment } from "./environment-switch.mjs";
+@@ -3748,13 +3747,8 @@ ipcMain.handle("app-update:restart", localOrAppPage("app-update:restart", restar
+ ipcMain.handle("app-update:download", localOrAppPage("app-update:download", downloadUpdate));
+ desktopCommands.add("app-update/restart", restartToUpdate);
+ desktopCommands.add("app-update/download", downloadUpdate);
+-if (process.platform === "win32" && app.isPackaged) {
+-  const firewall = createWindowsFirewall();
+-  desktopCommands.add("firewall/check", () => firewall.check());
+-  desktopCommands.add("firewall/fix", () => firewall.fix());
+-}
+-// only the link main found for this release (an installer on dusk.bot or the downloads repo), or the download page
+-ipcMain.handle("app-update:open", localOrAppPage("app-update:open", () => { const url = appUpdater?.state().manual?.url; void shell.openExternal(typeof url === "string" && /^https:\/\/(dusk\.bot|github\.com)\//.test(url) ? url : DOWNLOAD_PAGE); return true; }));
++if (process.platform === "win32" && app.isPackaged) addFirewallCommands(desktopCommands);
++ipcMain.handle("app-update:open", localOrAppPage("app-update:open", () => { void shell.openExternal(releaseLinkOrDownloadPage(appUpdater?.state().manual?.url)); return true; }));
+ ipcMain.handle("app-update:move", localOrAppPage("app-update:move", () => { try { return app.moveToApplicationsFolder(); } catch (error) { slog(`app update: could not move to Applications (${error instanceof Error ? error.message : String(error)})`); void shell.openExternal(DOWNLOAD_PAGE); return false; } }));
+ ipcMain.handle("app-update:seen", localOrAppPage("app-update:seen", () => { if (appUpdatedTo) { appUpdatedTo = null; tellAppUpdate(); } }));
+ 
+diff --git a/electron/windows-firewall.mjs b/electron/windows-firewall.mjs
+index 7b9c5b458754e59c9857ad1b8fff172d33cf376b..408ca2a10b32b1fc11d9ea407c7e762d9fbbc59c 100644
+--- a/electron/windows-firewall.mjs
++++ b/electron/windows-firewall.mjs
+@@ -53,3 +53,8 @@ export function createWindowsFirewall({ exe = process.execPath, env = process.en
+     },
+   };
+ }
++
++export function addFirewallCommands(commands, firewall = createWindowsFirewall()) {
++  commands.add("firewall/check", () => firewall.check());
++  commands.add("firewall/fix", () => firewall.fix());
++}

@@ -1,0 +1,835 @@
+From 83ae77a7748346e69865bfea3687dc983ebd8cb5 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Wed, 16 Dec 2026 20:17:35 +0000
+Subject: [PATCH] Threads on another Device read the bot from its Owner
+
+---
+ server/child-threads.e2e.test.ts         |  20 ++---
+ server/device-bots/routes.ts             |   3 +-
+ server/device-picker.e2e.test.ts         |   6 +-
+ server/index.ts                          |   5 +-
+ server/remote-thread-persona.e2e.test.ts |  84 +++++++++++++++---
+ server/remote-threads.e2e.test.ts        |  14 +--
+ server/remote-threads/link-routes.ts     |   6 +-
+ server/remote-threads/persona.ts         | 106 ++++++++++++-----------
+ server/remote-threads/remote-threads.ts  |  44 ++++++----
+ server/thread-messages.e2e.test.ts       |  23 ++---
+ shared/wire.ts                           |   2 +
+ src/components/CommandPalette.tsx        |   2 +-
+ src/components/SidebarArchived.tsx       |   2 +-
+ src/state/store.tsx                      |   2 +-
+ 14 files changed, 199 insertions(+), 120 deletions(-)
+
+diff --git a/server/child-threads.e2e.test.ts b/server/child-threads.e2e.test.ts
+index 705b89779ec3b3626477b82e4a79070e8160ee13..041399f2b4578102989ebf15fd7759ed58f8f5dd 100644
+--- a/server/child-threads.e2e.test.ts
++++ b/server/child-threads.e2e.test.ts
+@@ -13,7 +13,7 @@ const QUIET = { instanceId: "quiet", model: "claude-opus-5" };
+ const POLL = { timeout: 30_000, interval: 250 };
+ 
+ type Task = { threadId: string; title: string; parent?: { botId: string; threadId: string }; openedBy?: { botId: string; threadId?: string } };
+-type Bot = { id: string; name: string; threadId: string; mainThreadId?: string; defaultBot?: unknown; sidebarHidden?: boolean; tasks: Task[] };
++type Bot = { id: string; name: string; threadId: string; mainThreadId?: string; defaultBot?: unknown; hostsThreads?: true; hidden?: boolean; tasks: Task[] };
+ type Child = { botId: string; threadId: string; title: string };
+ 
+ let linked: LinkedServers;
+@@ -85,24 +85,24 @@ describe("child threads", () => {
+       { tool: "start_thread", arguments: { title: "Count files", message: "Do Count files.", device: "linux-sg" } },
+     ]);
+     const remote = /thread id: ([\w-]+)/.exec(said[2]!)![1]!;
+-    const sgHelper = (await bots(sg)).find((bot) => bot.defaultBot)!.id;
++    const sgHolder = (await bots(sg)).find((bot) => bot.hostsThreads)!.id;
+ 
+     await expect.poll(async () => (await childrenOf(pc, parent)).map((child) => [child.title, child.botId]), POLL)
+-      .toEqual([["Changelog", helper.id], ["Count files", sgHelper], ["Release notes", helper.id]]);
++      .toEqual([["Changelog", helper.id], ["Count files", sgHolder], ["Release notes", helper.id]]);
+     const tree = await childrenOf(pc, parent);
+-    expect(tree).toContainEqual({ botId: sgHelper, threadId: remote, title: "Count files" });
++    expect(tree).toContainEqual({ botId: sgHolder, threadId: remote, title: "Count files" });
+     await expect.poll(() => childrenOf(sg, parent), POLL).toEqual(tree);
+ 
+-    const listedOnPc = (await bots(pc)).find((bot) => bot.id === sgHelper)!;
+-    expect(listedOnPc).toMatchObject({ sidebarHidden: true });
++    const listedOnPc = (await bots(pc)).find((bot) => bot.id === sgHolder)!;
++    expect(listedOnPc).toMatchObject({ hidden: true, hostsThreads: true });
+     expect(listedOnPc.defaultBot).toBeUndefined();
+     expect((await bots(pc)).filter((bot) => bot.defaultBot).map((bot) => bot.id)).toEqual([helper.id]);
+ 
+     const chip = (await messages(pc, parent)).find((message) => message.threadRef?.threadId === remote);
+-    expect(chip).toMatchObject({ kind: "activity", threadRef: { botId: sgHelper, title: "Count files", device: "linux-sg" }, from: { botId: helper.id } });
+-    expect((await fetch(`${pc.url}/api/bots/${sgHelper}/tasks/${remote}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(200);
+-    await expect.poll(async () => (await bots(sg)).find((bot) => bot.id === sgHelper)!.threadId, POLL).toBe(remote);
+-    expect((await bots(sg)).find((bot) => bot.id === sgHelper)!.mainThreadId).not.toBe(remote);
++    expect(chip).toMatchObject({ kind: "activity", threadRef: { botId: sgHolder, title: "Count files", device: "linux-sg" }, from: { botId: helper.id } });
++    expect((await fetch(`${pc.url}/api/bots/${sgHolder}/tasks/${remote}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(200);
++    await expect.poll(async () => (await bots(sg)).find((bot) => bot.id === sgHolder)!.threadId, POLL).toBe(remote);
++    expect((await bots(sg)).find((bot) => bot.id === sgHolder)!.mainThreadId).not.toBe(remote);
+     expect((await messages(pc, remote)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Do Count files."]);
+ 
+     await Promise.all([pc.stop(), sg.stop()]);
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+index 6aa5d1c75311651400d42f5f2e7a7ee73e3f81fb..55b7a3278f8627e23144566816ea80e39c8afa9e 100644
+--- a/server/device-bots/routes.ts
++++ b/server/device-bots/routes.ts
+@@ -70,7 +70,8 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; dataDir: string;
+       for (const group of groups) { owners.groups.set(group.id, deviceId); for (const id of threadIds(group)) owners.threads.set(id, deviceId); }
+     }
+   };
+-  const save = () => { index(); writeFileAtomicIfChanged(file, `${JSON.stringify(Object.fromEntries(held))}\n`); };
++  const withoutSouls = (holding: Held): Held => ({ ...holding, bots: holding.bots.map(({ soul: _soul, ...bot }) => bot as Wire) });
++  const save = () => { index(); writeFileAtomicIfChanged(file, `${JSON.stringify(Object.fromEntries([...held].map(([deviceId, holding]) => [deviceId, withoutSouls(holding)])))}\n`); };
+   index();
+ 
+   const everyBot = () => order.sort([...store.bots.filter((bot) => here(bot.id)).map((bot) => bot.id),
+diff --git a/server/device-picker.e2e.test.ts b/server/device-picker.e2e.test.ts
+index 85304c2344270e6ad7d1dd4ab73259a9460351d4..54cb4e1cd3c4802f8e438423d57e4189bed13020 100644
+--- a/server/device-picker.e2e.test.ts
++++ b/server/device-picker.e2e.test.ts
+@@ -10,7 +10,7 @@ let linked: LinkedServers;
+ let laptop: LinkedServer;
+ let sg: LinkedServer;
+ 
+-type ListedBot = { id: string; name: string; threadId: string; description?: string; deviceOffline?: boolean; defaultBot?: unknown; tasks?: Array<{ threadId: string; title: string }> };
++type ListedBot = { id: string; name: string; threadId: string; description?: string; deviceOffline?: boolean; defaultBot?: unknown; hostsThreads?: true; tasks?: Array<{ threadId: string; title: string }> };
+ type Line = { role: string; kind: string; text?: string; tool?: { name: string } };
+ 
+ async function api(server: LinkedServer, method: string, path: string, body?: unknown): Promise<any> {
+@@ -62,8 +62,8 @@ describe("choosing the Device for a new bot or thread", () => {
+     const started = await api(laptop, "POST", `/api/bots/${stays.id}/device-threads`, { device: sg.id, threadId: stays.threadId, message: "Count the files\nin the downloads folder." });
+     expect(started).toMatchObject({ status: 201, device: "linux-sg", title: "Count the files" });
+ 
+-    const helper = (await bots(sg)).find((bot) => bot.defaultBot)!;
+-    expect(helper.tasks!.find((task) => task.threadId === started.threadId)).toMatchObject({ title: "Count the files" });
++    const holder = (await bots(sg)).find((bot) => bot.hostsThreads)!;
++    expect(holder.tasks!.find((task) => task.threadId === started.threadId)).toMatchObject({ title: "Count the files" });
+     expect((await lines(sg, started.threadId)).filter((line) => line.role === "user").map((line) => line.text)).toEqual(["Count the files\nin the downloads folder."]);
+ 
+     await expect.poll(async () => (await lines(laptop, stays.threadId)).some((line) => line.role === "user" && line.text?.startsWith(`#Count the files on linux-sg finished [thread id: ${started.threadId}]:`)), POLL).toBe(true);
+diff --git a/server/index.ts b/server/index.ts
+index ade0542b61f2d8333c20001f20cacb5b868e1f43..5123bd9b0d9b2c1fc5a25ffa2dbda8b6f2f3762b 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -5633,7 +5633,7 @@ bus.subscribe((event: RuntimeEvent) => {
+       return;
+     }
+     const bot = store.botByThread(event.threadId);
+-    if (!bot || !upkeepEnabled(bot) || (CLOUD_PERSONAL && !cloudOwnerOnlyThread(event.threadId)) || remoteThreads.personas.of(event.threadId)) return;
++    if (!bot || !upkeepEnabled(bot) || (CLOUD_PERSONAL && !cloudOwnerOnlyThread(event.threadId)) || remoteThreads.hostedFor(event.threadId)) return;
+     const turn = learningOrigins.captureTurn(bot.id, event.threadId, event.turnId);
+     if (turn) memoryUpkeep.noteTurn(teamHost.layer(bot.id, event.threadId), event.threadId, teamHost.ownTurn(event.threadId) && !turn.origin ? { ...turn, owner: true } : turn);
+   } catch (error) {
+@@ -8678,6 +8678,7 @@ async function beginTurn(
+     if (!answer.incident) throw Object.assign(new Error(changing), { status: 409, code: "settling" });
+     computerSkipped ??= changing;
+   }
++  await remoteThreads.personas.read(threadId);
+   if (threadBusy(botId, threadId)) throw Object.assign(new Error("this thread is already working: interrupt it first"), { status: 409, code: "thread_busy" }); routineHost.assertMayStart(threadId, Boolean(opts?.coordination || opts?.peerAsk || opts?.commsDepth || opts?.cardContinuation || opts?.computerSelectionContinuation || opts?.automationSource !== undefined || opts?.unattended || opts?.compactOnly || answer.incident));
+   if (roomTurnHolds(activeGroupTurnForBot(botId), threadId, opts?.allowRoomTurnElsewhere === true)) {
+     throw Object.assign(new Error("the bot is already working in a channel: wait for it to finish"), { status: 409, code: "thread_busy" });
+@@ -9470,7 +9471,7 @@ async function beginTurn(
+           cwd: liveBot?.cwd ?? bot.cwd,
+           connectedApps: setupConnectedApps(bot, instance.adapter.capabilities.composioMcp === true || instance.adapter.capabilities.customMcp === true, Boolean(integrations.composio || hasComposioConnectMounted(integrations.custom, cfg.mcpServers))),
+         }) },
+-        aboutYou(liveBot ?? bot, { computer: computerPromptKind, browser: Boolean(integrations.browser), routines: Boolean(integrations.agents), apps: Boolean(integrations.composio || hasComposioConnectMounted(integrations.custom, cfg.mcpServers)), managedWrites: Boolean(integrations.agents) }),
++        aboutYou({ ...(liveBot ?? bot), ...(carried?.name ? { name: carried.name } : {}) }, { computer: computerPromptKind, browser: Boolean(integrations.browser), routines: Boolean(integrations.agents), apps: Boolean(integrations.composio || hasComposioConnectMounted(integrations.custom, cfg.mcpServers)), managedWrites: Boolean(integrations.agents) }),
+         { id: "user-profile", label: "About the user", text: heldTurnMemory.about }, { id: "people", label: "People", text: teamMessages.prompt(bot.id, threadId, Boolean(integrations.agents)) }, { id: "long-waits", label: "Waiting on the person", text: teammatePrompts.personBehind(bot.id, threadId) ? teamMessages.longWaits(threadId) : "" },
+         { id: "files", label: "File locations", text: worksInWorkspace ? workspaceLocationsPrompt(bot.id, cwd, liveBot?.cwd ?? bot.cwd, { attachFile: Boolean(integrations.agents) && !CLOUD_HOME, lostFolder: settledFolder?.lost }) : "" },
+         { id: "shell", label: "Long-running commands", text: worksInWorkspace ? longCommandsPrompt(computerPromptKind) + (instance.driverKind === "codex" && liveApprovalMode(bot, threadId, commsDepth > 0) !== "full" ? SANDBOX_ESCALATION_PROMPT : "") : integrations.shell ? hostShellPrompt(Boolean(CLOUD_HOME)) : "" },
+diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
+index 3691cd65e0e0985f477fa57ac251fe189caf5fa0..05ee3787c84707b2219d2ec4f22c6a83611db653 100644
+--- a/server/remote-thread-persona.e2e.test.ts
++++ b/server/remote-thread-persona.e2e.test.ts
+@@ -15,6 +15,7 @@ const REMEMBERED = "The person's sister Odalys lives in Lisbon.";
+ const SKILL = "When asked for a haiku, count syllables on your fingers first.";
+ const WRITTEN = "The person keeps the shed key under the blue pot.";
+ const WHILE_AWAY = "The person moved the bike to the garage.";
++const CHANGED = "Sign every reply with the word Marigold.";
+ const writerNotes = (writer: string) => Array.from({ length: 5 }, (_, index) => `Writer ${writer} recorded garden fact number ${index + 1}.`);
+ 
+ let linked: LinkedServers;
+@@ -22,13 +23,13 @@ let pc: LinkedServer;
+ let sg: LinkedServer;
+ let scratch: string;
+ let nova: string;
+-let helper: string;
++let sgDusk: string;
+ const files = () => ({
+   tools: join(scratch, "pc-tools.json"), results: join(scratch, "pc-results.jsonl"),
+   sgDumps: join(scratch, "sg-dumps"), sgResults: join(scratch, "sg-results.jsonl"), release: join(scratch, "sg-release"),
+ });
+ 
+-type Bot = { id: string; threadId: string };
++type Bot = { id: string; threadId: string; hostsThreads?: true; modelSelection: { instanceId: string; model: string } };
+ const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
+ const messages = async (server: LinkedServer, botId: string, threadId: string): Promise<Array<{ role: string; text?: string }>> =>
+   ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: never[] }).messages;
+@@ -53,8 +54,12 @@ async function pcTurn(calls: Array<Record<string, unknown>>, name = "start_threa
+ const startOnSg = (title: string, instanceId: string, extra: Record<string, unknown> = {}) =>
+   ({ title, message: `Do ${title}.`, device: "linux-sg", model_selection: { instanceId, model: "claude-opus-5" }, ...extra });
+ 
+-async function dumpOf(title: string): Promise<string> {
+-  const find = () => readdirSync(files().sgDumps).map((name) => readFileSync(join(files().sgDumps, name), "utf8")).find((dump) => dump.includes(`Do ${title}.`));
++const holder = async () => (await bots(sg)).find((bot) => bot.hostsThreads)!;
++const threadIdOf = (receipt: string | undefined) => /thread id: ([\w-]+)/.exec(receipt!)![1]!;
++const dumpOf = (title: string) => dumpWith(`Do ${title}.`);
++
++async function dumpWith(text: string): Promise<string> {
++  const find = () => readdirSync(files().sgDumps).map((name) => readFileSync(join(files().sgDumps, name), "utf8")).find((dump) => dump.includes(text));
+   await expect.poll(find, { timeout: 30_000 }).toBeDefined();
+   return find()!;
+ }
+@@ -67,6 +72,15 @@ async function sgResult(fragment: string): Promise<string> {
+   return find()!;
+ }
+ 
++async function followUp(threadId: string, text: string): Promise<Response> {
++  await runControlDusk(["wait", "--bot", (await holder()).id, "--task", threadId, "--timeout", "60", "--url", sg.url]);
++  return fetch(`${sg.url}/api/bots/${(await holder()).id}/messages`, { method: "POST", ...json({ threadId, text }) });
++}
++
++function filesUnder(dir: string): string[] {
++  return readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
++}
++
+ async function otherOffline(server: LinkedServer): Promise<void> {
+   await expect.poll(async () => ((await (await fetch(`${server.url}/api/devices`)).json()) as DevicesView).devices.find((device) => !device.self)?.online,
+     { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
+@@ -85,10 +99,11 @@ beforeAll(async () => {
+   const onSg = (calls: unknown[], extra: Record<string, string> = {}) =>
+     fake({ FAKE_CLAUDE_TOOL_CALLS: JSON.stringify(calls), FAKE_CLAUDE_DUMP_DIR: sgDumps, FAKE_CLAUDE_TOOL_RESULTS: sgResults, ...extra });
+   const configs: Array<[LinkedServer, Record<string, unknown>]> = [
+-    [pc, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results }) }],
++    [pc, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results }), chosen: fake({}) }],
+     [sg, {
+       claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: join(scratch, "sg-tools.json"), FAKE_CLAUDE_DUMP_DIR: sgDumps, FAKE_CLAUDE_TOOL_RESULTS: sgResults, FAKE_CLAUDE_RELEASE: release }),
+       quiet: onSg([]),
++      chosen: onSg([], { DUSK_TEST_ENGINE: "chosen" }),
+       writer: onSg([remember(WRITTEN)]),
+       writerA: onSg(writerNotes("A").map(remember)),
+       writerB: onSg(writerNotes("B").map(remember)),
+@@ -104,7 +119,7 @@ beforeAll(async () => {
+     const views = await Promise.all([pc, sg].map(async (server) => (await (await fetch(`${server.url}/api/devices`)).json()) as DevicesView));
+     expect(views.every((view) => view.devices.every((device) => device.online))).toBe(true);
+   }, { timeout: 20_000, interval: 250 });
+-  [nova, helper] = await Promise.all([pc, sg].map(async (server) => (await bots(server))[0]!.id));
++  [nova, sgDusk] = await Promise.all([pc, sg].map(async (server) => (await bots(server))[0]!.id));
+   expect((await fetch(`${pc.url}/api/bots/${nova}`, { method: "PATCH", ...json({ name: "Nova", soul: INSTRUCTION }) })).status).toBe(200);
+   expect((await fetch(`${pc.url}/api/bots/${nova}/memory`, { method: "PUT", ...json({ text: `# Memory\n\n- 2026-12-16 · ${REMEMBERED}\n` }) })).status).toBe(200);
+   const skill = `---\nname: haiku-habit\ndescription: How Nova writes haiku.\n---\n${SKILL}\n`;
+@@ -127,11 +142,39 @@ describe("a bot's thread on another device", () => {
+     expect(dump).toContain("You are Nova");
+   }, 180_000);
+ 
++  it("reads the bot's soul from its own device at each turn", async () => {
++    const threadId = threadIdOf((await pcTurn([startOnSg("Plan the month", "quiet")]))[0]);
++    expect(await dumpOf("Plan the month")).toContain(INSTRUCTION);
++    expect((await fetch(`${pc.url}/api/bots/${nova}`, { method: "PATCH", ...json({ soul: CHANGED }) })).status).toBe(200);
++    try {
++      expect((await followUp(threadId, "Now the second week.")).status).toBe(202);
++      const next = await dumpWith("Now the second week.");
++      expect(next).toContain(CHANGED);
++      expect(next).not.toContain(INSTRUCTION);
++    } finally {
++      expect((await fetch(`${pc.url}/api/bots/${nova}`, { method: "PATCH", ...json({ soul: INSTRUCTION }) })).status).toBe(200);
++    }
++    const main = (await bots(pc)).find((bot) => bot.id === nova)!.threadId;
++    await expect.poll(async () => (await messages(pc, nova, main)).filter((message) => message.role === "user" && message.text?.includes("#Plan the month on linux-sg finished")).length, { timeout: 60_000 }).toBe(2);
++    await runControlDusk(["wait", "--bot", nova, "--task", main, "--timeout", "60", "--url", pc.url]);
++  }, 180_000);
++
++  it("runs on the engine and model the bot has on its own device, not the other device's default", async () => {
++    const { bot: pilot } = await (await fetch(`${pc.url}/api/bots`, { method: "POST", ...json({ name: "Pilot" }) })).json() as { bot: Bot };
++    expect((await fetch(`${pc.url}/api/bots/${pilot.id}`, { method: "PATCH", ...json({ modelSelection: { instanceId: "chosen", model: "claude-haiku-5-5" } }) })).status).toBe(200);
++    const started = await fetch(`${pc.url}/api/bots/${pilot.id}/device-threads`, { method: "POST", ...json({ device: sg.id, threadId: pilot.threadId, message: "Do Fly the route." }) });
++    expect(started.status).toBe(201);
++    const dump = JSON.parse(await dumpOf("Fly the route")) as { argv: string[]; env: Record<string, string> };
++    expect(dump.env.DUSK_TEST_ENGINE).toBe("chosen");
++    expect(dump.argv[dump.argv.indexOf("--model") + 1]).toBe("claude-haiku-5-5");
++    expect((await holder()).modelSelection).not.toMatchObject({ instanceId: "chosen", model: "claude-haiku-5-5" });
++  }, 180_000);
++
+   it("saves the thread's memory note in the bot's memory on its own device, and nowhere else", async () => {
+     await pcTurn([startOnSg("Find the key", "writer")]);
+     await sgResult(WRITTEN);
+     await expect.poll(() => memoryText(pc, nova), { timeout: 30_000 }).toContain(WRITTEN);
+-    expect(await memoryText(sg, helper)).not.toContain(WRITTEN);
++    for (const id of [sgDusk, (await holder()).id]) expect(await memoryText(sg, id)).not.toContain(WRITTEN);
+   }, 180_000);
+ 
+   it("keeps every note of two threads writing memory at once, each thread's in its order", async () => {
+@@ -154,6 +197,14 @@ describe("a bot's thread on another device", () => {
+     for (const carried of [INSTRUCTION, REMEMBERED, SKILL, "You are Nova"]) expect(dump).not.toContain(carried);
+   }, 180_000);
+ 
++  it("leaves no copy of the bot's instructions, memory or skills in the other device's data folder", async () => {
++    const copies = filesUnder(sg.dataDir).filter((file) => {
++      const text = readFileSync(file, "utf8");
++      return [INSTRUCTION, CHANGED, REMEMBERED, SKILL].some((carried) => text.includes(carried));
++    });
++    expect(copies).toEqual([]);
++  }, 60_000);
++
+   it("coordinates as each named teammate on the other device", async () => {
+     const ids = [];
+     for (const name of ["Luna", "Sol"]) {
+@@ -178,7 +229,7 @@ describe("a bot's thread on another device", () => {
+ 
+   const rows = async (id: string) => ((await (await fetch(`${sg.url}/api/threads/${id}/messages`)).json()) as { messages: Array<{ card?: { tool: string; requestId: string }; tool?: { name: string; ok: boolean } }> }).messages;
+ 
+-  it("asks before running a command for an Ask bot on a full-access helper", async () => {
++  it("asks before running a command for an Ask bot, whatever the other device's own bots allow", async () => {
+     const { threadId } = await startAs("Careful", { approvalMode: "ask" }, [{ server: "agents", name: "run_command", input: { device: "pc", command: "echo careful" } }]);
+     const card = async () => (await rows(threadId)).find((line) => line.card?.tool === "run_command")?.card;
+     await expect.poll(card, { timeout: 15_000 }).toBeDefined();
+@@ -186,7 +237,7 @@ describe("a bot's thread on another device", () => {
+     expect(await sgResult("did not allow")).toContain("pc");
+   }, 90_000);
+ 
+-  it("keeps a denied tool unavailable on the helper", async () => {
++  it("keeps a tool the bot is denied unavailable on the other device", async () => {
+     await startAs("Limited", { toolScope: { deny: ["mcp:agents:memory_update"] } }, [{ server: "agents", name: "memory_update", input: { action: "append", text: "Forbidden note" } }]);
+     expect(await sgResult("Forbidden note")).toContain('"ok":false');
+   }, 90_000);
+@@ -202,7 +253,7 @@ describe("a bot's thread on another device", () => {
+     rmSync(files().release, { force: true });
+   }, 120_000);
+ 
+-  it("with the bot's device offline, runs from its copy and reports its memory note as not saved", async () => {
++  it("with the bot's device gone offline mid-turn, reports its memory note as not saved", async () => {
+     await pcTurn([startOnSg("Tidy the shed", "away")]);
+     expect(await dumpOf("Tidy the shed")).toContain(INSTRUCTION);
+     await pc.stop();
+@@ -214,4 +265,17 @@ describe("a bot's thread on another device", () => {
+     await expect.poll(async () => (await messages(pc, nova, main)).some((message) => message.role === "user" && message.text?.includes("#Tidy the shed on linux-sg finished")), { timeout: 60_000 }).toBe(true);
+     expect(await memoryText(pc, nova)).not.toContain(WHILE_AWAY);
+   }, 240_000);
++
++  it("with the bot's device offline, refuses the bot's thread a turn and says why, while a plain thread still runs", async () => {
++    const [persona, plain] = (await pcTurn([startOnSg("Water the ferns", "quiet"), startOnSg("Sweep the porch", "quiet", { plain: true })])).map(threadIdOf);
++    await dumpOf("Water the ferns");
++    await dumpOf("Sweep the porch");
++    await pc.stop();
++    await otherOffline(sg);
++    const refused = await followUp(persona!, "Now the roses.");
++    expect(refused.status).toBe(409);
++    expect(await refused.text()).toContain("the bot's instructions and memory can't be read: pc is offline");
++    expect((await followUp(plain!, "Now the steps.")).status).toBe(202);
++    await dumpWith("Now the steps.");
++  }, 240_000);
+ });
+diff --git a/server/remote-threads.e2e.test.ts b/server/remote-threads.e2e.test.ts
+index 493afb7072e3879954b187c37cf1aa812da3a549..7feb961e2b5ad56930f77dc61e8fca50d5d4866f 100644
+--- a/server/remote-threads.e2e.test.ts
++++ b/server/remote-threads.e2e.test.ts
+@@ -17,16 +17,16 @@ let pc: LinkedServer;
+ let sg: LinkedServer;
+ let scratch: string;
+ let pcBot: string;
+-let sgBot: string;
+ const files = () => ({
+   tools: join(scratch, "pc-tools.json"), results: join(scratch, "pc-results.jsonl"), pcDumps: join(scratch, "pc-dumps"),
+   release: join(scratch, "sg-release"), sgDumps: join(scratch, "sg-dumps"),
+ });
+ 
+-type Bot = { id: string; name: string; threadId: string; tasks: Array<{ threadId: string; title: string; busy?: boolean; modelSelection?: { instanceId: string; model: string } }> };
++type Bot = { id: string; name: string; threadId: string; hostsThreads?: true; tasks: Array<{ threadId: string; title: string; busy?: boolean; modelSelection?: { instanceId: string; model: string } }> };
+ 
+ const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
+-const sgTasks = async () => (await bots(sg)).find((bot) => bot.id === sgBot)!.tasks;
++const sgHolder = async () => (await bots(sg)).find((bot) => bot.hostsThreads)!;
++const sgTasks = async () => (await sgHolder()).tasks;
+ const messages = async (server: LinkedServer, botId: string, threadId: string): Promise<Array<{ role: string; kind: string; text?: string }>> =>
+   ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: never[] }).messages;
+ 
+@@ -73,7 +73,7 @@ beforeAll(async () => {
+   await bothOnline();
+   const patched = await fetch(`${sg.url}/api/config`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ threads: { maxConcurrentPerBot: 16 } }) });
+   expect(patched.status).toBe(200);
+-  [pcBot, sgBot] = await Promise.all([pc, sg].map(async (server) => (await bots(server))[0]!.id));
++  pcBot = (await bots(pc))[0]!.id;
+ }, 180_000);
+ 
+ afterAll(async () => {
+@@ -82,7 +82,7 @@ afterAll(async () => {
+ }, 60_000);
+ 
+ describe("threads on another device", () => {
+-  it("runs on the other Device's helper bot with the chosen harness and model, is listed with its Device and state, and resumes its starter with the result", async () => {
++  it("runs on the other Device with the chosen harness and model, is listed with its Device and state, and resumes its starter with the result", async () => {
+     const [started] = await pcTurn([startOnSg("Count files")]);
+     expect(started).toMatch(/^Started thread #Count files on linux-sg \[thread id: [\w-]+\]\. It is running now\./);
+     const threadId = /thread id: ([\w-]+)/.exec(started!)![1]!;
+@@ -92,7 +92,7 @@ describe("threads on another device", () => {
+     await expect.poll(() => existsSync(files().sgDumps) ? readdirSync(files().sgDumps).length : 0, { timeout: 30_000 }).toBeGreaterThan(0);
+     const dump = JSON.parse(readFileSync(join(files().sgDumps, readdirSync(files().sgDumps)[0]!), "utf8")) as { argv: string[] };
+     expect(dump.argv[dump.argv.indexOf("--model") + 1]).toBe(CHOSEN.model);
+-    expect((await messages(sg, sgBot, threadId)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Do Count files."]);
++    expect((await messages(sg, (await sgHolder()).id, threadId)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Do Count files."]);
+ 
+     expect((await pcTurn([{ tool: "list_threads" }]))[0]).toContain(`#Count files (on device linux-sg, running) [thread id: ${threadId}]`);
+ 
+@@ -124,7 +124,7 @@ describe("threads on another device", () => {
+     await expect.poll(async () => (await batch()).filter((task) => task.busy).length, { timeout: 60_000 }).toBe(0);
+     for (const title of queued) {
+       const task = (await batch()).find((one) => one.title === title)!;
+-      expect((await messages(sg, sgBot, task.threadId)).some((message) => message.role === "bot" && message.text === "released")).toBe(true);
++      expect((await messages(sg, (await sgHolder()).id, task.threadId)).some((message) => message.role === "bot" && message.text === "released")).toBe(true);
+     }
+     await expect.poll(async () => ((await pcTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device linux-sg, done\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
+   }, 300_000);
+diff --git a/server/remote-threads/link-routes.ts b/server/remote-threads/link-routes.ts
+index d103ff8a6b97f635b498790d1edd5265c3790c76..0284ea94dd8da68d83a1d27e62261ad20858feab 100644
+--- a/server/remote-threads/link-routes.ts
++++ b/server/remote-threads/link-routes.ts
+@@ -3,7 +3,6 @@ import { z } from "zod";
+ import { APPROVAL_MODES } from "../../shared/approval-mode.ts";
+ import { workOriginSchema } from "../peer-provenance.ts";
+ import { linkRoute } from "../device-link/route.ts";
+-import { carriedPersona } from "./persona.ts";
+ 
+ export const remoteScope = z.object({ allow: z.array(z.string()).optional(), deny: z.array(z.string()).optional() });
+ const modelSelection = z.object({ instanceId: z.string().min(1), model: z.string().min(1) });
+@@ -18,9 +17,10 @@ export const startRemoteThread = linkRoute("remote-thread-start",
+     parent: remoteParent,
+     title: z.string().trim().min(1).max(80),
+     message: z.string().trim().min(1).max(100_000),
+-    modelSelection: modelSelection.optional(),
++    modelSelection,
+     origin: workOriginSchema,
+-    persona: carriedPersona.optional(),
++    botId: z.string().min(1),
++    plain: z.boolean(),
+     approvalMode: z.enum(APPROVAL_MODES),
+     toolScope: remoteScope.optional(),
+   }),
+diff --git a/server/remote-threads/persona.ts b/server/remote-threads/persona.ts
+index c9e9808b010b85e11f307de54a507160ea2f0216..e54686c30eb987f5c7d3d50f3511e71e9fe1dd75 100644
+--- a/server/remote-threads/persona.ts
++++ b/server/remote-threads/persona.ts
+@@ -1,8 +1,5 @@
+-import { readFileSync } from "node:fs";
+-import { join } from "node:path";
+ import { z } from "zod";
+ 
+-import { writeFileAtomicIfChanged } from "../atomic.ts";
+ import { botMoveRefusal } from "../bot-moves.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
+@@ -14,14 +11,8 @@ import { appendMemoryLog, loadMemory } from "../workspace.ts";
+ 
+ const SKILLS_MAX_CHARS = 16_000;
+ 
+-export const carriedPersona = z.object({
+-  botId: z.string().min(1),
+-  persona: z.string(),
+-  soul: z.string(),
+-  memory: z.string(),
+-  skills: z.array(z.object({ name: z.string(), text: z.string() })),
+-});
+-export type CarriedPersona = z.infer<typeof carriedPersona>;
++export const hostedBot = z.object({ ownerDeviceId: z.string().min(1), botId: z.string().min(1) });
++export type HostedBot = z.infer<typeof hostedBot>;
+ 
+ const writeTrust = z.union([
+   z.object({ from: z.literal("person") }),
+@@ -32,82 +23,95 @@ const saveForPersona = linkRoute("remote-persona-memory",
+   z.object({ botId: z.string().min(1), log: z.boolean(), body: z.record(z.string(), z.unknown()), trust: writeTrust, source: z.string() }),
+   z.record(z.string(), z.unknown()));
+ 
+-const adoptedSchema = z.record(z.string(), z.object({ ownerDeviceId: z.string(), persona: carriedPersona }));
+-type Adopted = z.infer<typeof adoptedSchema>;
++const readPersona = linkRoute("remote-persona-read",
++  z.object({ botId: z.string().min(1) }),
++  z.object({ name: z.string(), persona: z.string(), soul: z.string(), memory: z.string(), skills: z.array(z.object({ name: z.string(), text: z.string() })) }));
++
++type ReadPersona = z.output<typeof readPersona.output>;
++export interface TurnPersona { name?: string; persona: string; soul: string; memory: string; skills: string }
+ 
+ export interface PersonasDeps {
+-  dataDir: string;
+   link: DeviceLink;
+-  store: Pick<Store, "bot" | "botByThread">;
++  store: Pick<Store, "bot">;
+   skills: { listBotSkills(bot: BotRecord): Array<{ name: string; enabled: boolean }>; readBotSkillFile(bot: BotRecord, name: string): string | null };
+ }
+ 
+-function load(file: string): Adopted {
+-  try {
+-    return adoptedSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+-  } catch {
+-    return {};
+-  }
+-}
++const PLAIN: TurnPersona = { persona: "You run one task another device sent here.", soul: "", memory: "", skills: "" };
+ 
+ const statusOf = (result: Record<string, unknown>) => result.ok === true ? 200 : result.code === "conflict" || result.code === "ambiguous" ? 409 : 400;
+ 
+-export function createPersonas({ dataDir, link, store, skills }: PersonasDeps) {
+-  const file = join(dataDir, "remote-personas.json");
+-  const adopted = load(file);
+-  const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(adopted)}\n`);
++export function createPersonas({ link, store, skills }: PersonasDeps, hosted: (threadId: string) => { bot?: HostedBot; plain?: boolean } | undefined) {
+   const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
++  const thisTurn = new Map<string, TurnPersona>();
+ 
+-  link.handle(saveForPersona, async ({ botId, log, body, trust, source }, caller) => {
++  function ownBot(botId: string): BotRecord {
+     const bot = store.bot(botId);
+     if (!bot) throw new DeviceLinkError(404, "That bot is no longer on its device.");
+     const moved = botMoveRefusal(bot);
+     if (moved) throw new DeviceLinkError(409, moved);
++    return bot;
++  }
++
++  link.handle(saveForPersona, async ({ botId, log, body, trust, source }, caller) => {
++    const bot = ownBot(botId);
+     if (bot.memoryEnabled === false) throw new DeviceLinkError(403, "Memory is turned off for this bot.");
+     const from = `${source} on ${deviceName(caller.id)}`;
+     return log ? appendMemoryLog(bot.id, String(body.text ?? ""), { source: from }) : botMemoryUpdate(bot.id, body, { source: from, aboutMe: null, trust });
+   });
+ 
+-  function snapshot(bot: BotRecord): CarriedPersona {
++  link.handle(readPersona, async ({ botId }) => {
++    const bot = ownBot(botId);
+     let room = SKILLS_MAX_CHARS;
+-    const carried = skills.listBotSkills(bot).filter((skill) => skill.enabled).flatMap((skill) => {
++    const enabled = skills.listBotSkills(bot).filter((skill) => skill.enabled).flatMap((skill) => {
+       const text = skills.readBotSkillFile(bot, skill.name);
+       if (text === null || text.length > room) return [];
+       room -= text.length;
+       return [{ name: skill.name, text }];
+     });
+-    return { botId: bot.id, persona: botPersona(bot), soul: bot.soul ?? "", memory: bot.memoryEnabled === false ? "" : loadMemory(bot.id)?.text ?? "", skills: carried };
+-  }
+-
+-  function adopt(threadId: string, ownerDeviceId: string, persona: CarriedPersona): void {
+-    for (const id of Object.keys(adopted)) if (!store.botByThread(id)) delete adopted[id];
+-    adopted[threadId] = { ownerDeviceId, persona };
+-    save();
+-  }
++    return { name: bot.name, persona: botPersona(bot), soul: bot.soul ?? "", memory: bot.memoryEnabled === false ? "" : loadMemory(bot.id)?.text ?? "", skills: enabled };
++  });
+ 
+-  function of(threadId: string): { persona: string; soul: string; memory: string; skills: string } | undefined {
+-    const held = adopted[threadId];
+-    if (!held) return undefined;
+-    const owner = deviceName(held.ownerDeviceId);
+-    const { persona, soul, memory, skills: carried } = held.persona;
++  function shown(owner: string, { name, persona, soul, memory, skills: enabled }: ReadPersona): TurnPersona {
+     return {
+-      persona: `${persona} You started this thread from ${owner}, where you live, and it runs on this device for you.`,
++      name,
++      persona: `${persona} This thread runs on this device for you; you live on ${owner}.`,
+       soul,
+       memory: ` Your memory lives on ${owner}. memory_update and memory_log save there; when ${owner} is offline they report the note as not saved, so put it in your result instead.` +
+-        (memory ? `\n\nYour memory (MEMORY.md, as it was when this thread started; older and topic notes stay on ${owner}):\n${memory}` : ""),
+-      skills: carried.length ? `\n\nYour skills (from ${owner}). If one fits the task, follow it:\n${carried.map((skill) => `<skill name=${JSON.stringify(skill.name)}>\n${skill.text.trim()}\n</skill>`).join("\n")}` : "",
++        (memory ? `\n\nYour memory (MEMORY.md; older and topic notes stay on ${owner}):\n${memory}` : ""),
++      skills: enabled.length ? `\n\nYour skills (from ${owner}). If one fits the task, follow it:\n${enabled.map((skill) => `<skill name=${JSON.stringify(skill.name)}>\n${skill.text.trim()}\n</skill>`).join("\n")}` : "",
+     };
+   }
+ 
++  async function read(threadId: string): Promise<void> {
++    const record = hosted(threadId);
++    if (!record?.bot || record.plain) return;
++    const { bot } = record;
++    const owner = deviceName(bot.ownerDeviceId);
++    try {
++      thisTurn.set(threadId, shown(owner, await link.call(bot.ownerDeviceId, readPersona, { botId: bot.botId })));
++    } catch (error) {
++      if (!(error instanceof DeviceLinkError)) throw error;
++      const why = error.status === 504 || error.status === 503 ? `${owner} is offline` : `${owner} refused it: ${error.message.replace(/\.$/, "")}`;
++      throw Object.assign(new Error(`the bot's instructions and memory can't be read: ${why}`), { status: 409 });
++    }
++  }
++
++  function of(threadId: string): TurnPersona | undefined {
++    const record = hosted(threadId);
++    if (!record?.bot) return undefined;
++    return record.plain ? PLAIN : thisTurn.get(threadId);
++  }
++
+   const memoryRoutes = (scope: { threadId: string; trust(): WriteTrust; source(): string; readBody(): Promise<Record<string, unknown>> }): RouteHandler =>
+     async ({ res, path, method, json }) => {
+-      const held = adopted[scope.threadId];
+-      if (!held || method !== "POST" || (path !== "/api/internal/memory" && path !== "/api/internal/memory/log")) return PASS;
++      const record = hosted(scope.threadId);
++      if (!record?.bot || method !== "POST" || (path !== "/api/internal/memory" && path !== "/api/internal/memory/log")) return PASS;
++      if (record.plain) return json(res, 400, { error: "Not saved: a plain thread keeps no memory. Put this in your result instead." });
+       const body = await scope.readBody();
+       if (typeof body.forBotId === "string" && body.forBotId.trim()) return json(res, 400, { error: "From a thread on another device you can save only to your own memory." });
+-      const owner = deviceName(held.ownerDeviceId);
++      const owner = deviceName(record.bot.ownerDeviceId);
+       try {
+-        const result = await link.call(held.ownerDeviceId, saveForPersona, { botId: held.persona.botId, log: path.endsWith("/log"), body, trust: scope.trust(), source: scope.source() });
++        const result = await link.call(record.bot.ownerDeviceId, saveForPersona, { botId: record.bot.botId, log: path.endsWith("/log"), body, trust: scope.trust(), source: scope.source() });
+         return json(res, statusOf(result), result);
+       } catch (error) {
+         if (!(error instanceof DeviceLinkError)) throw error;
+@@ -116,7 +120,5 @@ export function createPersonas({ dataDir, link, store, skills }: PersonasDeps) {
+       }
+     };
+ 
+-  return { snapshot, adopt, of, memoryRoutes };
++  return { read, of, memoryRoutes };
+ }
+-
+-export type Personas = ReturnType<typeof createPersonas>;
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index 1344af4aa44be8d62d824da1401ebbd3dee72be7..8f98fb4e32855382df6dd94cab15c1a97e7354ce 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -1,8 +1,7 @@
+-import { readFileSync } from "node:fs";
++import { readFileSync, rmSync } from "node:fs";
+ import { join } from "node:path";
+ import { z } from "zod";
+ 
+-import { viewersDefaultBot } from "../../shared/default-bot.ts";
+ import { writeFileAtomicIfChanged } from "../atomic.ts";
+ import { botMoveRefusal } from "../bot-moves.ts";
+ import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
+@@ -15,7 +14,7 @@ import { hasQueuedSteeredMessages, queuedThreadPosition, queueSteeredMessage } f
+ import type { BotRecord, Message, Store } from "../store.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+ import { remoteParent, remoteScope, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
+-import { createPersonas, type PersonasDeps } from "./persona.ts";
++import { createPersonas, hostedBot, type PersonasDeps } from "./persona.ts";
+ import { createThreadMessages } from "./thread-messages.ts";
+ 
+ const REDELIVER_MS = 10_000;
+@@ -36,6 +35,8 @@ const hostedSchema = z.object({
+   botId: z.string(),
+   title: z.string(),
+   parentDeviceId: z.string(),
++  bot: hostedBot.optional(),
++  plain: z.boolean().optional(),
+   toolScope: remoteScope.optional(),
+   parent: remoteParent,
+   startedAt: z.number(),
+@@ -60,7 +61,7 @@ type Opened = { state: "running" } | { state: "queued"; position: number } | { s
+ export interface RemoteThreadsDeps {
+   dataDir: string;
+   link: DeviceLink;
+-  store: Pick<Store, "bots" | "bot" | "botByThread" | "groupByThread" | "createTask" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
++  store: Pick<Store, "bots" | "bot" | "createBot" | "patchBot" | "botByThread" | "groupByThread" | "createTask" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
+   skills: PersonasDeps["skills"];
+   openThread(botId: string, threadId: string, text: string, origin: WorkOrigin): Promise<Opened>;
+   sourceApprovalMode(botId: string, threadId: string): z.infer<typeof startRemoteThread.input>["approvalMode"];
+@@ -96,8 +97,9 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+   const saved = load(file);
+   const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);
+   const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
+-  const personas = createPersonas(deps);
+   const hosted = new Map(saved.hosted.map((record) => [record.threadId, record]));
++  const personas = createPersonas(deps, (threadId) => hosted.get(threadId));
++  rmSync(join(deps.dataDir, "remote-personas.json"), { force: true });
+   const slotOwner = (threadId?: string) => threadId ? hosted.get(threadId)?.parent.botId : undefined;
+   const toolScope = (threadId: string) => hosted.get(threadId)?.toolScope;
+ 
+@@ -165,28 +167,33 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+   }, REDELIVER_MS);
+   redeliver.unref();
+ 
++  function threadHolder(): BotRecord {
++    const held = store.bots.find((bot) => bot.hostsThreads);
++    if (held) return held;
++    const made = store.createBot({ name: "Threads from other devices" }, { seedMessages: false });
++    return store.patchBot(made.id, { hidden: true, hostsThreads: true })!;
++  }
++
+   link.handle(startRemoteThread, async (input, caller) => {
+-    const helper = viewersDefaultBot(store.bots.filter((bot) => !bot.hidden));
+-    if (!helper) throw new DeviceLinkError(409, `${link.name} has no helper bot to run the thread.`);
+-    const picked = input.modelSelection ? deps.checkModel(input.modelSelection) : null;
+-    if (picked && !picked.ok) throw new DeviceLinkError(400, picked.error);
+-    const task = store.createTask(helper.id, input.title, false, undefined, undefined, undefined, picked?.ok ? picked.selection : undefined);
++    const picked = deps.checkModel(input.modelSelection);
++    if (!picked.ok) throw new DeviceLinkError(400, picked.error);
++    const holder = threadHolder();
++    const task = store.createTask(holder.id, input.title, false, undefined, undefined, undefined, picked.selection);
+     if (!task) throw new DeviceLinkError(500, "Could not create the thread.");
+-    store.patchTask(helper.id, task.threadId, { approvalMode: input.approvalMode, autoApprove: input.approvalMode === "auto", alwaysAllow: [], parent: { botId: input.parent.botId, threadId: input.parent.threadId } });
+-    const record: HostedRemoteThread = { threadId: task.threadId, botId: helper.id, title: task.title, parentDeviceId: caller.id, toolScope: input.toolScope, parent: input.parent, startedAt: Date.now() };
++    store.patchTask(holder.id, task.threadId, { approvalMode: input.approvalMode, autoApprove: input.approvalMode === "auto", alwaysAllow: [], parent: { botId: input.parent.botId, threadId: input.parent.threadId } });
++    const record: HostedRemoteThread = { threadId: task.threadId, botId: holder.id, title: task.title, parentDeviceId: caller.id, bot: { ownerDeviceId: caller.id, botId: input.botId }, ...(input.plain ? { plain: true } : {}), toolScope: input.toolScope, parent: input.parent, startedAt: Date.now() };
+     saved.hosted.push(record);
+     hosted.set(task.threadId, record);
+     unsettled.add(task.threadId);
+     save();
+-    if (input.persona) personas.adopt(task.threadId, caller.id, input.persona);
+-    const opened = await deps.openThread(helper.id, task.threadId, input.message, input.origin);
++    const opened = await deps.openThread(holder.id, task.threadId, input.message, input.origin);
+     if (opened.state === "failed") {
+       record.reported = { messageId: "not-started", ok: false, result: opened.error, delivered: true };
+       unsettled.delete(task.threadId);
+       save();
+-      return { threadId: task.threadId, botId: helper.id, title: task.title, state: "failed" as const, error: opened.error };
++      return { threadId: task.threadId, botId: holder.id, title: task.title, state: "failed" as const, error: opened.error };
+     }
+-    return { threadId: task.threadId, botId: helper.id, title: task.title, state: opened.state, ...(opened.state === "queued" ? { position: opened.position } : {}) };
++    return { threadId: task.threadId, botId: holder.id, title: task.title, state: opened.state, ...(opened.state === "queued" ? { position: opened.position } : {}) };
+   });
+ 
+   link.handle(reportRemoteThread, async (input, caller) => {
+@@ -239,7 +246,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     try {
+       const threadId = worker === from ? fromThreadId : worker.threadId;
+       const approvalMode = deps.sourceApprovalMode(worker.id, threadId);
+-      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, ...(body.plain === true ? {} : { persona: personas.snapshot(worker) }), ...(body.modelSelection ? { modelSelection: body.modelSelection as { instanceId: string; model: string } } : {}) });
++      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, botId: worker.id, plain: body.plain === true, modelSelection: (body.modelSelection as { instanceId: string; model: string } | undefined) ?? { instanceId: worker.modelSelection.instanceId, model: worker.modelSelection.model } });
+     } catch (error) {
+       if (!(error instanceof DeviceLinkError)) throw error;
+       const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;
+@@ -311,5 +318,6 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     return json(res, started.status, started.body);
+   };
+ 
+-  return { internalRoutes, personas, routes, slotOwner, toolScope };
++  const hostedFor = (threadId: string) => hosted.get(threadId)?.bot;
++  return { internalRoutes, personas, routes, slotOwner, toolScope, hostedFor };
+ }
+diff --git a/server/thread-messages.e2e.test.ts b/server/thread-messages.e2e.test.ts
+index ada6acfc3b04e6e231eec4e17070790978000878..9433fc81814661565299bb2ec2e69dfc0f7c56d1 100644
+--- a/server/thread-messages.e2e.test.ts
++++ b/server/thread-messages.e2e.test.ts
+@@ -13,7 +13,7 @@ const HELD = [{ name: "Bash", input: { command: "sleep 600" }, hold: true }];
+ 
+ type Host = "pc" | "sg" | "us";
+ type Call = { tool: string; arguments: Record<string, unknown> };
+-type Bot = { id: string; name: string; threadId: string; busy?: boolean; tasks: Array<{ threadId: string; title: string; busy?: boolean }> };
++type Bot = { id: string; name: string; threadId: string; busy?: boolean; hostsThreads?: true; tasks: Array<{ threadId: string; title: string; busy?: boolean }> };
+ type Line = { role: string; kind: string; text?: string; tool?: { name: string }; peerAsk?: { name: string } };
+ 
+ let linked: LinkedServers;
+@@ -25,6 +25,7 @@ const file = (name: string) => join(scratch, name);
+ const bots = async (host: Host): Promise<Bot[]> => ((await (await fetch(`${servers[host].url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
+ const history = async (host: Host, botId: string, threadId: string): Promise<Line[]> =>
+   ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", servers[host].url])) as { messages: Line[] }).messages;
++const holder = async (host: Host) => (await bots(host)).find((bot) => bot.hostsThreads)!;
+ const userLines = async (host: Host, botId: string, threadId: string) => (await history(host, botId, threadId)).filter((line) => line.role === "user").map((line) => line.text ?? "");
+ const activities = async (host: Host, botId: string, threadId: string) => (await history(host, botId, threadId)).filter((line) => line.kind === "activity").map((line) => line.tool?.name ?? "");
+ const threadLabel = async (host: Host, threadId: string) => {
+@@ -108,7 +109,7 @@ describe("messages between threads on different devices", () => {
+     const parent = helpers.pc;
+     tools("sg", HELD);
+     steered = threadIdIn((await pcTurn(parent, [startOn("linux-sg", "Steer me")]))[0]!);
+-    await expect.poll(async () => (await bots("sg"))[0]!.tasks.find((task) => task.threadId === steered)?.busy, { timeout: 30_000 }).toBe(true);
++    await expect.poll(async () => (await holder("sg")).tasks.find((task) => task.threadId === steered)?.busy, { timeout: 30_000 }).toBe(true);
+ 
+     const [sent] = await scripted("pc", [message(steered, "Also count the folders.")], () => runControlDusk(["send", "--bot", parent.id, "--text", "go", "--url", servers.pc.url]));
+     expect(sent).toBe("Sent to #Steer me on linux-sg. It is running, so it reads this when its current turn ends.");
+@@ -116,9 +117,9 @@ describe("messages between threads on different devices", () => {
+     expect(await activities("pc", parent.id, parent.threadId)).toContain("Sent a message to #Steer me on linux-sg");
+ 
+     const line = `From your parent thread ${await threadLabel("pc", parent.threadId)} on pc [thread id: ${parent.threadId}]:\n\nAlso count the folders.`;
+-    expect(await userLines("sg", helpers.sg.id, steered)).not.toContain(line);
++    expect(await userLines("sg", (await holder("sg")).id, steered)).not.toContain(line);
+     writeFileSync(file("release"), "");
+-    await expect.poll(() => userLines("sg", helpers.sg.id, steered), { timeout: 30_000 }).toContain(line);
++    await expect.poll(async () => userLines("sg", (await holder("sg")).id, steered), { timeout: 30_000 }).toContain(line);
+     const page = (await (await fetch(`${servers.sg.url}/api/threads/${steered}/messages?limit=200`)).json()) as { messages: Line[] };
+     expect(page.messages.find((one) => one.text === line)?.peerAsk?.name).toBe(parent.name);
+     await expect.poll(() => readdirSync(file("sg-dumps")).some((name) => readFileSync(join(file("sg-dumps"), name), "utf8").includes("Also count the folders.")), { timeout: 30_000 }).toBe(true);
+@@ -132,7 +133,7 @@ describe("messages between threads on different devices", () => {
+     const [sent] = await pcTurn(parent, [message(steered, "One more: name the biggest file.")]);
+     expect(sent).toBe("Sent to #Steer me on linux-sg. It was not running, so this starts a new turn there.");
+     await expect.poll(async () => {
+-      const lines = await history("sg", helpers.sg.id, steered);
++      const lines = await history("sg", (await holder("sg")).id, steered);
+       const asked = lines.findIndex((one) => one.role === "user" && one.text?.endsWith("\n\nOne more: name the biggest file."));
+       return asked >= 0 && lines.slice(asked + 1).some((one) => one.role === "bot" && one.kind === "text");
+     }, { timeout: 30_000 }).toBe(true);
+@@ -147,8 +148,8 @@ describe("messages between threads on different devices", () => {
+ 
+     const [leftSaid] = await scripted("sg", [message(right, "I take files A to M.")], () => pcTurn(parent, [message(left, "Agree a split with Right.")]));
+     expect(leftSaid).toBe("Sent to #Right on linux-us. It was not running, so this starts a new turn there.");
+-    await expect.poll(() => userLines("us", helpers.us.id, right), { timeout: 30_000 }).toContain(`From your sibling thread #Left on linux-sg [thread id: ${left}]:\n\nI take files A to M.`);
+-    expect(await activities("sg", helpers.sg.id, left)).toContain("Sent a message to #Right on linux-us");
++    await expect.poll(async () => userLines("us", (await holder("us")).id, right), { timeout: 30_000 }).toContain(`From your sibling thread #Left on linux-sg [thread id: ${left}]:\n\nI take files A to M.`);
++    expect(await activities("sg", (await holder("sg")).id, left)).toContain("Sent a message to #Right on linux-us");
+     await quiet();
+ 
+     const said = await scripted("us", [message(left, "Fine, I take N to Z."), message(parent.threadId, "We split the files.")], () => pcTurn(parent, [message(right, "Answer Left.")]));
+@@ -156,9 +157,9 @@ describe("messages between threads on different devices", () => {
+       "Sent to #Left on linux-sg. It was not running, so this starts a new turn there.",
+       `Sent to ${await threadLabel("pc", parent.threadId)} on pc. It was not running, so this starts a new turn there.`,
+     ]);
+-    await expect.poll(() => userLines("sg", helpers.sg.id, left), { timeout: 30_000 }).toContain(`From your sibling thread #Right on linux-us [thread id: ${right}]:\n\nFine, I take N to Z.`);
++    await expect.poll(async () => userLines("sg", (await holder("sg")).id, left), { timeout: 30_000 }).toContain(`From your sibling thread #Right on linux-us [thread id: ${right}]:\n\nFine, I take N to Z.`);
+     await expect.poll(() => userLines("pc", parent.id, parent.threadId), { timeout: 30_000 }).toContain(`From your child thread #Right on linux-us [thread id: ${right}]:\n\nWe split the files.`);
+-    expect(await activities("us", helpers.us.id, right)).toEqual(expect.arrayContaining(["Sent a message to #Left on linux-sg", `Sent a message to ${await threadLabel("pc", parent.threadId)} on pc`]));
++    expect(await activities("us", (await holder("us")).id, right)).toEqual(expect.arrayContaining(["Sent a message to #Left on linux-sg", `Sent a message to ${await threadLabel("pc", parent.threadId)} on pc`]));
+   }, 240_000);
+ 
+   it("a child messages its parent in a room and reports its result there", async () => {
+@@ -176,7 +177,7 @@ describe("messages between threads on different devices", () => {
+     await runControlDusk(["new-bot", "--name", "Other", "--url", servers.pc.url]);
+     const other = (await bots("pc")).find((bot) => bot.name === "Other")!;
+     const stranger = threadIdIn((await pcTurn(other, [startOn("linux-sg", "Stranger")]))[0]!);
+-    const left = (await bots("sg"))[0]!.tasks.find((task) => task.title === "Left")!.threadId;
++    const left = (await holder("sg")).tasks.find((task) => task.title === "Left")!.threadId;
+     const refusal = (threadId: string) => `Couldn't send that message: Thread ${threadId} is not in this thread's family. A thread can message only its parent, the threads it started on other devices, and its siblings (the other threads its parent started there).`;
+ 
+     expect(await pcTurn(parent, [message(stranger, "Hi."), message(helpers.sg.threadId, "Hi.")])).toEqual([refusal(stranger), refusal(helpers.sg.threadId)]);
+@@ -184,7 +185,7 @@ describe("messages between threads on different devices", () => {
+     expect(await scripted("sg", [message(stranger, "Hi."), message(helpers.sg.threadId, "Hi.")], () => pcTurn(parent, [message(left, "Say hi around.")])))
+       .toEqual([refusal(stranger), refusal(helpers.sg.threadId)]);
+     await quiet();
+-    expect((await userLines("sg", helpers.sg.id, stranger)).filter((text) => text.startsWith("From "))).toEqual([]);
++    expect((await userLines("sg", (await holder("sg")).id, stranger)).filter((text) => text.startsWith("From "))).toEqual([]);
+     expect((await userLines("sg", helpers.sg.id, helpers.sg.threadId)).filter((text) => text.startsWith("From "))).toEqual([]);
+   }, 240_000);
+ });
+diff --git a/shared/wire.ts b/shared/wire.ts
+index 07cbdae13c3c9aff37ec85eeb654b26fa168071e..12a6561bc9f19618fa67dde1486f202ae9aabcfa 100644
+--- a/shared/wire.ts
++++ b/shared/wire.ts
+@@ -362,6 +362,8 @@ export interface WireBot extends DefaultBotFields, BotAccessFields, SessionSetti
+   rewound?: boolean;
+   pinned?: boolean;
+   hidden?: boolean;
++  /** Not a bot: the hidden holder of the Threads other Devices' bots run on this one. Each Thread acts as its own bot. */
++  hostsThreads?: true;
+   /** On My Cloud, a bot its person moved into one of their teams: `moving` while it goes (no turns, its routines off),
+    * `moved` once it lives there (archived here, shown as a line that opens the team). */
+   movedTo?: BotMovedTo;
+diff --git a/src/components/CommandPalette.tsx b/src/components/CommandPalette.tsx
+index d47e235ec1f0905fac606e5e4f0da722e6e34ce6..4321b7535ef20406af38b3f7637d089cfd88d747 100644
+--- a/src/components/CommandPalette.tsx
++++ b/src/components/CommandPalette.tsx
+@@ -194,7 +194,7 @@ export function CommandPalette({ onOpenChange }: { onOpenChange?: (open: boolean
+     .map((target, index) => [target.kind === "bot" ? target.bot.id : target.group.id, index + 1]));
+   const bots = q ? ranked(liveBots, (bot) => bot.name, q) : liveBots;
+   const rooms = ranked(state.groups, (group) => group.name, q);
+-  const archived = q ? ranked(state.bots.filter((b) => b.hidden), (bot) => bot.name, q) : [];
++  const archived = q ? ranked(state.bots.filter((b) => b.hidden && !b.hostsThreads), (bot) => bot.name, q) : [];
+   const entries: PaletteEntry[] = [
+     ...bots.map((bot): PaletteEntry => ({ kind: "bot", bot })),
+     ...archived.map((bot): PaletteEntry => ({ kind: "archived", bot })),
+diff --git a/src/components/SidebarArchived.tsx b/src/components/SidebarArchived.tsx
+index c544be0be8a3e54e09c0e47baf580a03e20f5e73..79509c372cfdf742c8f4f118095cbbe8030469f3 100644
+--- a/src/components/SidebarArchived.tsx
++++ b/src/components/SidebarArchived.tsx
+@@ -35,7 +35,7 @@ function saveOpen(open: boolean) {
+ }
+ 
+ export function archivedSidebarBots(bots: readonly Bot[]): Bot[] {
+-  return bots.filter((bot) => bot.hidden && !bot.movedTo);
++  return bots.filter((bot) => bot.hidden && !bot.movedTo && !bot.hostsThreads);
+ }
+ 
+ export function useUnarchiveBot() {
+diff --git a/src/state/store.tsx b/src/state/store.tsx
+index 2fb83e3c6f3289f373e1169600122f7dcdbb0714..39f69c4123666d610b206723c02dcd8e634a1ef2 100644
+--- a/src/state/store.tsx
++++ b/src/state/store.tsx
+@@ -294,7 +294,7 @@ export interface TaskUsage {
+   context?: { tokens: number; window?: number };
+ }
+ 
+-export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" | "access" | "yourAccess" | "onlyPeopleAdded"> {
++export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" | "access" | "yourAccess" | "onlyPeopleAdded" | "hostsThreads"> {
+   toolScope?: ToolScope;
+   waitingForTeammates?: boolean;
+   id: string;

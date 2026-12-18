@@ -1,0 +1,703 @@
+From f68a459aec9aa511568d54c268f2cec114fea5f0 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 11:01:05 +0000
+Subject: [PATCH] Files and pictures in a chat with another Device's bot stream
+ over the link: an upload for that chat lands there as it uploads, a file on
+ this Device is handed over at send, and pictures and downloads are read from
+ the Device that has them
+
+---
+ server/device-bots/routes.ts    |  76 ++++++++----
+ server/device-bots/serve.ts     |  47 ++++++-
+ server/device-files.e2e.test.ts | 214 ++++++++++++++++++++++++++++++++
+ server/device-link/link.ts      |  34 ++++-
+ shared/device-link.ts           |   1 +
+ src/components/Composer.tsx     |  13 +-
+ src/lib/composer-attachments.ts |   9 +-
+ src/lib/placed-upload.ts        |   8 +-
+ 8 files changed, 362 insertions(+), 40 deletions(-)
+ create mode 100644 server/device-files.e2e.test.ts
+
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+index 669f5991612c00adbf9d1bcd6414025dcca7b066..2f68d1d87edeed32e5e8132367e7a627b41eb37e 100644
+--- a/server/device-bots/routes.ts
++++ b/server/device-bots/routes.ts
+@@ -1,7 +1,10 @@
+ import { randomUUID } from "node:crypto";
+ import type { IncomingMessage } from "node:http";
+-import { existsSync, readFileSync } from "node:fs";
+-import { basename, dirname, extname } from "node:path";
++import { createReadStream, existsSync } from "node:fs";
++import { open } from "node:fs/promises";
++import { basename, dirname, extname, join } from "node:path";
++import { pipeline, Readable } from "node:stream";
++import { text } from "node:stream/consumers";
+ 
+ import { ATTACHMENTS_DIR, FILE_MIMES, imageMimeOf } from "../attachments.ts";
+ import { onJsonBody } from "../harness/http.ts";
+@@ -10,12 +13,12 @@ import { PASS, type RouteContext, type RouteHandler } from "../routes/table.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
+ import { reorderStable } from "../../shared/bot-order.ts";
+-import { ON_DEVICE_PARAM } from "../../shared/device-link.ts";
++import { ON_DEVICE_PARAM, UPLOAD_THREAD_PARAM } from "../../shared/device-link.ts";
+ import type { SharedListGap } from "../../shared/home.ts";
+ import { startHomeIndex, type HomeIndex } from "../home-index/device.ts";
+ import { botRow, groupRow, type IndexView, type ListedRow, type OwnRows, type ThreadRow } from "../home-index/rows.ts";
+ import type { Store, StoreChange } from "../store.ts";
+-import { appEvents, appRequest, ownRequest, OWN_ONLY_HEADER, RELAYED_FIELD, THREAD_ROUTED_HEADER, type Loopback } from "./serve.ts";
++import { APP_STREAM, appEvents, appRequest, appStreamRequest, endToEnd, ownRequest, OWN_ONLY_HEADER, RELAYED_FIELD, THREAD_ROUTED_HEADER, type Loopback } from "./serve.ts";
+ 
+ type Wire = Record<string, unknown> & { id: string };
+ interface Chat { bots?: Wire[]; groups?: Wire[]; sections?: string[] }
+@@ -26,7 +29,7 @@ const POLL_WAIT_MS = 15_000;
+ const RETRY_MS = 2_000;
+ const REWRITE_MS = 30_000;
+ const INDEXED_CHANGES = new Set<StoreChange["type"]>(["bot", "bot.deleted", "group", "group.deleted", "thread.deleted"]);
+-const MAX_FORWARD_BYTES = 700_000;
++const JSON_BODY_BYTES = 1_000_000;
+ const ATTACHED = /<attached-(?:image|file) path="([^"]+)" name="([^"]*)"/g;
+ 
+ type Task = { threadId?: unknown; hostedOn?: unknown };
+@@ -46,7 +49,7 @@ function rawBody(req: IncomingMessage): Promise<Buffer> {
+     let bytes = 0;
+     req.on("data", (chunk: Buffer) => {
+       bytes += chunk.length;
+-      if (bytes > MAX_FORWARD_BYTES) reject(Object.assign(new Error("too large to send to another device"), { status: 413 }));
++      if (bytes > JSON_BODY_BYTES) reject(Object.assign(new Error("too large to send to another device"), { status: 413 }));
+       else chunks.push(chunk);
+     });
+     req.on("end", () => resolve(Buffer.concat(chunks)));
+@@ -66,6 +69,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+   const owners = { bots: new Map<string, string>(), groups: new Map<string, string>(), threads: new Map<string, string>() };
+   const threadBots = new Map<string, string>();
+   const inboxLines = new Map<string, string>();
++  const holders = new Map<string, string>();
+   const hostedRows = new Map<string, ThreadRow>();
+   const hostedTasks = new Map<string, Task[]>();
+ 
+@@ -171,13 +175,12 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     if (was !== answered) announce(deviceId);
+   };
+ 
+-  async function ask(deviceId: string, method: string, path: string, options: { body?: Buffer; type?: string; timeoutMs?: number } = {}) {
+-    const answer = await link.call(deviceId, appRequest, { method, path, ...(options.type ? { type: options.type } : {}), ...(options.body?.length ? { body: options.body.toString("base64") } : {}) },
+-      { timeoutMs: options.timeoutMs ?? 30_000 });
++  async function ask(deviceId: string, method: string, path: string, timeoutMs = 30_000) {
++    const answer = await link.call(deviceId, appRequest, { method, path }, { timeoutMs });
+     return { ...answer, bytes: Buffer.from(answer.body, "base64") };
+   }
+   async function askJson<T>(deviceId: string, path: string, timeoutMs = SNAPSHOT_MS): Promise<T> {
+-    const answer = await ask(deviceId, "GET", path, { timeoutMs });
++    const answer = await ask(deviceId, "GET", path, timeoutMs);
+     if (answer.status !== 200) throw new Error(`${path} answered ${answer.status}`);
+     return JSON.parse(answer.bytes.toString("utf8")) as T;
+   }
+@@ -242,17 +245,27 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+   setInterval(() => index.writeOwnRowsSoon(), REWRITE_MS).unref();
+   tick();
+ 
++  async function sendStream(deviceId: string, method: string, path: string, headers: IncomingMessage["headers"], body?: Readable) {
++    try {
++      return await link.rawRequest(deviceId, APP_STREAM, { headers: appStreamRequest(method, path, headers), body });
++    } catch (error) {
++      body?.destroy();
++      throw error;
++    }
++  }
++
+   async function handOver(deviceId: string, local: string, name: string): Promise<string> {
+     if (dirname(local) !== ATTACHMENTS_DIR || !/^[\w-]+\.\w+$/.test(basename(local)) || !existsSync(local)) return local;
+-    const bytes = readFileSync(local);
+-    if (bytes.length > MAX_FORWARD_BYTES) throw Object.assign(new Error(`${name} is too large to send to another device`), { status: 413 });
+-    const image = imageMimeOf(bytes);
++    const file = await open(local);
++    const [{ size }, { buffer, bytesRead }] = await Promise.all([file.stat(), file.read(Buffer.alloc(12), 0, 12, 0)]).finally(() => file.close());
++    const image = imageMimeOf(buffer.subarray(0, bytesRead));
+     const mime = image ?? Object.keys(FILE_MIMES).find((one) => FILE_MIMES[one] === extname(local)) ?? "text/plain";
+     const uploadId = randomUUID();
+     const path = image ? `/api/attachments?uploadId=${uploadId}` : `/api/files?name=${encodeURIComponent(name)}&uploadId=${uploadId}`;
+-    const answer = await ask(deviceId, "POST", path, { body: bytes, type: mime });
+-    if (answer.status !== 201) throw Object.assign(new Error(`${name} could not be sent to the other device`), { status: answer.status });
+-    return (JSON.parse(answer.bytes.toString("utf8")) as { path: string }).path;
++    const answer = await sendStream(deviceId, "POST", path, { "content-type": mime, "content-length": String(size) }, createReadStream(local));
++    const reply = JSON.parse(await text(answer)) as { path?: string; error?: string };
++    if (answer.statusCode !== 201 || !reply.path) throw Object.assign(new Error(reply.error ?? `${name} could not be sent to the other device`), { status: answer.statusCode });
++    return reply.path;
+   }
+ 
+   async function withAttachmentsThere(deviceId: string, body: Buffer): Promise<Buffer> {
+@@ -265,11 +278,14 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+ 
+   async function forward(deviceId: string, { req, res, url, method }: RouteContext, read?: Buffer): Promise<void> {
+     try {
+-      const raw = read ?? (method === "GET" || method === "HEAD" ? undefined : await rawBody(req));
+-      const body = raw && url.pathname.endsWith("/messages") && String(req.headers["content-type"]).startsWith("application/json") ? await withAttachmentsThere(deviceId, raw) : raw;
+-      const answer = await ask(deviceId, method, `${url.pathname}${url.search}`, { body, type: req.headers["content-type"] });
+-      res.writeHead(answer.status, { "content-type": answer.type });
+-      res.end(answer.bytes);
++      const hasBody = method !== "GET" && method !== "HEAD";
++      const message = hasBody && url.pathname.endsWith("/messages") && String(req.headers["content-type"]).startsWith("application/json");
++      const raw = read ?? (message ? await rawBody(req) : undefined);
++      const sent = raw && message ? await withAttachmentsThere(deviceId, raw) : raw;
++      const body = sent ? Readable.from(sent) : hasBody ? req : undefined;
++      const answer = await sendStream(deviceId, method, `${url.pathname}${url.search}`, sent ? { ...req.headers, "content-length": String(sent.length) } : req.headers, body);
++      res.writeHead(answer.statusCode ?? 502, endToEnd(answer));
++      pipeline(answer, res, () => {});
+     } catch (error) {
+       const status = Number(Reflect.get(Object(error), "status")) || 502;
+       if (status >= 502) heardFrom(deviceId, false);
+@@ -373,6 +389,19 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     return json(res, 200, { botIds: everyBot(index.lastRead()).map((bot) => bot.id) });
+   }
+ 
++  async function fromHolder(name: string, { req, res, method, path }: RouteContext): Promise<typeof PASS | void> {
++    const known = holders.get(name);
++    const others = link.devices().filter((device) => !device.self && isOnline(device.id)).map((device) => device.id);
++    const answers = await Promise.all((known ? [known] : others).map((deviceId) =>
++      sendStream(deviceId, method, path, req.headers).then((answer) => ({ deviceId, answer }), () => null)));
++    const found = answers.find((entry) => entry && entry.answer.statusCode !== 404);
++    for (const entry of answers) if (entry && entry !== found) entry.answer.resume();
++    if (!found) return PASS;
++    holders.set(name, found.deviceId);
++    res.writeHead(found.answer.statusCode ?? 502, endToEnd(found.answer));
++    pipeline(found.answer, res, () => {});
++  }
++
+   function hostOf(botId: string, threadId: string): string | undefined {
+     if (hostedHere.botOf(threadId)?.botId === botId) return link.id;
+     const row = hostedRows.get(threadId);
+@@ -432,6 +461,11 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     if (!path.startsWith("/api/") || !ownerOrAdmin(auth)) return PASS;
+     if (!req.headers[THREAD_ROUTED_HEADER] && (await routeByThread(ctx)) !== PASS) return;
+     if (req.headers[OWN_ONLY_HEADER]) return PASS;
++    const stored = /^\/api\/attachments\/([\w-]+\.\w+)$/.exec(path)?.[1];
++    if (stored && (method === "GET" || method === "HEAD") && !existsSync(join(ATTACHMENTS_DIR, stored))) return fromHolder(stored, ctx);
++    const uploadFor = method === "POST" && (path === "/api/attachments" || path === "/api/files") ? ctx.url.searchParams.get(UPLOAD_THREAD_PARAM) : null;
++    const uploadHost = uploadFor && !here(threadBots.get(uploadFor) ?? uploadFor) ? owners.threads.get(uploadFor) : undefined;
++    if (uploadHost && uploadHost !== link.id) return forward(uploadHost, ctx);
+     if (path === "/api/bots/order" && method === "PUT" && deps.home()) return reorder(ctx);
+     const owned = /^\/api\/(bots|groups|threads)\/([^/]+)/.exec(path);
+     const id = owned ? decodeURIComponent(owned[2]!) : undefined;
+diff --git a/server/device-bots/serve.ts b/server/device-bots/serve.ts
+index bb137a8795367ef5a00179974edfe71f53b3c5c0..50f5bf3fe5e7afe3bc321132bdb964919d6d72e9 100644
+--- a/server/device-bots/serve.ts
++++ b/server/device-bots/serve.ts
+@@ -1,8 +1,9 @@
+-import { request } from "node:http";
++import { request, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders } from "node:http";
+ import { randomUUID } from "node:crypto";
++import { pipeline } from "node:stream";
+ import { z } from "zod";
+ 
+-import type { DeviceLink } from "../device-link/link.ts";
++import type { DeviceLink, RawHandler } from "../device-link/link.ts";
+ import { linkRoute } from "../device-link/route.ts";
+ 
+ export const OWN_ONLY_HEADER = "x-dusk-own-only";
+@@ -18,6 +19,12 @@ export const appEvents = linkRoute("app-events",
+   z.object({ stream: z.string().nullable(), after: z.number().int(), waitMs: z.number().int().min(0).max(20_000) }),
+   z.object({ stream: z.string(), reset: z.boolean(), last: z.number().int(), frames: z.array(frame) }));
+ 
++export const APP_STREAM = "app-stream";
++const METHOD_HEADER = "x-dusk-method";
++const PATH_HEADER = "x-dusk-path";
++const PASSED_ON = ["content-length", "range", "if-none-match"] as const;
++const HOP_BY_HOP = new Set(["connection", "keep-alive", "transfer-encoding"]);
++
+ const KEPT_FRAMES = 2_000;
+ const IDLE_CLOSE_MS = 60_000;
+ 
+@@ -31,6 +38,41 @@ function headersFor(own: Loopback, type?: string, threadRouted = false): Record<
+   return { host: `127.0.0.1:${own.port}`, [OWN_ONLY_HEADER]: "1", ...(threadRouted ? { [THREAD_ROUTED_HEADER]: "1" } : {}), ...(type ? { "content-type": type } : {}), ...(token ? { "x-dusk-desktop-owner": token } : {}) };
+ }
+ 
++function passedOn(headers: IncomingHttpHeaders): OutgoingHttpHeaders {
++  return Object.fromEntries(PASSED_ON.flatMap((name) => headers[name] === undefined ? [] : [[name, headers[name]]]));
++}
++
++export function appStreamRequest(method: string, path: string, from: IncomingHttpHeaders): OutgoingHttpHeaders {
++  return { [METHOD_HEADER]: method, [PATH_HEADER]: path, ...(from["content-type"] ? { "content-type": from["content-type"] } : {}), ...passedOn(from) };
++}
++
++export function endToEnd(answer: IncomingMessage): OutgoingHttpHeaders {
++  return Object.fromEntries(Object.entries(answer.headers).filter(([name]) => !HOP_BY_HOP.has(name)));
++}
++
++function ownStream(own: Loopback): RawHandler {
++  return (req, res) => {
++    const method = String(req.headers[METHOD_HEADER]);
++    const path = String(req.headers[PATH_HEADER]);
++    if (!/^[A-Z]+$/.test(method) || !path.startsWith("/api/")) {
++      req.resume();
++      res.writeHead(400, { "content-type": "application/json" });
++      return res.end(JSON.stringify({ error: "Send the method and an /api/ path." }));
++    }
++    const type = req.headers["content-type"];
++    const out = request({ host: "127.0.0.1", port: own.port, path, method, headers: { ...headersFor(own, type), ...passedOn(req.headers) } }, (answer) => {
++      res.writeHead(answer.statusCode ?? 502, endToEnd(answer));
++      pipeline(answer, res, () => {});
++    });
++    out.on("error", () => {
++      if (res.headersSent) return res.destroy();
++      res.writeHead(502, { "content-type": "application/json" });
++      res.end(JSON.stringify({ error: "This device's app did not answer." }));
++    });
++    pipeline(req, out, () => {});
++  };
++}
++
+ export function ownRequest(own: Loopback, input: z.output<typeof appRequest.input>, threadRouted = false): Promise<z.input<typeof appRequest.output>> {
+   const body = input.body === undefined ? undefined : Buffer.from(input.body, "base64");
+   return new Promise((resolve, reject) => {
+@@ -106,4 +148,5 @@ function ownFrames(own: Loopback) {
+ export function serveOwnApp(link: DeviceLink, own: Loopback): void {
+   link.handle(appRequest, (input) => ownRequest(own, input));
+   link.handle(appEvents, ownFrames(own));
++  link.handleRawRequest(APP_STREAM, ownStream(own));
+ }
+diff --git a/server/device-files.e2e.test.ts b/server/device-files.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d0f5b9052ba6093622d40ed5d98c3895fff19669
+--- /dev/null
++++ b/server/device-files.e2e.test.ts
+@@ -0,0 +1,214 @@
++import { createHash, randomBytes, randomUUID } from "node:crypto";
++import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { basename, join } from "node:path";
++import { crc32, deflateSync } from "node:zlib";
++import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
++
++import { runControlDusk } from "../scripts/control-dusk.ts";
++import { FILE_MAX_BYTES } from "../shared/upload-limits.ts";
++import { removeTempDir } from "./testing/cleanup.ts";
++import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { buildZip } from "./testing/zip-fixture.ts";
++
++const POLL = { timeout: 60_000, interval: 250 };
++const MB = 1024 * 1024;
++const KNOBS = ["FAKE_CLAUDE_TOOL_CALLS_FILE"] as const;
++const SHEET_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
++
++type Message = { id: string; parentId?: string | null; role: string; kind: string; text?: string; attachments?: Array<{ kind: string; path: string }> };
++
++let linked: LinkedServers;
++let desktopD: LinkedServer;
++let serverA: LinkedServer;
++let scratch: string;
++let scout: { id: string; threadId: string };
++
++const sha = (bytes: Buffer | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
++const toolCalls = () => join(scratch, "tool-calls.json");
++
++function png(side: number): Buffer {
++  const chunk = (type: string, data: Buffer) => {
++    const head = Buffer.alloc(8);
++    head.writeUInt32BE(data.length, 0);
++    head.write(type, 4, "latin1");
++    const crc = Buffer.alloc(4);
++    crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
++    return Buffer.concat([head, data, crc]);
++  };
++  const header = Buffer.alloc(13);
++  header.writeUInt32BE(side, 0);
++  header.writeUInt32BE(side, 4);
++  header.set([8, 2, 0, 0, 0], 8);
++  const rows = randomBytes((side * 3 + 1) * side);
++  for (let row = 0; row < side; row++) rows[row * (side * 3 + 1)] = 0;
++  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header), chunk("IDAT", deflateSync(rows, { level: 0 })), chunk("IEND", Buffer.alloc(0))]);
++}
++
++function spreadsheet(bytes: number): Buffer {
++  return buildZip([
++    { name: "xl/workbook.xml", data: '<workbook><sheets><sheet name="Leads" sheetId="1" r:id="rId1"/></sheets></workbook>' },
++    { name: "xl/worksheets/sheet1.xml", data: '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Kaveri Foods</t></is></c></row></sheetData>' },
++    { name: "xl/media/padding.bin", data: randomBytes(bytes), method: 0 },
++  ]);
++}
++
++async function api(server: LinkedServer, method: string, path: string, body?: unknown): Promise<any> {
++  const res = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
++  return { status: res.status, ...(await res.json().catch(() => ({})) as object) };
++}
++const messages = async (server: LinkedServer): Promise<Message[]> => (await api(server, "GET", `/api/threads/${scout.threadId}/messages?limit=200`)).messages ?? [];
++const listed = async (server: LinkedServer, id: string) => ((await api(server, "GET", "/api/bots?messages=0")).bots as Array<{ id: string; threadId: string }>).find((bot) => bot.id === id);
++
++async function upload(server: LinkedServer, path: string, type: string, body: Buffer): Promise<{ status: number; path?: string; error?: string }> {
++  const res = await fetch(`${server.url}${path}${path.includes("?") ? "&" : "?"}uploadId=${randomUUID()}`, { method: "POST", headers: { "content-type": type }, body });
++  return { status: res.status, ...(await res.json() as object) };
++}
++
++async function sendAndWait(text: string, reply: (message: Message) => boolean): Promise<Message[]> {
++  const before = (await messages(serverA)).length;
++  expect((await api(desktopD, "POST", `/api/bots/${scout.id}/messages`, { text, threadId: scout.threadId })).status).toBeLessThan(300);
++  return vi.waitFor(async () => {
++    const after = (await messages(serverA)).slice(before);
++    if (!after.some(reply)) throw new Error("the bot on server-a has not answered yet");
++    return after;
++  }, POLL);
++}
++
++async function read(server: LinkedServer, path: string, init: RequestInit = {}): Promise<{ status: number; bytes: Buffer; headers: Headers }> {
++  const res = await fetch(`${server.url}${path}`, init);
++  return { status: res.status, bytes: Buffer.from(await res.arrayBuffer()), headers: res.headers };
++}
++
++beforeAll(async () => {
++  scratch = mkdtempSync(join(tmpdir(), "dusk-device-files-"));
++  const before = KNOBS.map((key) => process.env[key]);
++  process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = toolCalls();
++  try {
++    linked = await launchLinkedServers(["desktop-d", "server-a"]);
++  } finally {
++    KNOBS.forEach((key, index) => { if (before[index] === undefined) delete process.env[key]; else process.env[key] = before[index]; });
++  }
++  [desktopD, serverA] = linked.servers as [LinkedServer, LinkedServer];
++  expect((await api(desktopD, "PUT", "/api/home", { home: desktopD.id })).status).toBe(200);
++  const { id } = (await runControlDusk(["new-bot", "--name", "Scout", "--url", serverA.url]) as { bot: { id: string } }).bot;
++  scout = { id, threadId: (await listed(serverA, id))!.threadId };
++  await vi.waitFor(async () => { if (!await listed(desktopD, id)) throw new Error("desktop-d does not list Scout yet"); }, POLL);
++}, 120_000);
++
++afterAll(async () => {
++  await linked?.close();
++  await removeTempDir(scratch);
++}, 60_000);
++
++describe("files and pictures in a chat with a bot on another Device", () => {
++  const picture = png(1300);
++  const sheet = spreadsheet(80 * MB);
++  let pictureThere = "";
++  let sheetThere = "";
++  let sentId = "";
++
++  it("hands a 5 MB picture at send and an 80 MB file as it uploads to the bot there intact, and the bot's turn gets them", async () => {
++    const image = await upload(desktopD, "/api/attachments", "image/png", picture);
++    const file = await upload(desktopD, `/api/files?name=leads.xlsx&threadId=${scout.threadId}`, SHEET_TYPE, sheet);
++    expect([image.status, file.status]).toEqual([201, 201]);
++    expect([image.path!.startsWith(desktopD.dataDir), file.path!.startsWith(serverA.dataDir)]).toEqual([true, true]);
++    const sent = await sendAndWait(`What is in these?\n<attached-image path="${image.path}" name="chart.png" />\n<attached-file path="${file.path}" name="leads.xlsx" />`,
++      (message) => message.role === "bot");
++
++    const asked = sent.find((message) => message.role === "user")!;
++    sentId = asked.id;
++    pictureThere = /<attached-image path="([^"]+)"/.exec(asked.text!)![1]!;
++    sheetThere = /<attached-file path="([^"]+)"/.exec(asked.text!)![1]!;
++    expect(pictureThere.startsWith(serverA.dataDir) && sheetThere.startsWith(serverA.dataDir)).toBe(true);
++    expect(sha(readFileSync(pictureThere))).toBe(sha(picture));
++    expect(sha(readFileSync(sheetThere))).toBe(sha(sheet));
++
++    const content = JSON.parse(readFileSync(join(serverA.dataDir, "fake-claude-dump.json"), "utf8")).prompt.message.content as Array<{ type: string; text?: string; source?: { data: string } }>;
++    const images = content.filter((block) => block.type === "image");
++    expect(images.map((block) => sha(Buffer.from(block.source!.data, "base64")))).toEqual([sha(picture)]);
++    expect(content.filter((block) => block.type === "text").map((block) => block.text).join("\n")).toContain(`<attached-file path="${sheetThere}" name="leads.xlsx" />`);
++  }, 180_000);
++
++  it("streams an upload for server-a's thread through desktop-d, so its first bytes are on server-a's disk before the rest is sent", async () => {
++    const file = spreadsheet(16 * MB);
++    const half = file.length / 2;
++    const uploadId = randomUUID();
++    let sendRest!: () => void;
++    const rest = new Promise<void>((resolve) => { sendRest = resolve; });
++    const body = new ReadableStream<Uint8Array>({
++      async start(controller) {
++        controller.enqueue(file.subarray(0, half));
++        await rest;
++        controller.enqueue(file.subarray(half));
++        controller.close();
++      },
++    });
++    const answer = fetch(`${desktopD.url}/api/files?name=more.xlsx&threadId=${scout.threadId}&uploadId=${uploadId}`, {
++      method: "POST", headers: { "content-type": SHEET_TYPE }, body, duplex: "half",
++    } as RequestInit);
++    const inbox = join(serverA.dataDir, "attachments");
++    const arrived = () => readdirSync(inbox).filter((name) => name.startsWith(`.dusk-upload-${uploadId}-`)).reduce((bytes, name) => bytes + statSync(join(inbox, name)).size, 0);
++    await vi.waitFor(() => { if (arrived() < half / 2) throw new Error("server-a has not got the first half yet"); }, POLL);
++    sendRest();
++    const saved = await (await answer).json() as { path: string };
++    expect(saved.path.startsWith(serverA.dataDir)).toBe(true);
++    expect(sha(readFileSync(saved.path))).toBe(sha(file));
++  }, 120_000);
++
++  it("refuses a 120 MB file with the message a local upload over the limit gets", async () => {
++    const tooLarge = Buffer.alloc(120 * MB);
++    const local = await upload(desktopD, "/api/files?name=big.xlsx", SHEET_TYPE, tooLarge);
++    const forScout = await upload(desktopD, `/api/files?name=big.xlsx&threadId=${scout.threadId}`, SHEET_TYPE, tooLarge);
++    expect(local).toEqual({ status: 413, error: `file exceeds ${FILE_MAX_BYTES} bytes` });
++    expect(forScout).toEqual(local);
++  }, 60_000);
++
++  it("shows the picture sent there and one the bot posts from desktop-d, cached as a local picture is", async () => {
++    const name = basename(pictureThere);
++    const local = await read(serverA, `/api/attachments/${name}`);
++    const forwarded = await read(desktopD, `/api/attachments/${name}`);
++    expect(forwarded.status).toBe(200);
++    expect(sha(forwarded.bytes)).toBe(sha(picture));
++    for (const header of ["content-type", "cache-control", "etag", "vary"]) expect(forwarded.headers.get(header), header).toBe(local.headers.get(header));
++    expect((await read(desktopD, `/api/attachments/${name}`, { headers: { "if-none-match": local.headers.get("etag")! } })).status).toBe(304);
++
++    const posted = png(64);
++    const cwd = JSON.parse(readFileSync(join(serverA.dataDir, "fake-claude-dump.json"), "utf8")).cwd as string;
++    writeFileSync(join(cwd, "plot.png"), posted);
++    writeFileSync(toolCalls(), JSON.stringify([{ name: "attach_file", server: "agents", input: { path: join(cwd, "plot.png") } }]));
++    let reply: Message[];
++    try {
++      reply = await sendAndWait("Plot it", (message) => message.role === "bot" && Boolean(message.attachments?.some((attachment) => attachment.kind === "image")));
++    } finally {
++      writeFileSync(toolCalls(), "[]");
++    }
++    const postedThere = reply.flatMap((message) => message.attachments ?? []).find((attachment) => attachment.kind === "image")!.path;
++    const shown = await read(desktopD, `/api/attachments/${basename(postedThere)}`);
++    expect(shown.status).toBe(200);
++    expect(sha(shown.bytes)).toBe(sha(posted));
++  }, 120_000);
++
++  it("downloads the attached file from desktop-d with its bytes", async () => {
++    const download = await read(desktopD, `/api/threads/${scout.threadId}/messages/${sentId}/file`, {
++      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: sheetThere }),
++    });
++    expect(download.status).toBe(200);
++    expect(download.headers.get("content-disposition")).toContain("leads.xlsx");
++    expect(sha(download.bytes)).toBe(sha(sheet));
++  }, 120_000);
++
++  it("has no picture to show while server-a is stopped, and shows it again once it is back", async () => {
++    const name = basename(pictureThere);
++    await serverA.stop();
++    try {
++      expect((await read(desktopD, `/api/attachments/${name}`)).status).toBe(404);
++    } finally {
++      await serverA.start();
++    }
++    await expect.poll(async () => {
++      const shown = await read(desktopD, `/api/attachments/${name}`);
++      return shown.status === 200 ? sha(shown.bytes) : shown.status;
++    }, POLL).toBe(sha(picture));
++  }, 120_000);
++});
+diff --git a/server/device-link/link.ts b/server/device-link/link.ts
+index 07145e24a07b2c4cdc0a680895e884c521452d30..aead69334f8d52b72d02d047a2c639ffd75f4bec 100644
+--- a/server/device-link/link.ts
++++ b/server/device-link/link.ts
+@@ -1,4 +1,5 @@
+-import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
++import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders, type Server, type ServerResponse } from "node:http";
++import { pipeline, type Readable } from "node:stream";
+ import { hostname } from "node:os";
+ import { join } from "node:path";
+ import { z } from "zod";
+@@ -26,6 +27,8 @@ const savedSchema = z.object({
+ });
+ 
+ type Handler = (input: unknown, caller: LinkCaller) => Promise<unknown>;
++export type RawHandler = (req: IncomingMessage, res: ServerResponse, caller: LinkCaller) => void;
++const STREAM_IDLE_MS = 30_000;
+ 
+ export interface DeviceLink {
+   readonly id: string;
+@@ -33,6 +36,8 @@ export interface DeviceLink {
+   devices(): WireDevice[];
+   call<In extends z.ZodType, Out extends z.ZodType>(deviceId: string, route: LinkRoute<In, Out>, input: z.input<In>, options?: { timeoutMs?: number }): Promise<z.output<Out>>;
+   handle<In extends z.ZodType, Out extends z.ZodType>(route: LinkRoute<In, Out>, handler: (input: z.output<In>, caller: LinkCaller) => Promise<z.input<Out>>): void;
++  rawRequest(deviceId: string, name: string, request: { headers: OutgoingHttpHeaders; body?: Readable }): Promise<IncomingMessage>;
++  handleRawRequest(name: string, handler: RawHandler): void;
+   routes: RouteHandler;
+ }
+ 
+@@ -68,6 +73,7 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
+   const file = join(deps.dataDir, "devices.json");
+   const saved = loadSaved(file);
+   const handlers = new Map<string, { input: z.ZodType; handler: Handler }>();
++  const rawHandlers = new Map<string, RawHandler>();
+   const ownerUntil = new Map<string, number>();
+   let tailnet: Tailnet | null = null;
+   let online = new Set<string>();
+@@ -102,10 +108,11 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
+     const address = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
+     if (!await isOwner(address)) return json(res, 403, { error: "Only the owner's own devices may call this device." });
+     const name = /^\/link\/([\w-]+)$/.exec(new URL(req.url ?? "/", "http://link").pathname)?.[1];
+-    const entry = name && req.method === "POST" ? handlers.get(name) : undefined;
++    const entry = name && req.method === "POST" ? handlers.get(name) ?? rawHandlers.get(name) : undefined;
+     if (!entry) return json(res, 404, { error: "No such device link route." });
+     const caller = req.headers[CALLER_HEADER];
+     if (typeof caller !== "string" || !caller) return json(res, 400, { error: `Send the calling device's id in ${CALLER_HEADER}.` });
++    if (typeof entry === "function") return entry(req, res, { id: caller, address });
+     try {
+       const input = entry.input.safeParse(await readBody(req));
+       if (!input.success) return json(res, 400, { error: z.prettifyError(input.error) });
+@@ -156,12 +163,27 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
+     });
+   }
+ 
+-  async function call<In extends z.ZodType, Out extends z.ZodType>(deviceId: string, route: LinkRoute<In, Out>, input: z.input<In>, options: { timeoutMs?: number } = {}): Promise<z.output<Out>> {
++  function reach(deviceId: string): { address: string; name: string } {
+     const peer = saved.peers[deviceId];
+     if (deviceId !== id && !peer) throw new DeviceLinkError(404, "No such device.");
+     const address = deviceId === id ? tailnet?.self.address : peer?.address;
+     if (!tailnet || !address) throw new DeviceLinkError(503, "Tailscale is not running on this device.");
+-    const name = peer?.name ?? selfIdentity().name;
++    return { address, name: peer?.name ?? selfIdentity().name };
++  }
++
++  async function rawRequest(deviceId: string, route: string, out: { headers: OutgoingHttpHeaders; body?: Readable }): Promise<IncomingMessage> {
++    const { address, name } = reach(deviceId);
++    return new Promise((resolve, reject) => {
++      const req = request({ host: address, port, path: `/link/${route}`, method: "POST", localAddress: tailnet?.self.address, headers: { ...out.headers, [CALLER_HEADER]: id } }, resolve);
++      req.setTimeout(STREAM_IDLE_MS, () => req.destroy());
++      req.on("error", () => reject(new DeviceLinkError(504, `${name} did not answer.`)));
++      if (out.body) pipeline(out.body, req, () => {});
++      else req.end();
++    });
++  }
++
++  async function call<In extends z.ZodType, Out extends z.ZodType>(deviceId: string, route: LinkRoute<In, Out>, input: z.input<In>, options: { timeoutMs?: number } = {}): Promise<z.output<Out>> {
++    const { address, name } = reach(deviceId);
+     let answer: { status: number; body: unknown };
+     try {
+       answer = await send(address, route.name, input, options.timeoutMs ?? 30_000);
+@@ -213,6 +235,10 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
+     handle(route, handler) {
+       handlers.set(route.name, { input: route.input, handler: handler as Handler });
+     },
++    rawRequest,
++    handleRawRequest(name, handler) {
++      rawHandlers.set(name, handler);
++    },
+     routes: async ({ req, res, path, method, json, readBody }) => {
+       if (path === "/api/devices" && method === "GET") return json(res, 200, { tailnet: tailnet !== null, devices: devices() } satisfies DevicesView);
+       const deviceId = /^\/api\/devices\/([\w-]+)$/.exec(path)?.[1];
+diff --git a/shared/device-link.ts b/shared/device-link.ts
+index 2c412d3116bdf51391db774019e9f6af013dd20f..0c6b07b714ea81a1ce08ed9a19b400caed4cfe35 100644
+--- a/shared/device-link.ts
++++ b/shared/device-link.ts
+@@ -25,3 +25,4 @@ export interface DeviceSettings {
+ }
+ 
+ export const ON_DEVICE_PARAM = "onDevice";
++export const UPLOAD_THREAD_PARAM = "threadId";
+diff --git a/src/components/Composer.tsx b/src/components/Composer.tsx
+index a316a2905bf413fcc32c33d1cb5791c34a8495d0..81d639145569665bc2cad3a1c7f506649231c41a 100644
+--- a/src/components/Composer.tsx
++++ b/src/components/Composer.tsx
+@@ -190,6 +190,7 @@ export const Composer = memo(function Composer({
+     ? (members?.find((b) => b.id === groupBusyBotId)?.name ??
+       (groupWorking ? t("composer.busy.team") : t("composer.busy.aBot")))
+     : (bot?.name ?? t("composer.busy.theBot"));
++  const draftThreadId = group ? group.threadId : bot?.threadId;
+   const draftId = group
+     ? `group:${group.id}:${group.threadId}`
+     : `bot:${bot?.id ?? ""}:${bot?.threadId ?? ""}`;
+@@ -543,24 +544,24 @@ export const Composer = memo(function Composer({
+     const optimistic = optimisticImageAttachment(file);
+     if (!optimistic) return null;
+     appendDraftAttachments(draftId, [optimistic]);
+-    await sendPlacedUpload(draftId, optimistic, file);
++    await sendPlacedUpload(draftId, optimistic, file, draftThreadId);
+     return null;
+-  }, [draftId]);
++  }, [draftId, draftThreadId]);
+   const uploadFile = useCallback(async (file: File): Promise<FileAttachment | "placed" | null> => {
+     const pending = pendingFileAttachment(file);
+     if (!pending) return null;
+     appendDraftAttachments(draftId, [pending]);
+-    await sendPlacedUpload(draftId, pending, file);
++    await sendPlacedUpload(draftId, pending, file, draftThreadId);
+     return "placed";
+-  }, [draftId]);
++  }, [draftId, draftThreadId]);
+   const retryUpload = useCallback((id: string) => {
+     const failed = attachments.find((attachment) => attachment.id === id);
+     if (!failed || failed.kind === "paste") return;
+     changeDraftAttachmentPending(draftId, true);
+-    void retryPlacedUpload(draftId, failed)
++    void retryPlacedUpload(draftId, failed, draftThreadId)
+       .catch((error: unknown) => setAttachmentNotice(attachNotice([uploadFailure(failed.name, error)])))
+       .finally(() => changeDraftAttachmentPending(draftId, false));
+-  }, [attachments, draftId]);
++  }, [attachments, draftId, draftThreadId]);
+   const pickFiles = async (picked: ArrayLike<File> | null) => {
+     if (!picked?.length) return;
+     let files = Array.from(picked);
+diff --git a/src/lib/composer-attachments.ts b/src/lib/composer-attachments.ts
+index ca8ea7ae788ec9840b3eaf27305f12c3c1b91f19..b94a94796fc2b7249c28286a7626901816481699 100644
+--- a/src/lib/composer-attachments.ts
++++ b/src/lib/composer-attachments.ts
+@@ -1,6 +1,7 @@
+ import { noteMediaSizes, type MediaSize } from "./media-sizes.ts";
+ import { randomUuid } from "./random-uuid.ts";
+ import { sendUpload, type UploadProgress } from "./upload-request.ts";
++import { UPLOAD_THREAD_PARAM } from "../../shared/device-link.ts";
+ import { FILE_MAX_BYTES } from "../../shared/upload-limits.ts";
+ export { FILE_MAX_BYTES };
+ export { dataContextFor, type DataContext, type DataViewContext } from "../../shared/data-context.ts";
+@@ -52,7 +53,7 @@ export function attachmentBackspaced(
+   return attachments.at(-1);
+ }
+ 
+-export type UploadTransfer = { signal?: AbortSignal; onProgress?: UploadProgress };
++export type UploadTransfer = { signal?: AbortSignal; onProgress?: UploadProgress; threadId?: string };
+ 
+ export type Attachment = PasteAttachment | FileAttachment | ImageAttachment;
+ 
+@@ -341,6 +342,8 @@ function retryableUploadStatus(status: number): boolean {
+   return status === 408 || status === 425 || status === 429 || status >= 500;
+ }
+ 
++const forThread = (transfer?: UploadTransfer) => transfer?.threadId ? `&${UPLOAD_THREAD_PARAM}=${encodeURIComponent(transfer.threadId)}` : "";
++
+ async function uploadWithRetry<T>(url: string, init: { method: string; headers: Record<string, string>; body: Blob | Uint8Array }, transfer: UploadTransfer = {}): Promise<T> {
+   for (let attempt = 0; attempt < UPLOAD_ATTEMPTS; attempt += 1) {
+     let response: Response;
+@@ -429,7 +432,7 @@ export async function imageAttachmentFromFile(
+   const bytes = new Uint8Array(await file.arrayBuffer());
+   const uploadId = newUploadId();
+   const saved = await uploadWithRetry<{ path: string; mime: string; bytes: number; media?: MediaSize }>(
+-    `/api/attachments?uploadId=${encodeURIComponent(uploadId)}`,
++    `/api/attachments?uploadId=${encodeURIComponent(uploadId)}${forThread(transfer)}`,
+     {
+       method: "POST",
+       headers: { "content-type": file.type },
+@@ -476,7 +479,7 @@ export async function fileAttachmentFromFile(file: File, transfer?: UploadTransf
+   if (isImageFile({ type: mime })) await refuseUndrawableImage(file);
+   const uploadId = newUploadId();
+   const saved = await uploadWithRetry<{ path: string; name: string; bytes: number; mime?: string }>(
+-    `/api/files?name=${encodeURIComponent(file.name)}&uploadId=${encodeURIComponent(uploadId)}`,
++    `/api/files?name=${encodeURIComponent(file.name)}&uploadId=${encodeURIComponent(uploadId)}${forThread(transfer)}`,
+     {
+       method: "POST",
+       headers: { "content-type": mime },
+diff --git a/src/lib/placed-upload.ts b/src/lib/placed-upload.ts
+index 44956205cb9d0d5f93bd918f73f88286569dc5e1..a14e4aafceba4a75983321c7ad8be5d32a6ab525 100644
+--- a/src/lib/placed-upload.ts
++++ b/src/lib/placed-upload.ts
+@@ -20,11 +20,11 @@ type Placed = ImageAttachment | FileAttachment;
+  * keeps the tile, marked failed, so it can be retried or removed; bytes the server turned away for good take the tile
+  * off. Either way the error is rethrown for the notice.
+  */
+-export async function sendPlacedUpload(draftId: string, placed: Placed, file: File): Promise<void> {
++export async function sendPlacedUpload(draftId: string, placed: Placed, file: File, threadId?: string): Promise<void> {
+   const { id } = placed;
+   const signal = startUpload(id, file.size);
+   keepUploadSource(id, file);
+-  const transfer = { signal, onProgress: (loaded: number, total: number) => reportUpload(id, loaded, total) };
++  const transfer = { signal, threadId, onProgress: (loaded: number, total: number) => reportUpload(id, loaded, total) };
+   let completed: Attachment | null;
+   try {
+     completed = placed.kind === "image"
+@@ -57,7 +57,7 @@ export async function sendPlacedUpload(draftId: string, placed: Placed, file: Fi
+ }
+ 
+ /** Sends a failed tile's file again; a tile with no file left to send is taken off instead. */
+-export async function retryPlacedUpload(draftId: string, attachment: Attachment): Promise<void> {
++export async function retryPlacedUpload(draftId: string, attachment: Attachment, threadId?: string): Promise<void> {
+   if (attachment.kind === "paste" || !attachment.failed) return;
+   const file = uploadSource(attachment.id);
+   if (!file) {
+@@ -66,5 +66,5 @@ export async function retryPlacedUpload(draftId: string, attachment: Attachment)
+   }
+   const placed: Placed = { ...attachment, uploading: true, failed: false };
+   if (!replaceDraftAttachment(draftId, attachment.id, placed)) return;
+-  await sendPlacedUpload(draftId, placed, file);
++  await sendPlacedUpload(draftId, placed, file, threadId);
+ }

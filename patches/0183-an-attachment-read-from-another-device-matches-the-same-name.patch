@@ -1,0 +1,23 @@
+From 8212bfdd023a617146c47b17e439b0a87bb808c7 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 16:13:29 +0000
+Subject: [PATCH] An attachment read from another Device matches the same names
+ as the attachment routes here, so the Action catalog covers it
+
+---
+ server/device-bots/routes.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+index 69879f4ef7bf5c3a365c98f8f3d7cf2ae3de9a12..1215c6b58f4993dfe8ca702e544c758e2fd97f28 100644
+--- a/server/device-bots/routes.ts
++++ b/server/device-bots/routes.ts
+@@ -462,7 +462,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     if (!path.startsWith("/api/") || !ownerOrAdmin(auth)) return PASS;
+     if (!req.headers[THREAD_ROUTED_HEADER] && (await routeByThread(ctx)) !== PASS) return;
+     if (req.headers[OWN_ONLY_HEADER]) return PASS;
+-    const stored = /^\/api\/attachments\/([\w-]+\.\w+)$/.exec(path)?.[1];
++    const stored = /^\/api\/attachments\/([\w.-]+)$/.exec(path)?.[1];
+     if (stored && (method === "GET" || method === "HEAD") && !existsSync(join(ATTACHMENTS_DIR, stored))) return fromHolder(stored, ctx);
+     const uploading = method === "POST" && (path === "/api/attachments" || path === "/api/files");
+     const uploadFor = uploading || (method === "DELETE" && stored) ? ctx.url.searchParams.get(UPLOAD_THREAD_PARAM) : null;

@@ -1,0 +1,25 @@
+From 45bcf975db067f6ce368ebf05b9f7278dbf55fdf Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 17:13:35 +0000
+Subject: [PATCH] A Device lists the threads it hosts for another Device's bot
+ from its own records, so their model and approval level show there, not the
+ Index copy's trimmed fields
+
+---
+ server/device-bots/routes.ts | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+index 22cad17f648cbb4e53b9596e1e2dc13ccecd98d5..a9a6b6cb8c94f3577da06115a62a3bb987b19b8e 100644
+--- a/server/device-bots/routes.ts
++++ b/server/device-bots/routes.ts
+@@ -84,7 +84,8 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+   };
+ 
+   function withHosted(bot: Wire): Wire {
+-    const hosted = hostedTasks.get(bot.id);
++    const own = new Map<unknown, Task>(hostedHere.threads().map(({ task }) => [task.threadId, task]));
++    const hosted = hostedTasks.get(bot.id)?.map((task) => (task.hostedOn === link.id ? { ...own.get(task.threadId) ?? task, hostedOn: link.id } : task));
+     if (!hosted) return bot;
+     const ids = new Set(hosted.map((task) => task.threadId));
+     const tasks = (Array.isArray(bot.tasks) ? bot.tasks as Task[] : []).filter((task) => !ids.has(task.threadId));

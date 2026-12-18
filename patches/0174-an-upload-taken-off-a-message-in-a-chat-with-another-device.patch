@@ -1,0 +1,204 @@
+From 2db8bfef75b0b3aacddfc217274eecc93bf5cf04 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 11:17:45 +0000
+Subject: [PATCH] An upload taken off a message in a chat with another Device's
+ bot is deleted there too, and a cancelled one leaves no partial file there or
+ marks that Device offline
+
+---
+ server/device-bots/routes.ts         |  4 +-
+ server/device-files.e2e.test.ts      | 68 +++++++++++++++++++---------
+ src/components/Composer.tsx          |  4 +-
+ src/lib/composer-attachments.test.ts | 11 +++++
+ src/lib/composer-attachments.ts      |  5 +-
+ src/lib/placed-upload.ts             |  2 +-
+ 6 files changed, 67 insertions(+), 27 deletions(-)
+
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+index 2f68d1d87edeed32e5e8132367e7a627b41eb37e..69879f4ef7bf5c3a365c98f8f3d7cf2ae3de9a12 100644
+--- a/server/device-bots/routes.ts
++++ b/server/device-bots/routes.ts
+@@ -287,6 +287,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+       res.writeHead(answer.statusCode ?? 502, endToEnd(answer));
+       pipeline(answer, res, () => {});
+     } catch (error) {
++      if (req.destroyed) return void res.destroy();
+       const status = Number(Reflect.get(Object(error), "status")) || 502;
+       if (status >= 502) heardFrom(deviceId, false);
+       const name = link.devices().find((device) => device.id === deviceId)?.name ?? "That device";
+@@ -463,7 +464,8 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     if (req.headers[OWN_ONLY_HEADER]) return PASS;
+     const stored = /^\/api\/attachments\/([\w-]+\.\w+)$/.exec(path)?.[1];
+     if (stored && (method === "GET" || method === "HEAD") && !existsSync(join(ATTACHMENTS_DIR, stored))) return fromHolder(stored, ctx);
+-    const uploadFor = method === "POST" && (path === "/api/attachments" || path === "/api/files") ? ctx.url.searchParams.get(UPLOAD_THREAD_PARAM) : null;
++    const uploading = method === "POST" && (path === "/api/attachments" || path === "/api/files");
++    const uploadFor = uploading || (method === "DELETE" && stored) ? ctx.url.searchParams.get(UPLOAD_THREAD_PARAM) : null;
+     const uploadHost = uploadFor && !here(threadBots.get(uploadFor) ?? uploadFor) ? owners.threads.get(uploadFor) : undefined;
+     if (uploadHost && uploadHost !== link.id) return forward(uploadHost, ctx);
+     if (path === "/api/bots/order" && method === "PUT" && deps.home()) return reorder(ctx);
+diff --git a/server/device-files.e2e.test.ts b/server/device-files.e2e.test.ts
+index d0f5b9052ba6093622d40ed5d98c3895fff19669..45e54caffea89453c889120ee0b62f60f74e4c84 100644
+--- a/server/device-files.e2e.test.ts
++++ b/server/device-files.e2e.test.ts
+@@ -1,5 +1,5 @@
+ import { createHash, randomBytes, randomUUID } from "node:crypto";
+-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
++import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { basename, join } from "node:path";
+ import { crc32, deflateSync } from "node:zlib";
+@@ -80,6 +80,30 @@ async function read(server: LinkedServer, path: string, init: RequestInit = {}):
+   return { status: res.status, bytes: Buffer.from(await res.arrayBuffer()), headers: res.headers };
+ }
+ 
++function holdingBack(file: Buffer) {
++  const uploadId = randomUUID();
++  const cancelled = new AbortController();
++  let sendRest!: () => void;
++  const rest = new Promise<void>((resolve) => { sendRest = resolve; });
++  const body = new ReadableStream<Uint8Array>({
++    async start(controller) {
++      controller.enqueue(file.subarray(0, file.length / 2));
++      await rest;
++      controller.enqueue(file.subarray(file.length / 2));
++      controller.close();
++    },
++  });
++  const answer = fetch(`${desktopD.url}/api/files?name=more.xlsx&threadId=${scout.threadId}&uploadId=${uploadId}`, {
++    method: "POST", headers: { "content-type": SHEET_TYPE }, body, duplex: "half", signal: cancelled.signal,
++  } as RequestInit);
++  return { uploadId, answer, sendRest, cancel: () => cancelled.abort() };
++}
++
++function onServerA(uploadId: string): number {
++  const inbox = join(serverA.dataDir, "attachments");
++  return readdirSync(inbox).filter((name) => name.startsWith(`.dusk-upload-${uploadId}-`)).reduce((bytes, name) => bytes + statSync(join(inbox, name)).size, 0);
++}
++
+ beforeAll(async () => {
+   scratch = mkdtempSync(join(tmpdir(), "dusk-device-files-"));
+   const before = KNOBS.map((key) => process.env[key]);
+@@ -132,30 +156,32 @@ describe("files and pictures in a chat with a bot on another Device", () => {
+ 
+   it("streams an upload for server-a's thread through desktop-d, so its first bytes are on server-a's disk before the rest is sent", async () => {
+     const file = spreadsheet(16 * MB);
+-    const half = file.length / 2;
+-    const uploadId = randomUUID();
+-    let sendRest!: () => void;
+-    const rest = new Promise<void>((resolve) => { sendRest = resolve; });
+-    const body = new ReadableStream<Uint8Array>({
+-      async start(controller) {
+-        controller.enqueue(file.subarray(0, half));
+-        await rest;
+-        controller.enqueue(file.subarray(half));
+-        controller.close();
+-      },
+-    });
+-    const answer = fetch(`${desktopD.url}/api/files?name=more.xlsx&threadId=${scout.threadId}&uploadId=${uploadId}`, {
+-      method: "POST", headers: { "content-type": SHEET_TYPE }, body, duplex: "half",
+-    } as RequestInit);
+-    const inbox = join(serverA.dataDir, "attachments");
+-    const arrived = () => readdirSync(inbox).filter((name) => name.startsWith(`.dusk-upload-${uploadId}-`)).reduce((bytes, name) => bytes + statSync(join(inbox, name)).size, 0);
+-    await vi.waitFor(() => { if (arrived() < half / 2) throw new Error("server-a has not got the first half yet"); }, POLL);
+-    sendRest();
+-    const saved = await (await answer).json() as { path: string };
++    const held = holdingBack(file);
++    await vi.waitFor(() => { if (onServerA(held.uploadId) < file.length / 4) throw new Error("server-a has not got the first half yet"); }, POLL);
++    held.sendRest();
++    const saved = await (await held.answer).json() as { path: string };
+     expect(saved.path.startsWith(serverA.dataDir)).toBe(true);
+     expect(sha(readFileSync(saved.path))).toBe(sha(file));
+   }, 120_000);
+ 
++  it("deletes an upload taken off the message from server-a, where it went", async () => {
++    const file = await upload(desktopD, `/api/files?name=dropped.xlsx&threadId=${scout.threadId}`, SHEET_TYPE, spreadsheet(MB));
++    expect(file.path!.startsWith(serverA.dataDir)).toBe(true);
++    const removed = await api(desktopD, "DELETE", `/api/attachments/${basename(file.path!)}?threadId=${scout.threadId}`);
++    expect(removed.status).toBe(200);
++    expect(existsSync(file.path!)).toBe(false);
++  });
++
++  it("leaves no partial file on server-a when an upload for its thread is cancelled midway", async () => {
++    const file = spreadsheet(16 * MB);
++    const held = holdingBack(file);
++    await vi.waitFor(() => { if (onServerA(held.uploadId) < file.length / 4) throw new Error("server-a has not got the first half yet"); }, POLL);
++    held.cancel();
++    await held.answer.catch(() => undefined);
++    await vi.waitFor(() => { if (onServerA(held.uploadId) > 0) throw new Error("server-a still has a partial file"); }, POLL);
++    expect(readdirSync(join(serverA.dataDir, "attachments")).filter((name) => name.includes(held.uploadId))).toEqual([]);
++  }, 120_000);
++
+   it("refuses a 120 MB file with the message a local upload over the limit gets", async () => {
+     const tooLarge = Buffer.alloc(120 * MB);
+     const local = await upload(desktopD, "/api/files?name=big.xlsx", SHEET_TYPE, tooLarge);
+diff --git a/src/components/Composer.tsx b/src/components/Composer.tsx
+index 81d639145569665bc2cad3a1c7f506649231c41a..e750ccea1734d39c575a78149d79b53d6f5da10c 100644
+--- a/src/components/Composer.tsx
++++ b/src/components/Composer.tsx
+@@ -234,10 +234,10 @@ export const Composer = memo(function Composer({
+       const removed = attachments.find((attachment) => attachment.id === id);
+       cancelUpload(id);
+       if (removed?.kind === "image") releaseAttachmentImagePreview(removed);
+-      if (removed) discardUnsentUpload(removed);
++      if (removed) discardUnsentUpload(removed, draftThreadId);
+       editAttachments((prev) => prev.filter((attachment) => attachment.id !== id));
+     },
+-    [attachments, editAttachments],
++    [attachments, editAttachments, draftThreadId],
+   );
+   const displayPasteInChatBox = useCallback(
+     function displayPasteInChatBox(attachment: PasteAttachment) {
+diff --git a/src/lib/composer-attachments.test.ts b/src/lib/composer-attachments.test.ts
+index c23f159fd5ca2a7c224a296e6b97aef4c047017a..479ba600e1c7bc991c2f2fa52985dbb820e0c00f 100644
+--- a/src/lib/composer-attachments.test.ts
++++ b/src/lib/composer-attachments.test.ts
+@@ -45,6 +45,17 @@ describe("discardUnsentUpload", () => {
+       vi.unstubAllGlobals();
+     }
+   });
++
++  it("names the chat the file was uploaded for, so the Device that has it drops it", () => {
++    const fetchMock = vi.fn(async () => new Response("{}"));
++    vi.stubGlobal("fetch", fetchMock);
++    try {
++      discardUnsentUpload(fileAttachment("notes.txt", "/home/b/.duskbot/attachments/0f1e2d3c-aaaa-4bbb-8ccc-123456789abc.txt", 3), "thread one");
++      expect(fetchMock.mock.calls).toEqual([["/api/attachments/0f1e2d3c-aaaa-4bbb-8ccc-123456789abc.txt?threadId=thread%20one", { method: "DELETE" }]]);
++    } finally {
++      vi.unstubAllGlobals();
++    }
++  });
+ });
+ 
+ describe("the viewed Data result and the words", () => {
+diff --git a/src/lib/composer-attachments.ts b/src/lib/composer-attachments.ts
+index b94a94796fc2b7249c28286a7626901816481699..44141fd657ece295da7ac3bc46e40f07df0ffb7a 100644
+--- a/src/lib/composer-attachments.ts
++++ b/src/lib/composer-attachments.ts
+@@ -828,11 +828,12 @@ export function splitTranscriptAttachments(
+ }
+ 
+ /** A file uploaded for a message and taken off it before sending: the server keeps it only while a message uses it. */
+-export function discardUnsentUpload(attachment: Attachment): void {
++export function discardUnsentUpload(attachment: Attachment, threadId?: string): void {
+   if ((attachment.kind !== "image" && attachment.kind !== "file") || !attachment.path) return;
+   const name = attachmentBasename(attachment.path);
+   if (!/^[A-Za-z0-9-]+\.[A-Za-z0-9]{1,10}$/.test(name)) return;
+-  void fetch(`/api/attachments/${encodeURIComponent(name)}`, { method: "DELETE" }).catch(() => undefined);
++  const forThread = threadId ? `?${UPLOAD_THREAD_PARAM}=${encodeURIComponent(threadId)}` : "";
++  void fetch(`/api/attachments/${encodeURIComponent(name)}${forThread}`, { method: "DELETE" }).catch(() => undefined);
+ }
+ 
+ export function attachmentBasename(path: string): string {
+diff --git a/src/lib/placed-upload.ts b/src/lib/placed-upload.ts
+index a14e4aafceba4a75983321c7ad8be5d32a6ab525..4f269778b40b041afef1d94e95e676b3d854bf5e 100644
+--- a/src/lib/placed-upload.ts
++++ b/src/lib/placed-upload.ts
+@@ -52,7 +52,7 @@ export async function sendPlacedUpload(draftId: string, placed: Placed, file: Fi
+   if (completed.kind === "image") handoffAttachmentImagePreview(completed.path, completed.previewUrl);
+   if (!replaceDraftAttachment(draftId, id, completed)) {
+     if (completed.kind === "image") releaseAttachmentImagePreview(completed);
+-    discardUnsentUpload(completed);
++    discardUnsentUpload(completed, threadId);
+   } else feature("file_uploaded");
+ }
+ 

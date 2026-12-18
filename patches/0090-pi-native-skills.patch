@@ -1,0 +1,339 @@
+From 11e75d2d47bc9ae04e2907002d3d6dccc3dab810 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Wed, 16 Dec 2026 20:14:44 +0000
+Subject: [PATCH] Pi native skills
+
+---
+ server/imported-skills.test.ts                | 12 ++++
+ server/imported-skills.ts                     | 30 ++++++++-
+ server/native-skills.test.ts                  | 61 ++++++++++++++++++-
+ server/native-skills.ts                       | 51 ++++++++++++++--
+ .../bot-panel/modals/SkillsModal.dom.test.ts  | 19 ++++++
+ .../bot-panel/modals/SkillsModal.tsx          | 37 ++++++-----
+ 6 files changed, 189 insertions(+), 21 deletions(-)
+
+diff --git a/server/imported-skills.test.ts b/server/imported-skills.test.ts
+index 0864b0bed9c32184b892192ff332898e018d5a2d..9741fcd8dee54848a21b1211c66f4c9523425efb 100644
+--- a/server/imported-skills.test.ts
++++ b/server/imported-skills.test.ts
+@@ -21,6 +21,7 @@ import { ensureTaskWorkspace } from "./workspace.ts";
+ afterEach(() => {
+   rmSync(IMPORTED_SKILLS_DIR, { recursive: true, force: true });
+   rmSync(join(DATA_DIR, "skill-state", "imported-skills.json"), { force: true });
++  for (const dir of [".agents", ".pi"]) rmSync(join(HOME, dir), { recursive: true, force: true });
+ });
+ 
+ const HOME = join(DATA_DIR, "..");
+@@ -165,6 +166,17 @@ describe("skills brought in from this computer", () => {
+     expect(claude(true)).toEqual(["pdf", "review"]);
+   });
+ 
++  it("stays out of a Pi turn when Pi loads ~/.agents/skills or its agent folder's skills itself", () => {
++    store([input("agents-one", { source: "codex", root: join(HOME, ".agents", "skills") }), input("pi-one", { root: join(HOME, ".pi", "agent", "skills") })]);
++    mkdirSync(join(HOME, ".agents", "skills", "agents-one"), { recursive: true });
++    mkdirSync(join(HOME, ".pi", "agent", "skills", "pi-one"), { recursive: true });
++    const bot = newBot();
++    const pi = (environment?: Record<string, string>) =>
++      names(importedSkillsFor(bot, new Set(), nativeSkillFolders({ driverKind: "piAgent", ...(environment ? { environment } : {}) }, { claudeUserSkills: false, home: HOME, env: {} })));
++    expect(pi()).toEqual([]);
++    expect(pi({ PI_CODING_AGENT_DIR: join(DATA_DIR, "providers", "pi-work") })).toEqual(["pi-one"]);
++  });
++
+   it("keeps the links of a task folder to what the turn uses, and never touches a bot's own link or folder", () => {
+     store([input("pdf"), input("review")]);
+     const bot = newBot();
+diff --git a/server/imported-skills.ts b/server/imported-skills.ts
+index cded236eb55a78bd0214736c712f920c886a76b4..658f04f96f4271527c846eb0fe9a39827acd1691 100644
+--- a/server/imported-skills.ts
++++ b/server/imported-skills.ts
+@@ -359,8 +359,32 @@ export interface SkillTurnEngine {
+   environment?: Record<string, string | undefined>;
+ }
+ 
++const withHome = (path: string, home: string) => (path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path);
++
++/** Pi (1.5.2) keeps its settings, skills and trust.json in PI_CODING_AGENT_DIR, else ~/.pi/agent. */
++export function piAgentDir(engine: SkillTurnEngine, options: { home?: string; env?: Record<string, string | undefined> }): string {
++  const home = options.home ?? homedir();
++  const configured = withHome({ ...(options.env ?? process.env), ...engine.environment }.PI_CODING_AGENT_DIR ?? "", home);
++  return isAbsolute(configured) ? configured : join(home, ".pi", "agent");
++}
++
++/** The `skills` paths of Pi's settings.json in `settingsDir`, from that folder; Pi's `!`, `+`, `-` and glob entries are
++ * left out. */
++export function piSettingsSkillFolders(settingsDir: string, home: string): string[] {
++  let skills: unknown;
++  try {
++    skills = JSON.parse(readFileSync(join(settingsDir, "settings.json"), "utf8")).skills;
++  } catch {
++    return [];
++  }
++  if (!Array.isArray(skills)) return [];
++  return skills.flatMap((entry) =>
++    typeof entry === "string" && entry.trim() && !/^[!+-]|[*?]/.test(entry.trim()) ? [resolve(settingsDir, withHome(entry.trim(), home))] : []);
++}
++
+ /** The skill folders a turn's engine loads in place: ~/.claude/skills for Claude Code with "Also use my Claude Code
+- * skills" (or DUSK_CLAUDE_INHERIT_USER_CONFIG), and $CODEX_HOME/skills for Codex on the person's own CODEX_HOME. */
++ * skills" (or DUSK_CLAUDE_INHERIT_USER_CONFIG), $CODEX_HOME/skills for Codex on the person's own CODEX_HOME, and for Pi
++ * its settings' skills paths, its agent folder's skills and ~/.agents/skills. */
+ export function nativeSkillFolders(
+   engine: SkillTurnEngine | undefined,
+   options: { claudeUserSkills: boolean; home?: string; env?: Record<string, string | undefined> },
+@@ -369,6 +393,10 @@ export function nativeSkillFolders(
+   const home = options.home ?? homedir();
+   const env = { ...(options.env ?? process.env), ...engine.environment };
+   const absolute = (value: string | undefined) => (value && isAbsolute(value) ? value : null);
++  if (engine.driverKind === "piAgent") {
++    const agentDir = piAgentDir(engine, options);
++    return [...piSettingsSkillFolders(agentDir, home), join(agentDir, "skills"), join(home, ".agents", "skills")];
++  }
+   if (engine.driverKind === "claudeAgent") {
+     if (env.DUSK_CLAUDE_INHERIT_USER_CONFIG === "1") return [join(absolute(env.CLAUDE_CONFIG_DIR) ?? join(home, ".claude"), "skills")];
+     if (!options.claudeUserSkills) return [];
+diff --git a/server/native-skills.test.ts b/server/native-skills.test.ts
+index 93da3e0767615501a421b465e5213ce51a62eeae..3f89df0cb444c9f342c846e14ae8079852a71865 100644
+--- a/server/native-skills.test.ts
++++ b/server/native-skills.test.ts
+@@ -16,8 +16,10 @@ const HOME = join(DATA_DIR, "..");
+ const USER_SKILLS = join(HOME, ".claude", "skills");
+ const SHARED = join(TASK_WORKSPACES_DIR, ".claude", "skills");
+ const PROJECTS = join(HOME, "projects");
++const PI_AGENT = join(HOME, ".pi", "agent");
++const AGENTS_SKILLS = join(HOME, ".agents", "skills");
+ afterEach(() => {
+-  for (const dir of [TASK_WORKSPACES_DIR, USER_SKILLS, PROJECTS]) rmSync(dir, { recursive: true, force: true });
++  for (const dir of [TASK_WORKSPACES_DIR, USER_SKILLS, PROJECTS, join(HOME, ".pi"), join(HOME, ".agents")]) rmSync(dir, { recursive: true, force: true });
+ });
+ 
+ const skillMd = (name: string) => `---\nname: ${name}\ndescription: Works with ${name}.\n---\n\nFollow the steps.\n`;
+@@ -27,7 +29,7 @@ function plant(root: string, name: string): string {
+   return join(root, name, "SKILL.md");
+ }
+ 
+-function hostFor(driverKind: string, options: { cfg?: AppConfig; cwd?: string; threadCwd?: string | null } = {}) {
++function hostFor(driverKind: string, options: { cfg?: AppConfig; cwd?: string; threadCwd?: string | null; environment?: Record<string, string> } = {}) {
+   const id = `bot-${randomUUID().slice(0, 8)}`;
+   const bot = { id, threadId: "main", modelSelection: { instanceId: "engine", model: "m" }, ...(options.cwd ? { cwd: options.cwd } : {}) } as BotRecord;
+   const host = createSkillsLibraryHost({
+@@ -39,6 +41,7 @@ function hostFor(driverKind: string, options: { cfg?: AppConfig; cwd?: string; t
+     cfg: options.cfg ?? ({} as AppConfig),
+     appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
+     instanceOf: (instanceId) => ({ instanceId, driverKind }),
++    ...(options.environment ? { engineConfig: () => ({ environment: options.environment }) } : {}),
+   });
+   return { host, bot };
+ }
+@@ -151,4 +154,58 @@ describe("skills the engine loads by itself", () => {
+     expect(listed(other.host.listBotSkills(other.bot))).toEqual([]);
+     expect(other.host.expandSkillCommand(other.bot, "main", "/shared-one", undefined, [], true)).toBe("/shared-one");
+   });
++
++  it("reach a Pi bot from its agent folder, ~/.agents/skills and the skills paths of its settings", () => {
++    const agentSkill = plant(join(PI_AGENT, "skills"), "pi-notes");
++    plant(AGENTS_SKILLS, "agents-notes");
++    plant(join(HOME, "more-skills"), "from-settings");
++    plant(join(PI_AGENT, "relative"), "relative-path");
++    plant(SHARED, "task-folder-skill");
++    writeFileSync(join(PI_AGENT, "settings.json"), JSON.stringify({ skills: ["~/more-skills", "relative", "!**/ignored"] }));
++
++    const { host, bot } = hostFor("piAgent");
++    expect(listed(host.listBotSkills(bot))).toEqual(["from-settings:native", "relative-path:native", "pi-notes:native", "agents-notes:native"]);
++    expect(host.listBotSkills(bot).find((skill) => skill.name === "pi-notes")).toMatchObject({ enabled: true, editable: false });
++    expect(host.readBotSkillFile(bot, "pi-notes")).toBe(skillMd("pi-notes"));
++    expect(host.expandSkillCommand(bot, "main", "/pi-notes go", undefined, [], true)).toContain(`Read ${JSON.stringify(agentSkill)}`);
++  });
++
++  it("reach a Pi instance with its own PI_CODING_AGENT_DIR from that folder, not ~/.pi/agent", () => {
++    plant(join(PI_AGENT, "skills"), "default-agent");
++    writeFileSync(join(PI_AGENT, "settings.json"), JSON.stringify({ skills: ["../../default-settings"] }));
++    plant(join(HOME, "default-settings"), "default-setting-skill");
++    const own = join(DATA_DIR, "providers", "pi-work");
++    plant(join(own, "skills"), "work-agent");
++    mkdirSync(own, { recursive: true });
++    writeFileSync(join(own, "settings.json"), JSON.stringify({ skills: ["extra"] }));
++    plant(join(own, "extra"), "work-setting-skill");
++
++    const { host, bot } = hostFor("piAgent", { environment: { PI_CODING_AGENT_DIR: own } });
++    expect(listed(host.listBotSkills(bot))).toEqual(["work-setting-skill:native", "work-agent:native"]);
++  });
++
++  it("reach a Pi bot from .pi/skills and .agents/skills up to the git root only in a folder Pi trusts", () => {
++    const repo = join(PROJECTS, "repo");
++    const app = join(repo, "app");
++    plant(join(PROJECTS, ".agents", "skills"), "above-the-repo");
++    plant(join(repo, ".agents", "skills"), "repo-skill");
++    plant(join(app, ".agents", "skills"), "app-skill");
++    plant(join(app, ".pi", "skills"), "app-pi-skill");
++    plant(join(repo, ".pi", "skills"), "repo-pi-skill");
++    plant(join(repo, "team-skills"), "team-skill");
++    writeFileSync(join(app, ".pi", "settings.json"), JSON.stringify({ skills: ["../../team-skills"] }));
++    mkdirSync(join(repo, ".git"), { recursive: true });
++    plant(join(PI_AGENT, "skills"), "pi-notes");
++    const trusted = ["team-skill:native", "app-pi-skill:native", "app-skill:native", "repo-skill:native", "pi-notes:native"];
++
++    const project = hostFor("piAgent", { cwd: app });
++    expect(listed(project.host.listBotSkills(project.bot))).toEqual(["pi-notes:native"]);
++    writeFileSync(join(PI_AGENT, "trust.json"), JSON.stringify({ [repo]: true }));
++    expect(listed(project.host.listBotSkills(project.bot))).toEqual(trusted);
++    writeFileSync(join(PI_AGENT, "trust.json"), JSON.stringify({ [repo]: true, [app]: false }));
++    expect(listed(project.host.listBotSkills(project.bot))).toEqual(["pi-notes:native"]);
++    writeFileSync(join(PI_AGENT, "trust.json"), "{}");
++    writeFileSync(join(PI_AGENT, "settings.json"), JSON.stringify({ defaultProjectTrust: "always" }));
++    expect(listed(project.host.listBotSkills(project.bot))).toEqual(trusted);
++  });
+ });
+diff --git a/server/native-skills.ts b/server/native-skills.ts
+index 716cfa76ecbd07a63eb02ab0881617d23ed427c4..ce5e26d8f42f02ee337bd07561ec160219b6eb3b 100644
+--- a/server/native-skills.ts
++++ b/server/native-skills.ts
+@@ -1,10 +1,12 @@
+ import { createHash } from "node:crypto";
+-import { lstatSync, readdirSync } from "node:fs";
++import { lstatSync, readdirSync, readFileSync } from "node:fs";
+ import { homedir } from "node:os";
+ import { dirname, join, resolve } from "node:path";
+ 
+ import { DESCRIPTION_MAX, isSkillName, readSkillFrontmatter, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
+-import { nativeSkillFolders, readFileNoFollow, type ImportedSkillView, type SkillTurnEngine } from "./imported-skills.ts";
++import {
++  nativeSkillFolders, piAgentDir, piSettingsSkillFolders, readFileNoFollow, type ImportedSkillView, type SkillTurnEngine,
++} from "./imported-skills.ts";
+ import { entryExistsWithoutFollowing } from "./skill-storage.ts";
+ import type { SkillListing } from "./skills.ts";
+ 
+@@ -25,6 +27,42 @@ function projectSkillFolders(cwd: string, home: string): string[] {
+   return folders;
+ }
+ 
++function readJsonObject(path: string): Record<string, unknown> | null {
++  try {
++    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
++    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
++  } catch {
++    return null;
++  }
++}
++
++/** Pi (1.5.2) cannot ask over RPC whether to trust a folder: it trusts one only by the nearest entry of its trust.json,
++ * else by a defaultProjectTrust of "always". */
++function piTrusts(cwd: string, agentDir: string): boolean {
++  const trust = readJsonObject(join(agentDir, "trust.json"));
++  for (let at = cwd; ; at = dirname(at)) {
++    const decision = trust?.[at];
++    if (typeof decision === "boolean") return decision;
++    if (dirname(at) === at) break;
++  }
++  return readJsonObject(join(agentDir, "settings.json"))?.defaultProjectTrust === "always";
++}
++
++/** In a folder it trusts, Pi (1.5.2) also loads the skills paths of `.pi/settings.json`, `.pi/skills`, and `.agents/skills`
++ * from the folder and each one above it up to the nearest git root; these win a name over the person's own. */
++function piProjectSkillFolders(cwd: string, agentDir: string, home: string): string[] {
++  const start = resolve(cwd);
++  if (!piTrusts(start, agentDir)) return [];
++  let gitRoot: string | null = null;
++  for (let at = start; !gitRoot && dirname(at) !== at; at = dirname(at)) if (entryExistsWithoutFollowing(join(at, ".git"))) gitRoot = at;
++  const agents: string[] = [];
++  for (let at = start; ; at = dirname(at)) {
++    if (at !== resolve(home)) agents.push(join(at, ".agents", "skills"));
++    if (at === gitRoot || dirname(at) === at) break;
++  }
++  return [...piSettingsSkillFolders(join(start, ".pi"), home), join(start, ".pi", "skills"), ...agents];
++}
++
+ /** A skill folder may be a link, as the engine follows it; SKILL.md itself must be a plain file of a skill's size. As in
+  * Claude Code (2.1.304), the folder names the command, frontmatter is optional, and `user-invocable: false` keeps a
+  * skill out of `/`. */
+@@ -52,9 +90,14 @@ export function nativeSkills(
+   engine: SkillTurnEngine,
+   options: { claudeUserSkills: boolean; cwd: string | null; home?: string },
+ ): NativeSkill[] {
+-  const project = engine.driverKind === "claudeAgent" && options.cwd ? projectSkillFolders(options.cwd, options.home ?? homedir()) : [];
++  const home = options.home ?? homedir();
++  const user = nativeSkillFolders(engine, options);
++  const roots = !options.cwd ? user
++    : engine.driverKind === "claudeAgent" ? [...user, ...projectSkillFolders(options.cwd, home)]
++    : engine.driverKind === "piAgent" ? [...piProjectSkillFolders(options.cwd, piAgentDir(engine, options), home), ...user]
++    : user;
+   const seen = new Set<string>();
+-  return [...nativeSkillFolders(engine, options), ...project].flatMap((root) => {
++  return roots.flatMap((root) => {
+     let names: string[];
+     try {
+       names = readdirSync(root).filter(isSkillName).sort();
+diff --git a/src/components/bot-panel/modals/SkillsModal.dom.test.ts b/src/components/bot-panel/modals/SkillsModal.dom.test.ts
+index 88d5a5d52d3d985cee7ab5d1fd654bb5aa22431c..e627c72139e920e698bab31a88ea106e6019eb3c 100644
+--- a/src/components/bot-panel/modals/SkillsModal.dom.test.ts
++++ b/src/components/bot-panel/modals/SkillsModal.dom.test.ts
+@@ -57,3 +57,22 @@ describe("a bot's skills that did not load", () => {
+     expect(text()).not.toContain("Couldn't load");
+   });
+ });
++
++describe("skills the bot's engine loads from a folder of its own", () => {
++  it("say so and can be neither switched off nor removed here", async () => {
++    fixture.request.mockResolvedValue({ skills: [
++      { name: "lead-research", description: "Research a lead", source: "/home/me/.pi/agent/skills", enabled: true, editable: false, warnings: [], origin: "native" },
++      { name: "invoice-chaser", description: "Chase unpaid invoices", source: "local", enabled: true, warnings: [] },
++    ] });
++    await act(async () => { root.render(createElement(SkillsModal, { bot: pepper, onClose: () => {} })); });
++    await flush();
++    await act(async () => { host.querySelector<HTMLElement>('[data-sheet-row="installed"]')!.click(); });
++    await flush();
++    const row = (name: string) => host.querySelector(`[data-panel-row="skill:${name}"]`)!;
++    expect(row("lead-research").textContent).toContain("AI");
++    expect(row("lead-research").querySelector('[data-modal-action^="remove-skill"]')).toBeNull();
++    expect(row("lead-research").querySelector('[role="switch"]')).toBeNull();
++    expect(row("invoice-chaser").querySelector('[data-modal-action^="remove-skill"]')).not.toBeNull();
++    expect(row("invoice-chaser").querySelector('[role="switch"]')).not.toBeNull();
++  });
++});
+diff --git a/src/components/bot-panel/modals/SkillsModal.tsx b/src/components/bot-panel/modals/SkillsModal.tsx
+index 305c18c817c4ac724759173e1a8ea015f05e45fc..21fd8993361c3c2bfabfb41e31593fcc9171c2fa 100644
+--- a/src/components/bot-panel/modals/SkillsModal.tsx
++++ b/src/components/bot-panel/modals/SkillsModal.tsx
+@@ -62,20 +62,29 @@ function SkillRows({ bot }: { bot: Bot }) {
+                 : skills.skills.map((skill) => (
+                   <div key={skill.name} data-panel-row={`skill:${skill.name}`} className={cn(rowCls, "group/row")}>
+                     <RowText title={skill.name} hint={skillRowHint(skill)} />
+-                    <RowIconButton
+-                      reveal
+-                      icon="trash"
+-                      data-modal-action={`remove-skill:${skill.name}`}
+-                      label={t("botPanel.skills.remove", { name: skill.name })}
+-                      disabled={busy}
+-                      onClick={() => void remove(skill)}
+-                    />
+-                    <Toggle
+-                      checked={skill.enabled}
+-                      disabled={busy}
+-                      aria-label={t("botPanel.ui.botSettingsSimpleSkillToggle", { name: skill.name })}
+-                      onClick={() => void skills.toggle(skill)}
+-                    />
++                    {skill.origin === "native" && (
++                      <span title={t("skills.origin.nativeHint")} className="shrink-0 rounded bg-control px-1 py-px font-mono text-[10px] uppercase tracking-wide text-ink-secondary">
++                        {t("skills.origin.native")}
++                      </span>
++                    )}
++                    {skill.origin !== "native" && (
++                      <>
++                        <RowIconButton
++                          reveal
++                          icon="trash"
++                          data-modal-action={`remove-skill:${skill.name}`}
++                          label={t("botPanel.skills.remove", { name: skill.name })}
++                          disabled={busy}
++                          onClick={() => void remove(skill)}
++                        />
++                        <Toggle
++                          checked={skill.enabled}
++                          disabled={busy}
++                          aria-label={t("botPanel.ui.botSettingsSimpleSkillToggle", { name: skill.name })}
++                          onClick={() => void skills.toggle(skill)}
++                        />
++                      </>
++                    )}
+                   </div>
+                 ))}
+           </Card>

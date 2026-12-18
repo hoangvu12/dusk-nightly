@@ -1,0 +1,50 @@
+From 605c135e5e444e631b56b8129ca2d16f9effae0b Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 01:08:15 +0000
+Subject: [PATCH] A cancelled helper's "Cancelled by @X" line comes from the
+ language packs (server.teammates.cancelledBy, English and German), not
+ English in the code
+
+---
+ server/index.ts     | 2 +-
+ src/locales/de.json | 1 +
+ src/locales/en.json | 1 +
+ 3 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/server/index.ts b/server/index.ts
+index 1a74728d4a88e5bc459b52381b76fe1d8159a9ce..53879ac44bb738e4ce9675460e2786f16b467850 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -4089,7 +4089,7 @@ const questionRouting = createQuestionRouting({ store, active: () => coordinator
+ const assignmentControl = createAssignmentControl({ node: (id) => coordinator.node(id), bot: (id) => store.bot(id) ?? undefined, rows: (threadId) => store.activePath(threadId), reachable: (reader, botId) => { const target = store.bot(botId); return !target || canReach(reader, target); },
+   readable: (reader, node, fromThreadId) => threadReadableFrom(fromThreadId)(node.threadId) && !cloudGuestDriven(node.threadId) && (node.groupId ? roomSharedWith(reader, store.group(node.groupId), (id) => store.bot(id) ?? undefined) : store.taskByThread(node.botId, node.threadId)?.openedBy !== undefined),
+   steer: async (sender, senderThreadId, node, message) => { const target = store.bot(node.botId); return Boolean(target && await questionRouting.handOn({ sender, senderThreadId, target, message }, node)); }, restart: (id, note) => coordinator.restartAssignment(id, note),
+-  cancel: (id, reason, byItsRequester) => coordinator.cancelAssignment(id, reason, byItsRequester), told: (node, sender, reason) => void store.appendMessage(node.threadId, { role: "bot", kind: "activity", tool: { name: `Cancelled by @${sender.name}`, ok: false, output: reason.slice(0, 400) } }) });
++  cancel: (id, reason, byItsRequester) => coordinator.cancelAssignment(id, reason, byItsRequester), told: (node, sender, reason) => void store.appendMessage(node.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(node.threadId), "server.teammates.cancelledBy", { bot: `@${sender.name}` }), ok: false, output: reason.slice(0, 400) } }) });
+ const teammateAway = (botId: string): Teammate | undefined => (store.ownBot(botId) ? undefined : teammates.row(botId));
+ const teammateWho = (botId: string) => store.bot(botId) ?? teammateAway(botId);
+ function teammateAwayProblem(away: Teammate, node: HandoffView, parent?: HandoffView): string | undefined {
+diff --git a/src/locales/de.json b/src/locales/de.json
+index 1f1839e2d1bbe783a7e7e968f82a4e18a3133047..9d840fcbf4128df34606fcec64875dfe4bbfff96 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -462,6 +462,7 @@
+   "server.teammates.sentDirectly": "Direkt an {bot} gesendet: er ist nicht in {room}.",
+   "server.teammates.sentDirectlyHere": "Direkt an {bot} gesendet: er ist nicht in diesem Raum.",
+   "server.teammates.teammateWork": "Arbeit für ein Teammitglied",
++  "server.teammates.cancelledBy": "Abgebrochen von {bot}",
+   "server.teammates.goalCoordinating": "{bot} koordiniert dieses Ziel.",
+   "server.teammates.goal.working": "Ziel in Arbeit: {detail}",
+   "server.teammates.goal.completed": "Ziel erreicht: {detail}",
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 390ad0294d90233f9fb9e55b6ff3d540caa431f8..f175b2b7cf535518fe63a8e4d9d6c305c8241b4f 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -466,6 +466,7 @@
+   "server.teammates.sentDirectly": "Sent to {bot} directly: it isn't in {room}.",
+   "server.teammates.sentDirectlyHere": "Sent to {bot} directly: it isn't in this room.",
+   "server.teammates.teammateWork": "Teammate work",
++  "server.teammates.cancelledBy": "Cancelled by {bot}",
+   "server.teammates.goalCoordinating": "{bot} is coordinating this goal.",
+   "server.teammates.goal.working": "Goal in progress: {detail}",
+   "server.teammates.goal.completed": "Goal completed: {detail}",

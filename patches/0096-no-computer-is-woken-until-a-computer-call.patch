@@ -1,0 +1,758 @@
+From 8970a230fc48c777508d584bbd4d92b89c030267 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Wed, 16 Dec 2026 20:55:23 +0000
+Subject: [PATCH] No computer is woken until a computer call
+
+---
+ server/computer-on-first-call.e2e.test.ts     | 152 ++++++++++++++++++
+ server/desktop-computer.e2e.test.ts           |   9 +-
+ server/e2b-computers.e2e.test.ts              |  22 +++
+ server/index.ts                               |  32 ++--
+ server/surface-pins.e2e.test.ts               |   9 +-
+ server/testing/group-local-vps-mock.mjs       |   2 +
+ server/vps-capacity.test.ts                   |  11 +-
+ server/vps-turn-start.ts                      |   5 +-
+ server/vps-wakes-on-call.e2e.test.ts          |   6 +-
+ server/winuse.e2e.test.ts                     |   8 +-
+ server/winuse.ts                              |   4 -
+ .../BotSettingsDialog.simple.test.ts          |  22 +--
+ src/components/bot-panel/ComputerTab.tsx      |  16 +-
+ .../bot-panel/modals/WhereModal.dom.test.ts   |  47 ++++--
+ .../bot-panel/modals/WhereModal.tsx           |   8 +-
+ src/locales/en.json                           |   1 +
+ 16 files changed, 284 insertions(+), 70 deletions(-)
+ create mode 100644 server/computer-on-first-call.e2e.test.ts
+
+diff --git a/server/computer-on-first-call.e2e.test.ts b/server/computer-on-first-call.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e81b72d92aca088c1e57b2e05286112035fb53b6
+--- /dev/null
++++ b/server/computer-on-first-call.e2e.test.ts
+@@ -0,0 +1,152 @@
++import { spawn, type ChildProcess } from "node:child_process";
++import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { fileURLToPath, pathToFileURL } from "node:url";
++import { afterAll, beforeAll, describe, expect, it } from "vitest";
++import { writeFileAtomic } from "./atomic.ts";
++import { freePortBlock } from "./testing/ports.ts";
++import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
++import { engineFreePath } from "./testing/engine-free-path.ts";
++import { vpsToolsKey } from "./vps-computer-relay.ts";
++
++const ROOT = fileURLToPath(new URL("..", import.meta.url));
++let child: ChildProcess;
++let home = "";
++let base = "";
++let stderr = "";
++let vpsStateFile = "";
++let dumpFile = "";
++let callsFile = "";
++let resultsFile = "";
++let driverLog = "";
++const readVpsState = (): { actions?: Array<{ action: string; ownerId: string }> } => JSON.parse(readFileSync(vpsStateFile, "utf8"));
++const vpsState = (state: Record<string, unknown> = {}) => writeFileAtomic(vpsStateFile, JSON.stringify(state));
++const api = async (method: string, path: string, body?: unknown) => {
++  const response = await fetch(base + path, { method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
++  const result = await response.json() as any;
++  expect(response.ok, `${method} ${path}: ${JSON.stringify(result)}`).toBe(true);
++  return result;
++};
++async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolean): Promise<T> {
++  const end = Date.now() + 30_000;
++  for (;;) {
++    const value = await read();
++    if (accept(value)) return value;
++    if (Date.now() >= end) throw new Error(`Fixture wait expired: ${JSON.stringify(value)}\n${stderr}`);
++    await new Promise((resolve) => setTimeout(resolve, 40));
++  }
++}
++const idle = (botId: string) => until(() => api("GET", "/api/bots?messages=0"), (state) => !state.bots.find((bot: any) => bot.id === botId)?.busy);
++const driverCalls = () => existsSync(driverLog) ? readFileSync(driverLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
++const toolResults = () => existsSync(resultsFile) ? readFileSync(resultsFile, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
++const messages = async (threadId: string): Promise<Array<{ role: string; kind: string; text?: string; tool?: { name: string; ok?: boolean } }>> =>
++  (await api("GET", `/api/threads/${threadId}/messages`)).messages;
++
++async function turn(bot: { id: string; threadId: string }, text: string, calls: unknown[] = []) {
++  writeFileSync(callsFile, JSON.stringify(calls));
++  rmSync(dumpFile, { force: true });
++  rmSync(resultsFile, { force: true });
++  await api("POST", `/api/bots/${bot.id}/messages`, { text });
++  const sent = await until(() => {
++    if (!existsSync(dumpFile)) return null;
++    try { return JSON.parse(readFileSync(dumpFile, "utf8")); } catch { return null; }
++  }, Boolean);
++  await idle(bot.id);
++  return sent;
++}
++
++async function botOn(name: string, computer: string) {
++  const { bot } = await api("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
++  await api("PATCH", `/api/bots/${bot.id}`, { computer, browser: false, acknowledgeLocalAuto: true });
++  return bot;
++}
++
++beforeAll(async () => {
++  home = mkdtempSync(join(tmpdir(), "dusk-first-call-"));
++  const data = join(home, "data"), ui = join(home, "static");
++  vpsStateFile = join(home, "vps.json");
++  dumpFile = join(home, "dump.json");
++  callsFile = join(home, "calls.json");
++  resultsFile = join(home, "results.jsonl");
++  driverLog = join(home, "driver.log");
++  vpsState();
++  writeFileAtomic(join(home, "vm.json"), "{}");
++  mkdirSync(data);
++  mkdirSync(join(ui, "assets"), { recursive: true });
++  writeFileSync(join(ui, "index.html"), "<title>Computer on first call</title>");
++  writeFileSync(join(ui, "assets", "test.css"), "body{}");
++  writeFileSync(join(data, "vps-computer-tools.json"), JSON.stringify({ [vpsToolsKey({ desktop: "cua", driver_version: "fixture" })]: [
++    { name: "screenshot", inputSchema: { type: "object", properties: {} } },
++  ] }));
++  writeFileSync(join(data, "config.json"), JSON.stringify({ features: { llmThreadTitles: false }, vps: { sshAlias: "fixture-vps", mode: "per-bot" }, instances: { claude: {
++    driver: "claudeAgent", config: { cli: join(ROOT, "server/testing/fake-claude-cli.ts") },
++    environment: { FAKE_CLAUDE_DUMP: dumpFile, FAKE_CLAUDE_TOOL_CALLS_FILE: callsFile, FAKE_CLAUDE_TOOL_RESULTS: resultsFile },
++  } } }));
++  const port = await freePortBlock([0, 1]);
++  base = `http://127.0.0.1:${port}`;
++  child = spawn(process.execPath, ["--import", pathToFileURL(join(ROOT, "server/testing/group-local-vm-hooks.mjs")).href, join(ROOT, "server/index.ts")], {
++    cwd: ROOT, env: {
++      PATH: engineFreePath(home), DUSK_TEST_SEALED_PATH: "1", ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
++      HOME: home, USERPROFILE: home, DUSK_DATA_DIR: data, APPDATA: join(home, "appdata"), LOCALAPPDATA: join(home, "localappdata"),
++      TEMP: home, TMP: home, TMPDIR: home, DUSK_PORT: String(port), DUSK_WEBHOOK_PORT: String(port + 1), DUSK_STATIC_DIR: ui,
++      DUSK_TEST_VM_STATE: join(home, "vm.json"), DUSK_TEST_VPS_STATE: vpsStateFile, DUSK_TEST_VPS_DRIVER_LOG: driverLog,
++    }, stdio: ["ignore", "pipe", "pipe"],
++  });
++  child.stdout!.on("data", () => {});
++  child.stderr!.on("data", (chunk) => { stderr += chunk; });
++  await until(async () => {
++    if (child.exitCode !== null) throw new Error(stderr);
++    try { return (await fetch(base + "/api/health")).ok; } catch { return false; }
++  }, Boolean);
++  const seeded = (await api("GET", "/api/bots?messages=0")).bots.find((bot: any) => bot.chiefOfStaff);
++  if (seeded) await api("PATCH", `/api/bots/${seeded.id}`, { chiefOfStaff: false });
++}, 60_000);
++afterAll(async () => {
++  if (child) await waitForExit(child, { signal: "SIGTERM" });
++  if (home) await removeTempDir(home);
++});
++
++describe("a turn on a server the desktop app did not start", () => {
++  it("does not offer This PC, and a bot already set to it answers as on Auto", async () => {
++    expect((await api("GET", "/api/config")).offersThisComputer).toBe(false);
++    const bot = await botOn("Gigi fixture", "local");
++    await turn(bot, "what is 2 + 2");
++    const lines = await messages(bot.threadId);
++    expect(lines.some((line) => line.role === "bot" && line.kind === "text")).toBe(true);
++    expect(lines.filter((line) => line.tool?.ok === false)).toEqual([]);
++    expect(readVpsState().actions ?? []).toEqual([]);
++  }, 60_000);
++
++  it("leaves the VPS computer the person chose asleep through a plain message, and its first computer call wakes it", async () => {
++    const bot = await botOn("Ember fixture", "cloud");
++    vpsState({ containers: { [bot.id]: "stopped" } });
++    const plain: any = await turn(bot, "what is 2 + 2");
++    expect(plain.mcpConfig.mcpServers.computer.args.at(-1)).toBe("computer");
++    expect(readVpsState().actions ?? []).toEqual([]);
++
++    await turn(bot, "take a screenshot", [{ name: "screenshot", server: "computer", input: {} }]);
++    expect(readVpsState().actions).toEqual([{ action: "start", ownerId: bot.id }]);
++    expect(driverCalls().map((entry) => [entry.ownerId, entry.call.name])).toEqual([[bot.id, "screenshot"]]);
++  }, 60_000);
++
++  it("puts a failed wake in that computer call's result, and the turn still answers", async () => {
++    const bot = await botOn("Cinder fixture", "cloud");
++    vpsState({ containers: { [bot.id]: "stopped" }, failStart: "the desktop image could not be pulled: disk full" });
++    await turn(bot, "check the release page for me", [{ name: "screenshot", server: "computer", input: {} }]);
++    expect(toolResults()).toMatchObject([{ server: "computer", name: "screenshot", ok: false }]);
++    expect(JSON.stringify(toolResults()[0].content)).toContain("disk full");
++    const lines = await messages(bot.threadId);
++    expect(lines.some((line) => line.role === "bot" && line.kind === "text")).toBe(true);
++    expect(JSON.stringify(lines)).not.toContain("failed to respond");
++    expect(readVpsState().actions ?? []).toEqual([]);
++  }, 60_000);
++
++  it("gives a bot set to Off no computer tools", async () => {
++    const bot = await botOn("Ash fixture", "off");
++    vpsState({ containers: { [bot.id]: "stopped" } });
++    const sent: any = await turn(bot, "take a screenshot");
++    expect(sent.mcpConfig.mcpServers.computer).toBeUndefined();
++    expect(readVpsState().actions ?? []).toEqual([]);
++  }, 60_000);
++});
+diff --git a/server/desktop-computer.e2e.test.ts b/server/desktop-computer.e2e.test.ts
+index 6213a0a3ac31d5bd305c798b29c36e99dba1e3b4..b18ba561887df77f3f96599478f577f5739e6b6a 100644
+--- a/server/desktop-computer.e2e.test.ts
++++ b/server/desktop-computer.e2e.test.ts
+@@ -146,17 +146,18 @@ describe("this computer belongs to the desktop app's own server", () => {
+     await idle(bot.id, task.threadId);
+   });
+ 
+-  it.skipIf(process.platform === "win32")("a server the app did not launch refuses this computer even when the person picks it, in plain words", async () => {
++  it.skipIf(process.platform === "win32")("a server the app did not launch runs a conversation pinned to this computer as Auto, without this computer and without failing", async () => {
+     await start(false);
+     const { bot } = await apiOk("POST", "/api/bots", { name: "Second Server Pin Bot" });
+     const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, {});
+     await apiOk("PATCH", `/api/bots/${bot.id}/tasks/${task.threadId}`, { surface: "local" });
+     resetTurn();
+     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Open Chrome on this computer.", threadId: task.threadId });
+-    const failed = await until(() => rows(task.threadId), (lines) => lines.some((line) => line.includes(NOT_THE_APP)));
+-    expect(failed.join("\n")).not.toMatch(/CUA|Cua Driver|DevTools|descriptor/);
+-    expect(existsSync(dumpFile)).toBe(false);
++    const sent = await dump();
++    expect(JSON.stringify(sent)).not.toContain("/fixture/cua-driver");
++    writeFileSync(finishFile, "finish");
+     await idle(bot.id, task.threadId);
++    expect((await rows(task.threadId)).join("\n")).not.toContain(NOT_THE_APP);
+   });
+ 
+   itHost("the app's own server still uses this computer, from the record the app hands it", async () => {
+diff --git a/server/e2b-computers.e2e.test.ts b/server/e2b-computers.e2e.test.ts
+index aa058c66f9c82168fc53bb51f3977afc199f41cb..d01ac1f59e8c54f9a1766a32bef863caac99f648 100644
+--- a/server/e2b-computers.e2e.test.ts
++++ b/server/e2b-computers.e2e.test.ts
+@@ -107,6 +107,28 @@ describe("E2B added once in Computers", () => {
+     expect(sandbox.state, "the bot's next screen action resumes it").toBe("running");
+   }, 120_000);
+ 
++  it("answers a plain message from a bot set to E2B without resuming its paused sandbox", async () => {
++    const bot = await botOnE2b("Plain chat");
++    const existing = new Set(fake.sandboxes.keys());
++    await api(`/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
++    const sandbox = [...fake.sandboxes.values()].find((one) => !existing.has(one.id))!;
++    await server.stop();
++    sandbox.state = "paused";
++    await server.start();
++    const connects = fake.requests.filter((request) => request.path.endsWith("/connect")).length;
++    const replies = async () => (await api<{ messages: Array<{ role: string; kind: string }> }>(`/api/threads/${bot.threadId}/messages`)).body.messages
++      .filter((line) => line.role === "bot" && line.kind === "text").length;
++    const before = await replies();
++
++    expect((await api(`/api/bots/${bot.id}/messages`, { method: "POST", body: { text: "what is 2 + 2" } })).status).toBeLessThan(300);
++    const deadline = Date.now() + 30_000;
++    while (await replies() === before && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 250));
++    expect(await replies()).toBeGreaterThan(before);
++    expect(sandbox.state).toBe("paused");
++    expect(fake.requests.filter((request) => request.path.endsWith("/connect")).length).toBe(connects);
++    expect(fake.sandboxes.size).toBe(existing.size + 1);
++  }, 120_000);
++
+   it("pauses a bot's sandbox when the bot is switched to another computer", async () => {
+     const bot = await botOnE2b("Switches off");
+     const existing = new Set(fake.sandboxes.keys());
+diff --git a/server/index.ts b/server/index.ts
+index f5527b142788ca0b3c730bd90ca7ae762ccad885..9228702f13e5230b861c559a9b3bed2b6b5224d9 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -674,7 +674,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
+ import { createWebhookRoutes } from "./routes/webhooks.ts";
+ import { withBrowserFallback, withScopeHint } from "./connector-scope-hint.ts";
+ import { connectorRequestItems } from "./connector-request-items.ts";
+-import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts"; import { serveIndexOnHome } from "./home-index/on-home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { offersThisComputer, winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts";
++import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { startHome } from "./home/home.ts"; import { serveIndexOnHome } from "./home-index/on-home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts";
+ import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
+ 
+ let recheckRemoteViewers = () => {};
+@@ -774,6 +774,7 @@ const onePassword = new OnePasswordLogins({
+ if (logins.onePasswordToken()) void onePassword.refresh();
+ const botLogins = new BotLogins(logins, onePassword);
+ const SESSION_COOKIE = sessionCookieName(PORT, ENVIRONMENT_ID), DESKTOP_MANAGED = process.env.DUSK_DESKTOP_PARENT === "1";
++const thisComputerHere = () => DESKTOP_MANAGED || desktopComputer.granted();
+ const LOOPBACK = resolveLoopbackTrust({ desktopManaged: DESKTOP_MANAGED, cloudHome: Boolean(CLOUD_HOME), fromSource: import.meta.url.endsWith(".ts") });
+ // The CLI's per-launch secret comes on stdin, never an env var: every engine this server starts inherits its environment.
+ let cliOwnerToken: string | undefined;
+@@ -6544,7 +6545,7 @@ function announceDesktopBuild(threadId: string): (step: BotDesktopProgress) => v
+ async function mountBotVps(
+   bot: BotRecord,
+   owner: TurnOwner,
+-  opts: { start: boolean; lazy?: boolean; wakesOnCall?: boolean; onClaimed: (capture: () => Promise<{ png: string; format: string }>) => void; onRejected?: (failure: string) => void },
++  opts: { start: boolean; lazy?: boolean; wakesOnCall?: boolean; chosen?: boolean; onClaimed: (capture: () => Promise<{ png: string; format: string }>) => void; onRejected?: (failure: string) => void },
+ ) {
+   const botVpsConfig = vpsConfigForBot(cfg, bot), alias = vpsSshAlias(botVpsConfig)!, current = () => activeInternalGenerationByThread.get(owner.threadId) === owner.generation, vpsResource = `computer:vps:${vpsSshAliasForBot(cfg, bot)}:${bot.id}`;
+   const provision = () => vps.vpsComputerAction("provision", botVpsConfig, bot.id, undefined, { stillAllowed: current, onStarting: () => computerStateChanged(bot.id, alias, "starting"), onProgress: announceDesktopBuild(owner.threadId) });
+@@ -6566,14 +6567,15 @@ async function mountBotVps(
+     return (await attach(remote, remote.sshAlias, true)).bridge;
+   }).catch((error: unknown) => { if (turnVpsTargets.get(owner.threadId)?.generation !== owner.generation) vpsThreadEnded(bot.id, owner.threadId); throw error; });
+   return prepareVpsTurn(owner, bot.id, alias, async () => {
+-    let remote = await (opts.start && !opts.wakesOnCall ? provision() : vps.inspectVpsForAuto(botVpsConfig, bot.id));
++    const onCall = opts.wakesOnCall || opts.chosen;
++    let remote = await (opts.start && !onCall ? provision() : vps.inspectVpsForAuto(botVpsConfig, bot.id));
+     // an outdated desktop that updates itself is asleep: the first call wakes it, which updates it on its home volume
+-    const asleep = Boolean((opts.lazy || opts.wakesOnCall) && !remote?.ready && remote?.daemonUp && (!vpsDesktopOutdated(remote) || vpsDesktopSelfUpdates(remote))
+-      && (!opts.start || computerRelay.knowsTools(vpsToolsKey(remote)))); if (!asleep && opts.start && opts.wakesOnCall && !remote?.ready) remote = await provision();
++    const asleep = Boolean((opts.lazy || onCall) && !remote?.ready && remote?.daemonUp && (!vpsDesktopOutdated(remote) || vpsDesktopSelfUpdates(remote))
++      && (!opts.start || opts.lazy || computerRelay.knowsTools(vpsToolsKey(remote)))); if (!asleep && opts.start && onCall && !remote?.ready && remote?.daemonUp) remote = await provision();
+     if (asleep && !computerRelay.knowsTools(vpsToolsKey(remote))) { computerRelay.open(owner, { bridge: () => attached?.bridge ?? null, wake, toolsKey: vpsToolsKey(remote) }); return { asleep: true as const }; }
+     if (!asleep && (!remote?.ready || !remote.sshAlias)) return { problem: remote?.problem ?? null, reachable: remote?.daemonUp === true, outdated: vpsDesktopOutdated(remote) && !vpsDesktopSelfUpdates(remote) };
+     if (asleep) vpsThreadEnded(bot.id, owner.threadId); else await attach(remote, remote.sshAlias!, opts.start, botBox.enabled());
+-    autoVmClaims.set(owner.threadId, { owner, lazy: true, label: "the VPS computer", onRejected: opts.onRejected, ...(asleep ? { startsComputer: true as const } : {}),
++    autoVmClaims.set(owner.threadId, { owner, lazy: true, label: "the VPS computer", ...(asleep ? { startsComputer: true as const } : { onRejected: opts.onRejected }),
+       claim: async () => (attached ?? (await computerRelay.wake(owner), attached!)).claim() });
+     return { integration: asleep || botBox.enabled() ? relayedComputer(owner, bot.id, { bridge: () => attached?.bridge ?? null, wake, toolsKey: vpsToolsKey(remote) }) : attached!.bridge, ...(asleep ? { asleep: true as const } : {}) };
+   });
+@@ -6627,9 +6629,11 @@ function turnSurfacePlan(bot: BotRecord, runOn?: RoutineRunOn, threadId?: string
+   const shared = inheritedTeamComputer(bot);
+   const instance = registry.get(bot.modelSelection.instanceId), forcedRemote = runOn === "cloud" || Boolean(shared && shared.scope !== "workspace");
+   const task = forcedRemote || !threadId ? undefined : store.taskByThread(bot.id, threadId);
++  const worksOn = bot.computer === "local" && !thisComputerHere() ? undefined : bot.computer;
++  const pin = chosen ? chosenPin(task) : followedPin(task, worksOn, Boolean(vpsSshAliasForBot(cfg, bot)));
+   return resolveSurface({
+-    destination: threadId && (proactive.fence.confines(threadId) || botApiThread(threadId)) ? "off" : forcedRemote ? "cloud" : bot.computer,
+-    pinnedSurface: chosen ? chosenPin(task) : followedPin(task, bot.computer, Boolean(vpsSshAliasForBot(cfg, bot))), botOpened: Boolean(task?.openedBy),
++    destination: threadId && (proactive.fence.confines(threadId) || botApiThread(threadId)) ? "off" : forcedRemote ? "cloud" : worksOn,
++    pinnedSurface: pin === "local" && !thisComputerHere() ? null : pin, botOpened: Boolean(task?.openedBy),
+     browserOn: builtInBrowserEnabled(cfg) && bot.browser !== false && instance?.adapter.capabilities.browserMcp === true, engineShell: Boolean(instance && supportsWorkspaceFiles(instance.driverKind)),
+   });
+ }
+@@ -6678,7 +6682,7 @@ async function selectableComputers(bot: BotRecord) {
+   const shared = inheritedTeamComputer(bot);
+   const remoteTarget = shared ? teamComputerVpsTarget(cfg, shared) : { ownerId: bot.id, config: vpsConfigForBot(cfg, bot) };
+   const toolsLeaveOut = computerToolsRefusal(bot.toolScope, "works-on", bot.name)?.message;
+-  const surfaces = (["cloud", "vm", "local", "browser"] as const).filter(surface => (!(shared || (bot.computer === undefined && vpsSshAliasForBot(cfg, bot))) || surface === "cloud") && (!CLOUD_HOME || cloudHomeOffersPlace(surface)) && (surface !== "local" || offersThisComputer(desktopComputer.granted())) && buildOffersPlace(surface, builtInBrowserEnabled(cfg)));
++  const surfaces = (["cloud", "vm", "local", "browser"] as const).filter(surface => (!(shared || (bot.computer === undefined && vpsSshAliasForBot(cfg, bot))) || surface === "cloud") && (!CLOUD_HOME || cloudHomeOffersPlace(surface)) && (surface !== "local" || thisComputerHere()) && buildOffersPlace(surface, builtInBrowserEnabled(cfg)));
+   let ownDesktopAwaitsUpdate = false;
+   return withoutHostWhileUpdating(await Promise.all(surfaces.map(async surface => {
+     let ready = false;
+@@ -9251,7 +9255,6 @@ async function beginTurn(
+           return false;
+         }
+       };
+-      // An explicit place that cannot be attached fails the turn; it never quietly moves the work elsewhere.
+       try {
+         if (wants === "vm") {
+           if (await attachLocalVm(true)) computerKind = "vm";
+@@ -9268,8 +9271,9 @@ async function beginTurn(
+             canWorkOnCloud(cloudEngine(instance))) {
+           vpsThreadStarted(bot.id, threadId);
+           const vpsStart = vpsTurnStartPlan({ wants, autoStart: vpsDefaults().autoStart, autoStartVps: bot.autoStartVps ?? true, automationSource: opts?.automationSource, canSelect: canSelectComputer, chosen: placeSource !== undefined && placeSource !== "auto-pin", computerSelectionContinuation: opts?.computerSelectionContinuation });
+-          const prewakeInput = { botId: bot.id, place: wants, ownComputer: true, enabled: vpsStart !== "inspect", personMessage: personLine ? resolvedImages.text : "", personChoseComputer: vpsStart === "start", history: store.activePath(threadId), currentMessageId: userMessage.id };
+-          const mounted = await mountBotVps(bot, resourceOwner, { start: vpsStart === "start" || vpsStart === "wakes-on-call", lazy: vpsStart === "lazy", wakesOnCall: computerLikely(prewakeInput) || vpsStart === "wakes-on-call",
++          const prewakeInput = { botId: bot.id, place: wants, ownComputer: true, enabled: vpsStart !== "inspect", personMessage: personLine ? resolvedImages.text : "", personChoseComputer: vpsStart === "start" || vpsStart === "chosen", history: store.activePath(threadId), currentMessageId: userMessage.id };
++          const mounted = await mountBotVps(bot, resourceOwner, { start: vpsStart === "start" || vpsStart === "wakes-on-call" || vpsStart === "chosen", lazy: vpsStart === "lazy" || (vpsStart === "chosen" && canSelectComputer),
++            wakesOnCall: computerLikely(prewakeInput) || vpsStart === "wakes-on-call", chosen: vpsStart === "chosen",
+             onClaimed: (vpsCapture) => {
+               pinAutoSurface("cloud");
+               adoptClaimedCapture(vpsCapture);
+@@ -9305,7 +9309,7 @@ async function beginTurn(
+         const failedPlace = namedPlace ?? (teamComputer ? "cloud" as const : undefined), from = placeSource ?? (plan.pinned ? pinSource(plan.pinned, dispatchTask, bot.computer) : "works-on");
+         const failure = !failedPlace ? error : await asPlaceFailure(error, failedPlace, from, bot);
+         if (failure instanceof PlaceUnavailableError) clearFailedAutoPin(bot.id, threadId, failure.place);
+-        skipComputer(failure, wantedKind === "vps" && from !== "pin" && from !== "auto-pin", (error as { code?: unknown } | null)?.code === "computer-gone");
++        skipComputer(failure, (wantedKind === "vps" || wantedKind === "thisComputer") && from !== "auto-pin", (error as { code?: unknown } | null)?.code === "computer-gone");
+       }
+ 
+       // a bot whose Local VM awaits its update goes through attachLocalVm, which waits for it or bars this computer
+@@ -12957,7 +12961,7 @@ function configStatus() {
+     live: liveSettingsFor(cfg),
+     profile: CLOUD_TEAM ? NOBODY_PROFILE : { name: cfg.profile?.name ?? "", email: cfg.profile?.email ?? "", aboutMe: cfg.profile?.aboutMe ?? "", ...(cfg.profile?.avatarUrl ? { avatarUrl: cfg.profile.avatarUrl } : {}),
+       ...(cfg.profile?.accountName ? { accountName: cfg.profile.accountName } : {}), ...(cfg.profile?.accountFace ? { accountFace: cfg.profile.accountFace } : {}) },
+-    managedPolicy: managedPolicy.summary(), offersThisComputer: offersThisComputer(desktopComputer.granted()),
++    managedPolicy: managedPolicy.summary(), offersThisComputer: thisComputerHere(),
+     ...(winuseRunsThisComputer({ cloudHome: Boolean(CLOUD_HOME), driverGranted: desktopComputer.driverWorkingOrStarting() }) ? { thisComputerWinuse: { installed: Boolean(winuseExe()) } } : {}),
+     ...(CLOUD_HOME ? { cloudHome: true } : {}), ...(CLOUD_TEAM ? { team: { id: CLOUD_TEAM.id, name: CLOUD_TEAM.name, ...(CLOUD_HOME ? { cloudPage: `${CLOUD_HOME.adminOrigin}/cloud` } : {}) } } : {}),
+     language: appLanguage() ?? "", computerName: cfg.computerName ?? "", talkingStyle: talkingStyleOf(cfg.talkingStyle),
+diff --git a/server/surface-pins.e2e.test.ts b/server/surface-pins.e2e.test.ts
+index 55e75a3896bfabdf51c4bb398a125d6b85b3ea88..a5665b04a29c0811e90e48c130cdb8eb7a632bd1 100644
+--- a/server/surface-pins.e2e.test.ts
++++ b/server/surface-pins.e2e.test.ts
+@@ -342,7 +342,7 @@ describe("surface pin provenance against the real server", () => {
+     await stop();
+   });
+ 
+-  it("clears a select_computer pin to a cloud computer that fails, and keeps a person's pin", async () => {
++  it("clears a select_computer pin to a cloud computer that fails, and keeps a person's pin, answering without it", async () => {
+     await start();
+     const { bot } = await apiOk("POST", "/api/bots", { name: "Failed place bot" });
+     const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, {});
+@@ -377,9 +377,12 @@ describe("surface pin provenance against the real server", () => {
+     await apiOk("PATCH", `/api/bots/${bot.id}/tasks/${task.threadId}`, { surface: "cloud" });
+     resetTurn();
+     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Use the cloud computer.", threadId: task.threadId });
+-    await until(() => lastRow(), row => row.startsWith("error:"));
++    const pinned = await dump();
++    expect(mountedComputer(pinned)).toBeUndefined();
++    expect(pinned.systemPrompt).toContain("Your computer is not answering right now");
++    writeFileSync(finishFile, "finish");
+     await idle(bot.id, task.threadId);
+-    expect(await lastRow()).toBe("error: The fixture VPS does not answer. Clear this conversation's place in the composer to continue.");
++    expect(await lastRow()).not.toMatch(/^error:/);
+     expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "cloud", surfaceSource: "user" });
+     await apiOk("DELETE", `/api/bots/${bot.id}`);
+     await stop();
+diff --git a/server/testing/group-local-vps-mock.mjs b/server/testing/group-local-vps-mock.mjs
+index ece81c62bcb5ae830bfdc124da220e46b2801042..8813c85cc3761e3db219130abc2af791cbad3a54 100644
+--- a/server/testing/group-local-vps-mock.mjs
++++ b/server/testing/group-local-vps-mock.mjs
+@@ -36,6 +36,8 @@ export async function vpsComputerAction(action, cfg, ownerId) {
+   if (!before.daemonUp) throw new Error(before.problem);
+   if (action === 'provision' && before.ready) return before;
+   const state = read();
++  // failStart: the VPS answers, but its desktop won't start
++  if (state.failStart && action === 'provision') throw new Error(state.failStart);
+   const operation = action === 'provision' ? before.container === 'missing' ? 'create' : 'start' : action;
+   state.containers = { ...state.containers, [ownerId]: operation === 'stop' ? 'stopped' : operation === 'remove' ? 'missing' : 'running' };
+   state.actions = [...(state.actions ?? []), { action: operation, ownerId }];
+diff --git a/server/vps-capacity.test.ts b/server/vps-capacity.test.ts
+index b0ef866b4d0c0c04719c9d3fe6610828042210a5..966e9a95bf5dfa80c4f38d7e8e4601b122e7566b 100644
+--- a/server/vps-capacity.test.ts
++++ b/server/vps-capacity.test.ts
+@@ -145,13 +145,14 @@ describe("waking a bot's own desktop at turn start", () => {
+     expect(vpsTurnStartPlan({ ...base, wants: undefined, canSelect: true })).toBe("lazy");
+     expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: true, chosen: false })).toBe("lazy");
+   });
+-  it("starts it when the person chose this computer, whatever started the turn", () => {
+-    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: true, chosen: true })).toBe("start");
+-    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: true })).toBe("start");
+-    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: true, automationSource: "schedule" })).toBe("start");
++  it("leaves the computer the person chose asleep until a computer tool is called, whatever started the turn", () => {
++    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: true, chosen: true })).toBe("chosen");
++    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: true })).toBe("chosen");
++    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: true, automationSource: "schedule" })).toBe("chosen");
+   });
+-  it("starts it for the turn that continues the bot's own pick of it", () => {
++  it("starts it for the turn that continues a pick of it", () => {
+     expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: false, computerSelectionContinuation: true })).toBe("start");
++    expect(vpsTurnStartPlan({ ...base, wants: "cloud", canSelect: false, chosen: true, computerSelectionContinuation: true })).toBe("start");
+   });
+   it("leaves it asleep until a computer tool is called on Auto turns that cannot pick: a schedule, a handoff, a teammate's ask", () => {
+     expect(vpsTurnStartPlan({ ...base, wants: undefined, canSelect: true, automationSource: "routine" })).toBe("wakes-on-call");
+diff --git a/server/vps-turn-start.ts b/server/vps-turn-start.ts
+index d9d2b31a94975a89ad919b77d7618511e1bf467b..0c8876ff6612eeac085f7e59bc8d4be9bc859597 100644
+--- a/server/vps-turn-start.ts
++++ b/server/vps-turn-start.ts
+@@ -9,10 +9,11 @@ export function vpsTurnStartPlan(input: {
+   /** the person chose this computer (Works on, their own pin, a routine), rather than Auto or the bot's own earlier pick */
+   chosen?: boolean;
+   computerSelectionContinuation?: boolean;
+-}): "start" | "lazy" | "wakes-on-call" | "inspect" {
++}): "start" | "chosen" | "lazy" | "wakes-on-call" | "inspect" {
+   if (!input.autoStart || !vpsStartsForTurn(input)) return "inspect";
++  if (input.computerSelectionContinuation) return "start";
+   const onAuto = input.wants === undefined || (input.wants === "cloud" && !input.chosen);
+-  if (!onAuto || input.computerSelectionContinuation) return "start";
++  if (!onAuto) return "chosen";
+   return input.canSelect && !input.automationSource ? "lazy" : "wakes-on-call";
+ }
+ 
+diff --git a/server/vps-wakes-on-call.e2e.test.ts b/server/vps-wakes-on-call.e2e.test.ts
+index cf0b63d9d64a00df093293e3787ec2b29c880ccd..fb503dc98714cf0418cabd0a9517efa96c033a3c 100644
+--- a/server/vps-wakes-on-call.e2e.test.ts
++++ b/server/vps-wakes-on-call.e2e.test.ts
+@@ -187,12 +187,12 @@ describe("an Auto bot's own VPS computer on a handoff turn", () => {
+     expect(driverCalls()).toEqual([]);
+   }, 60_000);
+ 
+-  it("starts up front on a handoff when the person set it to work on its VPS computer", async () => {
++  it("stays asleep on a handoff when the person set it to work on its VPS computer", async () => {
+     await api("PATCH", `/api/bots/${helper.id}`, { computer: "cloud" });
+     try {
+       const sent = await handOff([]);
+-      expect(sent.systemPrompt).not.toContain(WAKES_ON_CALL_VPS_NOTE.trim());
+-      expect(readVpsState().actions).toEqual([{ action: "start", ownerId: helper.id }]);
++      expect(sent.systemPrompt).toContain(WAKES_ON_CALL_VPS_NOTE.trim());
++      expect(readVpsState().actions ?? []).toEqual([]);
+     } finally { await api("PATCH", `/api/bots/${helper.id}`, { computer: null }); }
+   }, 60_000);
+ 
+diff --git a/server/winuse.e2e.test.ts b/server/winuse.e2e.test.ts
+index 2c4fd8aa28e2b68331d827555aeb81784b271b80..b104635fe8e8a8e0b449bad4111d2d46fff3eb42 100644
+--- a/server/winuse.e2e.test.ts
++++ b/server/winuse.e2e.test.ts
+@@ -160,10 +160,10 @@ describe("winuse as this PC's computer, on a server the app did not launch", { t
+     expect(prompt).not.toContain(NOT_INSTALLED);
+   });
+ 
+-  it("tells the app this computer is no place for bots on a Linux server the desktop app did not launch", async () => {
++  it("tells the app this computer is no place for bots on a server the desktop app did not launch", async () => {
+     const config = await server.api("GET", "/api/config");
+     expect(config.status).toBe(200);
+-    expect(config.body.offersThisComputer).toBe(process.platform !== "linux");
++    expect(config.body.offersThisComputer).toBe(false);
+   });
+ 
+   it.runIf(!WINDOWS)("never gives winuse to a bot off Windows", async () => {
+@@ -196,4 +196,8 @@ describe("winuse as this PC's computer, in the app's own server when the app's d
+     expect(config.status).toBe(200);
+     expect(config.body.thisComputerWinuse).toBeUndefined();
+   });
++
++  it("offers this computer to the app that launched it", async () => {
++    expect((await server.api("GET", "/api/config")).body.offersThisComputer).toBe(true);
++  });
+ });
+diff --git a/server/winuse.ts b/server/winuse.ts
+index 1ad231f664967332f76cf99fa4cb9da250377b4f..b5b4dedffe0a956bb10202f0eead1b983cefcb37 100644
+--- a/server/winuse.ts
++++ b/server/winuse.ts
+@@ -11,10 +11,6 @@ export function winuseExe(env: NodeJS.ProcessEnv = process.env): string | null {
+   return folders.filter(Boolean).map((folder) => join(folder, "winuse.exe")).find((exe) => existsSync(exe)) ?? null;
+ }
+ 
+-export function offersThisComputer(driverGranted: boolean): boolean {
+-  return process.platform !== "linux" || driverGranted;
+-}
+-
+ export function winuseRunsThisComputer(input: { cloudHome: boolean; driverGranted: boolean }): boolean {
+   return process.platform === "win32" && !input.cloudHome && !input.driverGranted;
+ }
+diff --git a/src/components/BotSettingsDialog.simple.test.ts b/src/components/BotSettingsDialog.simple.test.ts
+index c04d131e1fc66d5af712f7fa2d46375abd07b8e7..09060dc13732218bab8ba56b513e6845971da80b 100644
+--- a/src/components/BotSettingsDialog.simple.test.ts
++++ b/src/components/BotSettingsDialog.simple.test.ts
+@@ -958,11 +958,11 @@ describe("the Where it works page", () => {
+     .map((node) => [node.props["data-panel-choice"], node.props.title, Boolean(node.props.disabled), node.props.checked]);
+   const choose = (rendered: Rendered, value: string) => click(find(rendered, "data-panel-choice", value));
+ 
+-  it("offers Let it choose, this computer, the bot's browser, the Cloud desktop and the Private desktop, with the chosen one checked", () => {
++  it("offers Let it choose, this computer, the bot's browser, the Cloud desktop, the Private desktop and Off, with the chosen one checked", () => {
+     // The tests run on no platform in particular, so it reads This computer; a Mac says This Mac and Windows This PC.
+     expect(choices(where(makeBot()))).toEqual([
+       ["auto", "Let it choose", false, true], ["local", "This computer", false, false], ["browser", "Browser", false, false], ["cloud", "Cloud desktop", false, false],
+-      ["vm", "Private desktop", false, false],
++      ["vm", "Private desktop", false, false], ["off", "Off", false, false],
+     ]);
+     expect(where(makeBot()).html).toContain('role="radiogroup"');
+   });
+@@ -977,6 +977,8 @@ describe("the Where it works page", () => {
+     expect(patch).toHaveBeenLastCalledWith({ computer: "browser", browser: true });
+     choose(rendered, "vm");
+     expect(patch).toHaveBeenLastCalledWith({ computer: "vm" });
++    choose(rendered, "off");
++    expect(patch).toHaveBeenLastCalledWith({ computer: "off" });
+     choose(where(makeBot({ computer: "cloud" })), "auto");
+     expect(patch).toHaveBeenLastCalledWith({ computer: null });
+     patch.mockReset();
+@@ -984,9 +986,9 @@ describe("the Where it works page", () => {
+     expect(patch).not.toHaveBeenCalled();
+   });
+ 
+-  it("shows a bot kept Off as a last, checked choice it cannot pick again", () => {
++  it("shows a bot kept Off as a last, checked choice", () => {
+     const rendered = where(makeBot({ computer: "off" }));
+-    expect(choices(rendered).at(-1)).toEqual(["off", "Off", true, true]);
++    expect(choices(rendered).at(-1)).toEqual(["off", "Off", false, true]);
+     choose(rendered, "off");
+     expect(patch).not.toHaveBeenCalled();
+     choose(rendered, "auto");
+@@ -997,12 +999,12 @@ describe("the Where it works page", () => {
+     fixture.places.cloud = [true, false, "not ready"];
+     expect(find(where(makeBot()), "data-panel-choice", "cloud").props).toMatchObject({ disabled: true, hint: "not ready." });
+     fixture.places.cloud = [false, false, "Not offered"];
+-    expect(choices(where(makeBot())).map(([value]) => value)).toEqual(["auto", "local", "browser", "vm"]);
++    expect(choices(where(makeBot())).map(([value]) => value)).toEqual(["auto", "local", "browser", "vm", "off"]);
+     fixture.places.local = [false, false, "Not offered"];
+     fixture.places.browser = [false, false, "Not offered"];
+     fixture.places.vm = [false, false, "Not offered"];
+-    expect(choices(where(makeBot())).map(([value]) => value)).toEqual(["auto"]);
+-    expect(choices(where(makeBot({ computer: "browser" }))).map(([value, , disabled]) => [value, disabled])).toEqual([["auto", false], ["browser", true]]);
++    expect(choices(where(makeBot())).map(([value]) => value)).toEqual(["auto", "off"]);
++    expect(choices(where(makeBot({ computer: "browser" }))).map(([value, , disabled]) => [value, disabled])).toEqual([["auto", false], ["browser", true], ["off", false]]);
+   });
+ 
+   it("holds the Private desktop with the reason when the bot's model cannot use it, and keeps a bot already on it checked when it is not offered", () => {
+@@ -1010,7 +1012,7 @@ describe("the Where it works page", () => {
+     expect(find(where(makeBot()), "data-panel-choice", "vm").props).toMatchObject({ disabled: true, hint: "Not with this model." });
+     fixture.places.vm = [false, false, "Not offered"];
+     expect(choices(where(makeBot())).map(([value]) => value)).not.toContain("vm");
+-    expect(choices(where(makeBot({ computer: "vm" }))).at(-1)).toEqual(["vm", "Private desktop", true, true]);
++    expect(choices(where(makeBot({ computer: "vm" }))).find(([value]) => value === "vm")).toEqual(["vm", "Private desktop", true, true]);
+   });
+ 
+   it("names the browser My Chrome when the bot's profile is the person's own Chrome", () => {
+@@ -1056,9 +1058,9 @@ describe("the Where it works sheet", () => {
+   const rows = (rendered: Rendered) => rendered.nodes.filter((node) => node.props["data-panel-choice"] !== undefined)
+     .map((node) => [node.props["data-panel-choice"], node.props.title, node.props.checked]);
+ 
+-  it("lists the chosen place, this computer, the Cloud desktop and the Private desktop, and saves the Private desktop through the bot patch", () => {
++  it("lists the chosen place, this computer, the Cloud desktop, the Private desktop and Off, and saves the Private desktop through the bot patch", () => {
+     expect(rows(sheet(makeBot()))).toEqual([
+-      ["auto", "Let it choose", true], ["local", "This computer", false], ["cloud", "Cloud desktop", false], ["vm", "Private desktop", false],
++      ["auto", "Let it choose", true], ["local", "This computer", false], ["cloud", "Cloud desktop", false], ["vm", "Private desktop", false], ["off", "Off", false],
+     ]);
+     expect(find(sheet(makeBot()), "data-panel-choice", "vm").props.hint).toBe("Isolated local desktop");
+     click(find(sheet(makeBot()), "data-panel-choice", "vm"));
+diff --git a/src/components/bot-panel/ComputerTab.tsx b/src/components/bot-panel/ComputerTab.tsx
+index 326691ee6e3aadd53843e8313a0199d8d5d9a87d..74a7dbde014cb900ee60b94ad54ad820ab07af4f 100644
+--- a/src/components/bot-panel/ComputerTab.tsx
++++ b/src/components/bot-panel/ComputerTab.tsx
+@@ -65,7 +65,8 @@ export function usePlaceChoices(bot: Bot) {
+   const placeViews = usePlaceViews(bot);
+   const [computers] = useComputers();
+   const onComputer = bot.computer === "cloud" ? computers?.find((computer) => computer.alias === bot.vpsAlias) : undefined;
+-  const current: PlaceChoice = onComputer ? `computer:${onComputer.id}` : bot.computer ?? "auto";
++  const thisComputerGone = bot.computer === "local" && !placeViews.local.policy;
++  const current: PlaceChoice = onComputer ? `computer:${onComputer.id}` : thisComputerGone ? "auto" : bot.computer ?? "auto";
+   const myChrome = state.config?.browserEngine?.myChrome === true
+     && (state.config?.browserProfiles ?? []).some((profile) => profile.id === bot.browserProfile && profile.browser === "chrome");
+   const placeLabel = (place: Place) => (place === "browser" && myChrome ? t("botPanel.ui.settingsProfilesMyChrome")
+@@ -81,27 +82,27 @@ export function usePlaceChoices(bot: Bot) {
+     ...(placeViews.cloud.policy && (!computers?.length || state.config?.vps?.configured || current === "cloud") ? [choice("cloud")] : []),
+     ...(placeViews.cloud.policy ? (computers ?? []).map((computer): PlaceOption => ({ value: `computer:${computer.id}`, label: computer.name, hint: computer.address })) : []),
+     ...(placeViews.vm.policy || current === "vm" ? [choice("vm")] : []),
+-    ...(current === "off" ? [{ value: current, label: t("botPanel.place.off"), disabled: true }] : []),
++    { value: "off", label: t("botPanel.place.off") },
+   ];
+   const liveSurface = bot.tasks?.find((task) => task.threadId === bot.threadId)?.surface;
+   const usingNow = liveSurface && liveSurface !== current ? placeLabel(liveSurface) : null;
+   const currentLabel = options.find((option) => option.value === current)?.label
+     ?? onComputer?.name ?? (bot.computer && bot.computer !== "off" ? placeLabel(bot.computer) : undefined);
+-  return { options, current, currentLabel, usingNow, liveSurface, computers };
++  return { options, current, currentLabel, usingNow, liveSurface, computers, thisComputerGone };
+ }
+ 
+-/** Choosing where a bot works, as the panel and its dialog both do: a place it cannot use, or Off, is never chosen; this
++/** Choosing where a bot works, as the panel and its dialog both do: a place it cannot use is never chosen; this
+  * computer for a bot that decides alone asks first, through `warning`. `cloudDesktop`: the cloud desktop row beside the choices, in
+  * the desktop app only; choosing it runs its own step and never changes the bot's place (its confirm is in `warning`). */
+ export function usePlacePicker(bot: Bot, derived: Derived) {
+   const { dispatch } = useStore();
+   const choices = usePlaceChoices(bot);
+-  const { current, computers } = choices;
++  const { current, computers, thisComputerGone } = choices;
+   const [localAutoWarning, setLocalAutoWarning] = useState<{ botId: string; patch: BotPatch } | null>(null);
+   const cloudDesktop = useCloudDesktop();
+   const { patch, approvalMode } = derived;
+   const choosePlace = (value: PlaceChoice) => {
+-    if (value === current || value === "off") return;
++    if (value === current && !thisComputerGone) return;
+     if (isComputerChoice(value)) {
+       const computer = computers?.find((one) => value === `computer:${one.id}`);
+       if (computer) patch({ computer: "cloud", vpsAlias: computer.alias });
+@@ -132,7 +133,7 @@ export function usePlacePicker(bot: Bot, derived: Derived) {
+ }
+ 
+ export function WherePage({ bot, derived }: { bot: Bot; derived: Derived }) {
+-  const { options, current, usingNow, choosePlace, warning, cloudDesktop } = usePlacePicker(bot, derived);
++  const { options, current, usingNow, thisComputerGone, choosePlace, warning, cloudDesktop } = usePlacePicker(bot, derived);
+ 
+   return (
+     <>
+@@ -152,6 +153,7 @@ export function WherePage({ bot, derived }: { bot: Bot; derived: Derived }) {
+         </div>
+       </Card>
+       {cloudDesktop && <Card><CloudDesktopListRow cloudDesktop={cloudDesktop} /></Card>}
++      {thisComputerGone && <p data-panel-this-computer-gone className="mx-1 text-[13px] text-ink-secondary">{t("botPanel.ui.thisComputerNotHere", { name: bot.name })}</p>}
+       {usingNow && <p data-panel-using-now className="mx-1 text-[13px] text-ink-secondary">{t("botPanel.ui.computerSimpleUsingNow", { place: usingNow })}</p>}
+       <BotServerField bot={bot} />
+       {warning}
+diff --git a/src/components/bot-panel/modals/WhereModal.dom.test.ts b/src/components/bot-panel/modals/WhereModal.dom.test.ts
+index 94cd6b12abfb1165bd6a279ccb6de9ae2b27d2ab..bf5afc12178cf73752582a966d78616d790a57a4 100644
+--- a/src/components/bot-panel/modals/WhereModal.dom.test.ts
++++ b/src/components/bot-panel/modals/WhereModal.dom.test.ts
+@@ -34,27 +34,48 @@ const bot = {
+   id: "scout", threadId: "thread-scout", name: "Scout", title: "", description: "", color: "green", notifications: true,
+   unread: false, messages: [], modelSelection: { instanceId: "claude", model: "claude-opus-5-5" },
+ } as Bot;
+-const derived = { patch: vi.fn(), approvalMode: "ask" } as never;
++const patch = vi.fn();
++const derived = { patch, approvalMode: "ask" } as never;
+ 
+ let root: Root | undefined;
+-afterEach(() => { flushSync(() => root?.unmount()); root = undefined; document.body.innerHTML = ""; });
++afterEach(() => { flushSync(() => root?.unmount()); root = undefined; document.body.innerHTML = ""; patch.mockReset(); });
+ 
+-function choices(): string[] {
++function choices(shown: Bot = bot): string[] {
+   const host = document.body.appendChild(document.createElement("div"));
+   root = createRoot(host);
+-  flushSync(() => root!.render(createElement(WhereModal, { bot, derived, onClose: () => {} })));
++  flushSync(() => root!.render(createElement(WhereModal, { bot: shown, derived, onClose: () => {} })));
+   return [...host.querySelectorAll("[data-panel-choice]")].map((row) => row.getAttribute("data-panel-choice")!);
+ }
++const headlessServer = () => {
++  fixture.server = { offersThisComputer: false };
++  fixture.capabilities = {
++    dictation: { available: false },
++    host: { packaged: false, platform: "other", label: "browser" },
++    localComputer: { available: false, support: "unsupported", enabled: false, status: "unavailable" },
++  };
++};
++const checked = () => document.querySelector('[data-panel-choice][aria-checked="true"]')?.getAttribute("data-panel-choice");
+ 
+ describe("where a bot works", () => {
+-  it("offers no This computer in a browser tab on a Linux server the desktop app did not launch", () => {
+-    fixture.server = { offersThisComputer: false };
+-    fixture.capabilities = {
+-      dictation: { available: false },
+-      host: { packaged: false, platform: "other", label: "browser" },
+-      localComputer: { available: false, support: "unsupported", enabled: false, status: "unavailable" },
+-    };
+-    expect(choices()).toEqual(["auto", "cloud"]);
++  it("offers no This computer, and offers Off, in a browser tab on a server the desktop app did not launch", () => {
++    headlessServer();
++    expect(choices()).toEqual(["auto", "cloud", "off"]);
++  });
++
++  it("saves Off as no computer at all", () => {
++    headlessServer();
++    choices();
++    flushSync(() => (document.querySelector('[data-panel-choice="off"]') as HTMLElement).click());
++    expect(patch).toHaveBeenCalledWith({ computer: "off" });
++  });
++
++  it("shows a bot set to This computer on a server without one as choosing for itself, and says why", () => {
++    headlessServer();
++    expect(choices({ ...bot, computer: "local" })).toEqual(["auto", "cloud", "off"]);
++    expect(checked()).toBe("auto");
++    expect(document.querySelector("[data-panel-this-computer-gone]")?.textContent).toContain("the desktop app didn't start this server");
++    flushSync(() => (document.querySelector('[data-panel-choice="auto"]') as HTMLElement).click());
++    expect(patch).toHaveBeenCalledWith({ computer: null });
+   });
+ 
+   it("offers This PC in the Windows desktop app", () => {
+@@ -65,7 +86,7 @@ describe("where a bot works", () => {
+       localComputer: { available: true, support: "supported", enabled: true, status: "enabled" },
+     };
+     const host = document.body;
+-    expect(choices()).toEqual(["auto", "local", "cloud"]);
++    expect(choices()).toEqual(["auto", "local", "cloud", "off"]);
+     expect(host.querySelector('[data-panel-choice="local"]')?.textContent).toContain("This PC");
+   });
+ });
+diff --git a/src/components/bot-panel/modals/WhereModal.tsx b/src/components/bot-panel/modals/WhereModal.tsx
+index e1a2597ab0abbf83dc91bf44a61508b7abab7ddc..266e82cf04ecd6cbaf53fc71b2647b8e9be35c5c 100644
+--- a/src/components/bot-panel/modals/WhereModal.tsx
++++ b/src/components/bot-panel/modals/WhereModal.tsx
+@@ -14,6 +14,7 @@ const PLACE_LINE: Partial<Record<PlaceChoice, (name: string) => string>> = {
+   local: () => "Your apps, files and screen, right here",
+   cloud: () => "A desktop in the cloud that runs while yours sleeps",
+   vm: () => t("computer.dest.vmDesc"),
++  off: (name) => `${name} works with no computer`,
+ };
+ 
+ // steps choosing the cloud row carries out by itself
+@@ -27,17 +28,18 @@ export function WhereModal({ bot, derived, onClose }: {
+   onClose: () => void;
+ }) {
+   const { dispatch } = useStore();
+-  const { options, current, usingNow, choosePlace, warning, cloudDesktop } = usePlacePicker(bot, derived);
++  const { options, current, usingNow, thisComputerGone, choosePlace, warning, cloudDesktop } = usePlacePicker(bot, derived);
+   const cloud = usePlaceViews(bot).cloud;
+   const title = t("botPanel.ui.computerSimpleWhereWorks", { name: bot.name });
+   const editable = bot.yourAccess !== "view";
+-  const rows = options.filter((option) => option.value === "local" || option.value === "vm" || option.value === "cloud" || option.value.startsWith("computer:") || option.value === current);
++  const rows = options.filter((option) => option.value === "local" || option.value === "vm" || option.value === "cloud" || option.value.startsWith("computer:") || option.value === "off" || option.value === current);
+   const setup = cloud.policy && (!cloud.reachable || placeHasIssue(cloud.view)) && cloud.view.action && !ON_CHOOSE.has(cloud.view.action.id)
+     ? cloud.view.action : null;
+ 
+   return (
+     <SheetPane data-panel-modal="where" title={title}>
+-      <Card data-sheet-group="where" footnote={usingNow ? <span data-panel-using-now>{t("botPanel.ui.computerSimpleUsingNow", { place: usingNow })}</span>
++      <Card data-sheet-group="where" footnote={thisComputerGone ? <span data-panel-this-computer-gone>{t("botPanel.ui.thisComputerNotHere", { name: bot.name })}</span>
++        : usingNow ? <span data-panel-using-now>{t("botPanel.ui.computerSimpleUsingNow", { place: usingNow })}</span>
+         : !editable ? `only people who can edit ${bot.name} can change this.` : undefined}>
+         <div role="radiogroup" aria-label={title} className="contents">
+           {rows.map((option) => (
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 444550eb2f06b277c30b819dbbea1b13de09af89..17e674eb6e57f5e8cda6e76a015b5747075b8c31 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -9889,6 +9889,7 @@
+   "botPanel.ui.sheetRowsFindMore": "Find more",
+   "botPanel.ui.sheetRowsConnectApps": "Connect apps",
+   "botPanel.ui.computerSimpleUsingNow": "Right now: {place}",
++  "botPanel.ui.thisComputerNotHere": "{name} was set to this computer, but the desktop app didn't start this server, so it can't offer one. {name} chooses for itself until you pick another place.",
+   "botPanel.computer.noneHere": "{name} has no computer to use here yet.",
+   "botPanel.computer.chooseWhere": "Choose where it works",
+   "botPanel.ui.botAccessAppsAllow": "Allow this bot to use connected apps",

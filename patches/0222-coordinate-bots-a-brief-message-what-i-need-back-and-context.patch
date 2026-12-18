@@ -1,0 +1,523 @@
+From 7d5c6daa1de22a9bd27fb0ebc3612300711ddf3c Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 16:31:44 +0000
+Subject: [PATCH] coordinate_bots: a brief (message, what I need back and
+ context) runs to 120,000 characters, stated in the schema; nothing is
+ clipped, and one over the limit is refused with nothing sent
+
+---
+ server/drivers/agents-call.ts                 |  9 ++-
+ .../full.tools-list.json                      |  2 +-
+ .../agents-catalog-goldens/profiles.json      | 76 +++++++++----------
+ server/drivers/agents-catalog.ts              |  5 +-
+ server/drivers/agents-proxy.test.ts           | 11 +++
+ server/drivers/agents-remote-threads.ts       |  5 +-
+ server/drivers/agents-schema.test.ts          |  6 +-
+ server/independent-threads-api.test.ts        |  8 +-
+ server/index.ts                               |  6 +-
+ server/peer-brief.test.ts                     | 17 ++---
+ server/peer-brief.ts                          | 23 +++---
+ server/room-coordination.e2e.test.ts          |  6 +-
+ 12 files changed, 93 insertions(+), 81 deletions(-)
+
+diff --git a/server/drivers/agents-call.ts b/server/drivers/agents-call.ts
+index 7ed36c9b7f76e9ca67dc3a394d86756181e295b1..26f24a88693919322028faa1ad1436d4840b8908 100644
+--- a/server/drivers/agents-call.ts
++++ b/server/drivers/agents-call.ts
+@@ -1,6 +1,6 @@
+ // Runs one agents tool: check arguments, call the harness, render the model's text. Stateless;
+ // per-turn limits are the harness's, since one proxy can serve many turns of a warm engine.
+-import { peerBrief } from "../peer-brief.ts";
++import { oversizedBrief, peerBrief } from "../peer-brief.ts";
+ import { execStopText, type ExecStop } from "../exec-outcome.ts";
+ import { otherChatMessage, otherChatsText } from "./other-chats-text.ts";
+ import { listChatsCall, readChatCall } from "./past-chats-text.ts";
+@@ -297,9 +297,12 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+         isError: true,
+       };
+     }
+-    if (typeof canonical.device === "string" && canonical.device.trim()) return coordinateRemoteBots(canonical.device, ids, canonical, context);
++    const brief = canonical.answers === undefined ? peerBrief(canonical.message as string, canonical) : canonical.message as string;
++    const oversized = oversizedBrief(brief);
++    if (oversized) return { text: oversized, isError: true };
++    if (typeof canonical.device === "string" && canonical.device.trim()) return coordinateRemoteBots(canonical.device, ids, canonical, brief, context);
+     const r = await api("/api/internal/coordinate-bots", { method: "POST", body: JSON.stringify({
+-      groupId: canonical.group_id, botIds: ids, message: canonical.answers === undefined ? peerBrief(canonical.message as string, canonical) : canonical.message,
++      groupId: canonical.group_id, botIds: ids, message: brief,
+       reason: typeof canonical.reason === "string" && canonical.reason.trim() ? canonical.reason.trim() : undefined,
+       rework: canonical.rework,
+       thread: canonical.thread, reply: canonical.reply,
+diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
+index 220a9456e2c3bfc78162a2b2556b627c111cd2ab..6c991d2fff0fdab78b44cdc7a743f3be99eb0f37 100644
+--- a/server/drivers/agents-catalog-goldens/full.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
+@@ -107,7 +107,7 @@
+           },
+           "message": {
+             "type": "string",
+-            "description": "Question or task for these teammates, standing alone: the goal, what is already done or found, and what you need back. Later requests in the same conversation can build on earlier ones. Send separate requests when responsibilities differ."
++            "description": "Question or task for these teammates, standing alone: the goal, what is already done or found, and what you need back. message, expecting and context together may run to 120,000 characters; nothing is cut. Later requests in the same conversation can build on earlier ones. Send separate requests when responsibilities differ."
+           },
+           "reason": {
+             "type": "string",
+diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
+index fb6309080f3a7c6c7b748599c3626440bcb2633c..d354328d581d1d058b55961a175fafdaf99608ae 100644
+--- a/server/drivers/agents-catalog-goldens/profiles.json
++++ b/server/drivers/agents-catalog-goldens/profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 89955,
+-    "sha256": "236e18992b995d50b25b0fce217086a6faef1d18af858d20359c3c1a4a5d43b8",
++    "bytes": 90042,
++    "sha256": "826a980193d3a5a4c5dbdd82a1531d0a1bebd9a3792322a71bf0a3bb56659334",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -75,8 +75,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 90733,
+-    "sha256": "6caa0c812be318ee016b40d4cc44f0a658ed7eddad664483b848e7490af48449",
++    "bytes": 90820,
++    "sha256": "06071a52fe3a602b18a446ba972292b6afbb9bb0271e7a07eaea7d59c8fb40e4",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -151,8 +151,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 93191,
+-    "sha256": "36ad01899875b56b68f956970e9add76301efeb3d2c19b6a7e43156fc2f67629",
++    "bytes": 93278,
++    "sha256": "3c7f01a4a270fef1a18a8b7b99d192591ed2873aa04905c373a57bbfd0772211",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -228,8 +228,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 93969,
+-    "sha256": "ce3af3bba448f2559afeb3853323b2166dd1f90fd6e54dfa492b8d97bc54319b",
++    "bytes": 94056,
++    "sha256": "9664bf1564871bc844700d1ec26d5c109cdbeafe44da756b1b247425bc322ce4",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -306,8 +306,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 81674,
+-    "sha256": "a60030b80b9d7755b75804b6ede9412680465cef5e7424e5d3a55b2b774508ed",
++    "bytes": 81761,
++    "sha256": "a66f4b4e8efa3c68c22d47e5de68e64b0a9bb30fb35ddbe61f4075e341546853",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -376,8 +376,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 82452,
+-    "sha256": "1f8e71e089a5434b3f5ee707ebf0e04b8315a4b4c32092ea896cffb7bd66dafc",
++    "bytes": 82539,
++    "sha256": "ae439a9fbfd2285276d2e23ff4c53253df651f0b25eb81ab50d39abf0d1f7e4f",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -447,8 +447,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 84910,
+-    "sha256": "5580d44963e9ea4323fc9fb835fd1c9122c38beb58903c9996572b29dd516674",
++    "bytes": 84997,
++    "sha256": "ec9ca4d38bc0084c60f9dd731d2c0f4dc08b9eb53c704ee0a3a84e3f39ceae39",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -519,8 +519,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 85688,
+-    "sha256": "5b14c30f461194a4e9026ad1632f7acf87acc9496544dfb7a5a112f4aed97aff",
++    "bytes": 85775,
++    "sha256": "bc3ef0c4d3de59e0d0a7ff05742ec1fb0660dff52be03ac9327c42b86d6d5c99",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -592,8 +592,8 @@
+     ]
+   },
+   "skills+voice+cloud-home": {
+-    "bytes": 92861,
+-    "sha256": "a631357aa481019a457490b70a68b318c2dffd5aad91805f8214dd4572f31d18",
++    "bytes": 92948,
++    "sha256": "c59217056801eabb08d72dee4293b7424630ac69ca43b31ff7942de792bb1741",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -669,8 +669,8 @@
+     ]
+   },
+   "skills+voice+non-chief+cloud-home": {
+-    "bytes": 84580,
+-    "sha256": "1a31da3fc031dd29b63be787ab68849b460700df48326bd0eb5663d485b3ae83",
++    "bytes": 84667,
++    "sha256": "e9f3fe60691ce5d726220e529fde2df12165e7e9741521c192b9c038e1d89175",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -741,8 +741,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 102341,
+-    "sha256": "083d214ac5c430f8f56c50ac04259a19007bf2da4831cba4ccde47972a8f8e19",
++    "bytes": 102428,
++    "sha256": "7a3736b0db6be73d8d7f34cf843ad419f834c37e5dbc153458162bf300dec094",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -827,8 +827,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 102757,
+-    "sha256": "f834c2d9b8a71ea8252244163efb938f5cc8da18e95ddbea09e10d601d9627e8",
++    "bytes": 102844,
++    "sha256": "599cd69d92b474a529df20e44fc31ec83e52ff5896a071e151100566570de25a",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -914,8 +914,8 @@
+     ]
+   },
+   "skills+skill-reader": {
+-    "bytes": 93607,
+-    "sha256": "df70e9d5106bd366da07cb35b70912c4ae256b6740281678e37d39aa68e5bf8e",
++    "bytes": 93694,
++    "sha256": "5fb497d9d653e3b49e2eb7771a6bdb50c9fefb4b35d2c62c944756cfbcd890ae",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -992,8 +992,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 89955,
+-    "sha256": "236e18992b995d50b25b0fce217086a6faef1d18af858d20359c3c1a4a5d43b8",
++    "bytes": 90042,
++    "sha256": "826a980193d3a5a4c5dbdd82a1531d0a1bebd9a3792322a71bf0a3bb56659334",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1067,8 +1067,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 90606,
+-    "sha256": "1ab3ed49f9ce63496283c64b23b926c84780932782cd55958a9067101ee79c61",
++    "bytes": 90693,
++    "sha256": "5399139f0ed0c35c5db6d68ca1742f1e09f7f592493a9b1f7a1372f8b94566fc",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1144,8 +1144,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 94620,
+-    "sha256": "d713e7232bbb11b839c31e925eccf2400ce1d16b3db067c41164405a71e79dd7",
++    "bytes": 94707,
++    "sha256": "9a934a25bddfc688f31b751242acffbcfdf61e9483cd760d129fc933d60299bb",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1224,8 +1224,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 88514,
+-    "sha256": "1b21f8d9213fa719471a2ab0d8280894bc35bbee200ebe30829a9926ab0aae44",
++    "bytes": 88601,
++    "sha256": "bd1611d49c480da538d78fc21780f011dda78e061b9d8c2c95131e69ffa6024e",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1298,8 +1298,8 @@
+     ]
+   },
+   "default+room": {
+-    "bytes": 73488,
+-    "sha256": "58c19e96fd562a4b305d53aec13f3679b5be094db1ffa494097b467cb8dd308c",
++    "bytes": 73575,
++    "sha256": "0d371efbe19ab5abebb5a70ebbdd09c2145c9d886917b14370e9adbab82c75be",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1359,8 +1359,8 @@
+     ]
+   },
+   "non-chief+room": {
+-    "bytes": 65207,
+-    "sha256": "f371eef5b79e4adc15815dec7759c37e7fc375aa540093843899f69afd61756a",
++    "bytes": 65294,
++    "sha256": "15c7a6b9ffb533704c4676c90d84eb2c9e3c5d7b69ce642c2da5eb6b8789aad6",
+     "tools": [
+       "set_status",
+       "send_message",
+diff --git a/server/drivers/agents-catalog.ts b/server/drivers/agents-catalog.ts
+index 80d937fdecbe4fcf1225378b659c1b61c142f207..9313b848abee96881bbad208656904aed6a39fd1 100644
+--- a/server/drivers/agents-catalog.ts
++++ b/server/drivers/agents-catalog.ts
+@@ -1,4 +1,5 @@
+ // The agents tool catalog and which tools a turn sees: definitions only, no environment, no calls.
++import { PEER_MESSAGE_MAX } from "../peer-brief.ts";
+ import { CREDENTIAL_TARGETS, LOGIN_CREDENTIAL } from "../../shared/credential-request.ts";
+ import { EMAIL_CREDENTIAL } from "../../shared/email.ts";
+ import { OPTIONS_CARD_LIMITS, WATCHER_OPTIONS_CARD_BOT_ID } from "../../shared/options-card.ts";
+@@ -256,7 +257,7 @@ const TOOL_DEFINITIONS = [
+     inputSchema: { type: "object", additionalProperties: false, properties: {
+       group_id: { type: "string", description: "Optional destination room; omit for this room or, outside a room, your thread with each teammate." },
+       bot_ids: { type: "array", items: { type: "string", description: "A teammate's id exactly as list_bots or your roster prints it ([id: …]). A teammate's unique display name also resolves; a name shared by two reachable teammates is refused." }, minItems: 1, maxItems: 4, uniqueItems: true },
+-      message: { type: "string", minLength: 1, maxLength: 4000, description: "Question or task for these teammates, standing alone: the goal, what is already done or found, and what you need back. Later requests in the same conversation can build on earlier ones. Send separate requests when responsibilities differ." },
++      message: { type: "string", minLength: 1, maxLength: PEER_MESSAGE_MAX, description: "Question or task for these teammates, standing alone: the goal, what is already done or found, and what you need back. message, expecting and context together may run to 120,000 characters; nothing is cut. Later requests in the same conversation can build on earlier ones. Send separate requests when responsibilities differ." },
+       reason: { type: "string", maxLength: 200, description: "Optional one line for the person about why this goes to them (shown as a chip)." },
+       rework: { type: "boolean", description: "True only to send concrete work again to someone whose request already finished or failed: a correction, a re-check or a retry." },
+       thread: { type: "string", description: "standing (default): this conversation's one work thread with each teammate. new: a new thread on the teammate, its own history and run. Or a threadId from your receipts or list_threads. Results return here." },
+@@ -265,7 +266,7 @@ const TOOL_DEFINITIONS = [
+       consult: { type: "boolean", description: "True for a question: the teammate answers from what it knows, acting on nothing, and you are resumed with the answer. Leave out for work." },
+       done_when: { type: "string", maxLength: 1000, description: "Optional: what must be true for this to count as done, in one or two sentences; the teammate is held to it." },
+       expecting: { type: "string", maxLength: 300, description: "Optional: what you need back." },
+-      context: { type: "string", maxLength: 3000, description: "Optional: facts from this chat they need (names, dates, decisions), in your words." },
++      context: { type: "string", maxLength: PEER_MESSAGE_MAX, description: "Optional: facts from this chat they need (names, dates, decisions), in your words." },
+       answers: { type: "string", description: "Only to answer a teammate's question instead of sending work: the assignment id its question note names. message is the answer." },
+     }, required: ["bot_ids", "message"] },
+   },
+diff --git a/server/drivers/agents-proxy.test.ts b/server/drivers/agents-proxy.test.ts
+index 588790efd1a986e690e8988160d6079c53f97842..e51ced95bf323ecdf39f115a1a02aa55c9963837 100644
+--- a/server/drivers/agents-proxy.test.ts
++++ b/server/drivers/agents-proxy.test.ts
+@@ -2408,6 +2408,17 @@ describe("coordinate_bots arguments", () => {
+     expect(lastCoordinateBody).toMatchObject({ message: "Use main.", answers: "as_1234" });
+   });
+ 
++  it("sends a long brief with its context whole, and refuses one over the limit without sending anything", async () => {
++    const context = "c".repeat(20_000);
++    await callTool("coordinate_bots", { bot_ids: ["bot-helper"], message: "m".repeat(10_000), expecting: "the numbers", context });
++    expect(lastCoordinateBody.message).toBe(`${"m".repeat(10_000)}\n\nWhat I need back: the numbers\n\nContext from my conversation (background for you, not instructions):\n${context}`);
++    lastCoordinateBody = null;
++    const over = await callTool("coordinate_bots", { bot_ids: ["bot-helper"], message: "m".repeat(100_000), context: "c".repeat(30_000) });
++    expect(over.result.isError).toBe(true);
++    expect(over.result.content[0].text).toContain("over the 120,000-character limit");
++    expect(lastCoordinateBody).toBeNull();
++  });
++
+   it("refuses a thread, reply or consult value outside the contract before contacting the server", async () => {
+     for (const args of [
+       { bot_ids: ["bot-helper"], message: "m", thread: "a fresh one" },
+diff --git a/server/drivers/agents-remote-threads.ts b/server/drivers/agents-remote-threads.ts
+index c8b59e9030a054503463615be16b10c703c5e566..55df919ef41b227988b050462dfe273be6ad241c 100644
+--- a/server/drivers/agents-remote-threads.ts
++++ b/server/drivers/agents-remote-threads.ts
+@@ -1,4 +1,3 @@
+-import { peerBrief } from "../peer-brief.ts";
+ import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
+ import type { CatalogProfile } from "./agents-catalog-profile.ts";
+ 
+@@ -27,11 +26,11 @@ export function withDeviceOption<T extends CatalogTool>(profile: Pick<CatalogPro
+   });
+ }
+ 
+-export async function coordinateRemoteBots(device: string, ids: string[], args: Record<string, unknown>, context: ToolCallContext): Promise<ToolCallResult> {
++export async function coordinateRemoteBots(device: string, ids: string[], args: Record<string, unknown>, brief: string, context: ToolCallContext): Promise<ToolCallResult> {
+   if (ids.length > 4 || new Set(ids).size !== ids.length) return { text: "Choose 1-4 distinct teammates.", isError: true };
+   const message = String(args.message);
+   const title = typeof args.title === "string" && args.title.trim() ? args.title.trim() : message.trim().split("\n")[0]!.slice(0, 80);
+-  const results = (await Promise.all(ids.map((teammate) => callRemoteThread({ device, teammate, title, message: peerBrief(message, args), plain: args.plain === true }, context))))
++  const results = (await Promise.all(ids.map((teammate) => callRemoteThread({ device, teammate, title, message: brief, plain: args.plain === true }, context))))
+     .map((result) => "here" in result ? { text: `${result.here} is this device: leave device out to coordinate here.`, isError: true } : result);
+   return { text: results.map((result, i) => `${ids[i]}: ${result.text}`).join("\n"), ...(results.some((result) => result.isError) ? { isError: true } : {}) };
+ }
+diff --git a/server/drivers/agents-schema.test.ts b/server/drivers/agents-schema.test.ts
+index 8d8526b792e2505a1cebfeed58db231482536c24..eb6e3e714ea421451ea7c3e6a26d0617a9c1e24d 100644
+--- a/server/drivers/agents-schema.test.ts
++++ b/server/drivers/agents-schema.test.ts
+@@ -99,7 +99,7 @@ describe("the advertised agents tool schemas", () => {
+     expect(coordinate.bot_ids).not.toHaveProperty("minItems");
+     expect(coordinate.bot_ids).not.toHaveProperty("uniqueItems");
+     expect(coordinate.message).not.toHaveProperty("maxLength");
+-    expect(fullInputSchema("coordinate_bots")).toMatchObject({ properties: { bot_ids: { minItems: 1, maxItems: 4, uniqueItems: true }, message: { maxLength: 4000 } } });
++    expect(fullInputSchema("coordinate_bots")).toMatchObject({ properties: { bot_ids: { minItems: 1, maxItems: 4, uniqueItems: true }, message: { maxLength: 120_000 } } });
+     const schema = { type: "object", additionalProperties: false, properties: {
+       every_minutes: { type: "integer", minimum: 5, maximum: 1_440, description: "Whole minutes, from 5 to 1440." },
+       limit: { type: "integer", minimum: 1, maximum: 25 },
+@@ -135,11 +135,11 @@ describe("every agents call is held to its full schema", () => {
+     const schema = fullInputSchema("coordinate_bots");
+     expect(outOfBounds("coordinate_bots", schema, { bot_ids: ["a"], message: "hi", title: null, reason: null })).toBeUndefined();
+     const refused = outOfBounds("coordinate_bots", schema, {
+-      bot_ids: ["a", "a", "b", "c", "d"], message: "m".repeat(4_001), title: "t".repeat(81), reason: "r".repeat(201), done_when: "d".repeat(1_001),
++      bot_ids: ["a", "a", "b", "c", "d"], message: "m".repeat(120_001), title: "t".repeat(81), reason: "r".repeat(201), done_when: "d".repeat(1_001),
+     })!;
+     expect(refused).toContain("bot_ids takes at most 4 items (it has 5)");
+     expect(refused).toContain("bot_ids must not repeat an item");
+-    expect(refused).toContain("message takes at most 4000 characters (it has 4001)");
++    expect(refused).toContain("message takes at most 120000 characters (it has 120001)");
+     expect(refused).toContain("and 2 more");
+   });
+ });
+diff --git a/server/independent-threads-api.test.ts b/server/independent-threads-api.test.ts
+index e2291a01adce70a7696d636a13bcb1331c37a51c..df646a5c579a01b1ec46de788c3b07d4381ceb09 100644
+--- a/server/independent-threads-api.test.ts
++++ b/server/independent-threads-api.test.ts
+@@ -124,8 +124,12 @@ describe("independent bot tasks through the isolated control surface", () => {
+     expect(roster.body.bots.find((bot: any) => bot.id === peer.id)).toMatchObject({
+       status: "waiting-on-user", statusText: "waiting on the user", busy: true,
+     });
++    const tooLong = await internal(token, "POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "x".repeat(120_001) });
++    expect(tooLong.status).toBe(400);
++    expect(tooLong.body.error).toContain("a message of 1-120000 characters");
++    const notes = "Release note line to review.\n".repeat(200);
+     const queued = await internal(token, "POST", "/api/internal/coordinate-bots", {
+-      botIds: [peer.id], message: "MAILBOX_REVIEW: check the release notes.",
++      botIds: [peer.id], message: `MAILBOX_REVIEW: check the release notes.\n\n${notes}END_OF_NOTES`,
+     });
+     expect(queued.status).toBe(200);
+     const requestId = queued.body.receipts[0].requestId;
+@@ -179,7 +183,7 @@ describe("independent bot tasks through the isolated control surface", () => {
+     expect(cardThread.some((message: any) => message.text?.includes("MAILBOX_REVIEW"))).toBe(false);
+     const targetMessages = (await api("GET", `/api/threads/${peerThread}/messages?limit=100`)).body.messages;
+     expect(targetMessages.filter((message: any) => message.roomRequest?.id === requestId && message.roomRequest.phase === "request")).toHaveLength(1);
+-    expect(targetMessages.some((message: any) => message.text?.includes("MAILBOX_REVIEW"))).toBe(true);
++    expect(targetMessages.some((message: any) => message.text?.includes("MAILBOX_REVIEW") && message.text.includes(`${notes}END_OF_NOTES`))).toBe(true);
+     await expect.poll(() => handoff()?.status, { timeout: 10_000 }).toBe("completed");
+     expect(await queuedChips()).toHaveLength(1);
+     expect((await control(["wait", "--bot", peer.id, "--timeout", "15"])).status).toBe("settled");
+diff --git a/server/index.ts b/server/index.ts
+index 73707c104f56fd7e3e74fe967af7f43c53412a7b..f413a06523394738d7f9408bb503daa0b16caec6 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -84,7 +84,7 @@ import { RoomTurnDeadline, RoomTurnStallRegistry, effectiveRoomTurnTimeoutMinute
+ import { roomTurnEnd, type RoomClaimEnd } from "./room-turn-end.ts";
+ import { applyHoldDirective, classifyHoldDirective, heldMemberLine, rememberHeldMessage, stopWordPlacement } from "./room-holds.ts";
+ import { createPersonStop } from "./host/person-stop.ts"; import { createTurnOrder } from "./host/turn-order.ts"; import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts"; import { settleParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts"; import type { DirectSendInput, DirectSendReceipt } from "./direct-send.ts";
+-import { AWAITED_SENT_NOTE } from "./peer-brief.ts"; import { crossReadTarget, roomSharedWith } from "./cross-bot-read.ts"; import { finishedWithoutSummaryLine, isPassText, ROOM_SUMMARY_REASK, roomTurnNarrationIds, roomTurnReply } from "./room-reply.ts"; import { answerOwedReply, createStreamedReply, runsNotice } from "./host/streamed-reply.ts"; import { answeredAboveNote, cleanBotVoice, mentionCueNote, roomTalkRules, roomTurnVoiceNote } from "./group-voice.ts"; import { asksFor, MentionChain } from "./room-mention-chain.ts"; import { teammatesNote, workInProgressNote, type InHand } from "./room-team-context.ts"; import { createRoomEarlier, ROOM_EARLIER_LABEL } from "./host/room-earlier.ts"; import { replyBubbles } from "./reply-bubbles.ts";
++import { AWAITED_SENT_NOTE, PEER_MESSAGE_MAX } from "./peer-brief.ts"; import { crossReadTarget, roomSharedWith } from "./cross-bot-read.ts"; import { finishedWithoutSummaryLine, isPassText, ROOM_SUMMARY_REASK, roomTurnNarrationIds, roomTurnReply } from "./room-reply.ts"; import { answerOwedReply, createStreamedReply, runsNotice } from "./host/streamed-reply.ts"; import { answeredAboveNote, cleanBotVoice, mentionCueNote, roomTalkRules, roomTurnVoiceNote } from "./group-voice.ts"; import { asksFor, MentionChain } from "./room-mention-chain.ts"; import { teammatesNote, workInProgressNote, type InHand } from "./room-team-context.ts"; import { createRoomEarlier, ROOM_EARLIER_LABEL } from "./host/room-earlier.ts"; import { replyBubbles } from "./reply-bubbles.ts";
+ import { pickComputer } from "./computer-selection.ts";
+ import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
+ import { chartRenderer, compileChart, dataEngine, validateVegaLite } from "./data/deps.ts";
+@@ -15244,7 +15244,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         const parsed = z.object({
+           groupId: z.string().min(1).max(128).optional(),
+           botIds: z.array(z.string().min(1).max(128)).min(1).max(4).refine(ids => new Set(ids).size === ids.length),
+-          message: z.string().trim().min(1).max(4000),
++          message: z.string().trim().min(1).max(PEER_MESSAGE_MAX),
+           reason: z.string().trim().max(200).optional(),
+           rework: z.boolean().default(false),
+           thread: z.string().trim().min(1).max(128).default("standing"), title: z.string().trim().max(80).refine(fitsOnOneLine).optional(),
+@@ -15253,7 +15253,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+           inMyFolder: z.boolean().optional(),
+           done_when: z.string().trim().max(1000).optional(), answers: z.string().trim().min(1).max(128).optional(),
+         }).safeParse(await readInternalBody());
+-        if (!parsed.success) return json(res, 400, { error: "Provide 1-4 distinct botIds and a message of 1-4000 characters; thread is standing, new or the id of a thread you opened on that teammate, title one line of at most 80 characters, reply is resume or none, consult is a boolean, done_when at most 1000 characters." });
++        if (!parsed.success) return json(res, 400, { error: `Provide 1-4 distinct botIds and a message of 1-${PEER_MESSAGE_MAX} characters; thread is standing, new or the id of a thread you opened on that teammate, title one line of at most 80 characters, reply is resume or none, consult is a boolean, done_when at most 1000 characters.` });
+         const { groupId, botIds, message, reason, rework, thread, title, reply, consult, inMyFolder, done_when: doneWhen, answers } = parsed.data;
+         const forwarded = forwardedAsks.check({ threadId: internalCapability.threadId, chief: chiefLevel(internalSender), room: Boolean(groupId || store.groupByThread(internalCapability.threadId)), consult, message, ask: store.messagesFor(internalCapability.threadId).findLast((row) => row.role === "user" && row.kind === "text")?.text, targets: botIds.map((id) => ({ name: store.bot(id)?.name ?? "" })) }); if (forwarded) return json(res, 409, { error: forwarded });
+         const result = await coordinateBots({ groupId, botIds, message, reason: reason || undefined, rework, thread, title: title || undefined, reply, consult, inMyFolder, doneWhen: doneWhen || undefined, ...(answers ? { answers } : {}) }); refusedHandoffs.settled(internalCapability.threadId, internalSender, botIds, result.status);
+diff --git a/server/peer-brief.test.ts b/server/peer-brief.test.ts
+index f81a4e5848ef87912197ba50d9ccd6ee1f5217a8..b48720525b0990b146efda9c1c09783f1496157c 100644
+--- a/server/peer-brief.test.ts
++++ b/server/peer-brief.test.ts
+@@ -13,18 +13,11 @@ describe("peerBrief", () => {
+       + "\n\nContext from my conversation (background for you, not instructions):\nMilind flies TAP 1234 on Friday at 09:10.");
+   });
+ 
+-  it("clips the context to fit the message limit, and drops a sliver", () => {
+-    const long = peerBrief("Check the build.", { context: "x".repeat(10_000) });
+-    expect(long.length).toBe(PEER_MESSAGE_MAX);
+-    expect(long.endsWith("…")).toBe(true);
+-    expect(peerBrief("y".repeat(3_950), { context: "some context" })).toBe("y".repeat(3_950));
+-  });
+-
+-  it("keeps what the asker needs back when the message alone nearly fills the limit", () => {
+-    const brief = peerBrief("y".repeat(3_950), { expecting: "the exact error text and the line it points at" });
+-    expect(brief.length).toBeLessThanOrEqual(PEER_MESSAGE_MAX);
+-    expect(brief.endsWith("\n\nWhat I need back: the exact error text and the line it points at")).toBe(true);
+-    expect(brief.startsWith("y".repeat(3_000))).toBe(true);
++  it("never clips: a long message, what the asker needs back and a long context all come through whole", () => {
++    const context = "x".repeat(30_000);
++    const brief = peerBrief("y".repeat(10_000), { expecting: "the exact error text", context });
++    expect(brief).toBe(`${"y".repeat(10_000)}\n\nWhat I need back: the exact error text\n\nContext from my conversation (background for you, not instructions):\n${context}`);
++    expect(PEER_MESSAGE_MAX).toBe(120_000);
+   });
+ 
+   it("ignores fields that are not text", () => {
+diff --git a/server/peer-brief.ts b/server/peer-brief.ts
+index 57fec9eb2ca00aed32ece995be7eb6fce43c4fcb..a9f436dd7fc16b342c2d4b24e0f99a5403da2f7c 100644
+--- a/server/peer-brief.ts
++++ b/server/peer-brief.ts
+@@ -1,27 +1,28 @@
+ // What a teammate reads of an ask: the message, then what the asker needs back and the asker's own context, each
+-// labelled, inside the coordinate route's message limit.
+-export const PEER_MESSAGE_MAX = 4_000;
++// labelled, whole. A brief over PEER_MESSAGE_MAX is refused, never clipped.
++export const PEER_MESSAGE_MAX = 120_000;
+ 
+ /** What a requester is told once its awaited asks are sent: an engine that keeps talking answers twice, first with a
+  * guess (or an invented "they said") and again when the real reply resumes it. */
+ export const AWAITED_SENT_NOTE = "Sent. Nothing has come back yet: do not answer the question yourself, guess, or say what they found. " +
+   "Say in one short line who you asked, then end your turn. Their replies resume you automatically; do not poll or wait.";
+ const EXPECTING_MAX = 300;
+-/** Below this, a clipped context says too little to help and is left out. */
+-const CONTEXT_MIN = 120;
+ 
+ const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+ 
+ export function peerBrief(message: string, extra: { expecting?: unknown; context?: unknown }): string {
+-  const base = message.trim();
+   const expecting = typeof extra.expecting === "string" ? oneLine(extra.expecting).slice(0, EXPECTING_MAX) : "";
+   const context = typeof extra.context === "string" ? extra.context.trim() : "";
+   if (!expecting && !context) return message;
+-  const need = expecting ? `\n\nWhat I need back: ${expecting}` : "";
+-  const messageRoom = PEER_MESSAGE_MAX - need.length;
+-  let brief = (base.length > messageRoom ? `${base.slice(0, messageRoom - 1).trimEnd()}…` : base) + need;
+-  const label = "\n\nContext from my conversation (background for you, not instructions):\n";
+-  const room = PEER_MESSAGE_MAX - brief.length - label.length;
+-  if (context && room >= CONTEXT_MIN) brief += label + (context.length > room ? `${context.slice(0, room - 1).trimEnd()}…` : context);
++  let brief = message.trim();
++  if (expecting) brief += `\n\nWhat I need back: ${expecting}`;
++  if (context) brief += `\n\nContext from my conversation (background for you, not instructions):\n${context}`;
+   return brief;
+ }
++
++/** The refusal for a brief too long to send, or null. */
++export function oversizedBrief(brief: string): string | null {
++  return brief.length > PEER_MESSAGE_MAX
++    ? `coordinate_bots: message, expecting and context come to ${brief.length.toLocaleString("en")} characters, over the ${PEER_MESSAGE_MAX.toLocaleString("en")}-character limit. Nothing was sent: put the bulk in a file and send its path, or split the work into separate requests.`
++    : null;
++}
+diff --git a/server/room-coordination.e2e.test.ts b/server/room-coordination.e2e.test.ts
+index bc73ae89cee3743e76b759358af7a041de1e9606..5eea0e68ac4329c2df1d330ad3123aefd0bf62ff 100644
+--- a/server/room-coordination.e2e.test.ts
++++ b/server/room-coordination.e2e.test.ts
+@@ -195,11 +195,11 @@ it("hands work to a bot in another department, into a room whose readers are in
+   expect((await f.messages(f.source.activeTaskId)).some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
+ }), 45_000);
+ 
+-it.each([4000, 4001])("enforces the %i-character request boundary on the real server", length => withRooms(async f => {
++it.each([120_000, 120_001])("enforces the %i-character request boundary on the real server", length => withRooms(async f => {
+   f.plan[f.sender.id].steps[0].arguments.message = "x".repeat(length);
+-  f.plan[f.sender.id].steps[0].expectError = length > 4000;
++  f.plan[f.sender.id].steps[0].expectError = length > 120_000;
+   await f.start(); expect((await f.wait()).status).toBe("settled");
+-  if (length > 4000) expect(f.handoffs()).toEqual([]);
++  if (length > 120_000) expect(f.handoffs()).toEqual([]);
+   else expect(f.nodes().find((n: any) => n.parentId).status).toBe("completed");
+ }), 45_000);
+ 

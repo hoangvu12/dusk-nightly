@@ -1,0 +1,89 @@
+From 7934e778a0239dd88fd363da462fa567a5901a9d Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 01:39:22 +0000
+Subject: [PATCH] cloud-team-connections: the scripted hand-off runs only on
+ the person's own message, not again on every resume; with identical briefs no
+ longer refused it handed the same work on forever. The fake Claude CLI's
+ scripted calls take for / unless: run only on a turn whose own message holds,
+ or lacks, that text
+
+---
+ server/cloud-team-connections.e2e.test.ts |  4 ++--
+ server/testing/fake-claude-cli.ts         | 14 ++++++++++----
+ 2 files changed, 12 insertions(+), 6 deletions(-)
+
+diff --git a/server/cloud-team-connections.e2e.test.ts b/server/cloud-team-connections.e2e.test.ts
+index 0982457f63a432c8417147990939594d6cc2b3e8..9d3f0fac696145e78b8b166d6e8499e820688e60 100644
+--- a/server/cloud-team-connections.e2e.test.ts
++++ b/server/cloud-team-connections.e2e.test.ts
+@@ -225,7 +225,7 @@ it("gives work her own message hands to another bot her own Gmail, and never wor
+   const created = await team.as(owner, "POST", "/api/bots", { name: "Helper" });
+   expect(created.status, JSON.stringify(created.body)).toBe(201);
+   const helper = created.body.bot as { id: string; mainThreadId: string };
+-  const handOn = (who: string) => ({ name: "coordinate_bots", server: "agents", input: { bot_ids: [helper.id], message: `Fetch ${who}'s latest email.` } });
++  const handOn = (who: string) => ({ name: "coordinate_bots", server: "agents", for: "Have Helper fetch", input: { bot_ids: [helper.id], message: `Fetch ${who}'s latest email.` } });
+   const helperThreads = () => (JSON.parse(readFileSync(join(team.home, ".duskbot", "bots.json"), "utf8")) as Array<{ id: string; tasks: Array<{ threadId: string }> }>)
+     .find((entry) => entry.id === helper.id)!.tasks.map((task) => task.threadId).filter((threadId) => threadId !== helper.mainThreadId);
+   /** The Gmail step the helper ran in the work it was handed, once it has finished. */
+@@ -291,7 +291,7 @@ it("runs work her group-chat line hands on in the receiving bot's chat with her,
+     const clerkReplied = async () => ((await messages(ada, roomThread)).body.messages as Array<{ roomRequest?: { phase?: string }; tool?: { name?: string } }>)
+       .filter((message) => message.roomRequest?.phase === "result" && message.tool?.name === "Clerk replied").length;
+     const before = gmailCallsBy(adaUser), teamBefore = gmailCallsBy(teamUser);
+-    const handOn = { name: "coordinate_bots", server: "agents", input: { bot_ids: [clerk.id], message: "Fetch Ada's latest email." } };
++    const handOn = { name: "coordinate_bots", server: "agents", for: "have Clerk fetch", unless: "The result is in Clerk's chat", input: { bot_ids: [clerk.id], message: "Fetch Ada's latest email." } };
+     await turn(ada, roomThread, "@Scout have Clerk fetch my latest email", { room: roomId, calls: [handOn, gmailCall("own_apps")] });
+     // Clerk's work is done once Scout, resumed with it in the room, has finished too: everyone idle two polls running.
+     let quiet = false;
+diff --git a/server/testing/fake-claude-cli.ts b/server/testing/fake-claude-cli.ts
+index 528a0a8d3a0d0efe27e97e43d055b47da2a99d29..61f203a93056996217fdc1c572aee3dbca4f8b1c 100755
+--- a/server/testing/fake-claude-cli.ts
++++ b/server/testing/fake-claude-cli.ts
+@@ -44,7 +44,8 @@
+ //     with `hold` keeps running until FAKE_CLAUDE_RELEASE exists, sending a tool_progress every FAKE_CLAUDE_TOOL_PROGRESS_MS
+ //     (default 30000) as 2.1.306 does; hold "busy" | "idle" | "network" also keeps a stand-in child process that burns CPU,
+ //     sleeps, or holds a loopback TCP connection, as the call's command would
+-//   FAKE_CLAUDE_TOOL_CALLS_FILE  path of the same JSON, read again each turn (a warm process's turns differ); missing: none
++//   FAKE_CLAUDE_TOOL_CALLS_FILE  path of the same JSON, read again each turn (a warm process's turns differ); missing: none.
++//     A call with `for: "text"` runs only on a turn whose own message holds that text, one with `unless: "text"` only on one that does not
+ //   FAKE_CLAUDE_TOOL_CALLS_FOR  text: only a turn whose own message holds it runs FAKE_CLAUDE_TOOL_CALLS_FILE's calls, taking the file
+ //   FAKE_CLAUDE_TOOL_RESULTS  JSON-lines file every scripted MCP call's full, uncut result is appended to
+ //   FAKE_CLAUDE_TOOL_CALLS_BY_TURN  JSON array, one FAKE_CLAUDE_TOOL_CALLS list per reply of FAKE_CLAUDE_REPLIES (by its REPLY_STATE)
+@@ -176,7 +177,7 @@ const scriptedReplies = (() => {
+   }
+ })();
+ type ScriptedHold = true | "busy" | "idle" | "network";
+-type ScriptedToolCall = { name: string; id?: string; input: Record<string, unknown>; ok: boolean; output?: unknown; server?: string; hold?: ScriptedHold; ms?: number };
++type ScriptedToolCall = { name: string; id?: string; input: Record<string, unknown>; ok: boolean; output?: unknown; server?: string; hold?: ScriptedHold; ms?: number; for?: string; unless?: string };
+ const HOLDS = new Set<unknown>([true, "busy", "idle", "network"]);
+ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
+   if (raw === undefined) return null;
+@@ -184,7 +185,7 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
+     const parsed = JSON.parse(raw);
+     if (!Array.isArray(parsed)) return null;
+     return parsed
+-      .filter((call): call is { name: string; id?: unknown; input?: unknown; ok?: unknown; output?: unknown; server?: unknown; hold?: unknown; ms?: unknown } => typeof call?.name === "string")
++      .filter((call): call is { name: string; id?: unknown; input?: unknown; ok?: unknown; output?: unknown; server?: unknown; hold?: unknown; ms?: unknown; for?: unknown; unless?: unknown } => typeof call?.name === "string")
+       .map((call) => ({
+         name: call.name,
+         ...(typeof call.id === "string" ? { id: call.id } : {}),
+@@ -194,6 +195,8 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
+         ...(typeof call.server === "string" ? { server: call.server } : {}),
+         ...(HOLDS.has(call.hold) ? { hold: call.hold as ScriptedHold } : {}),
+         ...(Number.isSafeInteger(call.ms) && (call.ms as number) > 0 ? { ms: call.ms as number } : {}),
++        ...(typeof call.for === "string" ? { for: call.for } : {}),
++        ...(typeof call.unless === "string" ? { unless: call.unless } : {}),
+       }));
+   } catch {
+     return null;
+@@ -235,7 +238,10 @@ const turnToolCalls = (prompt: JsonValue): ScriptedToolCall[] | null => {
+     try { renameSync(file, taken); } catch { return []; }
+     try { return parseToolCalls(readFileSync(taken, "utf8")) ?? []; } finally { rmSync(taken, { force: true }); }
+   }
+-  try { return parseToolCalls(readFileSync(file, "utf8")) ?? []; } catch { return []; }
++  let calls: ScriptedToolCall[];
++  try { calls = parseToolCalls(readFileSync(file, "utf8")) ?? []; } catch { return []; }
++  const own = ownTurnText(prompt);
++  return calls.filter((call) => (call.for === undefined || own.includes(call.for)) && (call.unless === undefined || !own.includes(call.unless)));
+ };
+ let toolUseCount = 0;
+ let scriptedReplyIndex = 0;

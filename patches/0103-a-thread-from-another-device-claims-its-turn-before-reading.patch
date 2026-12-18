@@ -1,0 +1,109 @@
+From cd4d1cdb25cd7990ef2c32355ae116a592802a50 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Wed, 16 Dec 2026 21:34:17 +0000
+Subject: [PATCH] A thread from another Device claims its turn before reading
+ the bot, and the thread test is steady
+
+---
+ server/index.ts                   |  3 ++-
+ server/remote-threads.e2e.test.ts |  6 +++---
+ server/remote-threads/persona.ts  | 19 +++++++++++++++----
+ 3 files changed, 20 insertions(+), 8 deletions(-)
+
+diff --git a/server/index.ts b/server/index.ts
+index afd76866176d4db70c5f9a85ef9e00271844b4be..66ad8e4d0f57d46521aecda68785c924bffdf7c0 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -8691,7 +8691,7 @@ async function beginTurn(
+     if (!answer.incident) throw Object.assign(new Error(changing), { status: 409, code: "settling" });
+     computerSkipped ??= changing;
+   }
+-  await remoteThreads.personas.read(threadId);
++  remoteThreads.personas.assertOwnerOnline(threadId);
+   if (threadBusy(botId, threadId)) throw Object.assign(new Error("this thread is already working: interrupt it first"), { status: 409, code: "thread_busy" }); routineHost.assertMayStart(threadId, Boolean(opts?.coordination || opts?.peerAsk || opts?.commsDepth || opts?.cardContinuation || opts?.computerSelectionContinuation || opts?.automationSource !== undefined || opts?.unattended || opts?.compactOnly || answer.incident));
+   if (roomTurnHolds(activeGroupTurnForBot(botId), threadId, opts?.allowRoomTurnElsewhere === true)) {
+     throw Object.assign(new Error("the bot is already working in a channel: wait for it to finish"), { status: 409, code: "thread_busy" });
+@@ -8880,6 +8880,7 @@ async function beginTurn(
+         await engineRead;
+         if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped while the engine was read");
+       }
++      await remoteThreads.personas.read(threadId);
+       if (opts?.runOn === "cloud") {
+         const readiness = await cloudRoutineReadiness(botId, threadId);
+         if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
+diff --git a/server/remote-threads.e2e.test.ts b/server/remote-threads.e2e.test.ts
+index f6c14c5874a2f657fce71c9a96a11599e6dd22d3..a27b12cf1f68be984135e62035a1695dba27975f 100644
+--- a/server/remote-threads.e2e.test.ts
++++ b/server/remote-threads.e2e.test.ts
+@@ -49,7 +49,7 @@ async function pcTurn(calls: Array<{ tool: string; arguments?: Record<string, un
+   writeFileSync(tools, JSON.stringify(calls.map((call) => ({ server: "agents", name: call.tool, input: call.arguments ?? {} }))));
+   const before = existsSync(results) ? readFileSync(results, "utf8").split("\n").filter(Boolean).length : 0;
+   const main = (await bots(pc)).find((bot) => bot.id === pcBot)!.threadId;
+-  await runControlDusk(["send", "--bot", pcBot, "--text", "go", "--url", pc.url]);
++  await runControlDusk(["send", "--bot", pcBot, "--text", "Take the next scripted step.", "--url", pc.url]);
+   await expect.poll(() => existsSync(results) ? readFileSync(results, "utf8").split("\n").filter(Boolean).length : 0, { timeout: 60_000 }).toBeGreaterThanOrEqual(before + calls.length);
+   writeFileSync(tools, "[]");
+   await runControlDusk(["wait", "--bot", pcBot, "--task", main, "--timeout", "60", "--url", pc.url]);
+@@ -154,11 +154,11 @@ describe("threads on another device", () => {
+     const queued = titles.filter((title) => listed.includes(`#${title} (on device linux-sg, queued)`));
+ 
+     writeFileSync(files().release, "");
+-    await expect.poll(async () => (await batch()).filter((task) => task.busy).length, { timeout: 60_000 }).toBe(0);
+     for (const title of queued) {
+       const task = (await batch()).find((one) => one.title === title)!;
+-      expect((await messages(sg, (await sgHolder()).id, task.threadId)).some((message) => message.role === "bot" && message.text === "released")).toBe(true);
++      await expect.poll(async () => (await messages(sg, (await sgHolder()).id, task.threadId)).some((message) => message.role === "bot" && message.text === "released"), { timeout: 60_000 }).toBe(true);
+     }
++    await expect.poll(async () => (await batch()).filter((task) => task.busy).length, { timeout: 60_000 }).toBe(0);
+     await expect.poll(async () => ((await pcTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device linux-sg, done\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
+   }, 300_000);
+ 
+diff --git a/server/remote-threads/persona.ts b/server/remote-threads/persona.ts
+index 979ab3be176bfd37133a0290494953aae38cafd5..351b8cb2b1b809f3fb90aeb600ed1f40000d7da3 100644
+--- a/server/remote-threads/persona.ts
++++ b/server/remote-threads/persona.ts
+@@ -2,7 +2,7 @@ import { z } from "zod";
+ 
+ import { botMoveRefusal } from "../bot-moves.ts";
+ import type { McpServerSpec, RemoteMcpSpec } from "../contracts.ts";
+-import type { DeviceLink } from "../device-link/link.ts";
++import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
+ import { botMemoryUpdate, type WriteTrust } from "../memory-forget.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+@@ -93,6 +93,18 @@ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hoste
+     };
+   }
+ 
++  const unreadable = (owner: string, error: DeviceLinkError) => {
++    const why = error.status === 504 || error.status === 503 ? `${owner} is offline` : `${owner} refused it: ${error.message.replace(/\.$/, "")}`;
++    return Object.assign(new Error(`the bot's instructions and memory can't be read: ${why}`), { status: 409 });
++  };
++
++  function assertOwnerOnline(threadId: string): void {
++    const record = hosted(threadId);
++    if (!record?.bot || record.plain) return;
++    const device = onlineDevice(link, record.bot.ownerDeviceId);
++    if (device instanceof DeviceLinkError) throw unreadable(deviceName(record.bot.ownerDeviceId), device);
++  }
++
+   async function read(threadId: string): Promise<void> {
+     const record = hosted(threadId);
+     if (!record?.bot || record.plain) return;
+@@ -102,8 +114,7 @@ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hoste
+       thisTurn.set(threadId, shown(owner, await link.call(bot.ownerDeviceId, readPersona, { botId: bot.botId })));
+     } catch (error) {
+       if (!(error instanceof DeviceLinkError)) throw error;
+-      const why = error.status === 504 || error.status === 503 ? `${owner} is offline` : `${owner} refused it: ${error.message.replace(/\.$/, "")}`;
+-      throw Object.assign(new Error(`the bot's instructions and memory can't be read: ${why}`), { status: 409 });
++      throw unreadable(owner, error);
+     }
+   }
+ 
+@@ -131,5 +142,5 @@ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hoste
+       }
+     };
+ 
+-  return { read, of, memoryRoutes };
++  return { assertOwnerOnline, read, of, memoryRoutes };
+ }

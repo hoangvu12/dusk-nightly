@@ -1,0 +1,1887 @@
+From 7843d87e814f68d62fffa38843ed2b7f6f36a262 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 21:11:39 +0000
+Subject: [PATCH] Up front only what nearly every turn needs: set_status,
+ send_message, request_credential and use_secret (plus, on a bridged turn, the
+ outward tools that must keep their own name); every other dusk bot tool is
+ found through tool search. Claude turns load 4 dusk bot tools instead of 23;
+ a bridged list goes from about 29 KB to 9 KB
+
+---
+ server/agents-bridge.e2e.test.ts              |   8 +-
+ server/drivers/agents-bridge-chat.test.ts     |   5 +-
+ server/drivers/agents-bridge-wire.test.ts     |  52 +-
+ server/drivers/agents-bridge.test.ts          | 103 +--
+ server/drivers/agents-bridge.ts               |  36 +-
+ .../bridged.profiles.json                     | 360 +-------
+ .../bridged.tools-list.json                   | 796 +-----------------
+ server/drivers/agents-mcp-env.test.ts         |   5 +-
+ server/drivers/agents-mcp.ts                  |   5 +-
+ server/drivers/agents-proxy.test.ts           |   2 +-
+ 10 files changed, 99 insertions(+), 1273 deletions(-)
+
+diff --git a/server/agents-bridge.e2e.test.ts b/server/agents-bridge.e2e.test.ts
+index e7f085fa49ce3d8606966b0d28cc85cd13ef85cb..e2f34b14464900811fe466c74f1602850a3b4c92 100644
+--- a/server/agents-bridge.e2e.test.ts
++++ b/server/agents-bridge.e2e.test.ts
+@@ -93,8 +93,7 @@ it("keeps a turn on the whole catalog until the switch is on, then mounts the br
+       const listed = (await ask("tools/list")).result!.tools! as Array<BridgeTool & { _meta?: Record<string, unknown> }>;
+       // a Claude turn loads only the hot tools up front; the rest are found through tool search
+       const upFront = listed.filter((tool) => tool._meta?.["anthropic/alwaysLoad"] !== false).map((tool) => tool.name);
+-      expect(upFront).toEqual(expect.arrayContaining(["coordinate_bots", "memory_update"]));
+-      expect(upFront).toContain("trigger_info");
++      expect(upFront).toEqual(["set_status", "send_message", "request_credential", "use_secret"]);
+       expect(upFront).not.toContain("cancel_wait");
+       whole = listed.map(({ _meta, ...tool }) => tool);
+       expect(whole.map((tool) => tool.name)).toEqual(expect.arrayContaining(["coordinate_bots", "trigger", "trigger_info", "session_search"]));
+@@ -126,9 +125,8 @@ it("keeps a turn on the whole catalog until the switch is on, then mounts the br
+       // exactly what the bridge makes of this turn's own unbridged list
+       expect(JSON.stringify(list.result!.tools)).toBe(JSON.stringify(createToolBridge(whole).listed));
+       expect(namesOf(list).slice(-2)).toEqual(["find_tool", "use_tool"]);
+-      expect(namesOf(list)).toEqual(expect.arrayContaining(["coordinate_bots", "post_to_room", "memory_update", "request_sign_in"]));
+-      expect(namesOf(list)).toContain("trigger");
+-      expect(namesOf(list)).toContain("trigger_info");
++      expect(namesOf(list)).toEqual(expect.arrayContaining(["set_status", "send_message", "post_to_room", "request_credential"]));
++      expect(namesOf(list)).not.toContain("trigger");
+       expect(namesOf(list)).not.toContain("cancel_wait");
+       expect(JSON.stringify(list.result!.tools).length).toBeLessThan(JSON.stringify(whole).length / 2);
+ 
+diff --git a/server/drivers/agents-bridge-chat.test.ts b/server/drivers/agents-bridge-chat.test.ts
+index 4c40e3c1c10d9c106dc65b00327bc7d3eac3dee0..1666290efb23e5f3e9a2cdf584f846110454f81e 100644
+--- a/server/drivers/agents-bridge-chat.test.ts
++++ b/server/drivers/agents-bridge-chat.test.ts
+@@ -82,9 +82,8 @@ it("a bridged turn on the chat-completions runtime carries on after use_tool nam
+ 
+   // The model was handed the bridged list.
+   const handed = requests[0]!.tools!.map((tool) => tool.function.name);
+-  expect(handed).toEqual(expect.arrayContaining(["agents_coordinate_bots", "agents_find_tool", "agents_use_tool"]));
+-  expect(handed).not.toContain("agents_create_trigger");
+-  expect(handed).toContain("agents_trigger");
++  expect(handed).toEqual(expect.arrayContaining(["agents_set_status", "agents_find_tool", "agents_use_tool"]));
++  expect(handed).not.toContain("agents_trigger");
+ 
+   // The wrong guess came back as a failed call it could read...
+   expect(requests[1]!.messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "call_guess" });
+diff --git a/server/drivers/agents-bridge-wire.test.ts b/server/drivers/agents-bridge-wire.test.ts
+index 0ed62d99a349fb5e199161160ace52b8d11a4200..730a9f71d0613c0ace100f3f894c0911ff8858a6 100644
+--- a/server/drivers/agents-bridge-wire.test.ts
++++ b/server/drivers/agents-bridge-wire.test.ts
+@@ -78,25 +78,25 @@ const FULL = "skills+voice+x+team";
+  * either: lock a saving in by lowering the number. A Chief's list is longer
+  * than another bot's only by the Chief-only names in find_tool's description. */
+ const BUDGET_BASELINE: Record<string, number> = {
+-  "default": 28867,
+-  "voice": 29645,
+-  "skills": 28894,
+-  "skills+voice": 29672,
+-  "non-chief": 28781,
+-  "voice+non-chief": 29559,
+-  "skills+non-chief": 28808,
+-  "skills+voice+non-chief": 29586,
+-  "skills+voice+cloud-home": 29605,
+-  "skills+voice+non-chief+cloud-home": 29519,
+-  "skills+voice+x": 29894,
+-  "skills+voice+x+team": 30310,
+-  "skills+skill-reader": 29310,
+-  "default+legacy-switches": 28867,
+-  "default+dusk": 28919,
+-  "skills+voice+dusk": 29724,
+-  "default+no-computer-pick": 27426,
+-  "default+room": 27257,
+-  "non-chief+room": 27171,
++  "default": 9120,
++  "voice": 9898,
++  "skills": 9147,
++  "skills+voice": 9925,
++  "non-chief": 9034,
++  "voice+non-chief": 9812,
++  "skills+non-chief": 9061,
++  "skills+voice+non-chief": 9839,
++  "skills+voice+cloud-home": 9916,
++  "skills+voice+non-chief+cloud-home": 9830,
++  "skills+voice+x": 10053,
++  "skills+voice+x+team": 10065,
++  "skills+skill-reader": 9159,
++  "default+legacy-switches": 9120,
++  "default+dusk": 9172,
++  "skills+voice+dusk": 9977,
++  "default+no-computer-pick": 9103,
++  "default+room": 8934,
++  "non-chief+room": 8848,
+ };
+ 
+ type RpcAnswer = { id: number; result?: { tools?: unknown[]; content?: Array<{ text: string }>; isError?: boolean }; error?: { code: number; message: string } };
+@@ -262,19 +262,11 @@ describe("agents proxy tools/list golden with the tool bridge on", () => {
+     }
+   });
+ 
+-  it("keeps the same hot tools whatever the role and features, except the ones a profile does not have", () => {
++  it("keeps the same hot tools whatever the role and features, plus voice notes for a bot with a voice", () => {
+     const hotOf = (name: string) => toolsOf(wires[name]!).slice(0, -2).map((tool) => tool.name);
+-    const base = hotOf("default");
+-    expect(base).toEqual(["set_status", "send_message", "tool_result_read", "list_room_targets", "coordinate_bots", "list_bots", "create_document", "list_rooms", "select_computer", "attach_file", "publish_page", "confirm_purchase", "post_to_room", "request_credential", "use_secret", "request_sign_in", "fill_login", "message_person", "memory_update", "trigger_info", "trigger", "delete_trigger"]);
++    const base = ["set_status", "send_message", "publish_page", "confirm_purchase", "post_to_room", "request_credential", "use_secret"];
+     for (const name of Object.keys(PROFILES)) {
+-      const selects = PROFILES[name]!.DUSK_COMPUTER_SELECTION === "1";
+-      // with artifacts on, create_artifact is listed in create_document's place
+-      const artifacts = PROFILES[name]!.DUSK_ARTIFACTS === "1";
+-      expect(hotOf(name).includes("create_artifact"), name).toBe(artifacts);
+-      expect(hotOf(name).filter((tool) => tool !== "send_voice_note" && tool !== "read_skill").map((tool) => tool === "create_artifact" ? "create_document" : tool), name)
+-        .toEqual(selects ? base : base.filter((tool) => tool !== "select_computer"));
+-      expect(hotOf(name).includes("send_voice_note"), name).toBe(PROFILES[name]!.DUSK_VOICE_NOTES === "1");
+-      expect(hotOf(name).includes("read_skill"), name).toBe(PROFILES[name]!.DUSK_SKILL_READER === "1");
++      expect(hotOf(name), name).toEqual(PROFILES[name]!.DUSK_VOICE_NOTES === "1" ? [...base, "send_voice_note"] : base);
+     }
+   });
+ 
+diff --git a/server/drivers/agents-bridge.test.ts b/server/drivers/agents-bridge.test.ts
+index 27299ed553886c29e81be1efc0d8eef33b8da5d8..465621691b76d9ebb8f27b6f6139e0fa898cb4bf 100644
+--- a/server/drivers/agents-bridge.test.ts
++++ b/server/drivers/agents-bridge.test.ts
+@@ -12,7 +12,6 @@ import { toolDetailPreview } from "../tool-summary.ts";
+ import { availableTools, catalogProfileFromEnv, type CatalogProfile } from "./agents-catalog.ts";
+ import {
+   BRIDGE_HOT_TOOL_NAMES,
+-  listedUpFront,
+   BRIDGE_NAMES_MAX_CHARS,
+   FIND_MATCHES_MAX,
+   FIND_TOOL,
+@@ -75,90 +74,39 @@ const found = async (bridge: ReturnType<typeof createToolBridge>, query: string)
+ const reportedAs = (name: string) => [name, `mcp__agents__${name}`, `agents__${name}`, `agents_${name}`];
+ 
+ describe("what a bridged turn is listed", () => {
+-  it("keeps the hot tools, in catalog order, then find_tool and use_tool", () => {
+-    // A bot that is not a Chief, with nothing optional on: the smallest turn.
+-    expect(names(bridgeFor().listed)).toEqual([
++  it("keeps the hot tools and the outward ones, in catalog order, then find_tool and use_tool", () => {
++    const smallest = [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       FIND_TOOL,
+       USE_TOOL,
+-    ]);
+-    // and the fullest: a Watcher with a voice, whatever its role and features
+-    expect(names(bridgeFor({ ...FULL_CHIEF, botId: WATCHER_OPTIONS_CARD_BOT_ID }).listed)).toEqual([
+-      "set_status",
+-      "send_message",
+-      "create_options_card",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+-      "publish_page",
+-      "confirm_purchase",
+-      "post_to_room",
+-      "request_credential",
+-      "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+-      "send_voice_note",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+-      FIND_TOOL,
+-      USE_TOOL,
+-    ]);
++    ];
++    expect(names(bridgeFor().listed)).toEqual(smallest);
++    expect(names(bridgeFor({ ...FULL_CHIEF, botId: WATCHER_OPTIONS_CARD_BOT_ID }).listed)).toEqual([...smallest.slice(0, 7), "send_voice_note", FIND_TOOL, USE_TOOL]);
+   });
+ 
+   it("names every hot tool the catalog really has, so a renamed tool cannot fall out of the list unnoticed", () => {
+     const everyName = new Set(everyProfile().flatMap(({ profile: turn }) => names(availableTools(turn))));
+     for (const hot of BRIDGE_HOT_TOOL_NAMES) expect(everyName.has(hot), hot).toBe(true);
+-    // 15 to 24 of them on any one turn, always fewer than the turn has
+     for (const { name, profile: turn } of everyProfile()) {
+       const tools = availableTools(turn);
+       const hot = createToolBridge(tools as BridgeTool[]).listed.length - 2;
+-      expect(hot, name).toBeGreaterThanOrEqual(15);
+-      expect(hot, name).toBeLessThanOrEqual(24);
++      expect(hot, name).toBeGreaterThanOrEqual(BRIDGE_HOT_TOOL_NAMES.size);
++      expect(hot, name).toBeLessThanOrEqual(8);
+       expect(hot, name).toBeLessThan(tools.length / 2);
+     }
+   });
+ 
+-  it("adds a hot tool only where the profile has it: a voice, the Watcher's card, memory", () => {
++  it("lists the same tools whatever the role and features, plus voice notes for a bot with a voice", () => {
+     expect(names(bridgeFor({ voice: true }).listed)).toContain("send_voice_note");
+     expect(names(bridgeFor().listed)).not.toContain("send_voice_note");
+-    expect(names(bridgeFor({ botId: WATCHER_OPTIONS_CARD_BOT_ID }).listed)[2]).toBe("create_options_card");
+-    expect(names(bridgeFor().listed)).not.toContain("create_options_card");
+-    expect(names(bridgeFor({ memory: false }).listed)).not.toContain("memory_update");
+-    expect(names(bridgeFor({ screenAccess: true }).listed)).toContain("request_screen_access");
+-    expect(names(bridgeFor().listed)).not.toContain("request_screen_access");
+-    expect(names(bridgeFor({ skillReader: true }).listed)).toContain("read_skill");
+-    expect(names(bridgeFor().listed)).not.toContain("read_skill");
+     // A role and the other features change only what sits behind use_tool.
+-    for (const options of [{ chief: true }, { skills: true }, { cloudHome: true }]) {
++    for (const options of [{ chief: true }, { skills: true }, { cloudHome: true }, { memory: false }, { screenAccess: true }, { skillReader: true }, { botId: WATCHER_OPTIONS_CARD_BOT_ID }]) {
+       expect(names(bridgeFor(options).listed), JSON.stringify(options)).toEqual(names(bridgeFor().listed));
+     }
+   });
+@@ -175,17 +123,16 @@ describe("what a bridged turn is listed", () => {
+       const together = [...listed, ...bridge.hidden].sort((a, b) => order.get(a.name)! - order.get(b.name)!);
+       expect(names(together), name).toEqual(names(tools));
+       expect(names(bridge.listed).slice(-2), name).toEqual([FIND_TOOL, USE_TOOL]);
+-      const profile = new Set(names(tools));
+-      expect(names(bridge.hidden).some((hidden) => listedUpFront(hidden, profile)), name).toBe(false);
++      expect(names(bridge.hidden).some((hidden) => BRIDGE_HOT_TOOL_NAMES.has(hidden)), name).toBe(false);
+     }
+   });
+ 
+-  it("lists create_artifact up front in create_document's place once artifacts are on", () => {
++  it("leaves documents and artifacts to find_tool, with artifacts on or off", () => {
+     const listed = (artifacts: boolean) => names(createToolBridge(availableTools(catalogProfileFromEnv({ DUSK_ARTIFACTS: artifacts ? "1" : "0" })) as BridgeTool[]).listed);
+-    expect(listed(false)).toContain("create_document");
+-    expect(listed(false)).not.toContain("create_artifact");
+-    expect(listed(true)).toContain("create_artifact");
+-    expect(listed(true)).not.toContain("create_document");
++    for (const artifacts of [false, true]) {
++      expect(listed(artifacts)).not.toContain("create_document");
++      expect(listed(artifacts)).not.toContain("create_artifact");
++    }
+   });
+ 
+   it("never hides a tool the host counts as an outward action by its name", () => {
+@@ -284,7 +231,6 @@ describe("find_tool", () => {
+   it.each([
+     ["cancel a wait I set", "cancel_wait"],
+     ["search my earlier conversations", "session_search"],
+-    ["read the whole message from an old conversation", "session_search"],
+     ["change my name and title", "propose_profile"],
+     ["switch this bot to a different model", "propose_model"],
+     ["run a shell command in the VM", "vm_exec"],
+@@ -304,6 +250,7 @@ describe("find_tool", () => {
+   it.each([
+     // each of these lands second, behind a tool that does nearly the same
+     ["check how a hand-off is going", "assignment_status"],
++    ["read the whole message from an old conversation", "session_search"],
+     ["make a new room", "manage_room"],
+     ["delete a teammate", "propose_bot_deletion"],
+     ["my skills", "skills_list"],
+@@ -311,11 +258,8 @@ describe("find_tool", () => {
+     expect(names((await found(bridgeFor(FULL_CHIEF), query)).matches)).toContain(expected);
+   });
+ 
+-  it("matches on words, not meaning: a request that shares none with any tool gets the names instead", async () => {
+-    // A known limit of a lexical search: no word of "nudge me" is in any tool.
+-    const payload = await found(bridgeFor(FULL_CHIEF), "nudge me tomorrow at 9");
+-    expect(payload.matches).toEqual([]);
+-    expect(payload.next).toContain("wait_until");
++  it("finds the reminder tool from how a person asks for a reminder", async () => {
++    expect(names((await found(bridgeFor(FULL_CHIEF), "nudge me tomorrow at 9")).matches)[0]).toBe("trigger");
+   });
+ 
+   it("puts a tool asked for by its exact name first, with what the unbridged turn would have listed: its name, its one-line description and its full input schema", async () => {
+@@ -376,7 +320,7 @@ describe("find_tool", () => {
+   });
+ 
+   it("points at the tool list for a tool that is already in it", async () => {
+-    for (const listed of ["post_to_room", "list_bots", "select_computer"]) {
++    for (const listed of ["post_to_room", "set_status", "request_credential"]) {
+       const answer = await bridgeFor().find({ query: listed });
+       expect(answer.isError).toBeFalsy();
+       expect(answer.text).toBe(`${listed} is in your tool list: call it directly.`);
+@@ -572,10 +516,11 @@ describe("a big listed tool in short", () => {
+   });
+ 
+   it("answers find_tool with the whole tool when it names a listed one in short", async () => {
+-    const bridge = createToolBridge([big, { name: "set_status", description: "Status.", inputSchema: { type: "object" } }]);
+-    expect(bridge.listed.find((tool) => tool.name === "trigger")).toEqual(compactBridgeTool(big));
+-    const found = JSON.parse((await bridge.find({ query: "trigger" })).text);
+-    expect(found.matches).toEqual([{ name: big.name, description: big.description, inputSchema: big.inputSchema }]);
++    const bigListed = { ...big, name: "send_message" };
++    const bridge = createToolBridge([bigListed, { name: "set_status", description: "Status.", inputSchema: { type: "object" } }]);
++    expect(bridge.listed.find((tool) => tool.name === "send_message")).toEqual(compactBridgeTool(bigListed));
++    const found = JSON.parse((await bridge.find({ query: "send_message" })).text);
++    expect(found.matches).toEqual([{ name: "send_message", description: big.description, inputSchema: big.inputSchema }]);
+     expect((await bridge.find({ query: "set_status" })).text).toBe("set_status is in your tool list: call it directly.");
+   });
+ });
+diff --git a/server/drivers/agents-bridge.ts b/server/drivers/agents-bridge.ts
+index a0a1b32c99b56669180c31cc463353a8df556b34..4c5e6ac87ec544c2afb5efb53e30856400260a72 100644
+--- a/server/drivers/agents-bridge.ts
++++ b/server/drivers/agents-bridge.ts
+@@ -30,36 +30,14 @@ export interface BridgeAnswer {
+ /** What one bridge call comes to: the tool to run, or the answer to give. */
+ export type BridgeRoute = { name: string; arguments: Json } | { answer: BridgeAnswer };
+ 
+-/** The tools that stay listed: ones most turns need, or must reach without a detour to stay inside the
+- * rules. Every tool the host counts as outbound is listed as well (calledByItsOwnName). Each hidden tool costs a
+- * find_tool round (one more model request) the first time a turn uses it, so the ones routines, documents and page
+- * reads reach for on most work turns stay listed. */
++/** The tools that stay listed: the status line and a mid-turn message, which nearly every work turn uses, and
++ * request_credential and use_secret, without which a bot asks for a secret in the chat. Every tool the host counts as
++ * outbound is listed as well on a bridged turn (calledByItsOwnName). */
+ export const BRIDGE_HOT_TOOL_NAMES: ReadonlySet<string> = new Set([
+   "set_status",
+   "send_message",
+-  "create_options_card",
+-  "tool_result_read",
+-  "list_room_targets",
+-  "coordinate_bots",
+-  "list_bots",
+-  "list_rooms",
+-  "select_computer",
+-  "attach_file",
+-  "post_to_room",
+   "request_credential",
+   "use_secret",
+-  "request_sign_in",
+-  "request_screen_access",
+-  "fill_login",
+-  "message_person",
+-  "send_voice_note",
+-  "memory_update",
+-  "read_skill",
+-  "trigger",
+-  "trigger_info",
+-  "delete_trigger",
+-  "create_document",
+-  "read_pages",
+ ]);
+ 
+ /** A listed tool bigger than this goes in short: the lead of its description and of each field's, with every type,
+@@ -186,16 +164,10 @@ export interface ToolBridge {
+   route(name: string, args: Json): Promise<BridgeRoute | undefined>;
+ }
+ 
+-/** With artifacts on, a document to keep is an artifact, so create_artifact takes create_document's place up front. */
+-export function listedUpFront(name: string, profile: ReadonlySet<string>): boolean {
+-  if (profile.has("create_artifact") && (name === "create_document" || name === "create_artifact")) return name === "create_artifact";
+-  return BRIDGE_HOT_TOOL_NAMES.has(name);
+-}
+-
+ /** The bridge over one turn's profile: `tools` is the whole of what the turn may call. */
+ export function createToolBridge(tools: readonly BridgeTool[]): ToolBridge {
+   const profile = new Set(tools.map((tool) => tool.name));
+-  const hot = tools.filter((tool) => listedUpFront(tool.name, profile) || calledByItsOwnName(tool.name));
++  const hot = tools.filter((tool) => BRIDGE_HOT_TOOL_NAMES.has(tool.name) || calledByItsOwnName(tool.name));
+   const hotNames = new Set(hot.map((tool) => tool.name));
+   const hidden = tools.filter((tool) => !hotNames.has(tool.name));
+ 
+diff --git a/server/drivers/agents-catalog-goldens/bridged.profiles.json b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+index fbfea7dfa72cafc6f9b187a148e1ba21f365f424..70221c2f47abacd3846ad58c5b86a4ec7db37d48 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.profiles.json
++++ b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+@@ -1,578 +1,294 @@
+ {
+   "default": {
+-    "bytes": 29400,
+-    "sha256": "68edcec4d61f77d7b784721b9c73a73246efca366ed92644fcf33e3f64e049a4",
++    "bytes": 9120,
++    "sha256": "1808cde7adb8776840f12d5ba97f4d5db755c204d9c4a43912f523ce7ddf7475",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "voice": {
+-    "bytes": 30178,
+-    "sha256": "16541a713be08d090b75754122137389eba4fb9e4552f1c6f19bb049ce899144",
++    "bytes": 9898,
++    "sha256": "7876bc2f7b3f7da2b9031f7d2a4816c15180b94fe84b88c23bcaee8d7de6ea8a",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+       "send_voice_note",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "skills": {
+-    "bytes": 29427,
+-    "sha256": "caf80d8dc15b55324bb1e732c0ed44ee326e78635d5e6b4ddf4cf8af5184eead",
++    "bytes": 9147,
++    "sha256": "6df46a34ffe3a6738080b701216f75517e81b36fa3bd6e9ded1d10034f6ae45f",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 30205,
+-    "sha256": "7bbc38ac4ad65bb982e2186f9960177a8d3735daa8d38ea63b430eb1cb66ff11",
++    "bytes": 9925,
++    "sha256": "5185da394801e00491996a4bb426d94cc766539717f035c07a44b85de450bfe0",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+       "send_voice_note",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "non-chief": {
+-    "bytes": 29314,
+-    "sha256": "fa81dbd8d0e5e414366372ac256e932d3ac6b5be88627f5222a05c6cbf809372",
++    "bytes": 9034,
++    "sha256": "198173836a92f93d293ed7398d76b66eccc0a8abc2cf1c5b327ad6a054e73e8a",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 30092,
+-    "sha256": "6bd66a688dbdf4bcf5ad95ddeff4e3819749d5eabe5c67f78bdf9ae27f2a6867",
++    "bytes": 9812,
++    "sha256": "6945c3cf37c9d447b927cf4e7f25b6bc6aa677d7c13e711ad94b27aa4f48c47b",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+       "send_voice_note",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 29341,
+-    "sha256": "3c1b6c5dedb494c379f8ede8822a7e019590f57c95779ead9c711def88af517d",
++    "bytes": 9061,
++    "sha256": "77683ad09e5cfe7eb5be9bc6cb38c89cb8239a60652d2cf5c01c3b6ef01ee02b",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 30119,
+-    "sha256": "2ad82383a350d785262a1e2405748fda747a2a167096ae7a7857003e0b94978b",
++    "bytes": 9839,
++    "sha256": "56bd0140f695900393c7fe4b3acb1ef5d36b7944c6448b64d04f386de57e60af",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+       "send_voice_note",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "skills+voice+cloud-home": {
+-    "bytes": 30138,
+-    "sha256": "e9dba6c4d55d3fed1053e5d43c555721d4709958bbf1c3825978e764c03e7c28",
++    "bytes": 9916,
++    "sha256": "d76c63e022db2b1742f85c56a1f597374901e5172743f651fdafbf99d53c89dd",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+       "send_voice_note",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "skills+voice+non-chief+cloud-home": {
+-    "bytes": 30052,
+-    "sha256": "228d6fa46d76bfc63fe67ebbe37797269d8caeada7ed508982c2645e6ab57969",
++    "bytes": 9830,
++    "sha256": "2e602aaeec27bd3bc6e98bd60f1a9dc33ac1ad696bfb50cc623a9dea6adc0650",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+       "send_voice_note",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 30427,
+-    "sha256": "9f1303b1239e8c821ba040ee0a1aac7310076e9d4c705400bf0c535de4787988",
++    "bytes": 10053,
++    "sha256": "668eb253f2b3eae6bba8b3026783e03362f4a354b98e3b444113f18278501cc9",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_artifact",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+       "send_voice_note",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 30843,
+-    "sha256": "a3a96333c8c45ca7b869037b5439f55c2b21983be5e66b2dce0f9a94ea3b0bdb",
++    "bytes": 10065,
++    "sha256": "f20c7869b985464e0a4085c27604da863db69d7dbe92b382231b47cf78e738da",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_artifact",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+       "send_voice_note",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+-      "read_skill",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "skills+skill-reader": {
+-    "bytes": 29843,
+-    "sha256": "fc951ce826f1aa75579a7dbb343b6b9d68ac84ff3179a81f7979765f2e09ca81",
++    "bytes": 9159,
++    "sha256": "0ab6abbe22fd87a15eb28762b8f38bf4ad489194a7ac56fefdd34f4cb1fa3197",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+-      "read_skill",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 29400,
+-    "sha256": "68edcec4d61f77d7b784721b9c73a73246efca366ed92644fcf33e3f64e049a4",
++    "bytes": 9120,
++    "sha256": "1808cde7adb8776840f12d5ba97f4d5db755c204d9c4a43912f523ce7ddf7475",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 29452,
+-    "sha256": "921848a41293345ceace79e0c22808830462a78664c6f0065f3361ec2253eca6",
++    "bytes": 9172,
++    "sha256": "17a9877e6e1f3325fb2884ec3542e3383153755e8a10014b88d75f0ca6376c45",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 30257,
+-    "sha256": "9866c82b44c5a383518247b7c0f4040be97231a8d0e065436efceb8f3eab3973",
++    "bytes": 9977,
++    "sha256": "ad91daa75608a480d70681589041cb92f43098e8a524a76bb566526fc38c04ae",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "select_computer",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+       "send_voice_note",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 27959,
+-    "sha256": "0dc03393be453bd3796c3e3a845b6eb5d294e3b4893ddb35826c485b901a1892",
++    "bytes": 9103,
++    "sha256": "8cbe0d30750075777d30d0c64f3aa8a7c060f4799ae612078b6cc24b01994c32",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "default+room": {
+-    "bytes": 27790,
+-    "sha256": "270c38d709d8ad9b744b61f4360daed6ff441cf1ae65f46b47d3eb2c4d7641d7",
++    "bytes": 8934,
++    "sha256": "ac570c3d5baf6b72050a5b485d79e639a8b6111e2eb0eb14e31abcd798f948ad",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+   },
+   "non-chief+room": {
+-    "bytes": 27704,
+-    "sha256": "ea330a0e5b0adf411836e3a17c759b4403199c7dfc3415742d009a89a2675c51",
++    "bytes": 8848,
++    "sha256": "121cccd8e9267d7ba3686e022880257fbbff39c39297a9aefff4d4eb31afe072",
+     "tools": [
+       "set_status",
+       "send_message",
+-      "tool_result_read",
+-      "list_room_targets",
+-      "coordinate_bots",
+-      "list_bots",
+-      "create_document",
+-      "list_rooms",
+-      "attach_file",
+       "publish_page",
+       "confirm_purchase",
+       "post_to_room",
+       "request_credential",
+       "use_secret",
+-      "request_sign_in",
+-      "fill_login",
+-      "message_person",
+-      "memory_update",
+-      "trigger_info",
+-      "trigger",
+-      "delete_trigger",
+       "find_tool",
+       "use_tool"
+     ]
+diff --git a/server/drivers/agents-catalog-goldens/bridged.tools-list.json b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+index 89540f3a2c8426223b2fe02fc4436eeddc94347e..cecf1f587ecaf20b75051683216d444d9595ea36 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+@@ -45,237 +45,6 @@
+         "openWorldHint": false
+       }
+     },
+-    {
+-      "name": "tool_result_read",
+-      "description": "Read a missing portion of an oversized agents-tool result using the saved id and next offset from its notice. Returns at most 16,000 characters, only from this bot in this conversation. Use only when the preview is insufficient; do not load every page by default. Results expire after one hour, on app restart, or under cache pressure. This never reruns the original action.",
+-      "inputSchema": {
+-        "type": "object",
+-        "additionalProperties": false,
+-        "properties": {
+-          "id": {
+-            "type": "string",
+-            "description": "Saved result id copied from the truncation notice."
+-          },
+-          "offset": {
+-            "type": "integer",
+-            "description": "Character offset copied from the previous result's notice. Defaults to 0."
+-          }
+-        },
+-        "required": [
+-          "id"
+-        ]
+-      },
+-      "annotations": {
+-        "readOnlyHint": true,
+-        "destructiveHint": false,
+-        "idempotentHint": true,
+-        "openWorldHint": false
+-      }
+-    },
+-    {
+-      "name": "list_room_targets",
+-      "description": "Discover actual dusk bot teammates you can reach, and rooms. Works in a normal bot conversation too; no room is required. Returns bot and room IDs, roles and working folders, never other conversations' history. Use these bots, not native coding helpers with similar names, when the user asks their team to work together.",
+-      "inputSchema": {
+-        "type": "object",
+-        "properties": {},
+-        "additionalProperties": false
+-      },
+-      "annotations": {
+-        "readOnlyHint": true,
+-        "destructiveHint": false,
+-        "idempotentHint": true,
+-        "openWorldHint": false
+-      }
+-    },
+-    {
+-      "name": "coordinate_bots",
+-      "description": "The one way to hand work on: ask existing dusk bot teammates a question or assign them concrete work. In a room it defaults to this room; use group_id from list_room_targets for a specific room. Outside a room, what you send a teammate from this conversation goes to one standing work thread with them; thread \"new\" opens a fresh one, a thread id picks one you opened. Before your first call in a chat, read its full guide with find_tool(\"coordinate_bots\").",
+-      "inputSchema": {
+-        "type": "object",
+-        "additionalProperties": false,
+-        "properties": {
+-          "group_id": {
+-            "type": "string",
+-            "description": "Optional destination room; omit for this room or, outside a room, your thread with each teammate."
+-          },
+-          "bot_ids": {
+-            "type": "array",
+-            "items": {
+-              "type": "string"
+-            }
+-          },
+-          "message": {
+-            "type": "string",
+-            "description": "Question or task for these teammates, standing alone: the goal, what is already done or found, and…"
+-          },
+-          "reason": {
+-            "type": "string",
+-            "description": "Optional one line for the person about why this goes to them (shown as a chip)."
+-          },
+-          "rework": {
+-            "type": "boolean",
+-            "description": "True only to send concrete work again to someone whose request already finished or failed: a correc…"
+-          },
+-          "thread": {
+-            "type": "string",
+-            "description": "standing (default): this conversation's one work thread with each teammate."
+-          },
+-          "title": {
+-            "type": "string",
+-            "maxLength": 80,
+-            "description": "With thread \"new\": the new thread's sidebar name, short and specific (e.g. \"Launch: Reddit draft\")."
+-          },
+-          "in_my_folder": {
+-            "type": "boolean",
+-            "description": "Default true."
+-          },
+-          "reply": {
+-            "type": "string",
+-            "enum": [
+-              "resume",
+-              "none"
+-            ],
+-            "description": "resume (default): the result resumes you."
+-          },
+-          "consult": {
+-            "type": "boolean",
+-            "description": "True for a question: the teammate answers from what it knows, acting on nothing, and you are resume…"
+-          },
+-          "done_when": {
+-            "type": "string",
+-            "description": "Optional: what must be true for this to count as done, in one or two sentences; the teammate is hel…"
+-          },
+-          "expecting": {
+-            "type": "string",
+-            "description": "Optional: what you need back."
+-          },
+-          "context": {
+-            "type": "string",
+-            "description": "Optional: facts from this chat they need (names, dates, decisions), in your words."
+-          },
+-          "answers": {
+-            "type": "string",
+-            "description": "Only to answer a teammate's question instead of sending work: the assignment id its question note n…"
+-          }
+-        },
+-        "required": [
+-          "bot_ids",
+-          "message"
+-        ]
+-      }
+-    },
+-    {
+-      "name": "list_bots",
+-      "description": "List every other bot (agent) you can contact, with its model, current status and whether it is the Chief of Staff. Call this to discover exact teammate IDs before assigning work or asking advice with coordinate_bots.",
+-      "inputSchema": {
+-        "type": "object",
+-        "properties": {}
+-      },
+-      "annotations": {
+-        "readOnlyHint": true,
+-        "destructiveHint": false,
+-        "idempotentHint": true,
+-        "openWorldHint": false
+-      }
+-    },
+-    {
+-      "name": "create_artifact",
+-      "description": "Save a long, many-part piece to keep, edit or share, unasked: a page, site, app, game, tool or dashboard (kind app), or a plan, itinerary, schedule, budget, report or document (kind doc), shown as a card. Never for a short answer or a script to paste; asked for one, make one. One already made here: update_artifact it, never a second. Only the person shares it. Before your first call in a chat, read its full guide with find_tool(\"create_artifact\").",
+-      "inputSchema": {
+-        "type": "object",
+-        "additionalProperties": false,
+-        "properties": {
+-          "title": {
+-            "type": "string",
+-            "maxLength": 120
+-          },
+-          "kind": {
+-            "type": "string",
+-            "enum": [
+-              "doc",
+-              "app"
+-            ]
+-          },
+-          "format": {
+-            "type": "string",
+-            "enum": [
+-              "markdown",
+-              "html",
+-              "jsx"
+-            ]
+-          },
+-          "content": {
+-            "type": "string",
+-            "description": "App: one whole HTML file, or one React component (jsx, default export). Doc: Markdown."
+-          }
+-        },
+-        "required": [
+-          "title",
+-          "kind",
+-          "format",
+-          "content"
+-        ]
+-      }
+-    },
+-    {
+-      "name": "list_rooms",
+-      "description": "List the shared rooms (team channels) you belong to, with the other members of each. Call this before post_to_room. One-to-one bot channels are never listed; discover individual teammates with list_bots. A room you are in but cannot post into is named without an id, together with the reason, so you can tell the user why.",
+-      "inputSchema": {
+-        "type": "object",
+-        "additionalProperties": false,
+-        "properties": {}
+-      },
+-      "annotations": {
+-        "readOnlyHint": true,
+-        "destructiveHint": false,
+-        "idempotentHint": true,
+-        "openWorldHint": false
+-      }
+-    },
+-    {
+-      "name": "select_computer",
+-      "description": "Choose where this conversation does computer work. Call with no arguments to inspect actual available choices and the current place. A computer comes last: when one of your MCP servers, connected apps or skills covers the site or job, use it and start no computer; auto points you to such a tool instead of starting one. For a task needing computer interaction, select the requested place, or auto to choose a suitable configured computer without asking the user to use menus. dusk bot reuses an existing computer first; with a configured provider it can start or provision one when needed. Do not provision for ordinary chat or just to inspect availability. A pending result means end this turn immediately: dusk bot updates the conversation selector and resumes the original request with that computer's real tools. Do not use the old tools after requesting a switch, repeat the task, or claim the action is done. This cannot change permissions, override Off, or switch a teammate/routine/channel.",
+-      "inputSchema": {
+-        "type": "object",
+-        "additionalProperties": false,
+-        "properties": {
+-          "surface": {
+-            "type": "string",
+-            "enum": [
+-              "auto",
+-              "cloud",
+-              "local"
+-            ],
+-            "description": "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, local = user's own desktop. Omit to list."
+-          },
+-          "computer": {
+-            "type": "string",
+-            "description": "One of the owner's computers, by name. Lasts for this conversation."
+-          }
+-        }
+-      }
+-    },
+-    {
+-      "name": "attach_file",
+-      "description": "Attach a finished file to the chat so the user can preview and download it: an image, video, audio clip, PDF, spreadsheet, slide deck or other document you made. Pass its path: a path inside your computer's /home/cua/workspace (for example /home/cua/workspace/report.pdf), or a file in your working folder. Never paste a VM path as a link: chat cannot open it. Supported: images (png, jpg, gif, webp), video (mp4, webm, mov), audio (mp3, m4a, aac, wav, ogg, opus, flac), pdf, Word/Excel/PowerPoint and OpenDocument files, csv, tsv, txt, md, json, rtf, and code files (py, sh, js, ts, sql and the like, as plain-text downloads up to 1 MB). Up to 100 MB (images 10 MB). Call it once the file is written: it errors if the file is missing, so never list the folder to check. Set screen true instead of a path to post a picture of your browser tab or computer screen as it is now.",
+-      "inputSchema": {
+-        "type": "object",
+-        "additionalProperties": false,
+-        "properties": {
+-          "path": {
+-            "type": "string",
+-            "description": "The file's path, for example /home/cua/workspace/report.pdf."
+-          },
+-          "name": {
+-            "type": "string",
+-            "description": "Optional file name to show the user. Defaults to the file's own name."
+-          },
+-          "screen": {
+-            "type": "boolean"
+-          }
+-        }
+-      }
+-    },
+     {
+       "name": "publish_page",
+       "description": "Publish a page you made to a public link, only when the person asks to share or publish it: an .html file, or a folder with an index.html (static files, csv and parquet data too, up to 5 MB). Publishing the same path again, or passing page_id, updates the same link. Never publish secrets or personal details the person didn't ask to share. For a data dashboard, follow the data-dashboards skill.",
+@@ -513,53 +282,6 @@
+         ]
+       }
+     },
+-    {
+-      "name": "request_sign_in",
+-      "description": "Ask the person for a step only they can do, where you work now: a passkey, phone approval, OAuth consent or one-time code you cannot read, or a human check (human_check true). Do everything else yourself. A missing password: request_credential login. A code sent to the person's own email or messages for a sign-in they asked for: read it there and type it yourself. A human check or bot block: call with human_check true at once, no waiting yourself; dusk bot waits, reloads and tries the person's connection, then says what to do next. They get a card and press Done; a human check also hands back once the page clears. Never ask for a password or code in chat. Then end your turn without restating the card; you are resumed when they finish or decline.",
+-      "inputSchema": {
+-        "type": "object",
+-        "additionalProperties": false,
+-        "properties": {
+-          "site": {
+-            "type": "string",
+-            "description": "The page to sign in on: its address, or the domain, such as example.com."
+-          },
+-          "reason": {
+-            "type": "string",
+-            "description": "One short sentence, in your words, on what the sign-in is for."
+-          },
+-          "human_check": {
+-            "type": "boolean",
+-            "description": "true for a CAPTCHA, \"Verifying...\", \"press and hold\" or access denied page."
+-          },
+-          "other_routes": {
+-            "type": "string",
+-            "description": "With human_check: what you tried instead, or why nothing else fits."
+-          }
+-        },
+-        "required": [
+-          "site"
+-        ]
+-      }
+-    },
+-    {
+-      "name": "fill_login",
+-      "description": "Sign in with a login the person saved in dusk bot or in their connected 1Password. Call it on the login page, in your browser or desktop Chromium: dusk bot types the username, password and any one-time code itself, submits each step, and says where the page went; you never see the password. A login fills only on its own site. None saved: request_credential login first.",
+-      "inputSchema": {
+-        "type": "object",
+-        "additionalProperties": false,
+-        "properties": {
+-          "username": {
+-            "type": "string",
+-            "description": "Which saved login to use when the site has more than one."
+-          },
+-          "submit": {
+-            "type": "boolean",
+-            "description": "false: fill only, you submit."
+-          }
+-        }
+-      }
+-    },
+     {
+       "name": "send_voice_note",
+       "description": "Send the user a voice note: a short spoken message synthesized with your configured voice, stored as audio, and attached to your reply when the turn ends. Write the note as speakable words, exactly as it should be said, no lists, links or markdown meant for screens. The words are kept as the note's transcript, which the person can open to read instead of listening; they are not repeated in your reply, so do not write them out again. Use it for warmth, tone or emphasis a written line cannot carry; use ordinary text otherwise.",
+@@ -577,525 +299,9 @@
+         ]
+       }
+     },
+-    {
+-      "name": "message_person",
+-      "description": "Reach a person in their Inbox, with news they may miss here or when asked to tell someone something. Their answer comes back here. Only what you write goes.",
+-      "inputSchema": {
+-        "type": "object",
+-        "additionalProperties": false,
+-        "properties": {
+-          "to": {
+-            "type": "string",
+-            "description": "On a team: their name or email."
+-          },
+-          "message": {
+-            "type": "string",
+-            "description": "Complete on its own."
+-          }
+-        },
+-        "required": [
+-          "message"
+-        ]
+-      }
+-    },
+-    {
+-      "name": "memory_update",
+-      "description": "Change your long-term memory (never write its files directly). append: one fact, at most 1,000 characters. supersede: a fact changed; old_text is the old entry, kept as history. replace edits, remove deletes, an exact unique old_text. Before your first call in a chat, read its full guide with find_tool(\"memory_update\").",
+-      "inputSchema": {
+-        "type": "object",
+-        "additionalProperties": false,
+-        "properties": {
+-          "action": {
+-            "type": "string",
+-            "enum": [
+-              "append",
+-              "replace",
+-              "remove",
+-              "supersede",
+-              "forget",
+-              "prefer",
+-              "notify",
+-              "commit",
+-              "rule"
+-            ]
+-          },
+-          "who": {
+-            "type": "string",
+-            "description": "commit: who waits or owes."
+-          },
+-          "rule": {
+-            "type": "string",
+-            "enum": [
+-              "tell",
+-              "never",
+-              "quiet"
+-            ],
+-            "description": "notify only: tell, never, or quiet (two times in text)."
+-          },
+-          "text": {
+-            "type": "string",
+-            "description": "The fact for append, replace, supersede or prefer, or the rule for rule or notify, without a date o…"
+-          },
+-          "old_text": {
+-            "type": "string",
+-            "description": "The existing passage for replace, supersede or remove; words naming it for forget; the older About…"
+-          },
+-          "ids": {
+-            "type": "array",
+-            "maxItems": 20,
+-            "items": {
+-              "type": "string"
+-            },
+-            "description": "forget: the #f… ids to forget."
+-          },
+-          "until": {
+-            "type": "string",
+-            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+-            "description": "Optional, for append or supersede: YYYY-MM-DD, the last day a temporary fact holds (an exam this we…"
+-          },
+-          "for_bot_id": {
+-            "type": "string",
+-            "description": "append only, when the person asked: that bot's id or name."
+-          }
+-        },
+-        "required": [
+-          "action"
+-        ]
+-      }
+-    },
+-    {
+-      "name": "trigger_info",
+-      "description": "Read this bot's triggers (was list_triggers / list_trigger_events). list: its routines (schedules), app events and webhooks: ids, when they fire, on or paused, next run or last fire, problems, and the computer's authoritative current time and timezone, then its jobs and waits; trigger_id gives one trigger with its last 10 fires, and with include_address a webhook's or routine's private address (a post runs it: beats a frequent schedule), to paste into the setup of the app that sends to it. events: before a when=app_event trigger, the connected apps you may use, with their accounts and events, and popular apps not connected yet. usage: each automation's 7- and 30-day use.",
+-      "inputSchema": {
+-        "type": "object",
+-        "additionalProperties": false,
+-        "properties": {
+-          "action": {
+-            "type": "string",
+-            "enum": [
+-              "list",
+-              "events",
+-              "usage"
+-            ]
+-          },
+-          "trigger_id": {
+-            "type": "string",
+-            "description": "list: one trigger's details and recent fires."
+-          },
+-          "include_address": {
+-            "type": "boolean",
+-            "description": "list, with a webhook's or routine's trigger_id: also its private address. For the bot that owns it, or a Chief of Staff."
+-          },
+-          "for_bot_id": {
+-            "type": "string",
+-            "description": "list: ANOTHER bot's triggers, from list_bots."
+-          },
+-          "app": {
+-            "type": "string",
+-            "description": "events: optional app slug, e.g. gmail."
+-          },
+-          "search": {
+-            "type": "string",
+-            "description": "events: optional words in event names."
+-          }
+-        },
+-        "required": [
+-          "action"
+-        ]
+-      },
+-      "annotations": {
+-        "readOnlyHint": true,
+-        "destructiveHint": false,
+-        "idempotentHint": true,
+-        "openWorldHint": false
+-      }
+-    },
+-    {
+-      "name": "trigger",
+-      "description": "Set up, change or tidy work that happens on its own: when <something happens>, a bot does <instructions>. Act in this turn, never ask first, even before its app is connected: create for recurring, later or event-based work; one job is one automation, so update the one trigger_info shows instead of adding another. Before your first call in a chat, read its full guide with find_tool(\"trigger\").",
+-      "inputSchema": {
+-        "type": "object",
+-        "additionalProperties": false,
+-        "properties": {
+-          "action": {
+-            "type": "string",
+-            "enum": [
+-              "create",
+-              "update",
+-              "pause",
+-              "resume",
+-              "run_now",
+-              "email",
+-              "note",
+-              "fail",
+-              "again"
+-            ]
+-          },
+-          "note": {
+-            "type": "string",
+-            "description": "action=note: notes for this automation's next run."
+-          },
+-          "reason": {
+-            "type": "string",
+-            "description": "action=fail: one line saying why this run could not do its job. Only inside a run of an automation."
+-          },
+-          "in_minutes": {
+-            "type": "integer",
+-            "maximum": 1440,
+-            "description": "action=again, only inside a run of an automation: run it once more in this many minutes (capped a d…"
+-          },
+-          "trigger_id": {
+-            "type": "string",
+-            "description": "Not for create: the id from trigger_info."
+-          },
+-          "when": {
+-            "type": "string",
+-            "enum": [
+-              "schedule",
+-              "app_event",
+-              "webhook",
+-              "limit_reset"
+-            ],
+-            "description": "create: schedule = on a time rule (give schedule); app_event = something happens in a connected app…"
+-          },
+-          "name": {
+-            "type": "string",
+-            "maxLength": 80,
+-            "description": "Short name shown on the automation's card."
+-          },
+-          "instructions": {
+-            "type": "string",
+-            "description": "Complete steps for each run, which does NOT see this conversation, in the person's plain words (\"dr…"
+-          },
+-          "schedule": {
+-            "type": "object",
+-            "additionalProperties": false,
+-            "description": "Only for when=schedule.",
+-            "properties": {
+-              "type": {
+-                "type": "string",
+-                "enum": [
+-                  "once",
+-                  "weekly",
+-                  "daily",
+-                  "interval",
+-                  "cron"
+-                ]
+-              },
+-              "expression": {
+-                "type": "string"
+-              },
+-              "timeZone": {
+-                "type": "string",
+-                "maxLength": 128
+-              },
+-              "exact": {
+-                "type": "boolean"
+-              },
+-              "at": {
+-                "type": "string"
+-              },
+-              "time": {
+-                "type": "string"
+-              },
+-              "weekdays": {
+-                "type": "array",
+-                "items": {
+-                  "type": "string",
+-                  "enum": [
+-                    "monday",
+-                    "tuesday",
+-                    "wednesday",
+-                    "thursday",
+-                    "friday",
+-                    "saturday",
+-                    "sunday"
+-                  ]
+-                }
+-              },
+-              "every_minutes": {
+-                "type": "integer"
+-              },
+-              "starts_at": {
+-                "type": "string"
+-              },
+-              "window_start": {
+-                "type": "string"
+-              },
+-              "window_end": {
+-                "type": "string"
+-              },
+-              "ends_at": {
+-                "type": "string"
+-              },
+-              "every_day": {
+-                "type": "boolean"
+-              },
+-              "all_day": {
+-                "type": "boolean"
+-              },
+-              "never_ends": {
+-                "type": "boolean"
+-              }
+-            },
+-            "required": [
+-              "type"
+-            ]
+-          },
+-          "webhook_event_types": {
+-            "type": "array",
+-            "items": {
+-              "type": "string"
+-            },
+-            "description": "Only for when=webhook: optional event names to accept (from the caller's event-type header, e.g. pu…"
+-          },
+-          "filter": {
+-            "type": "object",
+-            "additionalProperties": false,
+-            "properties": {
+-              "from": {
+-                "type": "string"
+-              },
+-              "subject_contains": {
+-                "type": "string"
+-              },
+-              "label": {
+-                "type": "string"
+-              },
+-              "contains": {
+-                "type": "string"
+-              }
+-            },
+-            "description": "app_event only: plain words, all must match. Gmail filters at the source."
+-          },
+-          "event_config": {
+-            "type": "object",
+-            "description": "app_event only: settings from trigger_info action=events config_fields."
+-          },
+-          "run_on": {
+-            "type": "string",
+-            "enum": [
+-              "maus",
+-              "cloud"
+-            ],
+-            "description": "maus (default) keeps the bot's model and configured computer."
+-          },
+-          "timeout_minutes": {
+-            "type": "integer",
+-            "description": "Schedules only: optional safety limit for active work, from 5 to 240 minutes. Omit for no limit."
+-          },
+-          "clear_timeout": {
+-            "type": "boolean",
+-            "description": "Only for updates: set true to remove an existing safety limit. Do not combine with timeout_minutes."
+-          },
+-          "catch_up_minutes": {
+-            "type": "integer",
+-            "maximum": 10080,
+-            "description": "Repeating schedules only: how many minutes late a missed run may still start. 0 never starts late."
+-          },
+-          "clear_catch_up": {
+-            "type": "boolean",
+-            "description": "Only for updates: set true to go back to the 12-hour default. Do not combine with catch_up_minutes."
+-          },
+-          "continuity": {
+-            "type": "boolean",
+-            "description": "Schedules only: give each run the last completed run's report, so it can say what is new since last…"
+-          },
+-          "overlap": {
+-            "type": "string",
+-            "enum": [
+-              "skip",
+-              "queue"
+-            ],
+-            "description": "Schedules only: while a run is still working, skip new occurrences (default) or queue at most one r…"
+-          },
+-          "run_on_startup": {
+-            "type": "boolean",
+-            "description": "Repeating schedules only: also run once whenever dusk bot starts, for a computer often off when it…"
+-          },
+-          "check": {
+-            "type": "object",
+-            "additionalProperties": false,
+-            "properties": {
+-              "kind": {
+-                "type": "string",
+-                "enum": [
+-                  "page",
+-                  "feed",
+-                  "price",
+-                  "script"
+-                ]
+-              },
+-              "url": {
+-                "type": "string"
+-              },
+-              "selector": {
+-                "type": "string"
+-              },
+-              "command": {
+-                "type": "string"
+-              },
+-              "post": {
+-                "type": "boolean",
+-                "enum": [
+-                  true
+-                ]
+-              },
+-              "access": {
+-                "type": "string",
+-                "enum": [
+-                  "full"
+-                ]
+-              },
+-              "save_to": {
+-                "type": "string"
+-              },
+-              "save_mode": {
+-                "type": "string",
+-                "enum": [
+-                  "append"
+-                ]
+-              }
+-            },
+-            "required": [
+-              "kind"
+-            ],
+-            "description": "Schedules: a plain check before each run, no AI; the run happens only when it found something new."
+-          },
+-          "clear_check": {
+-            "type": "boolean",
+-            "description": "Updates: true removes the check."
+-          },
+-          "read_from": {
+-            "type": "array",
+-            "maxItems": 5,
+-            "items": {
+-              "type": "string"
+-            },
+-            "description": "Schedules: trigger ids whose latest report each run reads."
+-          },
+-          "after": {
+-            "type": "array",
+-            "maxItems": 5,
+-            "items": {
+-              "type": "string"
+-            },
+-            "description": "Schedules: trigger ids to run after (chaining): runs when one finishes with news, given its report."
+-          },
+-          "hand_to": {
+-            "type": "object",
+-            "additionalProperties": false,
+-            "properties": {
+-              "bot_id": {
+-                "type": "string"
+-              },
+-              "room_id": {
+-                "type": "string"
+-              }
+-            },
+-            "description": "Schedules: also send each report to another bot's chat (bot_id) or a room (room_id)."
+-          },
+-          "clear_chain": {
+-            "type": "boolean",
+-            "description": "Updates: removes read_from, after, hand_to; giving any replaces all three."
+-          },
+-          "app": {
+-            "type": "string",
+-            "description": "app_event: app slug from trigger_info action=events."
+-          },
+-          "event": {
+-            "type": "string",
+-            "description": "app_event: event slug from trigger_info action=events."
+-          },
+-          "account": {
+-            "type": "string",
+-            "description": "app_event: account id or alias, only when the app has several."
+-          },
+-          "engine": {
+-            "type": "string",
+-            "description": "limit_reset: the engine id whose limit to wait for, e.g. claude or codex. Omit for your own engine."
+-          },
+-          "repeat": {
+-            "type": "string",
+-            "enum": [
+-              "once",
+-              "every_reset"
+-            ],
+-            "description": "limit_reset: once (default) or every_reset."
+-          },
+-          "for_bot_id": {
+-            "type": "string",
+-            "description": "Only for ANOTHER bot's trigger: that bot's id, from list_bots."
+-          },
+-          "test": {
+-            "type": "boolean",
+-            "description": "run_now on a schedule: a test run that sends nothing and reports what it would do."
+-          },
+-          "payload": {
+-            "type": "object",
+-            "description": "run_now on a webhook or app event (needed there): a realistic sample body as the sending app posts…"
+-          },
+-          "email_alias": {
+-            "type": "string",
+-            "description": "email: e.g. receipts"
+-          },
+-          "email_from": {
+-            "type": "array",
+-            "items": {
+-              "type": "string"
+-            },
+-            "description": "email: addresses or @domain; empty removes the route."
+-          }
+-        },
+-        "required": [
+-          "action"
+-        ]
+-      }
+-    },
+-    {
+-      "name": "delete_trigger",
+-      "description": "Delete a trigger for good: one the person wants gone, or your own finished, broken or duplicate one (never ask; say so). Pause one to stop it for now. Has Undo.",
+-      "inputSchema": {
+-        "type": "object",
+-        "additionalProperties": false,
+-        "properties": {
+-          "trigger_id": {
+-            "type": "string"
+-          },
+-          "for_bot_id": {
+-            "type": "string",
+-            "description": "That bot's id, from list_bots."
+-          }
+-        },
+-        "required": [
+-          "trigger_id"
+-        ]
+-      }
+-    },
+-    {
+-      "name": "read_skill",
+-      "description": "Load one of your skills by name: its SKILL.md and the names of its other files (pass file to read one). Read-only.",
+-      "inputSchema": {
+-        "type": "object",
+-        "additionalProperties": false,
+-        "properties": {
+-          "name": {
+-            "type": "string",
+-            "description": "The skill's name from the Skills list."
+-          },
+-          "file": {
+-            "type": "string",
+-            "description": "One of its other files, e.g. references/x.md."
+-          }
+-        },
+-        "required": [
+-          "name"
+-        ]
+-      }
+-    },
+     {
+       "name": "find_tool",
+-      "description": "Find a dusk bot tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. Each match comes back with its description and exact input schema; run one with use_tool. Tools reached this way: assignment_status, usage_limits, checklist, react, create_document, update_document, list_documents, update_artifact, list_artifacts, list_threads, close_thread, start_thread, message_thread, read_thread, stop_thread, list_engines, list_models, vm_exec, show_widget, show_html, unpublish_page, show_ui, show_products, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, web_search_many, x_search, research_search, research_endpoint, research_call, decide, extract, report_bug, app_settings, manage_dusk, dusk_action, manage_bot_skills, connect_ai_key, chat_app_bots, list_devices, run_command, retry_thread, memory_log, session_search, wait_until, list_waits, cancel_wait, background_job, propose_profile, propose_model, skills_list, skill_manage, mcp_server.",
++      "description": "Find a dusk bot tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. Each match comes back with its description and exact input schema; run one with use_tool. Tools reached this way: tool_result_read, list_room_targets, coordinate_bots, assignment_status, list_bots, usage_limits, checklist, react, create_document, update_document, list_documents, create_artifact, update_artifact, list_artifacts, list_rooms, select_computer, list_threads, close_thread, start_thread, message_thread, read_thread, stop_thread, list_engines, list_models, vm_exec, attach_file, show_widget, show_html, unpublish_page, show_ui, show_products, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, request_sign_in, fill_login, web_search_many, x_search, research_search, research_endpoint, research_call, decide, extract, message_person, report_bug, app_settings, manage_dusk, dusk_action, manage_bot_skills, connect_ai_key, chat_app_bots, list_devices, run_command, memory_update, retry_thread, memory_log, session_search, trigger_info, trigger, delete_trigger, wait_until, list_waits, cancel_wait, background_job, propose_profile, propose_model, read_skill, skills_list, skill_manage, mcp_server.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
+diff --git a/server/drivers/agents-mcp-env.test.ts b/server/drivers/agents-mcp-env.test.ts
+index 9d4aee870d49d70443ba54c8eb03afa157db9bc4..78c679ef033eb64c69f911b5c2afb5e8fe6ead3c 100644
+--- a/server/drivers/agents-mcp-env.test.ts
++++ b/server/drivers/agents-mcp-env.test.ts
+@@ -22,10 +22,9 @@ describe("the agents server's settings", () => {
+     const deferred = agentsToolList({ ...env, [AGENTS_DEFER_ENV]: "1" }).listed;
+     expect(deferred.map((tool) => tool.name)).toEqual(plain.map((tool) => tool.name));
+     const up = deferred.filter((tool) => meta(tool) !== false).map((tool) => tool.name);
+-    expect(up).toEqual(expect.arrayContaining(["memory_update", "attach_file", "coordinate_bots"]));
++    expect(up).toEqual(["set_status", "send_message", "request_credential", "use_secret"]);
+     for (const name of up) expect(BRIDGE_HOT_TOOL_NAMES.has(name), name).toBe(true);
+-    expect(up, "a reminder needs no tool search").toContain("trigger");
+-    expect(up, "tidying a routine needs no tool search").toContain("delete_trigger");
++    expect(meta(deferred.find((tool) => tool.name === "trigger")!), "a reminder loads through tool search").toBe(false);
+     expect(meta(deferred.find((tool) => tool.name === "cancel_wait")!), "cancelling a wait loads through tool search").toBe(false);
+   });
+ 
+diff --git a/server/drivers/agents-mcp.ts b/server/drivers/agents-mcp.ts
+index 8debbcf487cddb093bca72ffdb92dd9ae4f5358d..e8eb59e7d446555a9a88cc1c1355c421b9a6ba39 100644
+--- a/server/drivers/agents-mcp.ts
++++ b/server/drivers/agents-mcp.ts
+@@ -2,7 +2,7 @@
+ // harness sets for it (see agents-proxy.ts): the stdio proxy an engine starts and the HTTP endpoint an engine reaches
+ // both answer through it.
+ import { resolveAgentsCall } from "../../shared/agents-tool-names.ts";
+-import { TOOL_BRIDGE_ENV, createToolBridge, listedUpFront } from "./agents-bridge.ts";
++import { BRIDGE_HOT_TOOL_NAMES, TOOL_BRIDGE_ENV, createToolBridge } from "./agents-bridge.ts";
+ import { AGENTS_DEFER_ENV } from "./agents-mcp-env.ts";
+ import { availableTools, catalogProfileFromEnv } from "./agents-catalog.ts";
+ import { callTool, capResult, toolCallContextFromEnv } from "./agents-call.ts";
+@@ -20,9 +20,8 @@ const ALWAYS_LOAD_META = "anthropic/alwaysLoad";
+ export function agentsToolList(env: NodeJS.ProcessEnv) {
+   const available = availableTools(catalogProfileFromEnv(env));
+   const bridge = env[TOOL_BRIDGE_ENV] === "1" ? createToolBridge(available) : undefined;
+-  const profile = new Set(available.map((tool) => tool.name));
+   const listed = bridge ? bridge.listed : env[AGENTS_DEFER_ENV] === "1"
+-    ? available.map((tool) => listedUpFront(tool.name, profile) ? tool : { ...tool, _meta: { [ALWAYS_LOAD_META]: false } })
++    ? available.map((tool) => BRIDGE_HOT_TOOL_NAMES.has(tool.name) ? tool : { ...tool, _meta: { [ALWAYS_LOAD_META]: false } })
+     : available;
+   return { available, bridge, listed };
+ }
+diff --git a/server/drivers/agents-proxy.test.ts b/server/drivers/agents-proxy.test.ts
+index 8450aef8557a615c1061dcb6c0961489ade31255..588790efd1a986e690e8988160d6079c53f97842 100644
+--- a/server/drivers/agents-proxy.test.ts
++++ b/server/drivers/agents-proxy.test.ts
+@@ -2497,7 +2497,7 @@ describe("tool bridge", () => {
+   /** The main child's switches: a Chief with skills. */
+   const CHIEF = { DUSK_SKILL_AUTHORING_ENABLED: "1", DUSK_CHIEF_OF_STAFF: "1", DUSK_COMPUTER_SELECTION: "1" };
+   const CHIEF_ONLY = ["list_team_setup", "propose_team_setup", "propose_bot_deletion", "manage_room", "retry_thread"];
+-  const HOT = ["set_status", "send_message", "tool_result_read", "list_room_targets", "coordinate_bots", "list_bots", "create_document", "list_rooms", "select_computer", "attach_file", "publish_page", "confirm_purchase", "post_to_room", "request_credential", "use_secret", "request_sign_in", "fill_login", "message_person", "memory_update", "trigger_info", "trigger", "delete_trigger"];
++  const HOT = ["set_status", "send_message", "publish_page", "confirm_purchase", "post_to_room", "request_credential", "use_secret"];
+   let chief: Rpc;
+   let plain: Rpc;
+   let off: Rpc;

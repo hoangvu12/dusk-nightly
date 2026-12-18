@@ -1,0 +1,235 @@
+From 3d92de65f9e8269cd6cf1d45242c50863b13a13e Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 09:56:01 +0000
+Subject: [PATCH] A coordinate_bots answer to a bot on another Device answers
+ the question its work there waits on: the NEEDS INPUT that bot ends on comes
+ back as its assignment's question, and the answer goes back into the same
+ thread on its Owner, closing that question's card, as for a teammate on the
+ same Device
+
+---
+ server/host/ask-cards.ts               |  6 ++++--
+ server/host/question-routing.ts        |  8 ++++---
+ server/index.ts                        |  4 ++++
+ server/teammates-elsewhere.e2e.test.ts | 29 +++++++++++++++++++++++---
+ server/teammates/teammates.ts          | 22 ++++++++++++-------
+ 5 files changed, 53 insertions(+), 16 deletions(-)
+
+diff --git a/server/host/ask-cards.ts b/server/host/ask-cards.ts
+index bb88de15f846600f2c4ca3456c6aa2f4f7a7d2de..62c809a2619dadd91cf3929764aa2ce5ba2e27a0 100644
+--- a/server/host/ask-cards.ts
++++ b/server/host/ask-cards.ts
+@@ -59,6 +59,9 @@ export function answerableInWords(card: OptionCardData | undefined): card is Opt
+   return !questions || (questions.length === 1 && !questions[0]!.multiSelect && questions[0]!.custom !== false);
+ }
+ 
++export const openQuestion = (rows: readonly Message[]): Message | undefined => rows.findLast((message) =>
++  message.card?.requestId?.startsWith(OPEN_QUESTION) === true && answerableInWords(message.card));
++
+ const carriesAttachments = (text: string): boolean => {
+   const { images, files } = splitTranscriptAttachments(text);
+   return images.length > 0 || files.length > 0;
+@@ -196,8 +199,7 @@ export function createAskCards(deps: AskCardsDeps) {
+     store.patchMessage(node.threadId, card.id, { card: { ...card.card, answeredBy: { kind: "bot", name: answerer }, answeredText: node.answer?.trim() ?? "" } });
+   }
+ 
+-  const openQuestionIn = (threadId: string): Message | undefined => store.messagesFor(threadId).findLast((message) =>
+-    message.card?.requestId?.startsWith(OPEN_QUESTION) === true && answerableInWords(message.card));
++  const openQuestionIn = (threadId: string): Message | undefined => openQuestion(store.messagesFor(threadId));
+ 
+   /** The person's own words answered the teammate parked in this conversation: its card says what they answered. */
+   function answeredInWords(threadId: string, text: string): void {
+diff --git a/server/host/question-routing.ts b/server/host/question-routing.ts
+index a7cf48456c0c150d05cf9d0aa2c0cfe17a03ab44..6c6d47de5dac5efb24a5d56c8ddbf9428180aa24 100644
+--- a/server/host/question-routing.ts
++++ b/server/host/question-routing.ts
+@@ -44,6 +44,8 @@ export interface QuestionRoutingDeps {
+   request(threadId: string): string | undefined;
+ }
+ 
++type Teammate = Pick<BotRecord, "id" | "name" | "color">;
++
+ const ENDED: ReadonlySet<HandoffView["status"]> = new Set(["completed", "failed", "cancelled"]);
+ 
+ /** A question a bot waits on: parked work (its own question, or only sign-ins), or a turn waiting on its question card. */
+@@ -86,7 +88,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
+     return Boolean(node.cards?.length) && node.cards!.every((id) => rows.some((row) => row.id === id && row.signIn));
+   };
+ 
+-  function waitingOn(target: BotRecord): Waiting[] {
++  function waitingOn(target: Teammate): Waiting[] {
+     const parked = deps.parkedFor(target.id).filter((node) => node.parentId && !node.groupId && (!node.cards?.length || signInsOnly(node)))
+       .map((node) => ({ threadId: node.threadId, question: withDefault(node.question ?? "").question, node }));
+     const live = store.tasks(target.id).flatMap((task) => {
+@@ -110,7 +112,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
+    * a question (not on a sign-in only the person can do). Otherwise, to the thread where such work is running, it is
+    * handed to that running turn. Work handed out in this very turn (`sentThisTurn`) stays apart: a second assignment is its
+    * own. Undefined when it goes into no work; a failed receipt when `answers` names work that no longer asks. */
+-  async function relay(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: BotRecord; message: string; answers?: string;
++  async function relay(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: Teammate; message: string; answers?: string;
+     threadId?: string; sentThisTurn?: ReadonlySet<string> }): Promise<PeerDeliveryReceipt | undefined> {
+     const { sender, target, message } = input;
+     const waiting = waitingOn(target).filter((one) => deps.mayReach(input.senderThreadId, one.threadId));
+@@ -154,7 +156,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
+ 
+   /** The sender's message, to the turn running the work it handed on: the turn reads it at its next step, and that work's one
+    * result still returns once. Undefined when no such turn runs or its engine cannot take it now. */
+-  async function handOn(input: { sender: BotRecord; senderThreadId: string; target: BotRecord; message: string }, running: HandoffView | undefined): Promise<PeerDeliveryReceipt | undefined> {
++  async function handOn(input: { sender: BotRecord; senderThreadId: string; target: Teammate; message: string }, running: HandoffView | undefined): Promise<PeerDeliveryReceipt | undefined> {
+     const { sender, target, message } = input;
+     if (!running || !(await deps.steer(running.threadId, composeAddition(running.id, sender.name, message, running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf)))) return undefined;
+     store.appendMessage(running.threadId, { role: "user", kind: "text", text: escapeNotes(message), peerAsk: { botId: sender.id, name: sender.name }, aside: true, steered: true });
+diff --git a/server/index.ts b/server/index.ts
+index f98ef40decc3415585c053f10810f746993ed43c..f3c518f8f868662d74e8bd8275a0ec0373038978 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -15181,6 +15181,10 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+             requireActiveInternalCapability();
+             const away = teammateAway(target.botId);
+             if (away) {
++              const relayed = EXTERNAL || (!call.answers && (fresh || mode === "consult")) ? undefined : await questionRouting.relay({ sender: internalSender, senderThreadId: address.threadId,
++                senderNode: coordinator.node(internalCapability.roomHandoffId ?? generation), target: away, message: call.message, ...(call.answers ? { answers: call.answers } : {}),
++                ...(call.thread !== "standing" ? { threadId: call.thread } : {}), ...(internalCapability.delegatedThisTurn ? { sentThisTurn: internalCapability.delegatedThisTurn } : {}) });
++              if (relayed) { if (relayed.outcome === "failed") refused.push(relayed.detail); receipts.push(relayed); continue; }
+               const opened = await teammates.open(away, internalSender, address.threadId, call.thread, call.title, mode === "notify");
+               requireActiveInternalCapability();
+               const { node, duplicate } = coordinator.enqueue(address, generation, internalCapability.roomHandoffId, { botId: away.id, threadId: opened.threadId }, call.message, {
+diff --git a/server/teammates-elsewhere.e2e.test.ts b/server/teammates-elsewhere.e2e.test.ts
+index 853d62637561a2bc87ab923c4a5085663cdc94d2..6e8acd238d4fc8de89b4c4c933355ad4d81402de 100644
+--- a/server/teammates-elsewhere.e2e.test.ts
++++ b/server/teammates-elsewhere.e2e.test.ts
+@@ -11,7 +11,7 @@ const SOUL = "Always sign off as the archivist 5d1e.";
+ 
+ type Turn = { botId: string; threadId: string; planKey?: string; system: string; prompt: unknown; evidence: Array<{ step?: unknown; response?: { result?: { content: Array<{ text: string }>; isError?: boolean } } }> };
+ type Bot = { id: string; threadId: string; name: string; deviceOffline?: boolean };
+-type Entry = { key: string; match: string[]; repeat?: boolean; steps?: unknown[]; reply?: string };
++type Entry = { key: string; match: string[]; repeat?: boolean; steps?: unknown[]; reply?: string; gateFile?: string };
+ 
+ let linked: LinkedServers;
+ let serverA: LinkedServer;
+@@ -45,10 +45,10 @@ const turns = (server: LinkedServer): Turn[] => existsSync(`${server.planPath}.e
+ const turn = (server: LinkedServer, key: string) => turns(server).find((one) => one.planKey === key);
+ const replies = (one: Turn) => one.evidence.flatMap((entry) => entry.step && entry.response?.result ? [{ text: entry.response.result.content.map((part) => part.text).join("\n"), error: entry.response.result.isError === true }] : []);
+ 
+-async function say(server: LinkedServer, bot: Bot, text: string, key: string): Promise<Turn> {
++async function say(server: LinkedServer, bot: Bot, text: string, key: string, untilIdle = true): Promise<Turn> {
+   expect((await api(server, "POST", `/api/bots/${bot.id}/messages`, { text })).status).toBeLessThan(300);
+   await vi.waitFor(() => { if (!turn(server, key)) throw new Error(`${bot.name} has not taken the ${key} turn`); }, POLL);
+-  await runControlDusk(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "60", "--url", server.url]);
++  if (untilIdle) await runControlDusk(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "60", "--url", server.url]);
+   return turn(server, key)!;
+ }
+ 
+@@ -116,6 +116,29 @@ describe("teammates on another Device", () => {
+     expect(ownTurnText(turn(serverA, "back-again")!.prompt)).toContain("The margins are wide 1c8d.");
+   }, 240_000);
+ 
++  it("answers the question its work there waits on, and that work carries on with the answer in its thread", async () => {
++    const gate = `${serverB.planPath}.asked`;
++    script(serverB, archivist,
++      { key: "ask", match: ["Find the ledger 3a9d."], gateFile: gate, reply: "NEEDS INPUT: Which ledger year 7f2c?" },
++      { key: "answered", match: ["The 2025 ledger 0d3b."], reply: "The 2025 ledger has 40 lines 6c6c." });
++    script(serverA, planner,
++      { key: "ask-hand", match: ["Find the ledger over 5f1a"], steps: [{ arguments: { bot_ids: [archivist.id], message: "Find the ledger 3a9d.", thread: "new", title: "Ledger find" } }], reply: "Handed over." },
++      { key: "answer-back", match: ["The 2025 ledger has 40 lines 6c6c."], reply: "Archivist found 40 lines." });
++    const handed = JSON.parse(replies(await say(serverA, planner, "Find the ledger over 5f1a", "ask-hand", false))[0]!.text) as { receipts: Array<{ requestId: string; threadId: string }> };
++    const { requestId, threadId } = handed.receipts[0]!;
++    script(serverA, planner, { key: "answer", match: ["Which ledger year 7f2c?"], steps: [{ arguments: { bot_ids: [archivist.id], message: "The 2025 ledger 0d3b.", answers: requestId } }], reply: "Answered." });
++    writeFileSync(gate, "");
++
++    await vi.waitFor(() => { if (!turn(serverA, "answer")) throw new Error("the Planner was not asked the Archivist's question"); }, POLL);
++    expect(JSON.parse(replies(turn(serverA, "answer")!)[0]!.text).receipts[0]).toMatchObject({ outcome: "injected", requestId, detail: expect.stringContaining('answered its question "Which ledger year 7f2c?"') });
++    await vi.waitFor(() => { if (!turn(serverB, "answered")) throw new Error("the answer did not reach the Archivist's work"); }, POLL);
++    expect(turn(serverB, "ask")).toMatchObject({ botId: archivist.id, threadId });
++    expect(turn(serverB, "answered")).toMatchObject({ botId: archivist.id, threadId });
++    const cards = ((await api(serverB, "GET", `/api/threads/${threadId}/messages?limit=200`)).messages as Array<{ card?: { subtitle?: string; answeredText?: string } }>).flatMap((one) => one.card ? [one.card] : []);
++    expect(cards).toContainEqual(expect.objectContaining({ subtitle: "Which ledger year 7f2c?", answeredText: "The 2025 ledger 0d3b." }));
++    await vi.waitFor(() => { if (!turn(serverA, "answer-back")) throw new Error("the Planner was not resumed with the answered work's result"); }, POLL);
++  }, 180_000);
++
+   it("keeps a bot set to talk only to certain bots to those, on any Device", async () => {
+     script(serverA, narrow,
+       { key: "narrow-list", match: ["Check the team 7c1b"], steps: [{ tool: "list_bots", arguments: {} }], reply: "Listed." },
+diff --git a/server/teammates/teammates.ts b/server/teammates/teammates.ts
+index 077b6c3c33dddbc8a55a6a198a0b56235f772e30..a93b7ad21f825881baf16e3672022feafc64a8aa 100644
+--- a/server/teammates/teammates.ts
++++ b/server/teammates/teammates.ts
+@@ -9,6 +9,7 @@ import type { Used } from "../coordinator.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
+ import type { ListedRow } from "../home-index/rows.ts";
++import { openQuestion } from "../host/ask-cards.ts";
+ import { workThreadFor } from "../host/work-thread.ts";
+ import { reachRefusal, type RosterMember } from "../peer-roster.ts";
+ import { workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
+@@ -27,7 +28,7 @@ export const teammateOpen = linkRoute("teammate-open",
+   z.object({ botId: z.string().min(1), from: asker, thread: z.string().min(1), title: z.string().optional(), notice: z.boolean() }),
+   z.object({ threadId: z.string(), title: z.string(), level: z.enum(APPROVAL_MODES) }));
+ export const teammateRun = linkRoute("teammate-run",
+-  z.object({ nodeId: z.string().min(1), botId: z.string().min(1), threadId: z.string().min(1), from: asker, text: z.string().min(1), origin: workOriginSchema, carried }),
++  z.object({ nodeId: z.string().min(1), botId: z.string().min(1), threadId: z.string().min(1), from: asker, text: z.string().min(1), answer: z.string().optional(), origin: workOriginSchema, carried }),
+   z.object({}));
+ export const teammateState = linkRoute("teammate-state",
+   z.object({ nodeId: z.string().min(1) }),
+@@ -44,7 +45,7 @@ export interface Teammate extends RosterMember {
+   owner: string;
+   device: string;
+   online: boolean;
+-  color: string;
++  color: BotRecord["color"];
+   model?: string;
+ }
+ 
+@@ -54,7 +55,7 @@ export interface TeammatesDeps {
+   dataDir: string;
+   link: DeviceLink;
+   rows(): ListedRow[];
+-  store: Pick<Store, "ownBot" | "taskByThread" | "createTask" | "workThread" | "activePath">;
++  store: Pick<Store, "ownBot" | "taskByThread" | "createTask" | "workThread" | "activePath" | "messagesFor" | "patchMessage">;
+   start(botId: string, threadId: string, text: string, origin: WorkOrigin, asker: { botId: string; name: string }): Promise<Opened>;
+   unsettled(botId: string, threadId: string): boolean;
+   stop(botId: string, threadId: string): Promise<void>;
+@@ -80,7 +81,7 @@ export function createTeammates(deps: TeammatesDeps) {
+     return deps.rows().filter((row) => !store.ownBot(row.id)).map((row) => ({
+       id: row.id, owner: row.owner, name: text(row.name) ?? row.id, title: text(row.title), hidden: row.hidden === true, section: text(row.section),
+       visibility: row.visibility, defaultBot: row.defaultBot as DefaultBotFields["defaultBot"], busy: row.busy === true, activity: text(row.activity) as BotActivity | undefined,
+-      color: text(row.color) ?? "blue", model: text((row.modelSelection as { model?: unknown } | undefined)?.model),
++      color: (text(row.color) ?? "blue") as BotRecord["color"], model: text((row.modelSelection as { model?: unknown } | undefined)?.model),
+       device: deviceOf(row.owner)?.name ?? row.owner, online: deviceOf(row.owner)?.online === true,
+     }));
+   }
+@@ -103,9 +104,9 @@ export function createTeammates(deps: TeammatesDeps) {
+     }
+   }
+ 
+-  async function run(to: Teammate, node: { id: string; threadId: string }, from: BotRecord, fromThreadId: string, brief: string, origin: WorkOrigin, carry: Used, signal: AbortSignal): Promise<{ ok: boolean; text: string }> {
++  async function run(to: Teammate, node: { id: string; threadId: string; answer?: string }, from: BotRecord, fromThreadId: string, brief: string, origin: WorkOrigin, carry: Used, signal: AbortSignal): Promise<{ ok: boolean; text: string }> {
+     try {
+-      await link.call(to.owner, teammateRun, { nodeId: node.id, botId: to.id, threadId: node.threadId, from: askerOf(from, fromThreadId), text: brief, origin, carried: carry });
++      await link.call(to.owner, teammateRun, { nodeId: node.id, botId: to.id, threadId: node.threadId, from: askerOf(from, fromThreadId), text: brief, ...(node.answer !== undefined ? { answer: node.answer } : {}), origin, carried: carry });
+     } catch (error) {
+       return { ok: false, text: failure(to, error).message };
+     }
+@@ -160,6 +161,8 @@ export function createTeammates(deps: TeammatesDeps) {
+     if (known && !known.done) return {};
+     const record: Run = { nodeId: input.nodeId, caller: caller.id, botId: target.id, threadId: input.threadId, since: store.activePath(input.threadId).at(-1)?.id, carried: input.carried, at: Date.now() };
+     runs.set(record.nodeId, record);
++    const asked = input.answer === undefined ? undefined : openQuestion(store.messagesFor(input.threadId));
++    if (asked?.card) store.patchMessage(input.threadId, asked.id, { card: { ...asked.card, answered: "answer", answeredText: input.answer, answeredBy: { kind: "bot", name: input.from.name } } });
+     const started = await deps.start(target.id, input.threadId, input.text, input.origin, { botId: input.from.botId, name: input.from.name });
+     if (started.state === "failed") record.done = { ok: false, result: started.error };
+     save();
+@@ -177,8 +180,11 @@ export function createTeammates(deps: TeammatesDeps) {
+     if (!record.done) {
+       if (deps.unsettled(record.botId, record.threadId)) return { state: "running" as const };
+       const path = store.activePath(record.threadId);
+-      const ended = lastOutcome(record.since ? path.slice(path.findIndex((message) => message.id === record.since) + 1) : path);
+-      record.done = ended ? { ok: ended.ok, result: ended.result } : { ok: false, result: "The thread ended without a reply." };
++      const after = record.since ? path.slice(path.findIndex((message) => message.id === record.since) + 1) : path;
++      const asked = openQuestion(after)?.card;
++      const ended = lastOutcome(after);
++      record.done = asked ? { ok: true, result: `NEEDS INPUT: ${asked.subtitle || asked.title}` }
++        : ended ? { ok: ended.ok, result: ended.result } : { ok: false, result: "The thread ended without a reply." };
+       record.at = Date.now();
+       save();
+     }

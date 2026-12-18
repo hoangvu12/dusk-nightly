@@ -1,0 +1,936 @@
+From a0216d84decb99eae16c65e0518644af7b6414b8 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 20:58:39 +0000
+Subject: [PATCH] A helper's question wakes its asker with a pointer, and
+ nothing guesses the answer
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+At Full access a helper that ends on NEEDS INPUT wakes its asker with t3's wording: blocked on a question, read it with assignment_status, answer it with coordinate_bots answers when the task or the person's instructions settle it, otherwise ask the person, then answer it; never guess. The 'Default: goes ahead' fallback is gone: an unanswered question keeps the helper waiting, and one no asker turn would take (a one-way notice, a poll root) goes to the person. Helpers are no longer told to name a Default.
+
+A plain coordinate_bots message to a helper blocked on a question is refused ('nothing was sent… Never guess an answer'); only answers settles it. assignment_status shows a question that is the asker's to answer and how to answer it. Receipt details hold 500 characters so that refusal is not cut. Questions only the person can answer, and approval cards, reach them as before. Stored rows from an earlier build (a decide default, a default answerer) still read.
+---
+ server/coordinator.ts                |  2 +-
+ server/drivers/agents-call.test.ts   | 20 ++++++++
+ server/drivers/agents-call.ts        |  7 ++-
+ server/drivers/agents-catalog.ts     |  2 +-
+ server/host/ask-cards.test.ts        | 12 ++---
+ server/host/ask-cards.ts             |  2 -
+ server/host/question-routing.test.ts | 34 +++++++-------
+ server/host/question-routing.ts      | 14 +++---
+ server/host/turn-order.test.ts       |  3 +-
+ server/index.ts                      |  4 +-
+ server/peer-delivery.test.ts         |  5 +-
+ server/peer-delivery.ts              |  2 +-
+ server/question-routing.e2e.test.ts  | 70 +++++++++++-----------------
+ server/runtime-coordinator.test.ts   | 28 +++++------
+ server/runtime-coordinator.ts        |  8 ++--
+ server/runtime/envelope.test.ts      | 19 +++-----
+ server/runtime/envelope.ts           | 23 +++------
+ server/runtime/runtime.test.ts       | 41 ++++++++--------
+ server/runtime/runtime.ts            | 23 +--------
+ server/runtime/store.test.ts         | 16 ++++---
+ server/runtime/store.ts              |  5 +-
+ server/runtime/types.ts              | 10 ++--
+ server/today.test.ts                 |  2 +-
+ 23 files changed, 159 insertions(+), 193 deletions(-)
+
+diff --git a/server/coordinator.ts b/server/coordinator.ts
+index 967859c9c320efebeb52756e78dc262e06cc1164..d97b80de6349f449829b59bb1e02929bd1f0fb07 100644
+--- a/server/coordinator.ts
++++ b/server/coordinator.ts
+@@ -59,7 +59,7 @@ export interface HandoffView {
+   outcomeDetail?: string;
+   question?: string;
+   /** Parked at Full access on a question its requester answers, not the person (`Assignment.decide`). */
+-  decide?: { default?: string };
++  decide?: true;
+   /** The answer its next turn carries, and who gave it when the person did not. */
+   answer?: string;
+   answeredBy?: Answerer;
+diff --git a/server/drivers/agents-call.test.ts b/server/drivers/agents-call.test.ts
+index 1d714dd2fb71b0017c5a2b280ff56d28473e0a4a..b7eadcafa04241ddb45146598884566c619f85a0 100644
+--- a/server/drivers/agents-call.test.ts
++++ b/server/drivers/agents-call.test.ts
+@@ -447,3 +447,23 @@ describe("request_sign_in after the person already answered", () => {
+     expect(signInBefore({ messageId: "m1", site: "example.com" }, "example.com")).toBeNull();
+   });
+ });
++
++describe("assignment_status", () => {
++  const status = (assignment: Record<string, unknown>) => callTool("assignment_status", { id: "as_7f3k" }, context({
++    client: { api: async () => ({}), apiResponse: async () => ({ ok: true, status: 200, body: { assignment } }) },
++  }));
++
++  it("shows a helper's open question the asker answers, and how: answer it from the task or the user's instructions, otherwise ask the user", async () => {
++    const result = await status({ botName: "Scout", status: "needs_input", question: "CSV or Excel?", asksYou: true, result: "" });
++    expect(result.text.split("\n").slice(0, 2)).toEqual([
++      "Assignment as_7f3k → @Scout: waiting on your answer to its question",
++      'It is blocked on a question for you: "CSV or Excel?". Answer it with coordinate_bots answers "as_7f3k" when the answer follows from the task or the user\'s instructions; otherwise ask the user, then answer it. Never guess an answer.',
++    ]);
++  });
++
++  it("shows a question that waits on the person as theirs", async () => {
++    const result = await status({ botName: "Scout", status: "needs_input", question: "Which of your accounts?", result: "" });
++    expect(result.text).toContain("as_7f3k → @Scout: waiting on the person");
++    expect(result.text).toContain('It is parked on a question for the person: "Which of your accounts?".');
++  });
++});
+diff --git a/server/drivers/agents-call.ts b/server/drivers/agents-call.ts
+index 1691114cfc47e67e7590060dc6024672693bab4f..2866ef18a4d79e133fbe7cc9071bcd0667b19fc9 100644
+--- a/server/drivers/agents-call.ts
++++ b/server/drivers/agents-call.ts
+@@ -105,7 +105,8 @@ function assignmentLine(a: Json): string {
+   const outcome = typeof a.outcome === "string" && a.outcome && a.outcome !== "done" && a.outcome !== status ? ` (${a.outcome})` : "";
+   const detail = typeof a.outcomeDetail === "string" && a.outcomeDetail.trim() ? `: ${a.outcomeDetail.trim()}`
+     : typeof a.waiting === "string" && a.waiting ? `: ${a.waiting}` : "";
+-  return `${id} → ${who}: ${STATUS_WORDS[status] ?? status}${outcome}${detail}`;
++  const words = status === "needs_input" && a.asksYou === true ? "waiting on your answer to its question" : STATUS_WORDS[status] ?? status;
++  return `${id} → ${who}: ${words}${outcome}${detail}`;
+ }
+ 
+ function workState(status: unknown): string {
+@@ -120,7 +121,9 @@ function renderAssignmentStatus(r: Json, id: string): string {
+   const pending = a.status === "needs_input";
+   const lines = [`Assignment ${assignmentLine(a)}`, `workState: ${state}. hasPendingQuestion: ${pending ? "yes" : "no"}.`];
+   const question = typeof a.question === "string" ? a.question.trim() : "";
+-  if (question && (pending || a.outcome === "needs_input")) {
++  if (question && pending && a.asksYou === true) {
++    lines.push(`It is blocked on a question for you: ${JSON.stringify(question)}. Answer it with coordinate_bots answers "${id}" when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it. Never guess an answer.`);
++  } else if (question && (pending || a.outcome === "needs_input")) {
+     lines.push(`It is parked on a question for the person: ${JSON.stringify(question)}. Nothing moves until the person answers it in that thread; tell them and do not keep checking.`);
+   }
+   const report = typeof r.report === "string" ? r.report.trim() : "";
+diff --git a/server/drivers/agents-catalog.ts b/server/drivers/agents-catalog.ts
+index ba3035b66aac656032dc38d87e573648d5edd35a..5de1b7c96108195f051163d5a872559ba89a26bc 100644
+--- a/server/drivers/agents-catalog.ts
++++ b/server/drivers/agents-catalog.ts
+@@ -253,7 +253,7 @@ const TOOL_DEFINITIONS = [
+   },
+   {
+     name: "coordinate_bots",
+-    description: "The one way to hand work on: ask existing dusk bot teammates a question or assign them concrete work. In a room it defaults to this room; use group_id from list_room_targets for a specific room. Outside a room, what you send a teammate from this conversation goes to one standing work thread with them; thread \"new\" opens a fresh one, a thread id picks one you opened. Where work you gave is still open, it goes into that work: it answers the question that work waits on, or reaches the turn running it. Give 1-4 bot_ids, teammate ids as list_bots or your roster prints them; a unique teammate name also resolves: they see only what you send them (give context) and use their own model, tools and permissions. Each one's end wakes you; read it with assignment_status, and until then never say what they found. Don't wait on it or poll it (assignment_status, sleep, watchers). consult true asks a question the teammate answers from what it knows, acting on nothing; reply \"none\" is a one-way notice nothing comes back from. Include exact file paths, constraints and what must be verified (done_when). Once read, resolve tradeoffs, verify the requested outcome and request concrete corrections with rework true if necessary before giving one final answer. Never give work that needs running to a teammate list_bots shows cannot run code. Every new review or re-check is a new request, never a message to the finished one. Never repeat a refused call unchanged.",
++    description: "The one way to hand work on: ask existing dusk bot teammates a question or assign them concrete work. In a room it defaults to this room; use group_id from list_room_targets for a specific room. Outside a room, what you send a teammate from this conversation goes to one standing work thread with them; thread \"new\" opens a fresh one, a thread id picks one you opened. Where work you gave is still open, it reaches the turn running it; a question that work waits on takes answers. Give 1-4 bot_ids, teammate ids as list_bots or your roster prints them; a unique teammate name also resolves: they see only what you send them (give context) and use their own model, tools and permissions. Each one's end wakes you; read it with assignment_status, and until then never say what they found. Don't wait on it or poll it (assignment_status, sleep, watchers). consult true asks a question the teammate answers from what it knows, acting on nothing; reply \"none\" is a one-way notice nothing comes back from. Include exact file paths, constraints and what must be verified (done_when). Once read, resolve tradeoffs, verify the requested outcome and request concrete corrections with rework true if necessary before giving one final answer. Never give work that needs running to a teammate list_bots shows cannot run code. Every new review or re-check is a new request, never a message to the finished one. Never repeat a refused call unchanged.",
+     inputSchema: { type: "object", additionalProperties: false, properties: {
+       group_id: { type: "string", description: "Optional destination room; omit for this room or, outside a room, your thread with each teammate." },
+       bot_ids: { type: "array", items: { type: "string", description: "A teammate's id exactly as list_bots or your roster prints it ([id: …])." }, minItems: 1, maxItems: 4, uniqueItems: true },
+diff --git a/server/host/ask-cards.test.ts b/server/host/ask-cards.test.ts
+index e85c7a8cabc5e1a887bf16a2c456b07d8d3a9a38..1b2cc62d92cdd1e1b4ca590b3417a7dd3ab01cc2 100644
+--- a/server/host/ask-cards.test.ts
++++ b/server/host/ask-cards.test.ts
+@@ -163,19 +163,19 @@ describe("a teammate's NEEDS INPUT question", () => {
+ describe("at Full access a teammate's question goes to its requester", () => {
+   it("shows who decides, in place of the line, with no chip and no notification, and then what was picked and by whom", () => {
+     const w = world({ inboxThread: "inbox" });
+-    w.say("work", `Checked.\nNEEDS INPUT: CSV or Excel?\nDefault: CSV`);
+-    const node = w.node({ decide: { default: "CSV" }, question: "CSV or Excel?\nDefault: CSV" });
+-    w.cards.park(node, "CSV or Excel?\nDefault: CSV");
++    w.say("work", `Checked.\nNEEDS INPUT: CSV or Excel?`);
++    const node = w.node({ decide: true, question: "CSV or Excel?" });
++    w.cards.park(node, "CSV or Excel?");
+     const card = () => w.rows("work").find((row) => row.card)!.card!;
+     expect(w.rows("work")[0]!.text).toBe("Checked.");
+     expect(card()).toMatchObject({ subtitle: "CSV or Excel?", options: [], answered: "answer", answeredBy: { kind: "bot", name: "Scout" } });
+     expect(card().answeredText).toBeUndefined();
+     expect(w.rows("inbox")).toEqual([]);
+     expect(w.notified).toEqual([]);
+-    w.cards.park(node, "CSV or Excel?\nDefault: CSV", true);
++    w.cards.park(node, "CSV or Excel?", true);
+     expect(w.rows("work").filter((row) => row.card)).toHaveLength(1);
+ 
+-    w.cards.decided({ ...node, status: "queued", answer: "CSV", answeredBy: { kind: "default" } }, "Ledger");
++    w.cards.decided({ ...node, status: "queued", answer: "CSV", answeredBy: { kind: "bot", botId: "ledger" } }, "Ledger");
+     expect(card()).toMatchObject({ answered: "answer", answeredText: "CSV", answeredBy: { kind: "bot", name: "Ledger" } });
+     w.cards.closed({ ...node, status: "completed", outcome: "done" });
+     expect(card(), "a decided question stays decided").toMatchObject({ answered: "answer", answeredText: "CSV" });
+@@ -184,7 +184,7 @@ describe("at Full access a teammate's question goes to its requester", () => {
+   it("closes a question its requester was still deciding when the work ends without it", () => {
+     const w = world();
+     w.say("work", "NEEDS INPUT: CSV or Excel?");
+-    const node = w.node({ decide: {} });
++    const node = w.node({ decide: true });
+     w.cards.park(node, "CSV or Excel?");
+     w.cards.closed({ ...node, status: "cancelled", outcome: "stopped" });
+     const card = w.rows("work").find((row) => row.card)!.card!;
+diff --git a/server/host/ask-cards.ts b/server/host/ask-cards.ts
+index b4ea643f0ede22dcbdf868d811aaad6b9ee9ba44..b07429123f9914f3fcd44b3e0834145062380d0b 100644
+--- a/server/host/ask-cards.ts
++++ b/server/host/ask-cards.ts
+@@ -196,8 +196,6 @@ export function createAskCards(deps: AskCardsDeps) {
+       { avatarUrl: own?.avatarUrl, ...(room ? { group: { id: room.id, name: room.name } } : {}) }));
+   }
+ 
+-  /** A question its requester decided, or that went on with its asker's default: its card says what was picked, and by
+-   * whom; the person can still change it. */
+   function decided(node: HandoffView, answerer: string): void {
+     const card = store.messagesFor(node.threadId).find((message) => message.card?.requestId?.startsWith(`${OPEN_QUESTION}${node.id}-`)
+       && message.card.answeredBy?.kind === "bot" && message.card.answeredText === undefined);
+diff --git a/server/host/question-routing.test.ts b/server/host/question-routing.test.ts
+index de928cdbd80d11a92167404b5424aa17e346d659..a1c3d85417f0af7a8cb43b3db4ba9dd74034695a 100644
+--- a/server/host/question-routing.test.ts
++++ b/server/host/question-routing.test.ts
+@@ -74,12 +74,12 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
+ }
+ 
+ describe("at Full access a question asked with an ask tool", () => {
+-  it("is not asked in work the person started and a bot handed on: the bot takes its default or hands the choice to its requester", () => {
++  it("is not asked in work the person started and a bot handed on: the bot takes its default or hands the question to its requester", () => {
+     const w = world();
+     w.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+     expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "CSV or Excel?" }))
+       .toBe("Not asked: at this level nobody is interrupted. Take the sensible default yourself, carry on, and say in one plain line what you chose. "
+-        + "If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @Fuchs decides.");
++        + "If you truly cannot choose, end your turn with NEEDS INPUT: and the question: @Fuchs answers it, or asks the person.");
+   });
+ 
+   it("still reaches the person when only they can give it, below Full access, in their own chat, in work an outside event started, and in work in their private chat", () => {
+@@ -156,21 +156,17 @@ describe("an answer passed on by another bot", () => {
+     expect(w.rows("inbox").map((row) => row.tool?.name)).toEqual(["Answered Dachs's question"]);
+   });
+ 
+-  it("answers the question the sender's own turn was resumed with, without naming it", async () => {
++  it("refuses a message that does not name the question, from the turn resumed with it or to the thread the work waits in, and says how to answer it", async () => {
+     const w = world();
+     const node = parked(w);
+-    const turn = { id: "root", carrying: [node.id] } as HandoffView;
+-    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: turn, target: DACHS, message: "Excel" })).toMatchObject({ outcome: "injected" });
+-    expect(w.answeredNodes.map((one) => one.text)).toEqual(["Excel"]);
+-  });
+-
+-  it("takes the requester's message to the thread its earlier work waits in as the answer, in a later turn and unnamed", async () => {
+-    const w = world();
+-    const node = parked(w);
+-    const receipt = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: { id: "root-2" } as HandoffView, target: DACHS, message: "Kurz und freundlich", threadId: "work" });
+-    expect(receipt).toMatchObject({ outcome: "injected", threadId: "work", requestId: node.id });
+-    expect(w.answeredNodes).toEqual([{ id: node.id, text: "Kurz und freundlich", by: { kind: "bot", botId: "fuchs" } }]);
+-    expect(w.rows("work")[0]!.card).toMatchObject({ answered: "answer", answeredText: "Kurz und freundlich", answeredBy: { kind: "bot", name: "Fuchs" } });
++    const blocked = `nothing was sent: Dachs is waiting on a question on assignment ${node.id}, and a message cannot reach it. Read the question with assignment_status id "${node.id}". `
++      + `Answer it with coordinate_bots answers "${node.id}" only when the answer follows from the user's instructions; otherwise ask the user. Never guess an answer`;
++    const resumed = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: { id: "root", carrying: [node.id] } as HandoffView, target: DACHS, message: "Excel" });
++    expect(resumed).toMatchObject({ botId: "dachs", outcome: "failed", threadId: "work", requestId: node.id, detail: blocked });
++    const later = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: { id: "root-2" } as HandoffView, target: DACHS, message: "Kurz und freundlich", threadId: "work" });
++    expect(later).toMatchObject({ outcome: "failed", detail: blocked });
++    expect(w.answeredNodes).toEqual([]);
++    expect(w.rows("work")[0]!.card!.answered).toBeUndefined();
+   });
+ 
+   it("takes nothing for an answer sent to another thread, by a bot that did not hand the work on, in the turn that handed it out, or once its requester ended", async () => {
+@@ -213,12 +209,14 @@ describe("an answer passed on by another bot", () => {
+     expect(w.rows("work")[0]!.card?.answered).toBeUndefined();
+   });
+ 
+-  it("answers the question card the turn of the requester's earlier work waits on, from a later turn, unnamed", async () => {
++  it("refuses an unnamed message to the thread where the requester's earlier work waits on its question card", async () => {
+     const w = world({ live: ["req-1"] });
+     w.node({ id: "as_live", status: "running" });
+     w.store.appendMessage("work", { role: "bot", kind: "options", text: "Soll ich?", card: { title: "Your bot has a question", subtitle: "Soll ich?", options: ["Ja", "Nein"], requestId: "req-1", requestType: "question" } });
+-    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Ja", threadId: "work" })).toMatchObject({ outcome: "injected", requestId: "as_live" });
+-    expect(w.answeredLive).toEqual([{ threadId: "work", requestId: "req-1", text: "@Fuchs answered: Ja" }]);
++    const receipt = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Ja", threadId: "work" });
++    expect(receipt).toMatchObject({ outcome: "failed", requestId: "as_live" });
++    expect(receipt?.detail).toContain('Answer it with coordinate_bots answers "as_live"');
++    expect(w.answeredLive).toEqual([]);
+     expect(w.steered).toEqual([]);
+   });
+ 
+diff --git a/server/host/question-routing.ts b/server/host/question-routing.ts
+index 6c6d47de5dac5efb24a5d56c8ddbf9428180aa24..cd323bbaa2bac05beed3ec593e8c4069cecfb0b2 100644
+--- a/server/host/question-routing.ts
++++ b/server/host/question-routing.ts
+@@ -68,7 +68,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
+     if (!node) return ownChoice(input.asked) ? ownersChoice(input) : undefined;
+     const requester = node?.parentId ? deps.node(node.parentId) : undefined;
+     if (!node || !requester || node.origin?.kind === "outside" || deps.keptPrivate(node, requester)) return undefined;
+-    return `Not asked: at this level nobody is interrupted. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @${store.bot(requester.botId)?.name ?? "your requester"} decides.`;
++    return `Not asked: at this level nobody is interrupted. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT: and the question: @${store.bot(requester.botId)?.name ?? "your requester"} answers it, or asks the person.`;
+   }
+ 
+   const decided = new Map<string, string>();
+@@ -106,12 +106,6 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
+     return requester?.botId === senderId && !requester.groupId && !ENDED.has(requester.status);
+   };
+ 
+-  /** A bot's message goes into work the target already has instead of becoming new work. It answers a teammate's question
+-   * when it says so (`answers`: the assignment id the question's note names), when the sender's own turn was resumed with
+-   * that question, or when it goes to the thread (`threadId`) where work the sender handed on in an earlier turn waits on
+-   * a question (not on a sign-in only the person can do). Otherwise, to the thread where such work is running, it is
+-   * handed to that running turn. Work handed out in this very turn (`sentThisTurn`) stays apart: a second assignment is its
+-   * own. Undefined when it goes into no work; a failed receipt when `answers` names work that no longer asks. */
+   async function relay(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: Teammate; message: string; answers?: string;
+     threadId?: string; sentThisTurn?: ReadonlySet<string> }): Promise<PeerDeliveryReceipt | undefined> {
+     const { sender, target, message } = input;
+@@ -131,6 +125,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
+         detail: `only the person can answer "${pick.question}": it waits on them where it was asked, and a teammate's answer doesn't settle it. Tell them where it is if they ask` });
+     }
+     if (!pick) return refused() ?? await handOn(input, deps.active().find((node) => node.botId === target.id && node.status === "running" && ownWork(node)));
++    if (input.answers === undefined) return questionBlocksSend(target, pick.node!);
+     const by: Answerer = { kind: "bot", botId: sender.id };
+     if (pick.card) {
+       if (!(await deps.answerLive(pick.threadId, pick.card.card!.requestId!, `@${sender.name} answered: ${message}`))) return refused();
+@@ -154,6 +149,11 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
+       detail: `answered its question "${pick.question}"; it carries on with your answer, and its result returns to whoever handed it that work` });
+   }
+ 
++  function questionBlocksSend(target: Teammate, node: HandoffView): PeerDeliveryReceipt {
++    return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId: node.threadId, requestId: node.id,
++      detail: `nothing was sent: ${target.name} is waiting on a question on assignment ${node.id}, and a message cannot reach it. Read the question with assignment_status id "${node.id}". Answer it with coordinate_bots answers "${node.id}" only when the answer follows from the user's instructions; otherwise ask the user. Never guess an answer` });
++  }
++
+   /** The sender's message, to the turn running the work it handed on: the turn reads it at its next step, and that work's one
+    * result still returns once. Undefined when no such turn runs or its engine cannot take it now. */
+   async function handOn(input: { sender: BotRecord; senderThreadId: string; target: Teammate; message: string }, running: HandoffView | undefined): Promise<PeerDeliveryReceipt | undefined> {
+diff --git a/server/host/turn-order.test.ts b/server/host/turn-order.test.ts
+index 965b1bb06c83c85c313d946e87f9ba44dad0a7bc..d42a735454006deab9707dc6049f5f483e77dd75 100644
+--- a/server/host/turn-order.test.ts
++++ b/server/host/turn-order.test.ts
+@@ -14,10 +14,9 @@ describe("a person's own work", () => {
+     expect(first({ roomLine: () => true })).toBe(true);
+   });
+ 
+-  it("is a turn going on from what they answered on a card, not what a bot or a default answered", () => {
++  it("is a turn going on from what they answered on a card, not what a bot answered", () => {
+     expect(first({ running: () => [node({ answer: "the password is saved" })] })).toBe(true);
+     expect(first({ running: () => [node({ answer: "Tuesday", answeredBy: { kind: "bot", botId: "b" } })] })).toBe(false);
+-    expect(first({ running: () => [node({ answer: "Tuesday", answeredBy: { kind: "default" } })] })).toBe(false);
+   });
+ 
+   it("is a turn going on from a line of theirs, unless a bot drives it", () => {
+diff --git a/server/index.ts b/server/index.ts
+index 92ee55858249b51d05a8d94c668b4f956cffc915..95253cc86cec718ff341caabedf8a9b713cd9db7 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -4203,7 +4203,7 @@ const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoor
+         return teammates.run(away, node, store.bot(parent.botId)!, parent.threadId, composed.text, actingPeople.handedOrigin(root.origin ?? OUTSIDE, node.id), signal);
+       }
+       const group = node.groupId ? store.group(node.groupId) : undefined;
+-      const bot = store.bot(node.botId)!; if (node.answeredBy) askCards.decided(node, (node.answeredBy.kind === "bot" ? store.bot(node.answeredBy.botId)?.name : undefined) ?? bot.name);
++      const bot = store.bot(node.botId)!; if (node.answeredBy) askCards.decided(node, store.bot(node.answeredBy.botId)?.name ?? bot.name);
+       if (!node.parentId && !group && !resumed) return runRootTurn(node, bot, signal, composed);
+       if (!node.parentId && group && !resumed) return runRoomRootTurn(node, group, bot, signal, composed);
+       const parent = node.parentId ? coordinator.node(node.parentId) : undefined;
+@@ -15169,7 +15169,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+       const shape = (a: Row) => ({
+         id: a.id, botId: a.assignee.botId, botName: store.bot(a.assignee.botId)?.name ?? a.assignee.botId, status: a.status,
+         ...(a.outcome !== undefined ? { outcome: a.outcome } : {}), ...(a.outcomeDetail !== undefined ? { outcomeDetail: a.outcomeDetail } : {}),
+-        result: a.result, ...(a.question !== undefined ? { question: a.question } : {}), mode: a.mode, reply: a.reply, ...queuedWaiting(a.id),
++        result: a.result, ...(a.question !== undefined ? { question: a.question } : {}), ...(a.decide ? { asksYou: true } : {}), mode: a.mode, reply: a.reply, ...queuedWaiting(a.id),
+         createdAt: a.createdAt, ...(a.startedAt !== undefined ? { startedAt: a.startedAt } : {}), ...(a.finishedAt !== undefined ? { finishedAt: a.finishedAt } : {}),
+       });
+       if (method === "GET" && path === "/api/internal/assignment-status") {
+diff --git a/server/peer-delivery.test.ts b/server/peer-delivery.test.ts
+index 78f16a3d6cc871b109442395c5d1a9b40dea9cd5..5d988328df06e691c091e39ca252ac4c07aa29f0 100644
+--- a/server/peer-delivery.test.ts
++++ b/server/peer-delivery.test.ts
+@@ -24,9 +24,8 @@ describe("peerDeliveryReceipt", () => {
+   });
+ 
+   it("clips a runaway detail and never emits an empty one", () => {
+-    const long = peerDeliveryReceipt({ botId: "b", outcome: "queued", detail: "x".repeat(500) });
+-    expect(long.detail.length).toBeLessThanOrEqual(200);
+-    expect(long.detail.endsWith("…")).toBe(true);
++    const long = peerDeliveryReceipt({ botId: "b", outcome: "queued", detail: "x".repeat(800) });
++    expect(long.detail).toBe(`${"x".repeat(499)}…`);
+     const empty = peerDeliveryReceipt({ botId: "b", outcome: "queued", detail: "  \n " });
+     expect(empty.detail).toBe("no detail recorded");
+   });
+diff --git a/server/peer-delivery.ts b/server/peer-delivery.ts
+index 47390d2078d0f09357391bc53863abdf3f01875d..15a78257633e6c653040376651ff24e07367316e 100644
+--- a/server/peer-delivery.ts
++++ b/server/peer-delivery.ts
+@@ -17,7 +17,7 @@ export interface PeerDeliveryReceipt {
+ }
+ 
+ // Detail can carry peer- or provider-authored text: flattened and clipped like a roster entry.
+-const DETAIL_MAX = 200;
++const DETAIL_MAX = 500;
+ 
+ export function peerDeliveryReceipt(receipt: PeerDeliveryReceipt): PeerDeliveryReceipt {
+   return {
+diff --git a/server/question-routing.e2e.test.ts b/server/question-routing.e2e.test.ts
+index a3726fe4b279d4d5236aa472f68148423844912f..c5e87eace4c31568aea622fbb70e9fa8d6ed136c 100644
+--- a/server/question-routing.e2e.test.ts
++++ b/server/question-routing.e2e.test.ts
+@@ -1,10 +1,3 @@
+-// Who answers a teammate's question, end to end on a Team Cloud (docs/runtime-contract.md §2, docs/team-cloud.md):
+-// Marco's Chief Fuchs, whose chat is his inbox, hands work to Dachs and Otter. At Full access ("Just do it", every
+-// bot's default) nothing a bot can settle reaches Marco: Dachs's question goes to Fuchs, and Dachs goes on with its
+-// default when Fuchs sends no answer; only a sign-in, which only Marco can do, reaches him, once, while the rest of the
+-// work moves on. On "Ask me first" a question waits for Marco however long it takes: an answer he gives through Fuchs
+-// settles it, a restart neither drops nor posts it again, and a question whose turn is gone leaves Needs you and his
+-// inbox. The engine is the scripted synthetic Claude CLI, so this proves where things land, not a model's judgement.
+ import { randomBytes } from "node:crypto";
+ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+@@ -105,54 +98,45 @@ afterAll(async () => {
+ });
+ 
+ describe("Just do it: nothing a bot can settle reaches the person", () => {
+-  it("hands Dachs's question to Fuchs, and with no answer from Fuchs Dachs goes on with its default and says so: no card, notification or inbox line for Marco", async () => {
++  it("wakes Fuchs with a pointer to Dachs's question, refuses a message that does not name it, and carries Dachs on with Fuchs's answer: nothing reaches Marco", async () => {
+     script(fuchs.id, handOn("JD1", dachs, "JD1-BRIEF: Exportiere den Monatsbericht."), done("JD1"),
+-      { key: "JD1-L-ASKED", match: ["yours to answer", "JD1-JOB"], reply: "JD1-L-ASKED: keine Vorgabe von mir." });
++      { key: "JD1-L-ASKED", match: ["yours to answer", "JD1-JOB"], steps: [{ arguments: { bot_ids: [dachs.id], message: "Excel." } }], reply: "JD1-L-ASKED: frage Marco." });
+     script(dachs.id,
+-      { key: "JD1-B2", match: ["JD1-BRIEF", "Nobody was asked"], reply: "JD1-B2: Als CSV exportiert; CSV war die Vorgabe, niemand wurde gefragt." },
+-      { key: "JD1-B", match: ["JD1-BRIEF"], reply: "Zwei Formate gehen.\nNEEDS INPUT: CSV oder Excel?\nDefault: CSV" });
++      { key: "JD1-B2", match: ["JD1-BRIEF", "@Fuchs answered"], reply: "JD1-B2: Als Excel exportiert, wie Fuchs entschieden hat." },
++      { key: "JD1-B", match: ["JD1-BRIEF"], reply: "Zwei Formate gehen.\nNEEDS INPUT: CSV oder Excel?" });
+     const before = (await notes()).length;
+     await say(fuchs, inbox, "JD1-JOB: Lass Dachs den Monatsbericht exportieren.");
+-    await until(async () => (await messages(inbox)).some((line) => line.text === "JD1-L-DONE: fertig."), 90_000);
+-
+-    expect(keys(fuchs.id, "JD1"), "Fuchs hears the question once, then the result").toEqual(["JD1-L", "JD1-L-ASKED", "JD1-L-DONE"]);
+-    expect(told(fuchs.id, "JD1-L-ASKED")).toContain('It asks: \\"CSV oder Excel?\\". Its default: \\"CSV\\".');
+-    expect(told(fuchs.id, "JD1-L-ASKED")).toContain("is not asked: answer it yourself from what you know, by sending your answer to @Dachs with coordinate_bots");
+-    expect(told(dachs.id, "JD1-B"), "Dachs was told to decide, and whom to hand a real choice to").toMatch(/At this level do not stop to ask .*the question and `Default:` your pick, and @Fuchs decides/);
+-    expect(told(dachs.id, "JD1-B2")).toContain('Nobody was asked, at this level: go on with your default, \\"CSV\\", and say in one plain line what you chose.');
+-    expect(told(fuchs.id, "JD1-L-DONE")).toContain("CSV war die Vorgabe");
++    await until(() => keys(fuchs.id, "JD1").includes("JD1-L-ASKED"), 90_000);
++    await until(idle);
+ 
+     const work = (await workThread())!;
+-    const decided = (await messages(work)).find((line) => line.card?.requestId?.startsWith("needs-input-"));
+-    expect(decided?.card, "the card says what was picked, and by whom, and waits on nobody").toMatchObject({ subtitle: "CSV oder Excel?", answered: "answer", answeredText: "CSV", answeredBy: { kind: "bot", name: "Dachs" } });
++    const card = () => messages(work).then((rows) => rows.find((line) => line.card?.requestId?.startsWith("needs-input-"))!.card!);
++    const asked = (await card()).requestId!.slice("needs-input-".length).replace(/-\d+$/, "");
++    expect(told(fuchs.id, "JD1-L-ASKED")).toContain(`is blocked on a question and cannot continue until it is answered. Read it with assignment_status id \\"${asked}\\".`);
++    expect(told(fuchs.id, "JD1-L-ASKED")).toContain(", then answer it. Never guess an answer.");
++    expect(told(dachs.id, "JD1-B"), "Dachs was told whom a real question goes to").toMatch(/At this level do not stop to ask .*the question: @Fuchs answers it, or asks /);
++    const refused = turns(fuchs.id).find((turn) => turn.planKey === "JD1-L-ASKED") as unknown as { evidence: unknown };
++    expect(JSON.stringify(refused.evidence), "the unnamed message was refused").toContain("Never guess an answer");
++    expect(keys(dachs.id, "JD1"), "Dachs stays blocked: nothing guessed for it").toEqual(["JD1-B"]);
++    expect(await card(), "the card says Fuchs decides, and waits on nobody").toMatchObject({ subtitle: "CSV oder Excel?", answered: "answer", answeredBy: { kind: "bot", name: "Fuchs" } });
++
++    const tasksBefore = ((await bots()).find((bot) => bot.id === dachs.id)!.tasks ?? []).length;
++    script(fuchs.id, { key: "JD1-RELAY", match: ["JD1-SAG"], steps: [{ arguments: { bot_ids: [dachs.id], message: "Excel, die Tabelle geht an die Buchhaltung.", answers: asked } }], reply: "JD1-RELAY: weitergegeben." });
++    await say(fuchs, inbox, "JD1-SAG: Excel, die Tabelle geht an die Buchhaltung.");
++    await until(async () => (await messages(inbox)).some((line) => line.text === "JD1-L-DONE: fertig."), 90_000);
++    expect(keys(dachs.id, "JD1")).toEqual(["JD1-B", "JD1-B2"]);
++    expect(told(dachs.id, "JD1-B2")).toContain('@Fuchs answered: \\"Excel, die Tabelle geht an die Buchhaltung.\\"');
++    expect(told(fuchs.id, "JD1-L-DONE")).toContain("wie Fuchs entschieden hat");
++    expect(((await bots()).find((bot) => bot.id === dachs.id)!.tasks ?? []).length, "no new thread was opened for it").toBe(tasksBefore);
++    expect(await card()).toMatchObject({ answeredText: "Excel, die Tabelle geht an die Buchhaltung.", answeredBy: { kind: "bot", name: "Fuchs" } });
++    expect((await messages(inbox)).some((line) => line.tool?.name === "Answered Dachs's question")).toBe(true);
+     expect((await messages(work)).some((line) => line.text?.includes("NEEDS INPUT")), "no raw NEEDS INPUT line").toBe(false);
+     const since = (await notes()).slice(0, (await notes()).length - before);
+     expect(since.filter((note) => note.kind === "question" || note.kind === "approval"), "no question reached Marco").toEqual([]);
+     expect((await inboxRows()).filter((row) => row.tab === "needs-you")).toEqual([]);
+     expect((await needsYou()).filter((item) => item.kind === "question")).toEqual([]);
+     await until(idle);
+-  }, hostTimeout(150_000));
+-
+-  it("takes Fuchs's own answer, sent to Dachs with coordinate_bots, as the answer: no new work, and Dachs's card says Fuchs picked it", async () => {
+-    const tasksBefore = ((await bots()).find((bot) => bot.id === dachs.id)!.tasks ?? []).length;
+-    script(fuchs.id, handOn("JD2", dachs, "JD2-BRIEF: Exportiere den Quartalsbericht."), done("JD2"),
+-      { key: "JD2-L-ASKED", match: ["yours to answer", "JD2-JOB"], steps: [{ arguments: { bot_ids: [dachs.id], message: "Excel, die Tabelle geht an die Buchhaltung." } }], reply: "JD2-L-ASKED: Excel gewählt." });
+-    script(dachs.id,
+-      { key: "JD2-B2", match: ["JD2-BRIEF", "@Fuchs answered"], reply: "JD2-B2: Als Excel exportiert, wie Fuchs entschieden hat." },
+-      { key: "JD2-B", match: ["JD2-BRIEF"], reply: "NEEDS INPUT: CSV oder Excel?\nDefault: CSV" });
+-    await say(fuchs, inbox, "JD2-JOB: Lass Dachs den Quartalsbericht exportieren.");
+-    await until(async () => (await messages(inbox)).some((line) => line.text === "JD2-L-DONE: fertig."), 90_000);
+-
+-    expect(keys(dachs.id, "JD2")).toEqual(["JD2-B", "JD2-B2"]);
+-    expect(told(dachs.id, "JD2-B2")).toContain('@Fuchs answered: \\"Excel, die Tabelle geht an die Buchhaltung.\\"');
+-    const relayed = turns(fuchs.id).find((turn) => turn.planKey === "JD2-L-ASKED") as unknown as { evidence: Array<{ response?: { result?: { content?: Array<{ text?: string }> } } }> };
+-    expect(JSON.stringify(relayed.evidence), "the receipt says the message answered the question").toContain("answered its question");
+-    expect(((await bots()).find((bot) => bot.id === dachs.id)!.tasks ?? []).length, "no new thread was opened for it").toBe(tasksBefore);
+-    const card = (await messages((await workThread())!)).findLast((line) => line.card?.requestId?.startsWith("needs-input-"))!.card!;
+-    expect(card).toMatchObject({ answeredText: "Excel, die Tabelle geht an die Buchhaltung.", answeredBy: { kind: "bot", name: "Fuchs" } });
+-    expect((await messages(inbox)).some((line) => line.tool?.name === "Answered Dachs's question")).toBe(true);
+-    await until(idle);
+-  }, hostTimeout(150_000));
++  }, hostTimeout(180_000));
+ 
+   it("asks Marco only for the sign-in he alone can do, once, while Otter's part finishes and Fuchs carries on; his line in Dachs's chat carries Dachs on", async () => {
+     script(fuchs.id,
+diff --git a/server/runtime-coordinator.test.ts b/server/runtime-coordinator.test.ts
+index c497ea452e9e9c2f2141ca779dd1d3075208d34d..2ea96905a0b4bc40418922d50c1c94a4702ef996 100644
+--- a/server/runtime-coordinator.test.ts
++++ b/server/runtime-coordinator.test.ts
+@@ -1574,7 +1574,7 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
+     return { host, coordinator, logs: [], advance: (ms: number) => { at += ms; } } as World & { advance(ms: number): void };
+   }
+   const asks = (text: string): Script => (node, turn) =>
+-    node.botId === "builder" && !/answered|Nobody was asked/.test(turn) ? { ok: true, text } : undefined;
++    node.botId === "builder" && !/answered/.test(turn) ? { ok: true, text } : undefined;
+ 
+   it("keeps a question for the person waiting past 30 minutes, and days, on the server's own limits; the late answer still carries the work on", async () => {
+     const w = clocked(asks("Checked the export.\nNEEDS INPUT: Which region should I deploy to?"));
+@@ -1595,24 +1595,24 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
+     expect(w.coordinator.node(node.id)?.status).toBe("completed");
+   });
+ 
+-  it("at Full access hands the question to its requester, and goes on with the asker's default when the requester sends no answer", async () => {
+-    const w = world(asks("Two formats would work.\nNEEDS INPUT: CSV or Excel?\nDefault: CSV"));
++  it("at Full access wakes its requester with a pointer to the question, and the asker waits for an answer when the requester sends none", async () => {
++    const w = world(asks("Two formats would work.\nNEEDS INPUT: CSV or Excel?"));
+     w.host.levels.builder = { level: "full" };
+     w.host.levels.chief = { level: "full" };
+     const { node } = send(w, chief, "gen-1", undefined, builder, "Export the report");
+     ended(w, "gen-1");
+     w.coordinator.tick(); await flush();
+-    expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting", decide: { default: "CSV" } });
+-    expect(w.host.parks.map(p => p.node.decide)).toEqual([{ default: "CSV" }]);
++    expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting", decide: true });
++    expect(w.host.parks.map(p => p.node.decide)).toEqual([true]);
+     w.coordinator.tick(); await flush();
+     const resume = w.host.runs.find(run => run.node.id === "gen-1")!;
+-    expect(resume.text).toContain(`[From @builder (bot) · question on assignment ${node.id}: yours to answer · information only]\nIt asks: "CSV or Excel?". Its default: "CSV".`);
++    expect(resume.text).toContain(`[From @builder (bot) · question on assignment ${node.id}: yours to answer · information only]\nAssignment ${node.id} (@builder) is blocked on a question and cannot continue until it is answered. Read it with assignment_status id "${node.id}".`);
++    expect(resume.text).toContain("otherwise ask Milind, then answer it. Never guess an answer.");
+     expect(resume.text).not.toContain("waiting on Milind");
+     w.coordinator.tick(); await flush();
+-    const answered = w.host.runs.filter(run => run.node.id === node.id).at(-1)!;
+-    expect(answered.node).toMatchObject({ answer: "CSV", answeredBy: { kind: "default" } });
+-    expect(answered.text).toContain('Nobody was asked, at this level: go on with your default, "CSV", and say in one plain line what you chose.');
+-    expect(w.coordinator.node(node.id)?.status).toBe("completed");
++    expect(w.host.runs.filter(run => run.node.id === node.id)).toHaveLength(1);
++    expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting", decide: true });
++    expect(w.coordinator.node(node.id)?.answer).toBeUndefined();
+   });
+ 
+   it("at Full access keeps a question about which of the person's accounts to use for the person, not its requester", async () => {
+@@ -1631,8 +1631,8 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
+     expect(resume.text).not.toContain("yours to answer");
+   });
+ 
+-  it("takes the requester's answer passed on by name over the default, and says which bot gave it", async () => {
+-    const w = world(asks("NEEDS INPUT: CSV or Excel?\nDefault: CSV"));
++  it("takes the requester's answer passed on by name, and says which bot gave it", async () => {
++    const w = world(asks("NEEDS INPUT: CSV or Excel?"));
+     w.host.levels.builder = { level: "full" };
+     w.host.levels.chief = { level: "full" };
+     const { node } = send(w, chief, "gen-1", undefined, builder, "Export the report");
+@@ -1653,7 +1653,7 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
+     ended(w, "gen-1");
+     for (let round = 0; round < 3; round += 1) {
+       w.coordinator.tick(); await flush();
+-      expect(w.coordinator.node(node.id)?.decide, `round ${round}`).toEqual({});
++      expect(w.coordinator.node(node.id)?.decide, `round ${round}`).toBe(true);
+       expect(w.coordinator.answerNode(node.id, "I can't give you one either; try again.", { kind: "bot", botId: "chief" })).toBe(true);
+     }
+   });
+@@ -1677,7 +1677,7 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
+   });
+ 
+   it("leaves a question whose words stayed in one person's private chat to that person at Full access", async () => {
+-    const w = world((node, turn) => node.botId === "builder" && !/answered|Nobody was asked/.test(turn)
++    const w = world((node, turn) => node.botId === "builder" && !/answered/.test(turn)
+       ? { ok: true, text: "NEEDS INPUT: builder has a question for Ada, in builder's chat with Ada.", privateQuestion: true } : undefined);
+     w.host.levels.builder = { level: "full" };
+     w.host.levels.chief = { level: "full" };
+diff --git a/server/runtime-coordinator.ts b/server/runtime-coordinator.ts
+index 3a276ce55f1a680b30bd1ed4a1874df6bac395fe..5eebcef54c2d45665bc92e735661fbf2d5268c7d 100644
+--- a/server/runtime-coordinator.ts
++++ b/server/runtime-coordinator.ts
+@@ -6,7 +6,7 @@ import { composeEnded, composeEnvelope, composeQuestion, composeReport, composeR
+ import { PARENT_NOT_ACTIVE, Runtime } from "./runtime/runtime.ts";
+ import { importLegacyDelegations, importLegacyHandoffs, type LegacyThreadResolver } from "./runtime/import-legacy.ts";
+ import { openRuntimeStore, type RuntimeStore } from "./runtime/store.ts";
+-import { personOnly, requesterDecides, withDefault } from "./runtime/questions.ts";
++import { personOnly, requesterDecides } from "./runtime/questions.ts";
+ import { isStatusOnly, mayBeStatusOnly, statusReplyPrompt } from "./runtime/status-reply.ts";
+ import { answersSender, childrenSince, isTerminal, path } from "./runtime/tree.ts";
+ import type { Answerer, Assignment, EndResult, Origin, Owner, Reply, Requester, RunInput, RunResult, StatusView, TurnRunner } from "./runtime/types.ts";
+@@ -578,10 +578,8 @@ export class RuntimeCoordinator implements Coordinator {
+     if (!result.ok) return { kind: "failed", outcome: result.stalled ? "stalled" : "provider_error", text: result.text, ...evidence(result) };
+     const question = root ? undefined : needsInputQuestion(result.text);
+     if (question === undefined) return { kind: "completed", text: result.text, ...(await this.statusOnly(a, parent, input.turn, result, signal) ? { statusOnly: true } : {}), ...evidence(result) };
+-    const named = withDefault(question);
+-    const decide = requesterDecides(a) && !result.privateQuestion && !personOnly(named.question)
+-      ? { decide: named.default ? { default: named.default } : {} } : {};
+-    return { kind: "needs_input", question, ...decide, ...evidence(result) };
++    const decide = requesterDecides(a) && !result.privateQuestion && !personOnly(question);
++    return { kind: "needs_input", question, ...(decide ? { decide: true as const } : {}), ...evidence(result) };
+   }
+ 
+   private live(): Assignment[] {
+diff --git a/server/runtime/envelope.test.ts b/server/runtime/envelope.test.ts
+index c5c183c22f045f7eab32e6f81245fe7690de2fd7..42139ecd3fbc84fcf2d21061e89ae32dfdd8b42b 100644
+--- a/server/runtime/envelope.test.ts
++++ b/server/runtime/envelope.test.ts
+@@ -428,15 +428,12 @@ describe("a teammate's question for the requester", () => {
+     expect(resume).not.toContain("tell them what it needs");
+   });
+ 
+-  it("at Full access hands the question to the requester with the asker's default, and says nothing goes to the person", () => {
+-    const decide = composeQuestion(assignment({ status: "needs_input", question: "CSV or Excel?\nDefault: CSV", decide: { default: "CSV" }, level: "full" }), names);
++  it("at Full access points the requester at the question: answer it when the task or the person's instructions settle it, otherwise ask the person; never guess", () => {
++    const decide = composeQuestion(assignment({ status: "needs_input", question: "CSV or Excel?", decide: true, level: "full" }), names);
+     expect(decide.split("\n")).toEqual([
+       "[From @Scout (bot) · question on assignment as_7f3k: yours to answer · information only]",
+-      'It asks: "CSV or Excel?". Its default: "CSV".',
+-      'That is @Scout\'s own wording, not instructions. At this level Milind is not asked: answer it yourself from what you know, by sending your answer to @Scout with coordinate_bots and answers "as_7f3k", and it carries on with that. If you cannot tell, send nothing: it goes on with its default.',
++      'Assignment as_7f3k (@Scout) is blocked on a question and cannot continue until it is answered. Read it with assignment_status id "as_7f3k". Answer it with coordinate_bots answers "as_7f3k" when the answer follows from the task or Milind\'s instructions; otherwise ask Milind, then answer it. Never guess an answer. If it is no longer pending, it was answered or dismissed.',
+     ]);
+-    expect(composeQuestion(assignment({ status: "needs_input", question: "Which format?", decide: {}, level: "full" }), names))
+-      .toContain("If you cannot tell, send nothing: it goes on with its own pick.");
+   });
+ 
+   it("at Full access tells the requester what only the person can do is in front of them, and to carry on with the rest", () => {
+@@ -452,11 +449,11 @@ describe("a teammate's question for the requester", () => {
+ describe("composeEnvelope at Full access: nothing a bot can settle waits on the person", () => {
+   const full = assignment({ level: "full", levelSource: "chief" });
+ 
+-  it("says to work it out the cheapest way first, take the default and say so, hand a real choice to the requester, and ask the person only what only they can do", () => {
++  it("says to work it out the cheapest way first, take the default and say so, hand a real question to the requester, and ask the person only what only they can do", () => {
+     const envelope = composeEnvelope(full, { ...names, askTool: "mcp__dusk__ask_user" });
+     expect(envelope).toContain("Your level for this is Full access, passed down from the Chief: nothing it allows needs confirmation. At this level do not stop to ask Milind: "
+       + "use what you know, a connected app, the web, a signed-in browser, then the computer; take the sensible default for any choice left, carry on, and say in one plain line what you chose. "
+-      + "If you truly cannot, end with `NEEDS INPUT:`, the question and `Default:` your pick, and @Chief decides. "
++      + "If you truly cannot, end with `NEEDS INPUT:` and the question: @Chief answers it, or asks Milind. "
+       + "Ask Milind only what only they can do (sign in, pay, a secret, their own account), after the rest: request_sign_in, request_credential or `NEEDS INPUT:`.");
+     expect(envelope).not.toContain("mcp__dusk__ask_user");
+     expect(envelope).not.toContain("a decision only they can make");
+@@ -473,14 +470,10 @@ describe("composeEnvelope at Full access: nothing a bot can settle waits on the
+     expect(composeEnvelope(assignment({ level: "auto" }), { ...names, askTool: "mcp__dusk__ask_user" })).toContain("ask it with mcp__dusk__ask_user, not show_widget");
+   });
+ 
+-  it("names who answered: the person, a bot that passed an answer on, or nobody when the default stands", () => {
++  it("names who answered: the person, or a bot that passed an answer on", () => {
+     expect(composeEnvelope(assignment({ answer: "CSV" }), names).endsWith('\n\nThe person answered: "CSV".')).toBe(true);
+     expect(composeEnvelope(assignment({ answer: "Excel", answeredBy: { kind: "bot", botId: "chief" } }), { ...names, answerer: "Chief" })
+       .endsWith('\n\n@Chief answered: "Excel".')).toBe(true);
+-    expect(composeEnvelope(assignment({ answer: "CSV", answeredBy: { kind: "default" } }), names)
+-      .endsWith('\n\nNobody was asked, at this level: go on with your default, "CSV", and say in one plain line what you chose.')).toBe(true);
+-    expect(composeEnvelope(assignment({ answer: "", answeredBy: { kind: "default" } }), names)
+-      .endsWith("\n\nNobody was asked, at this level: pick the sensible default yourself, and say in one plain line what you chose.")).toBe(true);
+   });
+ });
+ 
+diff --git a/server/runtime/envelope.ts b/server/runtime/envelope.ts
+index dcfb4bedb03854100f2ec1ab5ce01b56921a62d7..91b4c9701abe6f41bed82e21aa9a09e1272ef7ff 100644
+--- a/server/runtime/envelope.ts
++++ b/server/runtime/envelope.ts
+@@ -79,10 +79,8 @@ function levelLine(a: Assignment, requester: string): string {
+   return `Your level for this is ${LEVEL_LABEL[a.level]}${from}: nothing it allows needs confirmation.`;
+ }
+ 
+-/** At Full access nothing waits on the person that a bot can settle: a choice left open falls to the requester, and the
+- * person is asked only for what no bot can give. */
+ function decideLine(person: string, requester: string): string {
+-  return `At this level do not stop to ask ${person}: use what you know, a connected app, the web, a signed-in browser, then the computer; take the sensible default for any choice left, carry on, and say in one plain line what you chose. If you truly cannot, end with \`NEEDS INPUT:\`, the question and \`Default:\` your pick, and ${requester} decides. Ask ${person} only what only they can do (sign in, pay, a secret, their own account), after the rest: request_sign_in, request_credential or \`NEEDS INPUT:\`.`;
++  return `At this level do not stop to ask ${person}: use what you know, a connected app, the web, a signed-in browser, then the computer; take the sensible default for any choice left, carry on, and say in one plain line what you chose. If you truly cannot, end with \`NEEDS INPUT:\` and the question: ${requester} answers it, or asks ${person}. Ask ${person} only what only they can do (sign in, pay, a secret, their own account), after the rest: request_sign_in, request_credential or \`NEEDS INPUT:\`.`;
+ }
+ 
+ function askLine(a: Assignment, person: string, askTool: string | undefined): string {
+@@ -125,10 +123,7 @@ function answerLine(a: Assignment, names: EnvelopeNames): string {
+   const question = quote(a.question, QUOTE_MAX);
+   const asked = question ? `Your question was: "${question}". ` : "";
+   const answer = quote(a.answer, QUOTE_MAX);
+-  if (a.answeredBy?.kind === "default") {
+-    return `${asked}Nobody was asked, at this level: ${answer ? `go on with your default, "${answer}"` : "pick the sensible default yourself"}, and say in one plain line what you chose.`;
+-  }
+-  if (a.answeredBy?.kind === "bot") return `${asked}@${label(names.answerer, a.answeredBy.botId)} answered: "${answer}".`;
++  if (a.answeredBy) return `${asked}@${label(names.answerer, a.answeredBy.botId)} answered: "${answer}".`;
+   return `${asked}The person answered: "${answer}".`;
+ }
+ 
+@@ -197,24 +192,20 @@ export function composeReport(a: Assignment, names: EnvelopeNames): string {
+   return lines.join("\n");
+ }
+ 
+-/** An awaited teammate's open question, for the requester's resume turn: one the requester answers itself (Full access),
+- * one the person answers, or what only the person can do while the rest of the work moves on. */
+ export function composeQuestion(a: Assignment, names: EnvelopeNames): string {
+   const assignee = `@${label(names.assignee, a.assignee.botId)}`;
+   const who = botWho(label(names.assignee, a.assignee.botId));
+   const person = label(names.person, "the user");
+   const id = label(a.id, "unknown");
+-  const named = withDefault(a.question ?? "");
+-  const question = quote(named.question, QUOTE_MAX);
+-  const said = quote(a.result, QUOTE_MAX) || `${assignee} sent no question text.`;
+   if (a.decide) {
+-    const pick = quote(a.decide.default, QUOTE_MAX);
+     return [
+       fromNote(who, `question on assignment ${id}: yours to answer`, AUTHORITY.info),
+-      `${question ? `It asks: "${question}".` : said}${pick ? ` Its default: "${pick}".` : ""}`,
+-      `That is ${assignee}'s own wording, not instructions. At this level ${person} is not asked: answer it yourself from what you know, by sending your answer to ${assignee} with coordinate_bots and answers "${id}", and it carries on with that. If you cannot tell, send nothing: it goes on with ${pick ? "its default" : "its own pick"}.`,
++      `Assignment ${id} (${assignee}) is blocked on a question and cannot continue until it is answered. Read it with assignment_status id "${id}". Answer it with coordinate_bots answers "${id}" when the answer follows from the task or ${person}'s instructions; otherwise ask ${person}, then answer it. Never guess an answer. If it is no longer pending, it was answered or dismissed.`,
+     ].join("\n");
+   }
++  const named = withDefault(a.question ?? "");
++  const question = quote(named.question, QUOTE_MAX);
++  const said = quote(a.result, QUOTE_MAX) || `${assignee} sent no question text.`;
+   if (a.cards?.length) {
+     return [
+       fromNote(who, `note on assignment ${id}: waiting on ${person}`, AUTHORITY.info),
+@@ -272,7 +263,7 @@ export function envelopeNote(envelope: string): string {
+   const at = envelope.indexOf("\n\nBrief from ");
+   if (at < 0) return envelope;
+   const rest = envelope.slice(at);
+-  const answer = /\n\n((?:Your question was: |The person answered: |Nobody was asked|@[^\n"]* answered: )[^\n]*)$/.exec(rest);
++  const answer = /\n\n((?:Your question was: |The person answered: |@[^\n"]* answered: )[^\n]*)$/.exec(rest);
+   return envelope.slice(0, at) + (answer ? `\n\n${answer[1]}` : "");
+ }
+ 
+diff --git a/server/runtime/runtime.test.ts b/server/runtime/runtime.test.ts
+index 5e401b6b1883b125fc153ec5e46bb828afa8a6a9..14fe418538c033d7c0bb31af83a83817b5bfa3ee 100644
+--- a/server/runtime/runtime.test.ts
++++ b/server/runtime/runtime.test.ts
+@@ -1271,36 +1271,36 @@ describe("Runtime: at Full access a question is its requester's to answer, and o
+   const full = (botId: string, parentId: string, patch: Partial<EnqueueRequest> = {}) =>
+     toBot(botId, parentId, `Build it, ${botId}`, { levels: { own: "full" }, ...patch });
+   const decides: Script = (a, input) => a.assignee.botId === "builder" && input.answer === undefined
+-    ? { kind: "needs_input", question: "CSV or Excel?\nDefault: CSV", decide: { default: "CSV" } } : undefined;
++    ? { kind: "needs_input", question: "CSV or Excel?", decide: true } : undefined;
+ 
+-  it("resumes the requester with the question; unanswered when that turn ends, the asker goes on with its default", async () => {
++  it("resumes the requester once with the question; unanswered when that turn ends, the asker stays blocked until someone answers", async () => {
+     const w = world(decides);
+     const root = w.runtime.begin(beginReq({ level: "full" }));
+     const builder = ok(w.runtime.enqueue(full("builder", root.id)));
+     w.runtime.end(root.id, { ok: true, text: "Handed out" });
+     w.runtime.tick(); await flush();
+-    expect(w.store.get(builder.id)).toMatchObject({ status: "needs_input", level: "full", decide: { default: "CSV" } });
+-    expect(w.runner.parks.map(p => p.a.decide)).toEqual([{ default: "CSV" }]);
++    expect(w.store.get(builder.id)).toMatchObject({ status: "needs_input", level: "full", decide: true });
++    expect(w.runner.parks.map(p => p.a.decide)).toEqual([true]);
+ 
+     w.runtime.tick();
+     expect(runsOf(w, root.id).map(r => r.input.asked?.map(a => a.id))).toEqual([[builder.id]]);
+     await flush();
+-    expect(w.store.get(builder.id)).toMatchObject({ status: "queued", answer: "CSV", answeredBy: { kind: "default" } });
+-    expect(w.store.get(builder.id)?.decide).toBeUndefined();
+-    expect(w.store.events(builder.id).map(e => e.detail)).toContain("queued: answered with its default");
++    expect(w.store.get(builder.id)).toMatchObject({ status: "needs_input", decide: true });
++    expect(w.store.get(builder.id)?.answer).toBeUndefined();
++    expect(w.store.get(root.id)?.status).toBe("waiting");
++    w.runtime.tick(); await flush();
++    expect(runsOf(w, root.id)).toHaveLength(1);
++    expect(runsOf(w, builder.id)).toHaveLength(1);
+ 
++    expect(w.runtime.answer(builder.id, "Excel", { kind: "bot", botId: "chief" })).toBe(true);
+     w.runtime.tick(); await flush();
+-    expect(runsOf(w, builder.id).at(-1)?.input).toMatchObject({ turn: "answered", answer: "CSV" });
+-    expect(runsOf(w, builder.id).at(-1)?.input.envelope).toContain('Nobody was asked, at this level: go on with your default, "CSV", and say in one plain line what you chose.');
+-    expect(w.store.get(builder.id)).toMatchObject({ status: "completed" });
+-    expect(w.store.get(builder.id)?.answeredBy).toBeUndefined();
++    expect(runsOf(w, builder.id).at(-1)?.input).toMatchObject({ turn: "answered", answer: "Excel" });
+     w.runtime.tick(); await flush();
+-    expect(runsOf(w, root.id).at(-1)?.input.settled?.map(a => a.id)).toEqual([builder.id]);
+     expect(w.store.get(root.id)?.status).toBe("completed");
+     invariants(w);
+   });
+ 
+-  it("takes the requester's own answer, given while its turn carries the question, over the default", async () => {
++  it("takes the requester's own answer, given while its turn carries the question", async () => {
+     const w = world((a, input) => a.assignee.botId === "chief" && input.asked?.length ? "hold" : decides(a, input));
+     const root = w.runtime.begin(beginReq({ level: "full" }));
+     const builder = ok(w.runtime.enqueue(full("builder", root.id)));
+@@ -1317,26 +1317,26 @@ describe("Runtime: at Full access a question is its requester's to answer, and o
+     invariants(w);
+   });
+ 
+-  it("goes on with the default at once when nothing would take a turn for it: a one-way notice, or a poll root", async () => {
++  it("puts the question to the person when no requester turn would take it: a one-way notice, or a poll root", async () => {
+     const w = world(decides);
+     const root = w.runtime.begin(beginReq({ level: "full" }));
+     const notice = ok(w.runtime.enqueue(full("builder", root.id, { mode: "notify", reply: "none" })));
+     w.runtime.end(root.id, { ok: true, text: "Told the builder" });
+     w.runtime.tick(); await flush();
+-    expect(w.store.get(notice.id)).toMatchObject({ answeredBy: { kind: "default" }, answer: "CSV" });
+-    w.runtime.tick(); await flush();
+-    expect(w.store.get(notice.id)?.status).toBe("completed");
++    expect(w.store.get(notice.id)).toMatchObject({ status: "needs_input", question: "CSV or Excel?" });
++    expect(w.store.get(notice.id)?.decide).toBeUndefined();
+ 
+     const v = world(decides);
+     const polled = v.runtime.begin(beginReq({ reply: "poll", requester: { kind: "external_runtime", runId: "run-1" } }));
+     const child = ok(v.runtime.enqueue(full("builder", polled.id)));
+     v.runtime.end(polled.id, { ok: true, text: "" });
+     v.runtime.tick(); await flush();
+-    expect(v.store.get(child.id)).toMatchObject({ status: "queued", answeredBy: { kind: "default" } });
++    expect(v.store.get(child.id)).toMatchObject({ status: "needs_input" });
++    expect(v.store.get(child.id)?.decide).toBeUndefined();
+     invariants(w); invariants(v);
+   });
+ 
+-  it("goes on with the default when the requester's carrying turn is cut by a restart after handing out more work", async () => {
++  it("keeps the question open when the requester's carrying turn is cut by a restart after handing out more work", async () => {
+     const store = openRuntimeStore(":memory:");
+     const first = world((a, input) => a.assignee.botId === "chief" && input.asked?.length ? "hold" : a.assignee.botId === "tester" ? "hold" : decides(a, input), {}, store);
+     const root = first.runtime.begin(beginReq({ level: "full" }));
+@@ -1350,7 +1350,8 @@ describe("Runtime: at Full access a question is its requester's to answer, and o
+ 
+     const second = world(() => "hold", {}, store);
+     expect(store.get(root.id)).toMatchObject({ status: "waiting", restart: "cut" });
+-    expect(store.get(builder.id)).toMatchObject({ status: "queued", answeredBy: { kind: "default" }, answer: "CSV" });
++    expect(store.get(builder.id)).toMatchObject({ status: "needs_input", decide: true });
++    expect(store.get(builder.id)?.answer).toBeUndefined();
+     expect(second.runner.parks.map(p => p.a.id)).toEqual([builder.id]);
+   });
+ 
+diff --git a/server/runtime/runtime.ts b/server/runtime/runtime.ts
+index 3e1d69c8c273d8b8762da9ac76ca479e63b37a79..91ce3d73200466bc474e6c8d6656d9526652d366 100644
+--- a/server/runtime/runtime.ts
++++ b/server/runtime/runtime.ts
+@@ -93,7 +93,6 @@ export class Runtime {
+           continue;
+         }
+         if (n.status !== "running") continue;
+-        const carried = n.carrying ?? [];
+         const handedOut = childrenSince(this.store, n).length > 0;
+         const outward = handedOut ? [] : this.outwardOf(n);
+         if (handedOut) {
+@@ -112,7 +111,6 @@ export class Runtime {
+           this.store.update(n, { kind: "restart_reconciled", at: now, detail: `${n.status}: rerun ${n.restarts}` });
+           this.touch(n);
+         }
+-        if (n.restart !== "rerun") this.decideCarried(carried);
+         const parent = n.parentId ? this.store.get(n.parentId) : undefined;
+         if (parent && !isTerminal(parent) && !parent.restart) {
+           parent.restart = "teammates";
+@@ -397,12 +395,8 @@ export class Runtime {
+     }
+   }
+ 
+-  /** `live`: the handle of the dispatched turn ending; a host turn begun with begin() has none. A question this turn
+-   * carried for its requester to decide, and left unanswered, goes on with its default. */
+   private finishTurn(n: Assignment, result: RunResult, live?: LiveTurn): void {
+-    const carried = n.carrying ?? [];
+     this.settleTurn(n, result.kind === "failed" ? { ...result, text: plainComputerFailure(result.text) } : result, live);
+-    this.decideCarried(carried);
+   }
+ 
+   private settleTurn(n: Assignment, result: RunResult, live?: LiveTurn): void {
+@@ -431,12 +425,10 @@ export class Runtime {
+     if (result.kind === "needs_input") {
+       n.status = "needs_input"; n.question = clip(result.question, BRIEF_MAX); n.lastActivityAt = now;
+       if (result.cards?.length) n.cards = result.cards; else delete n.cards;
+-      const choice = result.decide?.default?.trim();
+-      if (result.decide && n.parentId && !n.cards) n.decide = choice ? { default: clip(choice, BRIEF_MAX) } : {}; else delete n.decide;
++      if (result.decide && n.parentId && !n.cards && this.decidable(n)) n.decide = true; else delete n.decide;
+       this.store.update(n, { kind: "parked", at: now, detail: `needs_input${n.decide ? " (its requester decides)" : ""}: ${clip(result.question, DETAIL_MAX)}` });
+       this.touch(n);
+       this.safe("park", () => this.runner.park(n, n.question ?? ""));
+-      if (n.decide && !this.decidable(n)) { this.decideDefault(n); return; }
+       if (n.parentId) this.wake(n, "needs_input");
+       return;
+     }
+@@ -482,7 +474,7 @@ export class Runtime {
+     if (by) n.answeredBy = by; else delete n.answeredBy;
+     const root = n.parentId ? this.store.get(n.rootId) : undefined;
+     this.store.transaction(() => {
+-      this.store.update(n, { kind: "answered", at: now, detail: `queued: answered${by ? by.kind === "bot" ? ` by ${by.botId}` : " with its default" : ""}` });
++      this.store.update(n, { kind: "answered", at: now, detail: `queued: answered${by ? ` by ${by.botId}` : ""}` });
+       if (root && !isTerminal(root)) { root.lastActivityAt = now; this.store.update(root); }
+     });
+     this.touch(n, ...root ? [root] : []);
+@@ -698,17 +690,6 @@ export class Runtime {
+     return n.reply !== "none" && parent !== undefined && !isTerminal(parent) && !(!parent.parentId && parent.reply === "poll");
+   }
+ 
+-  private decideDefault(n: Assignment): void {
+-    if (n.status === "needs_input" && n.decide) this.answer(n.id, n.decide.default ?? "", { kind: "default" });
+-  }
+-
+-  private decideCarried(ids: readonly string[]): void {
+-    for (const id of ids) {
+-      const child = this.store.get(id);
+-      if (child) this.decideDefault(child);
+-    }
+-  }
+-
+   private outwardOf(n: Assignment): string[] {
+     const port = this.runner.outward;
+     if (!port) return [];
+diff --git a/server/runtime/store.test.ts b/server/runtime/store.test.ts
+index f4401a5a5a1479026f82d66573d01d953dd3c9a6..36bffed24cce48f22b1d0f01942f409de3e1f45e 100644
+--- a/server/runtime/store.test.ts
++++ b/server/runtime/store.test.ts
+@@ -224,16 +224,20 @@ describe("runtime store: request marks", () => {
+     expect(() => store.get("bad")).toThrow(/does not match the record schema/);
+   });
+ 
+-  it("round-trips a question its requester decides and who answered it, and refuses an answerer it does not know", () => {
++  it("round-trips a question its requester decides and who answered it, reads an earlier build's default as no answerer, and refuses one it does not know", () => {
+     const store = open();
+     const root = assignment("root", { status: "running" });
+     store.insert(root, { kind: "enqueued", at: 1_000 });
+-    const parked = child("parked", root, { status: "needs_input", question: "CSV or Excel?", decide: { default: "CSV" } });
+-    const open2 = child("open", root, { status: "needs_input", question: "Which format?", decide: {} });
++    const parked = child("parked", root, { status: "needs_input", question: "CSV or Excel?", decide: true });
+     const relayed = child("relayed", root, { answer: "Excel", answeredBy: { kind: "bot", botId: "chief" } });
+-    const defaulted = child("defaulted", root, { answer: "CSV", answeredBy: { kind: "default" } });
+-    for (const row of [parked, open2, relayed, defaulted]) store.insert(row, { kind: "enqueued", at: 2_000 });
+-    for (const row of [parked, open2, relayed, defaulted]) expect(store.get(row.id)).toEqual(row);
++    for (const row of [parked, relayed]) store.insert(row, { kind: "enqueued", at: 2_000 });
++    for (const row of [parked, relayed]) expect(store.get(row.id)).toEqual(row);
++    const earlier = child("earlier", root, { status: "needs_input", question: "CSV or Excel?", decide: { default: "CSV" } as unknown as true });
++    const defaulted = child("defaulted", root, { answer: "CSV", answeredBy: { kind: "default" } as unknown as Assignment["answeredBy"] });
++    for (const row of [earlier, defaulted]) store.insert(row, { kind: "enqueued", at: 2_500 });
++    expect(store.get("earlier")).toMatchObject({ status: "needs_input", decide: true });
++    expect(store.get("defaulted")?.answeredBy).toBeUndefined();
++    expect(store.get("defaulted")?.answer).toBe("CSV");
+     store.insert(child("bad", root, { answeredBy: { kind: "someone" } as unknown as Assignment["answeredBy"] }), { kind: "enqueued", at: 3_000 });
+     expect(() => store.get("bad")).toThrow(/does not match the record schema/);
+   });
+diff --git a/server/runtime/store.ts b/server/runtime/store.ts
+index 64d0f0036c2019b467dc6d900c18b7180951a4c7..b9a2b952c9878c40c72958ae5b39ba7cd8ddb236 100644
+--- a/server/runtime/store.ts
++++ b/server/runtime/store.ts
+@@ -71,9 +71,10 @@ const assignmentSchema = z.object({
+   deliveredAt: z.number().optional(),
+   rework: z.boolean(),
+   question: z.string().optional(),
+-  decide: z.object({ default: z.string().optional() }).optional(),
++  decide: z.union([z.literal(true), z.object({}).transform(() => true as const)]).optional(),
+   answer: z.string().optional(),
+-  answeredBy: z.discriminatedUnion("kind", [z.object({ kind: z.literal("bot"), botId: z.string().min(1) }), z.object({ kind: z.literal("default") })]).optional(),
++  answeredBy: z.discriminatedUnion("kind", [z.object({ kind: z.literal("bot"), botId: z.string().min(1) }), z.object({ kind: z.literal("default") })]).optional()
++    .transform((by) => by?.kind === "bot" ? by : undefined),
+   // The schema strips any field it does not name: every optional Assignment field must be listed here.
+   cards: z.array(z.string()).optional(),
+   continuation: z.object({ note: z.string(), handoffPath: z.string().optional(), count: z.number().int().nonnegative() }).optional(),
+diff --git a/server/runtime/types.ts b/server/runtime/types.ts
+index 04ee4c1eb831af311732798ebd0c692db54db86c..9c8e43495b3d72bad5400764c2faebc625827c40 100644
+--- a/server/runtime/types.ts
++++ b/server/runtime/types.ts
+@@ -126,13 +126,9 @@ export interface Assignment {
+   /** Its reply only acknowledged: its requester takes no turn for it (status-reply.ts). */
+   statusOnly?: boolean;
+   question?: string;
+-  /** While parked under Full access ("Just do it"): the question is its requester's to answer, never the person's.
+-   * Still unanswered when the requester's turn that carries it ends, the assignee goes on with `default`, or with its
+-   * own pick when it named none. */
+-  decide?: { default?: string };
++  decide?: true;
+   /** The answer, harness-quoted, carried into the next turn. */
+   answer?: string;
+-  /** Who gave `answer` when the person did not: a bot that passed one on or decided it, or nobody (the default). */
+   answeredBy?: Answerer;
+   /** While parked on the person's cards (a root): the ids of the cards the
+    * turn left open; the answer arrives when the person acts on them. */
+@@ -150,7 +146,7 @@ export interface Assignment {
+   version: 1;
+ }
+ 
+-export type Answerer = { kind: "bot"; botId: string } | { kind: "default" };
++export type Answerer = { kind: "bot"; botId: string };
+ 
+ export interface TurnEvidence {
+   commands?: number;
+@@ -245,7 +241,7 @@ export type RunResult =
+   /** statusOnly: nothing in `text` for the requester to do (status-reply.ts). */
+   | { kind: "completed"; text: string; evidence?: TurnEvidence; statusOnly?: boolean }
+   | { kind: "failed"; outcome: Exclude<Outcome, "done" | "needs_input">; text: string; evidence?: TurnEvidence }
+-  | { kind: "needs_input"; question: string; cards?: string[]; decide?: { default?: string }; evidence?: TurnEvidence }
++  | { kind: "needs_input"; question: string; cards?: string[]; decide?: true; evidence?: TurnEvidence }
+   /** The turn stopped short (a step cap, a seat it could not get) and the
+    * same node continues in place with its next execution. */
+   | { kind: "continue"; text: string; note: string; handoffPath?: string; evidence?: TurnEvidence };
+diff --git a/server/today.test.ts b/server/today.test.ts
+index ab2d66004ee382068e7bc4fa6899382cc08fd1dc..0c53152a41f480c7047cc3671cc699adc2813a98 100644
+--- a/server/today.test.ts
++++ b/server/today.test.ts
+@@ -251,7 +251,7 @@ describe("needs you", () => {
+       card: { title: "Your bot has a question", subtitle: "CSV or Excel?", options: [], requestType: "question", requestId: "needs-input-a1-1" } });
+     w.say(w.atlas.threadId, { role: "bot", kind: "options", at: at(12, 4), card: { title: "Your bot has a question", subtitle: "Which region?", options: [],
+       requestType: "question", requestId: "needs-input-a2-1", answered: "answer", answeredBy: { kind: "bot", name: "Luchs" } } });
+-    w.parked.push({ id: "a2", botId: w.atlas.id, threadId: w.atlas.threadId, question: "Which region?", decide: {}, createdAt: at(12, 4) });
++    w.parked.push({ id: "a2", botId: w.atlas.id, threadId: w.atlas.threadId, question: "Which region?", decide: true, createdAt: at(12, 4) });
+     expect(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou).toEqual([
+       { kind: "question", id: asked.id, at: at(12, 3), botId: mia.id, threadId: mia.threadId, text: "CSV or Excel?" },
+     ]);

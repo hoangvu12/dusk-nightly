@@ -1,0 +1,45 @@
+From a2d282e75c7d97c2082018f6d5ae380aac011763 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Wed, 16 Dec 2026 20:40:20 +0000
+Subject: [PATCH] Threads: the ask-first test reads another Device's thread
+ titles even before its first thread makes the holder
+
+---
+ server/remote-threads.e2e.test.ts | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/server/remote-threads.e2e.test.ts b/server/remote-threads.e2e.test.ts
+index efe6b2c398eaa0e10673c3ef410797ad7d093d69..f6c14c5874a2f657fce71c9a96a11599e6dd22d3 100644
+--- a/server/remote-threads.e2e.test.ts
++++ b/server/remote-threads.e2e.test.ts
+@@ -27,6 +27,7 @@ type Bot = { id: string; name: string; threadId: string; hostsThreads?: true; ta
+ const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
+ const sgHolder = async () => (await bots(sg)).find((bot) => bot.hostsThreads)!;
+ const sgTasks = async () => (await sgHolder()).tasks;
++const sgTitles = async () => ((await bots(sg)).find((bot) => bot.hostsThreads)?.tasks ?? []).map((task) => task.title);
+ const messages = async (server: LinkedServer, botId: string, threadId: string): Promise<Array<{ role: string; kind: string; text?: string }>> =>
+   ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: never[] }).messages;
+ 
+@@ -92,7 +93,7 @@ describe("threads on another device", () => {
+       await expect.poll(openCard, { timeout: 60_000 }).toBeDefined();
+       const card = (await openCard())!;
+       expect(card).toMatchObject({ title: "linux-sg", subtitle: "#Asked first\n\nDo Asked first." });
+-      expect((await sgTasks()).some((task) => task.title === "Asked first")).toBe(false);
++      expect(await sgTitles()).not.toContain("Asked first");
+       await fetch(`${pc.url}/api/threads/${main}/respond`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestId: card.requestId, behavior }) });
+     };
+     expect((await patch("ask")).status).toBe(200);
+@@ -100,11 +101,11 @@ describe("threads on another device", () => {
+     try {
+       const [denied] = await Promise.all([pcTurn([startOnSg("Asked first")]), answer("deny")]).then(([texts]) => texts);
+       expect(denied).toContain("The person did not allow starting #Asked first on linux-sg, so it did not start.");
+-      expect((await sgTasks()).some((task) => task.title === "Asked first")).toBe(false);
++      expect(await sgTitles()).not.toContain("Asked first");
+ 
+       const [allowed] = await Promise.all([pcTurn([startOnSg("Asked first")]), answer("allow")]).then(([texts]) => texts);
+       expect(allowed).toMatch(/^Started thread #Asked first on linux-sg/);
+-      expect((await sgTasks()).some((task) => task.title === "Asked first")).toBe(true);
++      expect(await sgTitles()).toContain("Asked first");
+     } finally {
+       writeFileSync(files().release, "");
+       expect((await patch("full")).status).toBe(200);

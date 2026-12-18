@@ -1,0 +1,46 @@
+From 68987ba2ca01d95486f73f30f9ab407e670cea56 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 23:31:04 +0000
+Subject: [PATCH] A thread's result on another device goes back once, not again
+ while it is still on its way
+
+The hosting device sends a finished turn's result to the thread that started it as soon as the turn
+settles, and a 10-second timer sends every result not yet marked delivered again. When the starting
+device took longer than the time to the next tick to answer (it queues the result and starts the
+bot's turn before it replies), the timer sent the same result a second time while the first send
+was still waiting, and the starting thread got it twice. remote-thread-persona's "reads the bot's
+soul" counts its two results and failed with 3 in the full run; with the starting device's answer
+held 11 seconds it gets 3 every time, and 2 with this change.
+
+A result being sent is not sent again until that send ends; a newer result of the thread still goes
+at once.
+---
+ server/remote-threads/remote-threads.ts | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index 6de96ff6420a482421199bb228c52d8d7227bc63..846f7ec3fe01644667f0128da7e6d6f9fd607fe5 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -200,9 +200,11 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     return record.reported.ok ? "done" : "failed";
+   }
+ 
++  const sending = new WeakSet<NonNullable<HostedRemoteThread["reported"]>>();
+   async function deliver(record: HostedRemoteThread): Promise<void> {
+     const reported = record.reported;
+-    if (!reported || reported.delivered) return;
++    if (!reported || reported.delivered || sending.has(reported)) return;
++    sending.add(reported);
+     try {
+       await link.call(record.parentDeviceId, reportRemoteThread, { threadId: record.threadId, parentThreadId: record.parent.threadId, ok: reported.ok, result: reported.result });
+     } catch (error) {
+@@ -211,6 +213,8 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+         const line = store.appendMessage(record.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(conversationLanguage(record.threadId), "server.teammates.sendFailed", { detail: error.message }), ok: false } });
+         reported.messageId = line.id;
+       }
++    } finally {
++      sending.delete(reported);
+     }
+     if (record.reported !== reported) return;
+     reported.delivered = true;

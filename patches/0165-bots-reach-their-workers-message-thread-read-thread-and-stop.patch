@@ -1,0 +1,515 @@
+From 2ce79c2294df62b07a268e2828a9c88bd0005d87 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 08:25:20 +0000
+Subject: [PATCH] Bots reach their workers: message_thread, read_thread and
+ stop_thread act on a thread the bot started or one those started, on any
+ Device, routed to its Host; message_thread answers the question a worker
+ waits on, steers a running turn or starts an idle one, and a thread outside
+ the bot's own tree is refused
+
+---
+ server/agent-tool-policy.test.ts         |   1 +
+ server/agent-tool-policy.ts              |   1 +
+ server/drivers/agents-call.ts            |   3 +-
+ server/drivers/agents-catalog.ts         |   4 +-
+ server/drivers/agents-thread-messages.ts |  56 ++++--
+ server/index.ts                          |  26 ++-
+ server/remote-threads/remote-threads.ts  |  22 ++-
+ server/remote-threads/thread-messages.ts |   2 +-
+ server/remote-threads/worker-threads.ts  | 224 +++++++++++++++++++++++
+ 9 files changed, 314 insertions(+), 25 deletions(-)
+ create mode 100644 server/remote-threads/worker-threads.ts
+
+diff --git a/server/agent-tool-policy.test.ts b/server/agent-tool-policy.test.ts
+index 7405e60dba177a704e2b301662144ecfe77009d1..684637b2b3613500c3a895d94ab6ccbdfcc1a6e7 100644
+--- a/server/agent-tool-policy.test.ts
++++ b/server/agent-tool-policy.test.ts
+@@ -23,6 +23,7 @@ describe("built-in agent tool read policy", () => {
+       "list_team_library",
+       "set_status",
+       "send_message",
++      "read_thread",
+     ]);
+     for (const name of READ_ONLY_AGENT_TOOL_NAMES) {
+       expect(isReadOnlyAgentTool(name)).toBe(true);
+diff --git a/server/agent-tool-policy.ts b/server/agent-tool-policy.ts
+index 2721d1b504bf3944aa68386cd19e282eaab617ac..464d55a2b7bb26a26a6cf53f81ab2554dfa976b1 100644
+--- a/server/agent-tool-policy.ts
++++ b/server/agent-tool-policy.ts
+@@ -20,6 +20,7 @@ export const READ_ONLY_AGENT_TOOL_NAMES: ReadonlySet<string> = new Set([
+   "list_team_library",
+   "set_status",
+   "send_message",
++  "read_thread",
+ ]);
+ 
+ /** The reviewed reads that reach past this workspace (X, the research catalog, a decision or extraction model): they
+diff --git a/server/drivers/agents-call.ts b/server/drivers/agents-call.ts
+index 72d69d70d6f9041254857149db8ce6bcad6eece5..f42047c66725a4a9901f18c1f4b8ecffadad7b72 100644
+--- a/server/drivers/agents-call.ts
++++ b/server/drivers/agents-call.ts
+@@ -47,7 +47,7 @@ import { STATUS_TOOL } from "../../shared/turn-progress.ts";
+ import { callStatusTool } from "./agents-status-tool.ts";
+ import { callSendMessageTool, SEND_MESSAGE_TOOL } from "./agents-send-message-tool.ts";
+ import { recallLink } from "./recall-link.ts";
+-import { callRemoteThread, coordinateRemoteBots, remoteThreadLines } from "./agents-remote-threads.ts"; import { callMessageThread, MESSAGE_THREAD_TOOL } from "./agents-thread-messages.ts";
++import { callRemoteThread, coordinateRemoteBots, remoteThreadLines } from "./agents-remote-threads.ts"; import { callMessageThread, callWorkerThread, MESSAGE_THREAD_TOOL, READ_THREAD_TOOL, STOP_THREAD_TOOL } from "./agents-thread-messages.ts";
+ 
+ /** What a turn with no computer still does: most "use your computer" asks are reads a page fetch answers. */
+ export const NO_COMPUTER_NOTE = "\nNo computer is available here, but reading pages and searching the web need none: do every part of the task you can with those and your other tools, and say in one line only what setup would let you do the rest.";
+@@ -258,6 +258,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+   if (name === STATUS_TOOL) return callStatusTool();
+   if (name === SEND_MESSAGE_TOOL) return callSendMessageTool();
+   if (name === MESSAGE_THREAD_TOOL) return callMessageThread(args, context);
++  if (name === READ_THREAD_TOOL || name === STOP_THREAD_TOOL) return callWorkerThread(name === READ_THREAD_TOOL ? "read" : "stop", args, context);
+   if (name === "tool_result_read") {
+     if (typeof args.id !== "string" || !/^r-[0-9a-f-]{36}$/.test(args.id) ||
+       (args.offset !== undefined && (!Number.isSafeInteger(args.offset) || Number(args.offset) < 0))) {
+diff --git a/server/drivers/agents-catalog.ts b/server/drivers/agents-catalog.ts
+index 30ec07c9bf52a3ffc2918b8e0c7cb56a57ad1202..17a1f248805e571eb2f41771865c41190c82b706 100644
+--- a/server/drivers/agents-catalog.ts
++++ b/server/drivers/agents-catalog.ts
+@@ -26,7 +26,7 @@ import { SLACK_TOOL_DEFINITIONS, SLACK_TOOL_NAMES } from "./agents-slack-tools.t
+ import { STATUS_TOOL_DEFINITION } from "./agents-status-tool.ts";
+ import { SEND_MESSAGE_TOOL_DEFINITION } from "./agents-send-message-tool.ts";
+ import type { CatalogProfile } from "./agents-catalog-profile.ts";
+-import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption } from "./agents-remote-threads.ts"; import { withOfferedPlaces } from "./agents-offered-places.ts"; import { withThreadMessages } from "./agents-thread-messages.ts";
++import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption } from "./agents-remote-threads.ts"; import { withOfferedPlaces } from "./agents-offered-places.ts"; import { withWorkerThreadTools } from "./agents-thread-messages.ts";
+ import { OTHER_CHATS, withoutOtherChats } from "./other-chats-catalog.ts"; import { CHAIN_FIELDS_SCHEMA, SCRIPT_SAVE_SCHEMA } from "./trigger-chain-schema.ts";
+ export { catalogProfileFromEnv, type CatalogProfile } from "./agents-catalog-profile.ts";
+ 
+@@ -994,7 +994,7 @@ export function fullInputSchema(name: string): unknown {
+ }
+ 
+ function catalogTools(profile: CatalogProfile) {
+-  const BOT_SCOPED_TOOLS = withDeviceOption(profile, withThreadMessages(profile, TOOL_DEFINITIONS)).filter((tool) =>
++  const BOT_SCOPED_TOOLS = withDeviceOption(profile, withWorkerThreadTools(TOOL_DEFINITIONS)).filter((tool) =>
+     (profile.botId === WATCHER_OPTIONS_CARD_BOT_ID || !WATCHER_TOOL_NAMES.has(tool.name)) &&
+     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log")) &&
+     (profile.computerSelection === true || tool.name !== "select_computer") &&
+diff --git a/server/drivers/agents-thread-messages.ts b/server/drivers/agents-thread-messages.ts
+index dc395e4e8cc8580db5f7b31143a45eb3235cfc2c..b3e206f9b6ac50fbcf5bb73d159cceb60ed73061 100644
+--- a/server/drivers/agents-thread-messages.ts
++++ b/server/drivers/agents-thread-messages.ts
+@@ -1,30 +1,58 @@
+ import type { Json } from "./agents-client.ts";
+ import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
+-import type { CatalogProfile } from "./agents-catalog-profile.ts";
+ 
+ export const MESSAGE_THREAD_TOOL = "message_thread";
++export const READ_THREAD_TOOL = "read_thread";
++export const STOP_THREAD_TOOL = "stop_thread";
+ 
+-const MESSAGE_THREAD_TOOL_DEFINITION = {
+-  name: MESSAGE_THREAD_TOOL,
+-  description: "Send a message to a thread in your family on another device: a thread you started there (start_thread with device), the thread that started you, or a sibling (another thread it started). A running thread reads it when its current turn ends; a finished one starts a new turn, whose result reaches its starter as before. Any other thread is refused.",
+-  inputSchema: {
+-    type: "object",
+-    additionalProperties: false,
+-    properties: {
+-      thread_id: { type: "string", description: "The thread's id, from start_thread, list_threads or a message it sent you." },
+-      message: { type: "string", minLength: 1, maxLength: 100_000 },
++const THREAD_ID = { type: "string", description: "The thread's id, from start_thread, list_threads or a message it sent you." };
++
++const WORKER_THREAD_TOOLS = [
++  {
++    name: MESSAGE_THREAD_TOOL,
++    description: "Send a message to a thread you started with start_thread, or one those started, on any device: a follow-up or a correction. A thread that is not running starts a turn with it; a running one reads it at its next step, or when its turn ends if its engine can't take it mid-turn; one waiting on a question it asked takes it as the answer (approvals stay the person's). From a thread started on another device it also reaches the thread that started you and your siblings. Any other thread is refused.",
++    inputSchema: {
++      type: "object",
++      additionalProperties: false,
++      properties: { thread_id: THREAD_ID, message: { type: "string", minLength: 1, maxLength: 100_000 } },
++      required: ["thread_id", "message"],
++    },
++  },
++  {
++    name: READ_THREAD_TOOL,
++    description: "Read what a thread you started (or one those started) has done, on any device: its messages and tool steps, oldest first, at most 16,000 characters a page. Pass since, an id from an earlier read, for only what came after it, and offset as a page's notice says for the next page. It changes nothing.",
++    inputSchema: {
++      type: "object",
++      additionalProperties: false,
++      properties: {
++        thread_id: THREAD_ID,
++        since: { type: "string", description: "Optional: a message id read_thread showed; only what came after it." },
++        offset: { type: "integer", minimum: 0, description: "Optional: the character offset a page's notice gives for the next page." },
++      },
++      required: ["thread_id"],
+     },
+-    required: ["thread_id", "message"],
+   },
+-};
++  {
++    name: STOP_THREAD_TOOL,
++    description: "Stop the running turn of a thread you started (or one those started), on any device. The thread stays, with its history, and message_thread starts it again.",
++    inputSchema: { type: "object", additionalProperties: false, properties: { thread_id: THREAD_ID }, required: ["thread_id"] },
++  },
++];
+ 
+-export function withThreadMessages<T>(profile: Pick<CatalogProfile, "devices">, tools: readonly T[]): Array<T | typeof MESSAGE_THREAD_TOOL_DEFINITION> {
+-  return profile.devices === true ? [...tools, MESSAGE_THREAD_TOOL_DEFINITION] : [...tools];
++export function withWorkerThreadTools<T>(tools: readonly T[]): Array<T | typeof WORKER_THREAD_TOOLS[number]> {
++  return [...tools, ...WORKER_THREAD_TOOLS];
+ }
+ 
+ export async function callMessageThread(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+   const { ok, body } = await context.client.apiResponse("/api/internal/thread-messages", { method: "POST", body: JSON.stringify({ thread_id: args.thread_id, message: args.message }) });
+   if (!ok) return { text: `Couldn't send that message: ${String(body.error ?? "unknown reason")}`, isError: true };
++  if (typeof body.text === "string") return { text: body.text };
+   const to = `${String(body.label)} on ${String(body.device)}`;
+   return { text: body.running === true ? `Sent to ${to}. It is running, so it reads this when its current turn ends.` : `Sent to ${to}. It was not running, so this starts a new turn there.` };
+ }
++
++export async function callWorkerThread(action: "read" | "stop", args: Json, context: ToolCallContext): Promise<ToolCallResult> {
++  const { ok, body } = await context.client.apiResponse("/api/internal/worker-threads", { method: "POST", body: JSON.stringify({ action, thread_id: args.thread_id, since: args.since, offset: args.offset }) });
++  if (!ok) return { text: `Couldn't ${action} that thread: ${String(body.error ?? "unknown reason")}`, isError: true };
++  return { text: String(body.text) };
++}
+diff --git a/server/index.ts b/server/index.ts
+index 9ccb75ab464f4315cf80778f3da7241fc2757556..a954a24dac37819cf84b22d524de01be1ee5e75d 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -26,7 +26,7 @@ import { createRoomSessions } from "./host/room-sessions.ts";
+ import { ownerTurnRefusal, createCloudRoutineAuthors, ownerOnlyConversation } from "./cloud-owner-turns.ts"; import { createOwnHome } from "./own-home.ts"; import { createPlacesElsewhere } from "./places-elsewhere.ts"; import { createPlacesElsewhereRoutes } from "./routes/places-elsewhere.ts"; import { roomTurnFolder } from "./room-folder.ts"; import { cloudConnectedAppsBrokerUrl, startCloudHomeConnectedApps, stopCloudHomeConnectedApps } from "./cloud-connected-apps.ts"; import { createTeamConnectionsHost } from "./host/team-connections-host.ts"; import { createCloudOwnerTurns } from "./host/cloud-owner-turns.ts"; import { createTeamConnectionRoutes } from "./routes/team-connections.ts";
+ import { STATUS_REPLY_TIMEOUT_MS } from "./runtime/status-reply.ts"; import { createCoordinator, type ComposedTurn, type CoordinateBotsCall, type Coordinator, type HandoffOpener, type HandoffOptions, type HandoffView, type HostTurnResult } from "./coordinator.ts";
+ import { queuedBehindPersonText, turnWaitedOnPerson, UnansweredApprovals } from "./waiting-on-person.ts";
+-import { createPersonWaits } from "./host/person-waits.ts"; import { askToolName, createAskCards } from "./host/ask-cards.ts"; import { createQuestionRouting } from "./host/question-routing.ts"; import { workThreadFor } from "./host/work-thread.ts"; import { anyCardLive, closedByStop, resumableCards as cardsWaitedOn } from "./host/resumable-cards.ts"; import { createMcpChat } from "./host/mcp-chat.ts"; import { isCardOwnerLive, isMcpSignInCard } from "./host/mcp-sign-in-cards.ts";
++import { createPersonWaits } from "./host/person-waits.ts"; import { answerableInWords, askToolName, createAskCards } from "./host/ask-cards.ts"; import { createQuestionRouting } from "./host/question-routing.ts"; import { workThreadFor } from "./host/work-thread.ts"; import { anyCardLive, closedByStop, resumableCards as cardsWaitedOn } from "./host/resumable-cards.ts"; import { createMcpChat } from "./host/mcp-chat.ts"; import { isCardOwnerLive, isMcpSignInCard } from "./host/mcp-sign-in-cards.ts";
+ import { assertRequestTarget, guardedRequestPath, requestConflict, requestNeedsInput } from "./guarded-requests.ts";
+ import { botAvatarUrlFromStoredPath } from "../shared/bot-avatar.ts";
+ import { BOT_PROFILE_LIMITS } from "../shared/bot-profile.ts";
+@@ -675,7 +675,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
+ import { createWebhookRoutes } from "./routes/webhooks.ts";
+ import { withBrowserFallback, withScopeHint } from "./connector-scope-hint.ts";
+ import { connectorRequestItems } from "./connector-request-items.ts";
+-import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { savedHome, startHome } from "./home/home.ts"; import { homeElsewhere, retireDuskBotOffHome } from "./one-dusk-bot.ts"; import { serveIndexOnHome } from "./home-index/on-home.ts"; import { indexHome } from "./home-index/device.ts"; import { startAppSettings } from "./home/app-settings.ts"; import { startSidebarOnHome } from "./home/sidebar-on-home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { homeVault } from "./home/vault.ts"; import { vaultOps } from "./vault-ops.ts"; import { receiveLoginHandoff } from "./login-handoff.ts"; import { sshForConnection } from "./vps-ssh.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts";
++import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { savedHome, startHome } from "./home/home.ts"; import { homeElsewhere, retireDuskBotOffHome } from "./one-dusk-bot.ts"; import { serveIndexOnHome } from "./home-index/on-home.ts"; import { indexHome } from "./home-index/device.ts"; import { startAppSettings } from "./home/app-settings.ts"; import { startSidebarOnHome } from "./home/sidebar-on-home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { homeVault } from "./home/vault.ts"; import { vaultOps } from "./vault-ops.ts"; import { receiveLoginHandoff } from "./login-handoff.ts"; import { sshForConnection } from "./vps-ssh.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { createRemoteThreads, type RemoteThreadsDeps } from "./remote-threads/remote-threads.ts"; import { winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts";
+ import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
+ 
+ let recheckRemoteViewers = () => {};
+@@ -13336,8 +13336,28 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+ ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
+ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
++const workerThreadHost: RemoteThreadsDeps["workers"] = {
++  state: (botId, threadId) => {
++    if (store.taskByThread(botId, threadId)?.activity === "waiting-on-you" || coordinator.awaitingAnswer(threadId)) return "waiting-on-you";
++    if (threadBusy(botId, threadId)) return "running";
++    return queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId) ? "queued" : "idle";
++  },
++  openQuestion: (threadId) => {
++    const card = store.messagesFor(threadId).findLast((row) => !row.inbox && answerableInWords(row.card) && askMessageByRequest.has(`${threadId}:${row.card!.requestId}`))?.card;
++    return card?.requestId ? { requestId: card.requestId, question: card.subtitle || card.title } : undefined;
++  },
++  answer: async (botId, threadId, requestId, text, by) => {
++    if (await answerRequest(threadId, botForThread(botId, threadId)?.modelSelection.instanceId ?? "", requestId, "answer", `@${by.name} answered: ${text}`) !== "answered") return false;
++    const row = store.messagesFor(threadId).find((one) => !one.inbox && one.card?.requestId === requestId);
++    if (row?.card) store.patchMessage(threadId, row.id, { card: { ...row.card, answered: "answer", answeredText: text, answeredBy: { kind: "bot", name: by.name } } });
++    return true;
++  },
++  steer: async (threadId, prompt) => canSteerThread(threadId) && (await steerThread(threadId, prompt)) !== "refused",
++  queue: (botId, threadId, text, options) => { queueSteeredMessage(botId, threadId, text, options); drainQueuedSends(); },
++  stop: (botId, threadId) => stopThreadForPerson(botId, threadId),
++};
+ const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const deviceBots = startDeviceBots({ link: deviceLink, routes: ROUTES, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, chosenHome: () => home?.home() ?? null,
+-  hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), threads: () => remoteThreads.hostedBots().flatMap((bot) => (wireBot(bot).tasks ?? []).filter((task) => remoteThreads.hostedFor(task.threadId)).map((task) => ({ botId: bot.id, task }))) }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; } }); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadDepth: (threadId) => threadDepthHere(threadId), engines: deviceEngines, engineContext: selectionContext, threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends }); ROUTES.push(remoteThreads.routes, deviceEngineRoutes({ engines: deviceEngines, context: selectionContext }));
++  hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), threads: () => remoteThreads.hostedBots().flatMap((bot) => (wireBot(bot).tasks ?? []).filter((task) => remoteThreads.hostedFor(task.threadId)).map((task) => ({ botId: bot.id, task }))) }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; } }); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadDepth: (threadId) => threadDepthHere(threadId), engines: deviceEngines, engineContext: selectionContext, threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends, workers: workerThreadHost }); ROUTES.push(remoteThreads.routes, deviceEngineRoutes({ engines: deviceEngines, context: selectionContext }));
+ const threadDepthHere = (threadId: string) => threadDepth(threadId, (id) => { const owner = store.botByThread(id); const task = owner && store.taskByThread(owner.id, id); return task?.parent?.threadId ?? task?.openedBy?.threadId; }, remoteThreads.hostedDepth);
+ const threadResults = createThreadResults({ store, busy: threadBusy, awaitsAnswerOrHandOff: (threadId) => coordinator.awaitingAnswer(threadId) || coordinator.outstandingDirect(threadId).length > 0, deliver: (bot, task, parentThreadId, { ok, result }, origin) => {
+   const text = `#${task.title} ${ok ? "finished" : "failed"} [thread id: ${task.threadId}]:\n\n${result}`;
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index 2987094be16b6355572ab173e335140489743287..9fca42da36da0e143e77a1cdf0cd01a806831666 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -24,6 +24,7 @@ import { PASS, type RouteHandler } from "../routes/table.ts";
+ import { remoteParent, remoteScope, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
+ import { createPersonas, hostedBot, type HostedBot, type PersonasDeps } from "./persona.ts";
+ import { createThreadMessages } from "./thread-messages.ts";
++import { createWorkerThreads, type WorkerThreadsDeps } from "./worker-threads.ts";
+ 
+ const REDELIVER_MS = 10_000;
+ const STATES_TIMEOUT_MS = 3_000;
+@@ -92,6 +93,7 @@ export interface RemoteThreadsDeps {
+   awaitingAnswer(threadId: string): boolean;
+   drainQueue(): void;
+   roomReply(groupId: string, threadId: string, botId: string, text: string): boolean;
++  workers: Pick<WorkerThreadsDeps, "state" | "openQuestion" | "answer" | "steer" | "queue" | "stop">;
+ }
+ 
+ const load = (file: string): Saved => readSavedStateOrEmpty(file, savedSchema, savedSchema.parse({}));
+@@ -367,6 +369,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+   }
+ 
+   const messages = createThreadMessages({ ...deps, families: saved });
++  const workers = createWorkerThreads({ ...deps.workers, link, store, families: saved });
+   const internalRoutes = (scope: {
+     from: BotRecord; fromThreadId: string; origin: () => WorkOrigin;
+     ownsThread: (botId: string, threadId: string) => boolean; startRefusal: () => string | null;
+@@ -374,12 +377,23 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+   }): RouteHandler =>
+     async ({ req, res, path, method, json, readBody }) => {
+       const messaging = path === "/api/internal/thread-messages";
+-      if (path !== "/api/internal/remote-threads" && !messaging) return PASS;
++      const working = path === "/api/internal/worker-threads";
++      if (path !== "/api/internal/remote-threads" && !messaging && !working) return PASS;
+       if (!scope.ownsThread(scope.from.id, scope.fromThreadId)) return json(res, 403, { error: "source conversation does not belong to sender" });
+-      if (messaging) {
++      if (messaging || working) {
+         if (method !== "POST") return PASS;
+-        const sent = await messages.send(scope.from, scope.fromThreadId, scope.origin(), await readBody(req, 200_000));
+-        return json(res, sent.status, sent.body);
++        const body = await readBody(req, 200_000);
++        const label = messages.label(scope.from.id, scope.fromThreadId);
++        const acted = await workers.act(scope.from, scope.fromThreadId, label, scope.origin(), messaging ? { ...body, action: "message" } : body);
++        if (acted.status === 200 && messaging && "label" in acted.body) {
++          store.appendMessage(scope.fromThreadId, {
++            role: "bot", kind: "activity",
++            tool: { name: serverLine(conversationLanguage(scope.fromThreadId), "server.threadMessages.sent", { thread: acted.body.label, device: acted.body.device }), ok: true },
++          });
++        }
++        if (acted.status !== 403 || !messaging) return json(res, acted.status, acted.body);
++        const sent = await messages.send(scope.from, scope.fromThreadId, scope.origin(), body);
++        return json(res, sent.status === 403 ? acted.status : sent.status, sent.status === 403 ? acted.body : sent.body);
+       }
+       if (method === "GET") return json(res, 200, { threads: await list(scope.from) });
+       if (method !== "POST") return PASS;
+diff --git a/server/remote-threads/thread-messages.ts b/server/remote-threads/thread-messages.ts
+index 8207e0bf64711634f1ae699cc210a91ada8a7d47..400e32fa27f61bf239001a0549f7bd2de6907bc6 100644
+--- a/server/remote-threads/thread-messages.ts
++++ b/server/remote-threads/thread-messages.ts
+@@ -101,5 +101,5 @@ export function createThreadMessages({ link, store, families, threadBusy, drainQ
+     return { status: 200, body: sent };
+   }
+ 
+-  return { send };
++  return { send, label };
+ }
+diff --git a/server/remote-threads/worker-threads.ts b/server/remote-threads/worker-threads.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b19aea530d08369d4154ea123ec47b117b9cf509
+--- /dev/null
++++ b/server/remote-threads/worker-threads.ts
+@@ -0,0 +1,224 @@
++import { z } from "zod";
++
++import type { DeviceLink } from "../device-link/link.ts";
++import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
++import { workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
++import { personOnly } from "../runtime/questions.ts";
++import type { BotRecord, Message, Store } from "../store.ts";
++
++const PAGE_CHARS = 16_000;
++
++type Parent = { botId: string; threadId: string };
++type Asker = { botId: string; deviceId?: string };
++
++export interface WorkerFamilies {
++  started: ReadonlyArray<{ threadId: string; deviceId: string; parent: Parent }>;
++  hosted: ReadonlyArray<{ threadId: string; parentDeviceId: string; parent: Parent }>;
++}
++
++export const workerThread = linkRoute("worker-thread",
++  z.object({
++    botId: z.string().min(1),
++    threadId: z.string().min(1),
++    from: z.object({ botId: z.string().min(1), name: z.string(), threadId: z.string().min(1), label: z.string(), device: z.string() }),
++    action: z.enum(["message", "read", "stop"]),
++    text: z.string().trim().min(1).max(100_000).optional(),
++    since: z.string().min(1).optional(),
++    offset: z.number().int().min(0).optional(),
++    origin: workOriginSchema.optional(),
++  }),
++  z.object({ text: z.string(), label: z.string(), device: z.string() }));
++
++type Request = z.output<typeof workerThread.input>;
++type Done = z.output<typeof workerThread.output>;
++
++export interface WorkerThreadsDeps {
++  link: DeviceLink;
++  store: Pick<Store, "botByThread" | "taskByThread" | "activePath" | "appendMessage">;
++  families: WorkerFamilies;
++  state(botId: string, threadId: string): "running" | "queued" | "waiting-on-you" | "idle";
++  /** The question card a turn in `threadId` waits on, when words answer it. */
++  openQuestion(threadId: string): { requestId: string; question: string } | undefined;
++  answer(botId: string, threadId: string, requestId: string, text: string, by: { name: string }): Promise<boolean>;
++  /** Hands `prompt` to the turn running in `threadId` at its next step; false when its engine cannot take it now. */
++  steer(threadId: string, prompt: string): Promise<boolean>;
++  /** Queues `text` for the thread's next turn, which starts now when nothing runs there. */
++  queue(botId: string, threadId: string, text: string, options: { peerAsk: { botId: string; name: string }; origin?: WorkOrigin; prompt: string }): void;
++  stop(botId: string, threadId: string): Promise<void>;
++}
++
++const notYours = (threadId: string) =>
++  `Thread ${threadId} is not one of yours: message_thread, read_thread and stop_thread reach only the threads you started with start_thread and the threads those started.`;
++
++const STATE_WORDS = { running: "running", queued: "queued", "waiting-on-you": "waiting on the person", idle: "not running" } as const;
++
++const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
++
++function rowLine(row: Message): string | null {
++  const said = row.text?.trim() ?? "";
++  if (row.kind === "text" && row.role === "user") return `[${row.id}] ${row.peerAsk ? `@${row.peerAsk.name}` : "person"}: ${said}`;
++  if (row.kind === "text") return `[${row.id}] reply: ${said}`;
++  if (row.kind === "activity" && row.tool) {
++    const output = row.tool.output?.trim();
++    return `[${row.id}] step: ${row.tool.name}${row.tool.ok === false ? " (failed)" : ""}${output ? `\n${output}` : ""}`;
++  }
++  if (row.card) {
++    const asked = [row.card.title, row.card.subtitle].filter(Boolean).join(": ");
++    const outcome = row.card.answeredText !== undefined ? `answered: ${row.card.answeredText}` : row.card.answered ? String(row.card.answered) : "waiting";
++    return `[${row.id}] card: ${asked} (${outcome})`;
++  }
++  return null;
++}
++
++export function createWorkerThreads(deps: WorkerThreadsDeps) {
++  const { link, store, families } = deps;
++
++  const owned = (threadId: string) => {
++    const bot = store.botByThread(threadId);
++    const task = bot ? store.taskByThread(bot.id, threadId) : undefined;
++    return bot && task ? { bot, task } : undefined;
++  };
++
++  /** The thread's link to the thread that started it, as start_thread leaves it: a hosted thread's to the conversation
++   * on the Device that started it, a thread opened here to the one it was opened from. */
++  function parentLink(threadId: string): { hosted: { deviceId: string; botId: string; threadId: string } } | { here: Parent } | undefined {
++    const record = families.hosted.find((one) => one.threadId === threadId);
++    if (record) return { hosted: { deviceId: record.parentDeviceId, botId: record.parent.botId, threadId: record.parent.threadId } };
++    const thread = owned(threadId);
++    const opener = thread?.task.openedBy;
++    return opener?.threadId && !opener.roomLane && opener.botId === thread!.bot.id ? { here: { botId: opener.botId, threadId: opener.threadId } } : undefined;
++  }
++
++  /** Whether `threadId`, a thread here, hangs under a thread the asker started: one this bot opened here, for a bot here; one
++   * started from the asking Device's conversation, through the parent links below it, for a bot on another Device. */
++  function inTree(threadId: string, asker: Asker): boolean {
++    const seen = new Set<string>();
++    for (let at = threadId; !seen.has(at); ) {
++      seen.add(at);
++      const up = parentLink(at);
++      if (!up) return false;
++      if ("hosted" in up) return asker.deviceId === up.hosted.deviceId && asker.botId === up.hosted.botId;
++      if (!asker.deviceId) return up.here.botId === asker.botId;
++      at = up.here.threadId;
++    }
++    return false;
++  }
++
++  /** Started records here whose parent hangs in the asker's tree: the next hops toward a thread on another Device. */
++  const startedUnder = (asker: Asker) => families.started.filter((record) => (asker.deviceId ? inTree(record.parent.threadId, asker) : record.parent.botId === asker.botId));
++
++  async function onDevice(deviceId: string, input: Request): Promise<Done | null> {
++    try {
++      return await link.call(deviceId, workerThread, input);
++    } catch (error) {
++      if (error instanceof DeviceLinkError && error.status === 404) return null;
++      throw error;
++    }
++  }
++
++  async function elsewhere(input: Request, asker: Asker): Promise<Done | null> {
++    const under = startedUnder(asker);
++    const exact = under.find((record) => record.threadId === input.threadId);
++    if (exact) return onDevice(exact.deviceId, { ...input, botId: exact.parent.botId });
++    const online = new Set(link.devices().filter((device) => device.online && !device.self).map((device) => device.id));
++    for (const record of under) {
++      if (!online.has(record.deviceId)) continue;
++      online.delete(record.deviceId);
++      const found = await onDevice(record.deviceId, { ...input, botId: record.parent.botId });
++      if (found) return found;
++    }
++    return null;
++  }
++
++  async function here(input: Request): Promise<Done> {
++    const { bot, task } = owned(input.threadId)!;
++    const label = `#${task.title}`;
++    const where = `${label} on ${link.name}`;
++    const done = (text: string): Done => ({ text, label, device: link.name });
++    if (input.action === "read") return done(read(bot, input.threadId, where, input.since, input.offset));
++    if (input.action === "stop") {
++      if (deps.state(bot.id, input.threadId) === "idle") return done(`${where} is not running: there is nothing to stop.`);
++      await deps.stop(bot.id, input.threadId);
++      return done(`Stopped the running turn of ${where}. The thread stays: message_thread starts it again.`);
++    }
++    return done(await message(bot, input, where));
++  }
++
++  function read(bot: BotRecord, threadId: string, where: string, since?: string, offset = 0): string {
++    const rows = store.activePath(threadId);
++    const start = since === undefined ? 0 : rows.findIndex((row) => row.id === since) + 1;
++    if (start === 0 && since !== undefined) throw new DeviceLinkError(400, `${where} has no message ${since}: pass an id read_thread showed.`);
++    const shown = rows.slice(start).flatMap((row) => rowLine(row) ?? []);
++    const header = `${where} [thread id: ${threadId}], ${STATE_WORDS[deps.state(bot.id, threadId)]}.`;
++    const last = rows.at(-1)?.id;
++    const later = last ? `Pass since "${last}" to read only what comes after this.` : "";
++    const whole = shown.join("\n");
++    if (!whole) return [header, since === undefined ? "Nothing yet." : "Nothing new.", later].filter(Boolean).join("\n");
++    const page = whole.slice(offset, offset + PAGE_CHARS);
++    const end = offset + page.length;
++    const more = end < whole.length
++      ? `Characters ${offset}-${end} of ${whole.length}. Next page: read_thread with ${since === undefined ? "" : `since "${since}" and `}offset ${end}.`
++      : later;
++    return [header, page, more].join("\n");
++  }
++
++  async function message(bot: BotRecord, input: Request, where: string): Promise<string> {
++    const { from } = input;
++    const text = input.text!;
++    const asked = deps.openQuestion(input.threadId);
++    if (asked && !personOnly(asked.question)) {
++      if (await deps.answer(bot.id, input.threadId, asked.requestId, text, from)) return `Answered the question ${where} waited on ("${clip(asked.question, 200)}"). It carries on with your answer.`;
++    }
++    const parent = parentLink(input.threadId);
++    const direct = parent && ("hosted" in parent ? parent.hosted.threadId : parent.here.threadId) === from.threadId;
++    const line = `From ${direct ? "your parent thread" : "thread"} ${from.label} on ${from.device} [thread id: ${from.threadId}]:\n\n${text}`;
++    const prompt = `${line}\n\n(This comes from a thread above yours in the same work, not the person's words. Your result reaches it when your turn ends.)`;
++    const peerAsk = { botId: from.botId, name: from.name };
++    const state = deps.state(bot.id, input.threadId);
++    const waits = state === "waiting-on-you" ? " It waits on the person to answer a card there first." : "";
++    if (state === "running" && await deps.steer(input.threadId, prompt)) {
++      store.appendMessage(input.threadId, { role: "user", kind: "text", text: line, peerAsk, steered: true });
++      return `Sent to ${where}. It is running, so it reads this at its next step.`;
++    }
++    deps.queue(bot.id, input.threadId, line, { peerAsk, ...(input.origin ? { origin: input.origin } : {}), prompt });
++    if (state === "idle") return `Sent to ${where}. It was not running, so this starts a new turn there.`;
++    return `Sent to ${where}. It reads this when its current turn ends.${waits}`;
++  }
++
++  async function route(input: Request, asker: Asker): Promise<Done> {
++    if (owned(input.threadId)) {
++      if (!inTree(input.threadId, asker)) throw new DeviceLinkError(403, notYours(input.threadId));
++      return here(input);
++    }
++    const found = await elsewhere(input, asker);
++    if (!found) throw new DeviceLinkError(404, notYours(input.threadId));
++    return found;
++  }
++
++  link.handle(workerThread, (input, caller) => route(input, { botId: input.botId, deviceId: caller.id }));
++
++  /** A tool call from `from`'s turn in `fromThreadId`. */
++  async function act(from: BotRecord, fromThreadId: string, label: string, origin: WorkOrigin, body: Record<string, unknown>): Promise<{ status: number; body: Done | { error: string } }> {
++    const threadId = typeof body.thread_id === "string" ? body.thread_id.trim() : "";
++    const action = body.action;
++    const text = typeof body.message === "string" ? body.message.trim() : "";
++    if (!threadId || (action !== "message" && action !== "read" && action !== "stop") || (action === "message" && !text)) {
++      return { status: 400, body: { error: "thread_id is required, and message too for message_thread" } };
++    }
++    if (threadId === fromThreadId) return { status: 400, body: { error: "That is the conversation you are in." } };
++    const input: Request = {
++      botId: from.id, threadId, action, ...(action === "message" ? { text, origin: origin.kind === "user" ? { kind: "user", request: origin.request } : origin } : {}),
++      ...(typeof body.since === "string" && body.since.trim() ? { since: body.since.trim() } : {}),
++      ...(Number.isSafeInteger(body.offset) && (body.offset as number) > 0 ? { offset: body.offset as number } : {}),
++      from: { botId: from.id, name: from.name, threadId: fromThreadId, label, device: link.name },
++    };
++    try {
++      return { status: 200, body: await route(input, { botId: from.id }) };
++    } catch (error) {
++      if (!(error instanceof DeviceLinkError)) throw error;
++      return { status: error.status === 403 || error.status === 404 ? 403 : error.status === 400 ? 400 : 502, body: { error: error.message } };
++    }
++  }
++
++  return { act };
++}

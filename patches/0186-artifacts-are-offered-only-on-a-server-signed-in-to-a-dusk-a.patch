@@ -1,0 +1,229 @@
+From 1b5023619c2c1b63f80879d1a3331c1ae2e285cc Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 09:13:25 +0000
+Subject: [PATCH] Artifacts are offered only on a server signed in to a dusk
+ account with artifacts on: with none, the bot gets no artifact tools or
+ artifact line and the apps hide the pane and card, so bots use documents,
+ files or UI cards
+
+---
+ server/artifacts-switch.e2e.test.ts | 22 ++++++++------
+ server/artifacts/access.test.ts     | 47 ++++++++++++++++-------------
+ server/artifacts/access.ts          | 11 ++-----
+ server/prompt-surface.e2e.test.ts   |  4 ++-
+ server/testing/fake-artifacts.ts    |  3 ++
+ 5 files changed, 48 insertions(+), 39 deletions(-)
+
+diff --git a/server/artifacts-switch.e2e.test.ts b/server/artifacts-switch.e2e.test.ts
+index 8ad0ba7d1eac898d5619f13b12d7d4e291d7b2f3..4210dae22765612a5f590024dd04c9e1343efc1c 100644
+--- a/server/artifacts-switch.e2e.test.ts
++++ b/server/artifacts-switch.e2e.test.ts
+@@ -1,16 +1,16 @@
+-// Artifacts are on by default: a fixture without DUSK_ARTIFACTS reports them on, answers /api/artifacts, gives a bot the
+-// artifact tools and the artifact line; DUSK_ARTIFACTS=0 turns every piece off.
+ import { existsSync, readFileSync } from "node:fs";
+ import { describe, expect, it } from "vitest";
+ import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
+ import { agentsToolList } from "./drivers/agents-mcp.ts";
++import { signedInArtifactsAccess } from "./testing/fake-artifacts.ts";
+ import { agentsEnv } from "./testing/mounted-mcp.ts";
+ 
+ const ARTIFACT_TOOLS = ["create_artifact", "update_artifact", "list_artifacts"];
+ 
+-async function observe(artifacts: "0" | undefined) {
+-  const { DUSK_ARTIFACTS: _inherited, ...env } = process.env;
+-  const fixture = await launchVerificationServer({ ...env, ...(artifacts ? { DUSK_ARTIFACTS: artifacts } : {}) });
++async function observe(artifacts: "0" | undefined, account: "signed in" | "none") {
++  const { DUSK_ARTIFACTS: _inherited, DUSK_TEST_DESKTOP_ARTIFACTS_ACCESS: _access, ...env } = process.env;
++  const fixture = await launchVerificationServer({ ...env, ...(artifacts ? { DUSK_ARTIFACTS: artifacts } : {}),
++    ...(account === "signed in" ? { DUSK_TEST_DESKTOP_ARTIFACTS_ACCESS: signedInArtifactsAccess() } : {}) });
+   const cli = (...args: string[]) => runControlDusk([...args, "--url", fixture.info.url]) as Promise<any>;
+   const get = (path: string) => fetch(`${fixture.info.url}${path}`, { headers: { origin: fixture.info.url } });
+   try {
+@@ -35,14 +35,18 @@ async function observe(artifacts: "0" | undefined) {
+ }
+ 
+ describe("the Artifacts switch", () => {
+-  it("is on by default: the feature, the route, the tools and the prompt line", async () => {
+-    const on = await observe(undefined);
++  it("offers nothing of Artifacts on a server signed in to no dusk account", async () => {
++    expect(await observe(undefined, "none")).toMatchObject({ feature: false, agentsSwitch: "0", tools: [], promptLine: false, prompted: true });
++  }, 120_000);
++
++  it("is on for a server signed in to a dusk account: the feature, the route, the tools and the prompt line", async () => {
++    const on = await observe(undefined, "signed in");
+     expect(on).toMatchObject({ feature: true, agentsSwitch: "1", tools: ARTIFACT_TOOLS, promptLine: true, prompted: true });
+     expect(on.listStatus).not.toBe(404);
+   }, 120_000);
+ 
+-  it("with DUSK_ARTIFACTS=0 turns every piece off", async () => {
+-    const off = await observe("0");
++  it("with DUSK_ARTIFACTS=0 turns every piece off, signed in or not", async () => {
++    const off = await observe("0", "signed in");
+     expect(off).toMatchObject({ feature: false, agentsSwitch: "0", tools: [], promptLine: false, prompted: true });
+     expect(off.listStatus).toBe(404);
+   }, 120_000);
+diff --git a/server/artifacts/access.test.ts b/server/artifacts/access.test.ts
+index 9b8c181aee43cf2e26d9a7524e1102dc63302c6e..d8df88ce54c8779c8cf96e385669c15c86fd8a20 100644
+--- a/server/artifacts/access.test.ts
++++ b/server/artifacts/access.test.ts
+@@ -4,28 +4,36 @@ import { applyIncludedArtifactsMessage, artifactsAvailable, artifactsEnabled, HO
+ 
+ const HOME = { adminOrigin: "https://admin.test", machineId: "cloud-1", bootstrapSecret: "s".repeat(43) };
+ afterEach(() => {
+-  applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null });
++  applyIncludedArtifactsMessage(SIGNED_OUT);
+   noteHomeOffered(true);
+ });
+ 
++const SIGNED_IN = { type: "duskbot:included-artifacts", access: { url: "https://artifacts.test",
++  token: `dusk_ar_${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url")}.${"s".repeat(86)}` } };
++const SIGNED_OUT = { type: "duskbot:included-artifacts", access: null };
++
+ describe("the Artifacts switch", () => {
+-  it("is on by default, and DUSK_ARTIFACTS=0 is the off switch", () => {
++  it("is on for a signed-in desktop by default, and DUSK_ARTIFACTS=0 is the off switch", () => {
+     expect(artifactsEnabled({})).toBe(true);
+     expect(artifactsEnabled({ DUSK_ARTIFACTS: "1" })).toBe(true);
+     expect(artifactsEnabled({ DUSK_ARTIFACTS: "0" })).toBe(false);
++    applyIncludedArtifactsMessage(SIGNED_IN);
+     expect(artifactsAvailable(null, {})).toBe(true);
+     expect(artifactsAvailable(null, { DUSK_ARTIFACTS: "0" })).toBe(false);
+   });
+ 
+-  it("hides Artifacts on a desktop whose account service offers none, and shows them again when one is handed over", () => {
+-    applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null, offered: false });
++  it("offers no Artifacts on a server signed in to no dusk account, or whose account service offers none", () => {
++    expect(artifactsAvailable(null, {})).toBe(false);
++    applyIncludedArtifactsMessage({ ...SIGNED_OUT, offered: false });
+     expect(artifactsAvailable(null, {})).toBe(false);
+-    // signed out is not "not offered": the tool still tells the person to sign in
+-    applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null });
++    applyIncludedArtifactsMessage(SIGNED_IN);
+     expect(artifactsAvailable(null, {})).toBe(true);
++    applyIncludedArtifactsMessage(SIGNED_OUT);
++    expect(artifactsAvailable(null, {})).toBe(false);
+   });
+ 
+   it("keeps Artifacts hidden on a Cloud home while the account service offers none, until an answer says otherwise", () => {
++    expect(artifactsAvailable(HOME, {})).toBe(true);
+     noteHomeOffered(false);
+     expect(artifactsAvailable(HOME, {})).toBe(false);
+     noteHomeOffered(false);
+@@ -34,15 +42,17 @@ describe("the Artifacts switch", () => {
+     expect(artifactsAvailable(HOME, {})).toBe(true);
+   });
+ 
+-  it("tells the apps when the desktop's account service starts or stops offering Artifacts, and only then", () => {
++  it("tells the apps when signing in or out, or the account service, shows or hides Artifacts, and only then", () => {
+     let changes = 0;
+     const off = onArtifactsOfferChange(() => { changes++; });
+     try {
+-      applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null, offered: false });
++      applyIncludedArtifactsMessage({ ...SIGNED_OUT, offered: false });
++      expect(changes).toBe(0);
++      applyIncludedArtifactsMessage(SIGNED_IN);
+       expect(changes).toBe(1);
+-      applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null, offered: false });
++      applyIncludedArtifactsMessage(SIGNED_IN);
+       expect(changes).toBe(1);
+-      applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null });
++      applyIncludedArtifactsMessage(SIGNED_OUT);
+       expect(changes).toBe(2);
+       noteHomeOffered(false);
+       noteHomeOffered(true);
+@@ -88,18 +98,13 @@ describe("the Artifacts switch", () => {
+     expect(changes).toBe(2);
+   });
+ 
+-  it("sends every app the config again when a desktop's account service stops or starts offering Artifacts", () => {
++  it("sends every app the config again when a desktop signs in to or out of its dusk account", () => {
+     const frames: Array<Record<string, unknown>> = [];
+-    let offered = true;
+-    const off = onArtifactsOfferChange(() => { offered = artifactsAvailable(null, {}); });
+     createArtifacts({ cloudHome: null, botName: () => "Nova", post: () => null, offerChanged: resendConfig((frame) => frames.push(frame), () => ({ features: { artifacts: artifactsAvailable(null, {}) } })) });
+-    try {
+-      applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null, offered: false });
+-      expect(frames).toEqual([{ kind: "config", features: { artifacts: false } }]);
+-      expect(offered).toBe(false);
+-      applyIncludedArtifactsMessage({ type: "duskbot:included-artifacts", access: null });
+-      expect(frames.at(-1)).toEqual({ kind: "config", features: { artifacts: true } });
+-      expect(frames).toHaveLength(2);
+-    } finally { off(); }
++    applyIncludedArtifactsMessage(SIGNED_IN);
++    expect(frames).toEqual([{ kind: "config", features: { artifacts: true } }]);
++    applyIncludedArtifactsMessage({ ...SIGNED_OUT, offered: false });
++    expect(frames.at(-1)).toEqual({ kind: "config", features: { artifacts: false } });
++    expect(frames).toHaveLength(2);
+   });
+ });
+diff --git a/server/artifacts/access.ts b/server/artifacts/access.ts
+index 8db28594e9b215f61b9bdb82167e120265da7d9a..23bd48c82c16e914f33c518faa9fd30df18c73c3 100644
+--- a/server/artifacts/access.ts
++++ b/server/artifacts/access.ts
+@@ -69,18 +69,15 @@ const changeListeners = new Set<() => void>();
+ export type DesktopRefresh = "answered" | "failed" | "timeout";
+ let desktopWaiters: Array<(outcome: DesktopRefresh) => void> = [];
+ 
+-// one process is either a Cloud home or not, so one flag answers for both
+-const offState = () => homeNotOffered || (!desktop && desktopNotOffered);
+ function changing(apply: () => void): void {
+-  const before = offState();
++  const [homeWasOffered, wasSignedIn] = [!homeNotOffered, desktop !== null];
+   apply();
+-  if (offState() === before) return;
++  if (!homeNotOffered === homeWasOffered && (desktop !== null) === wasSignedIn) return;
+   for (const listener of changeListeners) {
+     try { listener(); } catch (error) { console.warn(`artifacts: could not tell the apps they changed: ${error instanceof Error ? error.message : String(error)}`); }
+   }
+ }
+ 
+-/** Called when the account service's answer flips whether artifacts are offered here, so the apps can show or hide them. */
+ export function onArtifactsOfferChange(listener: () => void): () => void {
+   changeListeners.add(listener);
+   return () => changeListeners.delete(listener);
+@@ -136,10 +133,8 @@ export function artifactsNotOffered(home: unknown): boolean {
+   return home ? homeNotOffered : !desktop && desktopNotOffered;
+ }
+ 
+-/** Artifacts are switched on here and the account service has not said it offers none: the bot gets the tools and the
+- * apps show the pane and card. Signed out still counts as on, so the tool can tell the person to sign in. */
+ export function artifactsAvailable(home: unknown, env: NodeJS.ProcessEnv = process.env): boolean {
+-  return artifactsEnabled(env) && !artifactsNotOffered(home);
++  return artifactsEnabled(env) && (home ? !homeNotOffered : desktop !== null);
+ }
+ 
+ /** A Cloud home's own credential, else a signed-in desktop's; null when this server is signed in to no dusk account. */
+diff --git a/server/prompt-surface.e2e.test.ts b/server/prompt-surface.e2e.test.ts
+index f1a96ff7da3046a550281a9c0c680e1299869a2d..eca3dbc0de0c8d6b19a9e7f36213981e7a46df0b 100644
+--- a/server/prompt-surface.e2e.test.ts
++++ b/server/prompt-surface.e2e.test.ts
+@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { expect, it } from "vitest";
+ import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
++import { signedInArtifactsAccess } from "./testing/fake-artifacts.ts";
+ 
+ const SNAPSHOT = join(import.meta.dirname, "prompt-surface", "personal-chat.txt");
+ const BUDGET_CHARS = 34_500;
+@@ -22,7 +23,8 @@ function normalise(system: string, dataDir: string, scratch: string): string {
+ 
+ async function renderPrompt(artifacts: "0" | "1"): Promise<string> {
+   const scratch = mkdtempSync(join(tmpdir(), "dusk-prompt-surface-"));
+-  const fixture = await launchVerificationServer({ ...process.env, TZ: "Asia/Kolkata", DUSK_ARTIFACTS: artifacts },undefined, undefined, undefined, { scripted: true });
++  const signedIn = artifacts === "1" ? { DUSK_TEST_DESKTOP_ARTIFACTS_ACCESS: signedInArtifactsAccess() } : {};
++  const fixture = await launchVerificationServer({ ...process.env, TZ: "Asia/Kolkata", DUSK_ARTIFACTS: artifacts, ...signedIn }, undefined, undefined, undefined, { scripted: true });
+   const planPath = join(fixture.info.dataDir, "room-plan.json");
+   const evidence = () => existsSync(`${planPath}.evidence.jsonl`)
+     ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
+diff --git a/server/testing/fake-artifacts.ts b/server/testing/fake-artifacts.ts
+index 7610004554940c21ee77c36882a05e4072218ccf..466851ce31dc785b3aa627d45de6146737f0be3b 100644
+--- a/server/testing/fake-artifacts.ts
++++ b/server/testing/fake-artifacts.ts
+@@ -100,3 +100,6 @@ export function fakeArtifactsService(options: { base?: string; publicKey?: KeyOb
+ export function fakeArtifactToken(sub: string, expSeconds: number): string {
+   return `dusk_ar_${Buffer.from(JSON.stringify({ v: 1, sub, aud: "artifacts", scope: ["bot:write"], src: "desktop", iat: expSeconds - 3600, exp: expSeconds, jti: "t" })).toString("base64url")}.${"A".repeat(86)}`;
+ }
++
++export const signedInArtifactsAccess = (): string =>
++  JSON.stringify({ url: "https://artifacts.test", token: fakeArtifactToken("test-account", Math.floor(Date.now() / 1000) + 86_400) });

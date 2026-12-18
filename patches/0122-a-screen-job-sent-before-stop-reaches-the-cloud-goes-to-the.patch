@@ -1,0 +1,59 @@
+From 19f85a9d0f84e81347310f5b182c836d840e1634 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 01:06:22 +0000
+Subject: [PATCH] A screen job sent before Stop reaches the cloud goes to the
+ Mac, which refuses it, instead of reading 'The requesting turn ended'; the
+ cloud Mac test expects unlisted screen tools to be unknown to the engine
+
+---
+ server/cloud-mac.e2e.test.ts | 9 +++++----
+ server/mac-control/host.ts   | 2 +-
+ 2 files changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/server/cloud-mac.e2e.test.ts b/server/cloud-mac.e2e.test.ts
+index 26f2a830701faa2391e5e301d64b042ba5d4cbf6..64c61288c958e795b306604912e1205d29ce1918 100644
+--- a/server/cloud-mac.e2e.test.ts
++++ b/server/cloud-mac.e2e.test.ts
+@@ -195,7 +195,7 @@ it("a dusk cloud's bot uses the person's screen through the Mac's computer contr
+     expect(systemPrompt()).toContain(CLOUD_MAC_NO_SCREEN_PROMPT);
+     const hint = (await messages()).find((message) => message.tool?.name === "mac_click")?.tool;
+     expect(hint).toMatchObject({ ok: false });
+-    expect(JSON.parse(hint.output)).toEqual([{ type: "text", text: SCREEN_OFF_TEXT }]);
++    expect(hint.output).toMatch(/^mac_click is not one of this server's tools: /);
+     expect(called()).toEqual([]);
+ 
+     // on: the Mac lists its driver's tools, and a turn's screen call is relayed to it, sealed, and answered
+@@ -210,7 +210,7 @@ it("a dusk cloud's bot uses the person's screen through the Mac's computer contr
+     const said = JSON.stringify(await messages());
+     expect(said).toContain("ran click");
+     // the driver's upkeep and its own browser are not offered, as beside a local bot's own browser
+-    expect(said).toMatch(/Unknown Mac screen tool. Use one of mac_list_apps, mac_get_window_state, mac_click, mac_type_text, mac_press_key\./);
++    expect(said).toMatch(/mac_get_config is not one of this server's tools: [^"]*mac_send_file, mac_list_apps, mac_get_window_state, mac_click, mac_type_text, mac_press_key"/);
+     const acted = () => called().filter((call) => call.name !== "list_apps");
+     expect(acted().map((call) => call.name)).toEqual(["click", "type_text", "press_key", "type_text"]);
+     expect(acted()[0]!.arguments).toEqual({ pid: 42, window_id: 7, element_index: 3 });
+@@ -236,8 +236,9 @@ it("a dusk cloud's bot uses the person's screen through the Mac's computer contr
+     screenApp.stopScreen();
+     expect(screenApp.view()).toMatchObject({ screen: false, onScreen: null });
+     await say("Click it again", [{ server: "device", name: "mac_click", input: { pid: 42, window_id: 7, element_index: 3 } }]);
+-    const after = JSON.stringify(await messages());
+-    expect(after.includes(SCREEN_OFF) || after.includes(JSON.stringify(SCREEN_OFF_TEXT).slice(1, -1))).toBe(true);
++    const again = (await messages()).filter((message) => message.tool?.name === "mac_click").at(-1).tool;
++    expect(again.ok).toBe(false);
++    expect([SCREEN_OFF, JSON.stringify(SCREEN_OFF_TEXT).slice(1, -1), "mac_click is not one of this server's tools"].filter((refusal) => again.output.includes(refusal)), again.output).toHaveLength(1);
+     expect(acted()).toHaveLength(5);
+   } finally {
+     removeTempDir(driver.dir);
+diff --git a/server/mac-control/host.ts b/server/mac-control/host.ts
+index 57c87f4e3cc2f5dde9ab6be1c3a2a57309a43d84..f332f664197c9f94e252f19c12e000ed78c2e34a 100644
+--- a/server/mac-control/host.ts
++++ b/server/mac-control/host.ts
+@@ -209,7 +209,7 @@ export function createMacControl(deps: MacControlDeps) {
+     }
+     const send = (tool: string, input: Record<string, unknown>) => jobs.request({
+       tool: "mac_screen", args: { name: tool, arguments: input }, bot: { id: bot.id, name: bot.name }, timeoutMs: SCREEN_JOB_MS,
+-      active: () => deps.active(turn) && allowed(deps.bot(turn.botId), turn) === null && policy.screen, offlineText: MAC_OFFLINE_TEXT,
++      active: () => deps.active(turn) && allowed(deps.bot(turn.botId), turn) === null, offlineText: MAC_OFFLINE_TEXT,
+       ...(approved ? { approved: true as const } : {}),
+     });
+     const child: ChildCalls = {

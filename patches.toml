@@ -363,3 +363,627 @@ file = "patches/0087-mcp-a-server-can-be-kept-to-one-bot-in-settings-for-a-link-
 [[patch]]
 name = "mcp-the-settings-row-of-a-server-kept-to-one-bot-is-covered"
 file = "patches/0088-mcp-the-settings-row-of-a-server-kept-to-one-bot-is-covered.patch"
+
+[[patch]]
+name = "the-action-catalog"
+file = "patches/0089-the-action-catalog.patch"
+
+[[patch]]
+name = "pi-native-skills"
+file = "patches/0090-pi-native-skills.patch"
+
+[[patch]]
+name = "threads-on-another-device-read-the-bot-from-its-owner"
+file = "patches/0091-threads-on-another-device-read-the-bot-from-its-owner.patch"
+
+[[patch]]
+name = "dusk-bot-asks-first-before-widening-a-bot-s-or-the-app-s-rea"
+file = "patches/0092-dusk-bot-asks-first-before-widening-a-bot-s-or-the-app-s-rea.patch"
+
+[[patch]]
+name = "threads-the-ask-first-test-reads-another-device-s-thread-tit"
+file = "patches/0093-threads-the-ask-first-test-reads-another-device-s-thread-tit.patch"
+
+[[patch]]
+name = "the-index-on-home"
+file = "patches/0094-the-index-on-home.patch"
+
+[[patch]]
+name = "a-bot-s-url-mcp-servers-go-with-its-threads-on-another-devic"
+file = "patches/0095-a-bot-s-url-mcp-servers-go-with-its-threads-on-another-devic.patch"
+
+[[patch]]
+name = "no-computer-is-woken-until-a-computer-call"
+file = "patches/0096-no-computer-is-woken-until-a-computer-call.patch"
+
+[[patch]]
+name = "with-no-home-chosen-one-online-device-keeps-the-bot-list"
+file = "patches/0097-with-no-home-chosen-one-online-device-keeps-the-bot-list.patch"
+
+[[patch]]
+name = "index-merge-drop-an-import-winuse-ts-doesn-t-have"
+file = "patches/0098-index-merge-drop-an-import-winuse-ts-doesn-t-have.patch"
+
+[[patch]]
+name = "where-a-bot-works-the-this-pc-note-says-the-desktop-app-isn"
+file = "patches/0099-where-a-bot-works-the-this-pc-note-says-the-desktop-app-isn.patch"
+
+[[patch]]
+name = "dusk-bot-s-edits-go-to-the-thing-s-owner"
+file = "patches/0100-dusk-bot-s-edits-go-to-the-thing-s-owner.patch"
+
+[[patch]]
+name = "the-claude-code-switches-live-on-home"
+file = "patches/0101-the-claude-code-switches-live-on-home.patch"
+
+[[patch]]
+name = "the-vault-is-read-from-home-at-the-moment-of-use"
+file = "patches/0102-the-vault-is-read-from-home-at-the-moment-of-use.patch"
+
+[[patch]]
+name = "a-thread-from-another-device-claims-its-turn-before-reading"
+file = "patches/0103-a-thread-from-another-device-claims-its-turn-before-reading.patch"
+
+[[patch]]
+name = "the-index-follows-a-home-change-at-once-and-other-devices-bo"
+file = "patches/0104-the-index-follows-a-home-change-at-once-and-other-devices-bo.patch"
+
+[[patch]]
+name = "sections-and-section-order-live-on-home"
+file = "patches/0105-sections-and-section-order-live-on-home.patch"
+
+[[patch]]
+name = "one-dusk-tool-for-every-action"
+file = "patches/0106-one-dusk-tool-for-every-action.patch"
+
+[[patch]]
+name = "one-dusk-bot-on-home-and-threads-on-another-device-open-unde"
+file = "patches/0107-one-dusk-bot-on-home-and-threads-on-another-device-open-unde.patch"
+
+[[patch]]
+name = "when-home-moves-the-old-home-s-dusk-bot-moves-there-with-its"
+file = "patches/0108-when-home-moves-the-old-home-s-dusk-bot-moves-there-with-its.patch"
+
+[[patch]]
+name = "dusk-bot-changes-the-desktop-app-s-own-settings-through-its"
+file = "patches/0109-dusk-bot-changes-the-desktop-app-s-own-settings-through-its.patch"
+
+[[patch]]
+name = "review-fixes-one-handover-try-per-change-approval-cards-name"
+file = "patches/0110-review-fixes-one-handover-try-per-change-approval-cards-name.patch"
+
+[[patch]]
+name = "review-follow-up-a-secret-can-be-saved-for-a-bot-that-lives"
+file = "patches/0111-review-follow-up-a-secret-can-be-saved-for-a-bot-that-lives.patch"
+
+[[patch]]
+name = "claude-and-pi-reach-dusk-bot-s-own-mcp-servers-over-loopback"
+file = "patches/0112-claude-and-pi-reach-dusk-bot-s-own-mcp-servers-over-loopback.patch"
+
+[[patch]]
+name = "tests-use-neutral-device-names-server-a-server-b-laptop-c-de"
+file = "patches/0113-tests-use-neutral-device-names-server-a-server-b-laptop-c-de.patch"
+
+[[patch]]
+name = "fake-claude-cli-puts-its-ask-socket-in-the-temp-folder-when"
+file = "patches/0114-fake-claude-cli-puts-its-ask-socket-in-the-temp-folder-when.patch"
+
+[[patch]]
+name = "mcp-panel-live-test-leaves-out-the-claude-code-switches-whic"
+file = "patches/0115-mcp-panel-live-test-leaves-out-the-claude-code-switches-whic.patch"
+
+[[patch]]
+name = "ci-fixes-tests-follow-lazy-computers-and-bot-kept-mcp-rows-t"
+file = "patches/0116-ci-fixes-tests-follow-lazy-computers-and-bot-kept-mcp-rows-t.patch"
+
+[[patch]]
+name = "file-sizes-the-docker-command-runner-moves-to-vps-docker-tra"
+file = "patches/0117-file-sizes-the-docker-command-runner-moves-to-vps-docker-tra.patch"
+
+[[patch]]
+name = "no-comments-pass-the-docker-teardown-grace-is-named-for-what"
+file = "patches/0118-no-comments-pass-the-docker-teardown-grace-is-named-for-what.patch"
+
+[[patch]]
+name = "runner-tests-wait-for-docker-to-spawn-now-that-the-runner-fi"
+file = "patches/0119-runner-tests-wait-for-docker-to-spawn-now-that-the-runner-fi.patch"
+
+[[patch]]
+name = "wake-on-call-tests-read-the-computer-tools-loopback-http-mou"
+file = "patches/0120-wake-on-call-tests-read-the-computer-tools-loopback-http-mou.patch"
+
+[[patch]]
+name = "cloud-home-test-a-bot-still-set-to-this-pc-answers-as-on-aut"
+file = "patches/0121-cloud-home-test-a-bot-still-set-to-this-pc-answers-as-on-aut.patch"
+
+[[patch]]
+name = "a-screen-job-sent-before-stop-reaches-the-cloud-goes-to-the"
+file = "patches/0122-a-screen-job-sent-before-stop-reaches-the-cloud-goes-to-the.patch"
+
+[[patch]]
+name = "workspace-backup-check-keeps-the-fake-engine-s-ask-socket-ou"
+file = "patches/0123-workspace-backup-check-keeps-the-fake-engine-s-ask-socket-ou.patch"
+
+[[patch]]
+name = "ui-cards-ticket-36-show-ui-shows-a-first-card-and-a-tap-reac"
+file = "patches/0124-ui-cards-ticket-36-show-ui-shows-a-first-card-and-a-tap-reac.patch"
+
+[[patch]]
+name = "ui-cards-ticket-38-card-data-paths-and-templates"
+file = "patches/0125-ui-cards-ticket-38-card-data-paths-and-templates.patch"
+
+[[patch]]
+name = "ui-cards-ticket-37-update-done-and-delete"
+file = "patches/0126-ui-cards-ticket-37-update-done-and-delete.patch"
+
+[[patch]]
+name = "ui-cards-ticket-40-display-components"
+file = "patches/0127-ui-cards-ticket-40-display-components.patch"
+
+[[patch]]
+name = "ui-cards-ticket-40-follow-up-the-card-s-fallback-text-is-tra"
+file = "patches/0128-ui-cards-ticket-40-follow-up-the-card-s-fallback-text-is-tra.patch"
+
+[[patch]]
+name = "ui-cards-ticket-42-table-and-chart"
+file = "patches/0129-ui-cards-ticket-42-table-and-chart.patch"
+
+[[patch]]
+name = "ui-cards-ticket-42-follow-up-chat-style-table-headers-no-pie"
+file = "patches/0130-ui-cards-ticket-42-follow-up-chat-style-table-headers-no-pie.patch"
+
+[[patch]]
+name = "ui-cards-ticket-41-list-tabs-modal-and-carousel-and-row-wrap"
+file = "patches/0131-ui-cards-ticket-41-list-tabs-modal-and-carousel-and-row-wrap.patch"
+
+[[patch]]
+name = "ui-cards-ticket-39-the-six-inputs-saved-on-the-card-and-sent"
+file = "patches/0132-ui-cards-ticket-39-the-six-inputs-saved-on-the-card-and-sent.patch"
+
+[[patch]]
+name = "ui-cards-ticket-43-basic-functions-filter-and-checks-on-butt"
+file = "patches/0133-ui-cards-ticket-43-basic-functions-filter-and-checks-on-butt.patch"
+
+[[patch]]
+name = "ui-cards-ticket-44-show-ui-teaches-the-catalog-gallery-for-e"
+file = "patches/0134-ui-cards-ticket-44-show-ui-teaches-the-catalog-gallery-for-e.patch"
+
+[[patch]]
+name = "ui-cards-review-fixes-80-character-button-labels-one-label-f"
+file = "patches/0135-ui-cards-review-fixes-80-character-button-labels-one-label-f.patch"
+
+[[patch]]
+name = "ui-cards-e2e-reads-the-turn-token-through-agentsenv-since-cl"
+file = "patches/0136-ui-cards-e2e-reads-the-turn-token-through-agentsenv-since-cl.patch"
+
+[[patch]]
+name = "a-bot-s-hold-and-move-return-the-movedto-they-just-saved-wit"
+file = "patches/0137-a-bot-s-hold-and-move-return-the-movedto-they-just-saved-wit.patch"
+
+[[patch]]
+name = "translated-language-packs-are-typed-as-string-maps-so-the-ty"
+file = "patches/0138-translated-language-packs-are-typed-as-string-maps-so-the-ty.patch"
+
+[[patch]]
+name = "file-sizes-the-ratchet-takes-wire-ts-and-chatview-tsx-with-u"
+file = "patches/0139-file-sizes-the-ratchet-takes-wire-ts-and-chatview-tsx-with-u.patch"
+
+[[patch]]
+name = "typecheck-the-server-project-runs-as-three-programs-sources"
+file = "patches/0140-typecheck-the-server-project-runs-as-three-programs-sources.patch"
+
+[[patch]]
+name = "where-a-bot-works-keeps-let-it-choose-after-another-place-is"
+file = "patches/0141-where-a-bot-works-keeps-let-it-choose-after-another-place-is.patch"
+
+[[patch]]
+name = "ui-cards-a-card-s-modal-plays-its-way-out-inside-an-animatep"
+file = "patches/0142-ui-cards-a-card-s-modal-plays-its-way-out-inside-an-animatep.patch"
+
+[[patch]]
+name = "action-catalog-a-ui-card-s-saved-typing-is-the-person-s-own"
+file = "patches/0143-action-catalog-a-ui-card-s-saved-typing-is-the-person-s-own.patch"
+
+[[patch]]
+name = "a-vps-desktop-whose-turn-ends-while-it-starts-is-handed-to-t"
+file = "patches/0144-a-vps-desktop-whose-turn-ends-while-it-starts-is-handed-to-t.patch"
+
+[[patch]]
+name = "textfilepreview-test-waits-up-to-10-s-for-the-loading-row-to"
+file = "patches/0145-textfilepreview-test-waits-up-to-10-s-for-the-loading-row-to.patch"
+
+[[patch]]
+name = "a-room-s-member-list-is-checked-in-room-roster-ts-so-server"
+file = "patches/0146-a-room-s-member-list-is-checked-in-room-roster-ts-so-server.patch"
+
+[[patch]]
+name = "a-conversation-pinned-to-the-private-desktop-this-build-does"
+file = "patches/0147-a-conversation-pinned-to-the-private-desktop-this-build-does.patch"
+
+[[patch]]
+name = "a-turn-never-contacts-its-computer-until-a-computer-tool-cal"
+file = "patches/0148-a-turn-never-contacts-its-computer-until-a-computer-tool-cal.patch"
+
+[[patch]]
+name = "a-computer-is-offered-from-the-build-s-own-cua-driver-tool-l"
+file = "patches/0149-a-computer-is-offered-from-the-build-s-own-cua-driver-tool-l.patch"
+
+[[patch]]
+name = "a-device-chosen-as-home-serves-the-index-only-from-rows-writ"
+file = "patches/0150-a-device-chosen-as-home-serves-the-index-only-from-rows-writ.patch"
+
+[[patch]]
+name = "bot-order-test-waits-for-every-device-to-list-the-same-bots"
+file = "patches/0151-bot-order-test-waits-for-every-device-to-list-the-same-bots.patch"
+
+[[patch]]
+name = "a-device-writes-its-index-rows-to-home-one-write-at-a-time-a"
+file = "patches/0152-a-device-writes-its-index-rows-to-home-one-write-at-a-time-a.patch"
+
+[[patch]]
+name = "index-rows-on-home-hold-only-what-lists-show-and-route-by-a"
+file = "patches/0153-index-rows-on-home-hold-only-what-lists-show-and-route-by-a.patch"
+
+[[patch]]
+name = "room-rows-on-home-hold-only-what-lists-show-and-route-by-a-r"
+file = "patches/0154-room-rows-on-home-hold-only-what-lists-show-and-route-by-a-r.patch"
+
+[[patch]]
+name = "tests-a-restarted-linked-server-is-ready-once-its-running-pe"
+file = "patches/0155-tests-a-restarted-linked-server-is-ready-once-its-running-pe.patch"
+
+[[patch]]
+name = "tests-bot-order-waits-until-the-devices-off-home-have-retire"
+file = "patches/0156-tests-bot-order-waits-until-the-devices-off-home-have-retire.patch"
+
+[[patch]]
+name = "a-line-another-app-relays-is-no-ask-of-the-person-s-and-did"
+file = "patches/0157-a-line-another-app-relays-is-no-ask-of-the-person-s-and-did.patch"
+
+[[patch]]
+name = "threads-on-another-device-run-as-their-bot-from-the-host-s-o"
+file = "patches/0158-threads-on-another-device-run-as-their-bot-from-the-host-s-o.patch"
+
+[[patch]]
+name = "a-model-id-an-instance-doesn-t-offer-is-refused-with-the-ids"
+file = "patches/0159-a-model-id-an-instance-doesn-t-offer-is-refused-with-the-ids.patch"
+
+[[patch]]
+name = "start-thread-works-like-zeron-s-child-chats-any-conversation"
+file = "patches/0160-start-thread-works-like-zeron-s-child-chats-any-conversation.patch"
+
+[[patch]]
+name = "a-thread-on-another-device-that-starts-a-thread-on-a-third-k"
+file = "patches/0161-a-thread-on-another-device-that-starts-a-thread-on-a-third-k.patch"
+
+[[patch]]
+name = "a-thread-started-back-on-its-bot-s-own-device-runs-there-as"
+file = "patches/0162-a-thread-started-back-on-its-bot-s-own-device-runs-there-as.patch"
+
+[[patch]]
+name = "engines-on-a-device-are-asked-live-device-engines-reads-a-de"
+file = "patches/0163-engines-on-a-device-are-asked-live-device-engines-reads-a-de.patch"
+
+[[patch]]
+name = "bots-list-engines-and-models-list-engines-and-list-models-re"
+file = "patches/0164-bots-list-engines-and-models-list-engines-and-list-models-re.patch"
+
+[[patch]]
+name = "bots-reach-their-workers-message-thread-read-thread-and-stop"
+file = "patches/0165-bots-reach-their-workers-message-thread-read-thread-and-stop.patch"
+
+[[patch]]
+name = "worker-thread-e2e-three-workers-in-one-turn-message-read-sto"
+file = "patches/0166-worker-thread-e2e-three-workers-in-one-turn-message-read-sto.patch"
+
+[[patch]]
+name = "workers-a-turn-starts-report-back-together-a-result-waits-wh"
+file = "patches/0167-workers-a-turn-starts-report-back-together-a-result-waits-wh.patch"
+
+[[patch]]
+name = "message-thread-refuses-with-one-reason-that-names-both-its-r"
+file = "patches/0168-message-thread-refuses-with-one-reason-that-names-both-its-r.patch"
+
+[[patch]]
+name = "direct-coordination-e2e-the-person-s-follow-up-to-the-self-o"
+file = "patches/0169-direct-coordination-e2e-the-person-s-follow-up-to-the-self-o.patch"
+
+[[patch]]
+name = "settings-mcp-servers-also-use-my-claude-code-setup-owned-by"
+file = "patches/0170-settings-mcp-servers-also-use-my-claude-code-setup-owned-by.patch"
+
+[[patch]]
+name = "the-claude-code-skills-switch-no-longer-says-the-person-s-ho"
+file = "patches/0171-the-claude-code-skills-switch-no-longer-says-the-person-s-ho.patch"
+
+[[patch]]
+name = "files-go-up-to-100-mb-everywhere-images-stay-at-10-mb-every"
+file = "patches/0172-files-go-up-to-100-mb-everywhere-images-stay-at-10-mb-every.patch"
+
+[[patch]]
+name = "files-and-pictures-in-a-chat-with-another-device-s-bot-strea"
+file = "patches/0173-files-and-pictures-in-a-chat-with-another-device-s-bot-strea.patch"
+
+[[patch]]
+name = "an-upload-taken-off-a-message-in-a-chat-with-another-device"
+file = "patches/0174-an-upload-taken-off-a-message-in-a-chat-with-another-device.patch"
+
+[[patch]]
+name = "bots-see-and-hand-work-to-teammates-on-every-device-list-bot"
+file = "patches/0175-bots-see-and-hand-work-to-teammates-on-every-device-list-bot.patch"
+
+[[patch]]
+name = "teammates-elsewhere-names-say-what-they-hold-used-limits-uns"
+file = "patches/0176-teammates-elsewhere-names-say-what-they-hold-used-limits-uns.patch"
+
+[[patch]]
+name = "a-coordinate-bots-answer-to-a-bot-on-another-device-answers"
+file = "patches/0177-a-coordinate-bots-answer-to-a-bot-on-another-device-answers.patch"
+
+[[patch]]
+name = "a-question-a-bot-on-another-device-asked-answered-by-the-per"
+file = "patches/0178-a-question-a-bot-on-another-device-asked-answered-by-the-per.patch"
+
+[[patch]]
+name = "teammates-an-assignment-waiting-on-a-question-on-another-dev"
+file = "patches/0179-teammates-an-assignment-waiting-on-a-question-on-another-dev.patch"
+
+[[patch]]
+name = "server-index-ts-store-ts-agents-catalog-ts-agents-call-ts-an"
+file = "patches/0180-server-index-ts-store-ts-agents-catalog-ts-agents-call-ts-an.patch"
+
+[[patch]]
+name = "tests-a-delegated-teammate-s-turn-has-start-thread-since-a-h"
+file = "patches/0181-tests-a-delegated-teammate-s-turn-has-start-thread-since-a-h.patch"
+
+[[patch]]
+name = "action-catalog-device-engine-models-reads-one-engine-s-model"
+file = "patches/0182-action-catalog-device-engine-models-reads-one-engine-s-model.patch"
+
+[[patch]]
+name = "an-attachment-read-from-another-device-matches-the-same-name"
+file = "patches/0183-an-attachment-read-from-another-device-matches-the-same-name.patch"
+
+[[patch]]
+name = "a-device-tailscale-reports-on-but-whose-dusk-refuses-the-lin"
+file = "patches/0184-a-device-tailscale-reports-on-but-whose-dusk-refuses-the-lin.patch"
+
+[[patch]]
+name = "the-internal-device-routes-list-every-device-with-its-platfo"
+file = "patches/0185-the-internal-device-routes-list-every-device-with-its-platfo.patch"
+
+[[patch]]
+name = "artifacts-are-offered-only-on-a-server-signed-in-to-a-dusk-a"
+file = "patches/0186-artifacts-are-offered-only-on-a-server-signed-in-to-a-dusk-a.patch"
+
+[[patch]]
+name = "bots-know-the-person-s-devices-by-name-a-read-only-list-devi"
+file = "patches/0187-bots-know-the-person-s-devices-by-name-a-read-only-list-devi.patch"
+
+[[patch]]
+name = "a-device-lists-the-threads-it-hosts-for-another-device-s-bot"
+file = "patches/0188-a-device-lists-the-threads-it-hosts-for-another-device-s-bot.patch"
+
+[[patch]]
+name = "an-edit-or-new-bot-sent-to-an-offline-device-answers-with-th"
+file = "patches/0189-an-edit-or-new-bot-sent-to-an-offline-device-answers-with-th.patch"
+
+[[patch]]
+name = "tests-a-vps-and-an-auto-bot-s-e2b-fallback-are-reached-at-th"
+file = "patches/0190-tests-a-vps-and-an-auto-bot-s-e2b-fallback-are-reached-at-th.patch"
+
+[[patch]]
+name = "teammates-elsewhere-type-check-they-read-the-index-s-bot-row"
+file = "patches/0191-teammates-elsewhere-type-check-they-read-the-index-s-bot-row.patch"
+
+[[patch]]
+name = "the-windows-firewall-commands-are-added-by-windows-firewall"
+file = "patches/0192-the-windows-firewall-commands-are-added-by-windows-firewall.patch"
+
+[[patch]]
+name = "tests-a-server-signed-in-to-no-dusk-account-reports-artifact"
+file = "patches/0193-tests-a-server-signed-in-to-no-dusk-account-reports-artifact.patch"
+
+[[patch]]
+name = "threads-the-chat-header-pill-shows-the-whole-thread-path-the"
+file = "patches/0194-threads-the-chat-header-pill-shows-the-whole-thread-path-the.patch"
+
+[[patch]]
+name = "sidebar-bots-that-ask-fail-or-have-an-unread-reply-sit-in-a"
+file = "patches/0195-sidebar-bots-that-ask-fail-or-have-an-unread-reply-sit-in-a.patch"
+
+[[patch]]
+name = "a-bot-uses-a-saved-vault-secret-anywhere-through-a-placehold"
+file = "patches/0196-a-bot-uses-a-saved-vault-secret-anywhere-through-a-placehold.patch"
+
+[[patch]]
+name = "vault-placeholders-end-to-end-a-fake-winuse-and-fake-claude"
+file = "patches/0197-vault-placeholders-end-to-end-a-fake-winuse-and-fake-claude.patch"
+
+[[patch]]
+name = "browser-typing-by-placeholder-end-to-end-and-the-catalog-gol"
+file = "patches/0198-browser-typing-by-placeholder-end-to-end-and-the-catalog-gol.patch"
+
+[[patch]]
+name = "file-size-ratchet-ticket-60-s-code-moves-to-its-own-modules"
+file = "patches/0199-file-size-ratchet-ticket-60-s-code-moves-to-its-own-modules.patch"
+
+[[patch]]
+name = "prompt-bots-hand-work-to-their-threads-the-way-zeron-hands-w"
+file = "patches/0200-prompt-bots-hand-work-to-their-threads-the-way-zeron-hands-w.patch"
+
+[[patch]]
+name = "index-route-ratchet-the-use-secret-and-dusk-secret-routes-mo"
+file = "patches/0201-index-route-ratchet-the-use-secret-and-dusk-secret-routes-mo.patch"
+
+[[patch]]
+name = "home-move-a-retired-dusk-bot-s-saved-secrets-and-logins-foll"
+file = "patches/0202-home-move-a-retired-dusk-bot-s-saved-secrets-and-logins-foll.patch"
+
+[[patch]]
+name = "manage-bot-skills-works-on-the-bot-itself-too-on-the-person"
+file = "patches/0203-manage-bot-skills-works-on-the-bot-itself-too-on-the-person.patch"
+
+[[patch]]
+name = "a-key-pasted-or-typed-into-the-composer-can-go-to-the-vault"
+file = "patches/0204-a-key-pasted-or-typed-into-the-composer-can-go-to-the-vault.patch"
+
+[[patch]]
+name = "messengers-and-slack-a-moved-bot-s-pollers-and-sockets-stop"
+file = "patches/0205-messengers-and-slack-a-moved-bot-s-pollers-and-sockets-stop.patch"
+
+[[patch]]
+name = "tests-list-engines-scripts-every-turn-its-bot-takes-so-no-fo"
+file = "patches/0206-tests-list-engines-scripts-every-turn-its-bot-takes-so-no-fo.patch"
+
+[[patch]]
+name = "tests-device-engines-dusk-action-and-remote-thread-persona-s"
+file = "patches/0207-tests-device-engines-dusk-action-and-remote-thread-persona-s.patch"
+
+[[patch]]
+name = "loading-a-tool-is-not-outside-content-claude-s-toolsearch-an"
+file = "patches/0208-loading-a-tool-is-not-outside-content-claude-s-toolsearch-an.patch"
+
+[[patch]]
+name = "every-skill-that-reaches-a-bot-switches-per-bot-from-bot-set"
+file = "patches/0209-every-skill-that-reaches-a-bot-switches-per-bot-from-bot-set.patch"
+
+[[patch]]
+name = "tests-the-fake-claude-s-thread-title-one-shot-never-overwrit"
+file = "patches/0210-tests-the-fake-claude-s-thread-title-one-shot-never-overwrit.patch"
+
+[[patch]]
+name = "tests-vps-concurrency-s-data-folder-check-names-what-was-lef"
+file = "patches/0211-tests-vps-concurrency-s-data-folder-check-names-what-was-lef.patch"
+
+[[patch]]
+name = "a-thread-s-result-on-another-device-goes-back-once-not-again"
+file = "patches/0212-a-thread-s-result-on-another-device-goes-back-once-not-again.patch"
+
+[[patch]]
+name = "coordinate-an-ask-that-nearly-fills-the-4-000-character-limi"
+file = "patches/0213-coordinate-an-ask-that-nearly-fills-the-4-000-character-limi.patch"
+
+[[patch]]
+name = "claude-turns-the-tool-search-note-gives-show-widget-wait-unt"
+file = "patches/0214-claude-turns-the-tool-search-note-gives-show-widget-wait-unt.patch"
+
+[[patch]]
+name = "memory-recall-when-the-fact-search-fails-recall-says-nothing"
+file = "patches/0215-memory-recall-when-the-fact-search-fails-recall-says-nothing.patch"
+
+[[patch]]
+name = "prompts-drop-five-clashing-lines-that-s-on-me-banned-and-sug"
+file = "patches/0216-prompts-drop-five-clashing-lines-that-s-on-me-banned-and-sug.patch"
+
+[[patch]]
+name = "claude-turns-leave-out-askuserquestion-and-the-built-ins-tha"
+file = "patches/0217-claude-turns-leave-out-askuserquestion-and-the-built-ins-tha.patch"
+
+[[patch]]
+name = "claude-background-calls-turn-thinking-off-only-on-haiku-a-si"
+file = "patches/0218-claude-background-calls-turn-thinking-off-only-on-haiku-a-si.patch"
+
+[[patch]]
+name = "claude-built-ins-a-bot-cannot-use-are-grouped-by-why-termina"
+file = "patches/0219-claude-built-ins-a-bot-cannot-use-are-grouped-by-why-termina.patch"
+
+[[patch]]
+name = "tool-search-on-by-default-wherever-the-engine-has-none-of-it"
+file = "patches/0220-tool-search-on-by-default-wherever-the-engine-has-none-of-it.patch"
+
+[[patch]]
+name = "up-front-only-what-nearly-every-turn-needs-set-status-send-m"
+file = "patches/0221-up-front-only-what-nearly-every-turn-needs-set-status-send-m.patch"
+
+[[patch]]
+name = "coordinate-bots-a-brief-message-what-i-need-back-and-context"
+file = "patches/0222-coordinate-bots-a-brief-message-what-i-need-back-and-context.patch"
+
+[[patch]]
+name = "coordinate-bots-argument-checks-and-the-brief-move-out-of-ag"
+file = "patches/0223-coordinate-bots-argument-checks-and-the-brief-move-out-of-ag.patch"
+
+[[patch]]
+name = "coordinate-bots-each-teammate-s-end-wakes-the-asker-with-a-s"
+file = "patches/0224-coordinate-bots-each-teammate-s-end-wakes-the-asker-with-a-s.patch"
+
+[[patch]]
+name = "bots-hand-work-on-without-dusk-s-loop-guards-under-t3-s-hard"
+file = "patches/0225-bots-hand-work-on-without-dusk-s-loop-guards-under-t3-s-hard.patch"
+
+[[patch]]
+name = "a-teammate-is-never-refused-for-being-waited-on-for-finishin"
+file = "patches/0226-a-teammate-is-never-refused-for-being-waited-on-for-finishin.patch"
+
+[[patch]]
+name = "a-bot-s-report-its-question-and-the-catch-up-list-no-longer"
+file = "patches/0227-a-bot-s-report-its-question-and-the-catch-up-list-no-longer.patch"
+
+[[patch]]
+name = "coordinate-bots-takes-mode-wait-t3-s-wording-at-most-45-s-wh"
+file = "patches/0228-coordinate-bots-takes-mode-wait-t3-s-wording-at-most-45-s-wh.patch"
+
+[[patch]]
+name = "a-helper-s-question-wakes-its-asker-with-a-pointer-and-nothi"
+file = "patches/0229-a-helper-s-question-wakes-its-asker-with-a-pointer-and-nothi.patch"
+
+[[patch]]
+name = "a-teammate-s-question-card-at-full-access-stays-open-waiting"
+file = "patches/0230-a-teammate-s-question-card-at-full-access-stays-open-waiting.patch"
+
+[[patch]]
+name = "coordinate-bots-takes-an-optional-output-schema-the-helper-i"
+file = "patches/0231-coordinate-bots-takes-an-optional-output-schema-the-helper-i.patch"
+
+[[patch]]
+name = "coordinate-bots-isolation-worktree-each-teammate-s-new-threa"
+file = "patches/0232-coordinate-bots-isolation-worktree-each-teammate-s-new-threa.patch"
+
+[[patch]]
+name = "reports-from-a-teammate-no-longer-carry-the-harness-tally-ob"
+file = "patches/0233-reports-from-a-teammate-no-longer-carry-the-harness-tally-ob.patch"
+
+[[patch]]
+name = "assignment-control-a-bot-can-read-steer-restart-or-cancel-wo"
+file = "patches/0234-assignment-control-a-bot-can-read-steer-restart-or-cancel-wo.patch"
+
+[[patch]]
+name = "fit-the-pieces-together"
+file = "patches/0235-fit-the-pieces-together.patch"
+
+[[patch]]
+name = "assignment-status-a-teammate-that-handed-work-on-can-read-th"
+file = "patches/0236-assignment-status-a-teammate-that-handed-work-on-can-read-th.patch"
+
+[[patch]]
+name = "tests-follow-the-t3-delivery-model-assignment-status-answers"
+file = "patches/0237-tests-follow-the-t3-delivery-model-assignment-status-answers.patch"
+
+[[patch]]
+name = "a-chief-s-level-reaches-the-second-hop-again-a-thread-hand-o"
+file = "patches/0238-a-chief-s-level-reaches-the-second-hop-again-a-thread-hand-o.patch"
+
+[[patch]]
+name = "a-cancelled-helper-s-cancelled-by-x-line-comes-from-the-lang"
+file = "patches/0239-a-cancelled-helper-s-cancelled-by-x-line-comes-from-the-lang.patch"
+
+[[patch]]
+name = "cancelled-turn-e2e-the-fixture-model-reaches-list-bots-throu"
+file = "patches/0240-cancelled-turn-e2e-the-fixture-model-reaches-list-bots-throu.patch"
+
+[[patch]]
+name = "isolation-worktree-finds-git-the-way-dusk-finds-every-cli-au"
+file = "patches/0241-isolation-worktree-finds-git-the-way-dusk-finds-every-cli-au.patch"
+
+[[patch]]
+name = "cloud-team-connections-the-scripted-hand-off-runs-only-on-th"
+file = "patches/0242-cloud-team-connections-the-scripted-hand-off-runs-only-on-th.patch"
+
+[[patch]]
+name = "chief-and-teammate-e2e-tests-follow-one-pointer-wake-per-hel"
+file = "patches/0243-chief-and-teammate-e2e-tests-follow-one-pointer-wake-per-hel.patch"
+
+[[patch]]
+name = "test-the-moderation-scan-bound-allows-shared-ci-runners-10-s"
+file = "patches/0244-test-the-moderation-scan-bound-allows-shared-ci-runners-10-s.patch"

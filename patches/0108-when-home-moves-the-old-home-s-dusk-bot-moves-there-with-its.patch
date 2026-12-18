@@ -1,0 +1,189 @@
+From ae996a222ee4ee2f74cb404ec15f4b01fdd906f7 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Wed, 16 Dec 2026 22:55:43 +0000
+Subject: [PATCH] When Home moves, the old Home's dusk bot moves there with its
+ chats
+
+---
+ server/bot-moves.ts                |  3 ++-
+ server/device-move/device-moves.ts |  3 +--
+ server/device-move/send.ts         | 24 +++++++++++++++++-------
+ server/index.ts                    |  4 ++--
+ server/one-dusk-bot.e2e.test.ts    | 17 +++++++++++++++++
+ server/one-dusk-bot.ts             | 15 +++++++++++----
+ 6 files changed, 50 insertions(+), 16 deletions(-)
+
+diff --git a/server/bot-moves.ts b/server/bot-moves.ts
+index 4397d29831607ebbac68ac9621d5f2fedb6fcf28..cd3f811f0f61db51c1ee97049c6595e0e4d652c5 100644
+--- a/server/bot-moves.ts
++++ b/server/bot-moves.ts
+@@ -17,6 +17,7 @@ export interface BotMovesDeps {
+   waits(): Pick<WaitManager, "all" | "cancel"> | null;
+   /** A turn or a routine run of this bot is going. */
+   busy(botId: string): boolean;
++  duskMoves?: true;
+   now?: () => number;
+ }
+ 
+@@ -62,7 +63,7 @@ export function createBotMoves(deps: BotMovesDeps) {
+     async hold(botId: string, team: Team): Promise<{ movedTo: Held } | { busy: string } | { refused: string }> {
+       const bot = deps.store.bot(botId);
+       if (!bot) return { refused: "This bot is no longer here." };
+-      if (bot.defaultBot) return { refused: `${bot.name} stays here: everyone on a team gets their own.` };
++      if (bot.defaultBot && !deps.duskMoves) return { refused: `${bot.name} stays here: everyone on a team gets their own.` };
+       const held = movedOf(bot);
+       if (held?.state === "moved") return held.team.id === team.id ? { movedTo: held } : { refused: botMoveRefusal(bot)! };
+       if (held && held.team.id !== team.id) return { refused: botMoveRefusal(bot)! };
+diff --git a/server/device-move/device-moves.ts b/server/device-move/device-moves.ts
+index df580f6e1ead02b4727be5de842848d1faa54b24..09d88857630bfa94994db256986d7fe66fa7080e 100644
+--- a/server/device-move/device-moves.ts
++++ b/server/device-move/device-moves.ts
+@@ -1,12 +1,11 @@
+ import type { BotMovedTo } from "../../shared/wire.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+-import type { RouteHandler } from "../routes/table.ts";
+ import type { BotRecord, Store } from "../store.ts";
+ import { startReceiving, type ReceiveDeps } from "./receive.ts";
+ import { revokeLeftOverSessions } from "./self-api.ts";
+ import { createDeviceMoveSender, type SendDeps } from "./send.ts";
+ 
+-export function createDeviceMoves(deps: Omit<SendDeps, "link"> & Omit<ReceiveDeps, "link"> & { link: DeviceLink }): RouteHandler {
++export function createDeviceMoves(deps: Omit<SendDeps, "link"> & Omit<ReceiveDeps, "link"> & { link: DeviceLink }) {
+   revokeLeftOverSessions(deps.sessions);
+   startReceiving(deps);
+   return createDeviceMoveSender(deps);
+diff --git a/server/device-move/send.ts b/server/device-move/send.ts
+index 3a6f4bada2717aa138cc1925fd512df8ee581f27..5a42b542194e8a7fe63ec3f2f5c035c0fe006a3d 100644
+--- a/server/device-move/send.ts
++++ b/server/device-move/send.ts
+@@ -35,13 +35,13 @@ export type MoveView = { state: "moving" | "moved" | "failed"; device: { id: str
+ const held = (bot: BotRecord | null | undefined) => (bot as (BotRecord & { movedTo?: BotMovedTo & { held?: string[] } }) | null | undefined)?.movedTo;
+ const sentence = (error: unknown) => (error instanceof Error && error.message.trim() ? error.message.trim().slice(0, 300) : "The move stopped.");
+ 
+-export function createDeviceMoveSender(deps: SendDeps): RouteHandler {
++export function createDeviceMoveSender(deps: SendDeps): { routes: RouteHandler; moveDuskTo(bot: string, deviceId: string): void } {
+   const file = join(deps.dataDir, "device-moves-out.json");
+   const journal: Journal = (() => { try { return journalSchema.parse(JSON.parse(readFileSync(file, "utf8"))); } catch { return {}; } })();
+   const save = () => writeFileAtomic(file, `${JSON.stringify(journal)}\n`, { mode: 0o600 });
+   const outcomes = new Map<string, MoveView>();
+   const running = new Set<string>();
+-  const moves = createBotMoves(deps);
++  const moves = createBotMoves({ ...deps, duskMoves: true });
+ 
+   function failFastSession(to: string, bot: string): CloudSendSession & { lost(): DeviceLinkError | null } {
+     let lost: DeviceLinkError | null = null;
+@@ -189,7 +189,19 @@ export function createDeviceMoveSender(deps: SendDeps): RouteHandler {
+     return move && move.phase !== "abandon" ? { state: "moving", device: { id: move.to, name: move.name } } : outcomes.get(bot) ?? null;
+   };
+ 
+-  return async ({ req, res, path, method, json, readBody }) => {
++  const begin = (bot: string, device: { id: string; name: string }) => {
++    journal[bot] = { to: device.id, name: device.name, phase: "copy" };
++    save();
++    outcomes.delete(bot);
++    go(bot, () => run(bot));
++  };
++
++  const moveDuskTo = (bot: string, deviceId: string) => {
++    const device = deps.link.devices().find((candidate) => candidate.id === deviceId && candidate.online);
++    if (device && !journal[bot] && !running.has(bot)) begin(bot, device);
++  };
++
++  const routes: RouteHandler = async ({ req, res, path, method, json, readBody }) => {
+     const bot = /^\/api\/device-moves\/([\w-]{1,128})$/u.exec(path)?.[1];
+     if (!bot) return PASS;
+     if (method === "GET") return json(res, 200, { move: view(bot) });
+@@ -205,10 +217,8 @@ export function createDeviceMoveSender(deps: SendDeps): RouteHandler {
+     if (record.defaultBot) return json(res, 409, { error: `${record.name} is this device's own bot, so it stays here.` });
+     const refusal = journal[bot] && journal[bot].phase !== "abandon" ? `${record.name} is moving to ${journal[bot].name}.` : botMoveRefusal(held(record) ? { name: record.name, movedTo: held(record) } : null);
+     if (refusal) return json(res, 409, { error: refusal });
+-    journal[bot] = { to: device.id, name: device.name, phase: "copy" };
+-    save();
+-    outcomes.delete(bot);
+-    go(bot, () => run(bot));
++    begin(bot, device);
+     return json(res, 202, { move: view(bot) });
+   };
++  return { routes, moveDuskTo };
+ }
+diff --git a/server/index.ts b/server/index.ts
+index 4fa2e93bb9f6a3a0a97e264d4821d00a80e801d9..0018e4784f035061ec6aa16318f97152a2f25ca2 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -13328,9 +13328,9 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+ ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
+ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
+-const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); ROUTES.push(deviceLink.routes, createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR })); let home: ReturnType<typeof startHome> | undefined; const deviceBots = startDeviceBots({ link: deviceLink, routes: ROUTES, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, chosenHome: () => home?.home() ?? null,
++const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const deviceBots = startDeviceBots({ link: deviceLink, routes: ROUTES, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, chosenHome: () => home?.home() ?? null,
+   hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), holderId: () => remoteThreads.holderId() }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; } }); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends }); ROUTES.push(remoteThreads.routes);
+-setInterval(() => retireDuskBotOffHome({ store, self: deviceLink.id, chosenHome: () => home?.home() ?? null, index: deviceBots.index, keepUnder: remoteThreads.keepUnder }), 2_000).unref();
++setInterval(() => retireDuskBotOffHome({ store, self: deviceLink.id, chosenHome: () => home?.home() ?? null, index: deviceBots.index, keepUnder: remoteThreads.keepUnder, moveTo: deviceMoves.moveDuskTo }), 2_000).unref();
+ // `routines` is assigned at boot, so it is read per request.
+ serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
+   store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
+diff --git a/server/one-dusk-bot.e2e.test.ts b/server/one-dusk-bot.e2e.test.ts
+index 800afd2249b76f3297a802ad78d6aae619ab1ad4..dd351a8d07c1391fd8fd7553bca2a5130551a3eb 100644
+--- a/server/one-dusk-bot.e2e.test.ts
++++ b/server/one-dusk-bot.e2e.test.ts
+@@ -99,4 +99,21 @@ describe("one dusk bot, on Home", () => {
+     await expect.poll(() => texts(home, nova.id, threadId), POLL).toContain(reply);
+     expect((await ownRecords(home)).find((bot) => bot.id === nova.id)?.tasks?.map((task) => task.threadId)).not.toContain(threadId);
+   }, 180_000);
++
++  it("moves the dusk bot, with its chats, to a cleaned-up Device chosen as the new Home", async () => {
++    const homeChat = `Water the basil ${Date.now()}`;
++    const ownThread = (await ownRecords(home)).find((bot) => bot.id === homeDusk)!.threadId;
++    expect((await api(home, "POST", `/api/bots/${homeDusk}/messages`, { text: homeChat, threadId: ownThread })).status).toBeLessThan(300);
++    await expect.poll(() => texts(home, homeDusk, ownThread), POLL).toContain(homeChat);
++
++    expect((await api(home, "PUT", "/api/home", { home: laptop.id })).status).toBe(200);
++
++    await expect.poll(async () => (await ownRecords(laptop)).filter((bot) => bot.defaultBot).map((bot) => bot.id), { ...POLL, timeout: 90_000 }).toEqual([homeDusk]);
++    for (const server of [home, laptop, sg]) {
++      await expect.poll(async () => (await duskBots(server)).map((bot) => bot.id), POLL).toEqual([homeDusk]);
++      expect(await texts(server, homeDusk, ownThread)).toContain(homeChat);
++      expect(await texts(server, homeDusk, oldThread)).toContain(OLD_CHAT);
++    }
++    expect((await ownRecords(home)).find((bot) => bot.id === homeDusk)).toMatchObject({ movedTo: { state: "moved", team: { id: laptop.id } } });
++  }, 180_000);
+ });
+diff --git a/server/one-dusk-bot.ts b/server/one-dusk-bot.ts
+index 0739e94b21441027c5684a614bb760468bc3dc6a..ddeaa454066beafbf57aa7737643bcc7816df9e5 100644
+--- a/server/one-dusk-bot.ts
++++ b/server/one-dusk-bot.ts
+@@ -1,6 +1,7 @@
+ import { randomUUID } from "node:crypto";
+ 
+ import { defaultBotPerson } from "../shared/default-bot.ts";
++import type { BotMovedTo } from "../shared/wire.ts";
+ import type { HomeIndex } from "./home-index/device.ts";
+ import type { HostedBot } from "./remote-threads/persona.ts";
+ import type { BotRecord, Store } from "./store.ts";
+@@ -11,16 +12,22 @@ export function retireDuskBotOffHome(deps: {
+   store: Pick<Store, "bots" | "bot" | "patchBot" | "deleteBot" | "messagesFor">;
+   self: string;
+   chosenHome(): string | null;
+-  index: Pick<HomeIndex, "lastRead">;
++  index: Pick<HomeIndex, "lastRead" | "gap">;
+   keepUnder(bot: HostedBot, from: BotRecord, threadIds: string[]): void;
++  moveTo(botId: string, deviceId: string): void;
+ }): void {
+   const { store } = deps;
+   const home = deps.chosenHome();
+   if (!home || !homeElsewhere(home, deps.self)) return;
+-  const own = store.bots.find((bot) => bot.defaultBot && !defaultBotPerson(bot));
++  const own = store.bots.find((bot) => bot.defaultBot && !defaultBotPerson(bot) && !(bot as BotRecord & { movedTo?: BotMovedTo }).movedTo);
+   if (!own) return;
+-  const homeDusk = deps.index.lastRead()?.bots.find((row) => row.owner === home && row.defaultBot && !(row.defaultBot as { person?: string }).person);
+-  if (!homeDusk) return;
++  const view = deps.index.lastRead();
++  if (!view || deps.index.gap()) return;
++  const homeDusk = view.bots.find((row) => row.owner === home && row.defaultBot && !(row.defaultBot as { person?: string }).person);
++  if (!homeDusk) {
++    if (view.devices.some((device) => device.id === home)) deps.moveTo(own.id, home);
++    return;
++  }
+   const used = (own.tasks ?? []).filter((task) => store.messagesFor(task.threadId).some((message) => message.role === "user")).map((task) => task.threadId);
+   deps.keepUnder({ ownerDeviceId: home, botId: homeDusk.id }, own, used);
+   const left = store.bot(own.id)!;

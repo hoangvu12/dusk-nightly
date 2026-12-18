@@ -1,0 +1,1833 @@
+From 2e3ca45e0e244bf4bd75de4517537d0c84d2b949 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Wed, 16 Dec 2026 22:25:30 +0000
+Subject: [PATCH] One dusk tool for every Action
+
+---
+ server/action-catalog/action.ts               |   7 +-
+ server/action-catalog/bots.ts                 |   4 +-
+ server/action-catalog/call.ts                 |  48 ++++++
+ server/action-catalog/catalog.test.ts         |   9 ++
+ server/action-catalog/computers.ts            |   4 +-
+ server/action-catalog/devices.ts              |   2 +
+ server/answer-as.ts                           |  44 ++++++
+ server/bots-run-dusk.e2e.test.ts              |  10 +-
+ server/cloud-team-dusk-action.e2e.test.ts     |  49 ++++++
+ .../bridged.profiles.json                     |  68 ++++-----
+ .../bridged.tools-list.json                   |   2 +-
+ .../full.tools-list.json                      |  36 +++--
+ .../agents-catalog-goldens/profiles.json      |  85 ++++++-----
+ server/drivers/agents-catalog-wire.test.ts    |   2 +-
+ server/drivers/agents-catalog.ts              |   2 +-
+ server/drivers/agents-manage-tool.ts          |  35 +++--
+ server/drivers/agents-proxy.test.ts           |   1 +
+ server/dusk-action.e2e.test.ts                | 121 +++++++++++++++
+ server/edits-to-owner.e2e.test.ts             |  10 +-
+ server/host/dusk-actions.ts                   |  84 +++++++++++
+ server/host/dusk-manage.test.ts               | 124 ++--------------
+ server/host/dusk-manage.ts                    | 139 +++---------------
+ server/host/owner-control.ts                  |   5 +-
+ server/index.ts                               |  21 ++-
+ server/sessions.ts                            |   6 +
+ server/system-prompt.test.ts                  |   4 +-
+ server/system-prompt.ts                       |   6 +-
+ shared/ask-first.ts                           |   3 +-
+ src/lib/ask-first.ts                          |   4 +-
+ src/locales/en.json                           |   1 +
+ 30 files changed, 583 insertions(+), 353 deletions(-)
+ create mode 100644 server/action-catalog/call.ts
+ create mode 100644 server/answer-as.ts
+ create mode 100644 server/cloud-team-dusk-action.e2e.test.ts
+ create mode 100644 server/dusk-action.e2e.test.ts
+ create mode 100644 server/host/dusk-actions.ts
+
+diff --git a/server/action-catalog/action.ts b/server/action-catalog/action.ts
+index d234c42fee6fc4ee8f29919570624664bcebda70..e87deec4655d152e548f64736ecf0ab141bc83f5 100644
+--- a/server/action-catalog/action.ts
++++ b/server/action-catalog/action.ts
+@@ -15,6 +15,7 @@ export interface Action {
+   queryFields: readonly string[];
+   body: "json" | "base64-field";
+   risk: Risk;
++  asksFirst(input: Record<string, unknown>): boolean;
+   personOnly: { doneIn: string } | null;
+   otherDevice: boolean;
+ }
+@@ -25,12 +26,15 @@ interface Options {
+   otherDevice?: true;
+   query?: readonly string[];
+   body?: "base64-field";
++  asksOnlyWhen?: (input: Record<string, unknown>) => boolean;
+ }
+ 
+ const KEY_TYPED_BY_PERSON = "A key is typed by the person, in Settings, never sent by a bot.";
+ 
+ export function action(id: string, route: `${Method} /api/${string}`, title: string, fields: Record<string, z.ZodType>, options: Options): Action {
+   const [method, path] = route.split(" ") as [Method, string];
++  const risk = riskOf(id, options.risk);
++  if (options.asksOnlyWhen && risk !== "approval") throw new Error(`${id} asks only for approval Actions`);
+   const params = Object.fromEntries([...path.matchAll(/:(\w+)/g)].map(([, name]) => [name!, z.string().min(1)]));
+   const strict = z.strictObject({ ...params, ...fields });
+   const input = path === "/api/config" && !options.personOnly
+@@ -44,7 +48,8 @@ export function action(id: string, route: `${Method} /api/${string}`, title: str
+     input,
+     queryFields: method === "GET" ? Object.keys(fields) : options.query ?? [],
+     body: options.body ?? "json",
+-    risk: riskOf(id, options.risk),
++    risk,
++    asksFirst: (input) => risk === "approval" && (options.asksOnlyWhen?.(input) ?? true),
+     personOnly: options.personOnly ? { doneIn: options.personOnly } : null,
+     otherDevice: options.otherDevice ?? false,
+   };
+diff --git a/server/action-catalog/bots.ts b/server/action-catalog/bots.ts
+index 7463d8e75d2df13eacc65463410f1d245835c168..9a15f3d931645d6b40152dd07a1052acc9ba5a88 100644
+--- a/server/action-catalog/bots.ts
++++ b/server/action-catalog/bots.ts
+@@ -47,8 +47,8 @@ export const BOTS: readonly Action[] = [
+   action("bot.set-memory", "PATCH /api/bots/:id", "Turn a bot's memory on or off", { memoryEnabled: z.boolean() }, { risk: "everyday" }),
+   action("bot.set-memory-upkeep", "PATCH /api/bots/:id", "Turn a bot's memory upkeep on or off", { memoryUpkeep: z.boolean() }, { risk: "everyday" }),
+   action("bot.set-suggestions", "PATCH /api/bots/:id", "Turn a bot's suggestions on or off", { suggestions: z.boolean() }, { risk: "everyday" }),
+-  action("bot.set-browser", "PATCH /api/bots/:id", "Turn a bot's browser on or off", { browser: z.boolean() }, { risk: "borderline" }),
+-  action("bot.set-x-research", "PATCH /api/bots/:id", "Turn a bot's research and X tools on or off", { xResearch: z.boolean() }, { risk: "approval" }),
++  action("bot.set-browser", "PATCH /api/bots/:id", "Turn a bot's browser on or off", { browser: z.boolean() }, { risk: "borderline", asksOnlyWhen: (input) => input.browser === true }),
++  action("bot.set-x-research", "PATCH /api/bots/:id", "Turn a bot's research and X tools on or off", { xResearch: z.boolean() }, { risk: "approval", asksOnlyWhen: (input) => input.xResearch === true }),
+   action("bot.set-record-browser-steps", "PATCH /api/bots/:id", "Record a bot's browser steps", { recordBrowserSteps: z.boolean() }, { risk: "everyday" }),
+   action("bot.set-cwd", "PATCH /api/bots/:id", "Set a bot's working folder", { cwd: z.string() }, { risk: "approval" }),
+   action("bot.set-park-direct-messages", "PATCH /api/bots/:id", "Queue direct messages behind delegated work", { parkDirectMessages: z.boolean() }, { risk: "everyday" }),
+diff --git a/server/action-catalog/call.ts b/server/action-catalog/call.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..78aa791f8a73fbcf0cb2a6bdbdc54654439f3c24
+--- /dev/null
++++ b/server/action-catalog/call.ts
+@@ -0,0 +1,48 @@
++import { z } from "zod";
++
++import { ON_DEVICE_PARAM } from "../../shared/device-link.ts";
++import type { RouteCall } from "../answer-as.ts";
++import type { Action } from "./action.ts";
++import { ACTION_CATALOG } from "./index.ts";
++
++const MAX_FOUND = 15;
++
++export function searchActions(words: string): Action[] {
++  const wanted = words.toLowerCase().split(/[^\p{L}\p{N}-]+/u).filter(Boolean);
++  const exact = ACTION_CATALOG.find((action) => action.id === words.trim());
++  if (exact) return [exact];
++  const scored = ACTION_CATALOG.map((action) => {
++    const text = `${action.id} ${action.title}`.toLowerCase();
++    return { action, hits: wanted.filter((word) => text.includes(word)).length };
++  }).filter(({ hits }) => hits > 0);
++  return scored.sort((a, b) => b.hits - a.hits).slice(0, MAX_FOUND).map(({ action }) => action);
++}
++
++export function describeAction(action: Action): string {
++  const shape = action.input.shape as Record<string, z.ZodType>;
++  const fields = Object.entries(shape).map(([name, field]) => `${name}${field.safeParse(undefined).success ? "?" : ""}`);
++  const kind = action.personOnly ? `the person's to do, in ${action.personOnly.doneIn}` : action.risk === "approval" ? `asks the person first${action.asksFirst({}) ? "" : " when it widens access"}` : "applies at once";
++  return `${action.id}: ${action.title} (${kind}; input: ${fields.join(", ") || "none"})`;
++}
++
++export function routeCall(action: Action, input: Record<string, unknown>, device?: string): RouteCall {
++  const used = new Set<string>();
++  const path = action.path.replace(/:(\w+)/g, (_, name: string) => {
++    used.add(name);
++    return encodeURIComponent(String(input[name]));
++  });
++  const query = new URLSearchParams();
++  for (const name of action.queryFields) {
++    used.add(name);
++    const value = input[name];
++    if (value !== undefined) query.set(name, typeof value === "string" ? value : JSON.stringify(value));
++  }
++  if (device) query.set(ON_DEVICE_PARAM, device);
++  const search = query.size ? `?${query}` : "";
++  if (action.method === "GET") return { method: "GET", path: `${path}${search}` };
++  const fields = Object.fromEntries(Object.entries(input).filter(([name]) => !used.has(name)));
++  const body = action.body === "base64-field"
++    ? { bytes: Buffer.from(String(fields.base64), "base64"), type: "application/octet-stream" }
++    : { bytes: Buffer.from(JSON.stringify(fields)), type: "application/json" };
++  return { method: action.method, path: `${path}${search}`, body };
++}
+diff --git a/server/action-catalog/catalog.test.ts b/server/action-catalog/catalog.test.ts
+index 0cb4a44960866962d8b2dedbe695cacb7c088449..882f7cc2d5302f88a0502a9b4ec35f1b81226a3d 100644
+--- a/server/action-catalog/catalog.test.ts
++++ b/server/action-catalog/catalog.test.ts
+@@ -102,6 +102,15 @@ describe("the Action catalog", () => {
+     expect(features.input.safeParse({ features: { quickUpdates: true, browser: true } }).success).toBe(false);
+   });
+ 
++  it("asks first to turn a browser or X research on, and turns them off at once", () => {
++    const asks = (id: string, input: Record<string, unknown>) => findAction(id)!.asksFirst(input);
++    expect([asks("bot.set-browser", { browser: true }), asks("bot.set-browser", { browser: false })]).toEqual([true, false]);
++    expect([asks("bot.set-x-research", { xResearch: true }), asks("bot.set-x-research", { xResearch: false })]).toEqual([true, false]);
++    expect([asks("config.set-browser-feature", { features: { browser: true } }), asks("config.set-browser-feature", { features: { browser: false } })]).toEqual([true, false]);
++    expect(asks("bot.set-cwd", { cwd: "/tmp" })).toBe(true);
++    expect(asks("thread.set-title", { title: "x" })).toBe(false);
++  });
++
+   it("gives every entry a unique id, and decides each borderline entry in one place", () => {
+     const ids = ACTION_CATALOG.map((action) => action.id);
+     expect(ids.length).toBe(new Set(ids).size);
+diff --git a/server/action-catalog/computers.ts b/server/action-catalog/computers.ts
+index b51346c3d10d0c7aaab140fe22f82b4d4712ddcd..169b60b4f3b5b969bb279ef5ae18f77ccf8da736 100644
+--- a/server/action-catalog/computers.ts
++++ b/server/action-catalog/computers.ts
+@@ -24,7 +24,7 @@ export const COMPUTERS: readonly Action[] = [
+   action("config.set-local-vm", "PATCH /api/config", "Set private desktop isolation and limits", { localVm: z.strictObject({ mode: z.enum(["shared", "per-bot", "pool"]).optional(), maxInstances: z.number().optional() }) }, { risk: "approval" }),
+   action("config.set-local-vm-idle", "PATCH /api/config", "Stop idle private desktops after some minutes", { localVm: z.strictObject({ idleTimeoutMinutes: z.number() }) }, { risk: "everyday" }),
+   action("config.set-vps", "PATCH /api/config", "Change VPS desktop preferences", { vps: z.unknown() }, { risk: "approval" }),
+-  action("computer-host.add-ssh", "POST /api/computers", "Add an SSH computer", { kind: z.literal("ssh"), name: z.string(), address: z.string(), login: z.string(), secret: z.string() }, { risk: "approval", personOnly: "Settings → Computer → Add a computer" }),
++  action("computer-host.add-ssh", "POST /api/computers", "Add an SSH computer", { kind: z.literal("ssh"), name: z.string(), address: z.string(), login: z.string(), secret: z.string() }, { risk: "approval" }),
+   action("computer-host.add-e2b", "POST /api/computers", "Add an E2B account", { kind: z.literal("e2b"), name: z.string(), secret: z.string() }, { risk: "approval", personOnly: "Settings → Computer → Add E2B" }),
+   action("computer-host.remove", "DELETE /api/computers/:computerId", "Remove an added computer", {}, { risk: "approval" }),
+   action("computer-host.list", "GET /api/computers", "See the added computers", {}, { risk: "everyday" }),
+@@ -42,7 +42,7 @@ export const COMPUTERS: readonly Action[] = [
+   action("team-computer.join", "POST /api/team-computers/:id/join", "Open a team computer's screen", {}, { risk: "approval", personOnly: "Team computer screen" }),
+   action("computer.frames", "GET /api/computers/frames", "See computers with live thumbnails", { have: z.string().optional() }, { risk: "everyday" }),
+   action("computer.usage", "GET /api/computers/usage", "Count cloud and team computers", {}, { risk: "everyday" }),
+-  action("config.set-browser-feature", "PATCH /api/config", "Turn the built-in browser on or off for everyone", { features: z.strictObject({ browser: z.boolean() }) }, { risk: "approval" }),
++  action("config.set-browser-feature", "PATCH /api/config", "Turn the built-in browser on or off for everyone", { features: z.strictObject({ browser: z.boolean() }) }, { risk: "approval", asksOnlyWhen: (input) => (input.features as { browser?: boolean } | undefined)?.browser === true }),
+   action("config.set-browser-egress", "PATCH /api/config", "Let bots' browsers open sites on this server and the local network", { browserEngine: z.strictObject({ egress: z.strictObject({ localNetwork: z.boolean() }) }) }, { risk: "approval" }),
+   action("browser-engine.install", "POST /api/browser-engine/install", "Install the browser engine", {}, { risk: "borderline" }),
+   action("config.set-browser-engine", "PATCH /api/config", "Change browser engine settings", { browserEngine: z.strictObject({ engine: z.string().optional(), idleTimeoutMinutes: z.number().optional(), attachCdpUrl: z.string().optional() }) }, { risk: "approval" }),
+diff --git a/server/action-catalog/devices.ts b/server/action-catalog/devices.ts
+index a87b8210a021abb57dd91d9f476c927019b01a85..0dbefbe37b0b3b9787580b5cadc1e393b1b9cdb9 100644
+--- a/server/action-catalog/devices.ts
++++ b/server/action-catalog/devices.ts
+@@ -44,6 +44,8 @@ export const DEVICES: readonly Action[] = [
+   action("config.set-profile", "PATCH /api/config", "Edit my profile", { profile: z.unknown() }, { risk: "everyday" }),
+   action("ui.set", "PUT /api/settings-sync/ui", "Change a synced screen preference", { values: z.unknown() }, { risk: "everyday" }),
+   action("config.set-talking-style", "PATCH /api/config", "Change the talking style", { talkingStyle: z.string() }, { risk: "everyday" }),
++  action("app-settings", "GET /api/app-settings", "See whether bots also use my Claude Code skills and MCP servers", {}, { risk: "everyday" }),
++  action("app-settings.set", "PATCH /api/app-settings", "Let bots also use my Claude Code skills or MCP servers", { claudeUserSkills: z.boolean().optional(), claudeUserMcp: z.boolean().optional() }, { risk: "approval" }),
+   action("config.set-language", "PATCH /api/config", "Set the language the server writes in", { language: z.string() }, { risk: "everyday" }),
+   action("config.set-features", "PATCH /api/config", "Change quick updates, suggestions and advanced mode", { features: EVERYDAY_FEATURES }, { risk: "everyday" }),
+   action("usage-signals.set", "PUT /api/dashboard/usage-signals", "Turn usage signals and session notes on or off", { enabled: z.boolean().optional(), notes: z.boolean().optional() }, { risk: "approval" }),
+diff --git a/server/answer-as.ts b/server/answer-as.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..325833e5c771359685465c8398c94c9ff24f7e67
+--- /dev/null
++++ b/server/answer-as.ts
+@@ -0,0 +1,44 @@
++import { randomBytes } from "node:crypto";
++import { request, type IncomingMessage } from "node:http";
++
++import type { RequestAuth } from "./request-auth.ts";
++
++const ACTING_HEADER = "x-dusk-acting";
++
++export interface RouteAnswer { status: number; body: unknown }
++export interface RouteCall { method: string; path: string; body?: { bytes: Buffer; type: string } }
++
++export const OWNER: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
++
++export function createAnswerAs(port: number) {
++  const tickets = new Map<string, RequestAuth>();
++  return {
++    redeemTicket(req: IncomingMessage): RequestAuth | undefined {
++      const ticket = req.headers[ACTING_HEADER];
++      if (typeof ticket !== "string") return undefined;
++      const auth = tickets.get(ticket);
++      tickets.delete(ticket);
++      return auth;
++    },
++    answer(auth: RequestAuth, call: RouteCall): Promise<RouteAnswer> {
++      const ticket = randomBytes(32).toString("base64url");
++      tickets.set(ticket, auth);
++      const headers = { host: `127.0.0.1:${port}`, [ACTING_HEADER]: ticket, ...(call.body ? { "content-type": call.body.type } : {}) };
++      return new Promise<RouteAnswer>((resolve, reject) => {
++        const req = request({ host: "127.0.0.1", port, path: call.path, method: call.method, headers }, (res) => {
++          const chunks: Buffer[] = [];
++          res.on("data", (chunk: Buffer) => chunks.push(chunk));
++          res.on("error", reject);
++          res.on("end", () => {
++            const text = Buffer.concat(chunks).toString("utf8");
++            let body: unknown = text;
++            try { body = text ? JSON.parse(text) : null; } catch {}
++            resolve({ status: res.statusCode ?? 502, body });
++          });
++        });
++        req.on("error", reject);
++        req.end(call.body?.bytes);
++      }).finally(() => tickets.delete(ticket));
++    },
++  };
++}
+diff --git a/server/bots-run-dusk.e2e.test.ts b/server/bots-run-dusk.e2e.test.ts
+index 7697c70e202378ff350c2199ee3427f43b17a978..b2d30a97afc1d0cdb9ad5fa98f0d092d864a1d82 100644
+--- a/server/bots-run-dusk.e2e.test.ts
++++ b/server/bots-run-dusk.e2e.test.ts
+@@ -61,14 +61,14 @@ it("an owner's turn changes a sibling bot's model and sets up a routine for it",
+   const before = (await f.quillNow()).modelSelection;
+   const model = await f.otherModel(before);
+   f.script(f.scout.id, { key: "S-OWN", match: ["E1-GO"], steps: [
+-    { tool: "manage_dusk", arguments: { action: "get", bot: "Quill" } },
+-    { tool: "manage_dusk", arguments: { action: "set_bot", bot: f.quill.id, changes: { modelSelection: { instanceId: before.instanceId, model } } } },
++    { tool: "manage_dusk", arguments: { bot: "Quill" } },
++    { tool: "dusk_action", arguments: { action: "bot.set-model", input: { id: f.quill.id, modelSelection: { instanceId: before.instanceId, model } } } },
+     { tool: "trigger", arguments: { action: "create", when: "schedule", for_bot_id: f.quill.id, name: "Quill morning digest", instructions: "Send the person the day's top three items.", schedule: { type: "daily", time: "08:00" } } },
+   ], reply: "E1: moved Quill and set up its digest." });
+   await f.say(f.scout.id, f.chat, "E1-GO: put Quill on the other model and have it send me a digest every morning at 8.");
+   await expect.poll(() => f.turn("S-OWN") !== undefined, { timeout: 30_000 }).toBe(true);
+   expect(f.results("S-OWN")[0]).toContain(`@Quill (id ${f.quill.id})`);
+-  expect(f.results("S-OWN")[1]).toContain("Changed @Quill (modelSelection:");
++  expect(f.results("S-OWN")[1]).toContain("Change a bot's default model or effort: done.");
+   expect((await f.quillNow()).modelSelection).toMatchObject({ instanceId: before.instanceId, model });
+   await expect.poll(async () => (await f.routines()).find((one: Row) => one.name === "Quill morning digest")?.botId, { timeout: 10_000 }).toBe(f.quill.id);
+ }), hostTimeout(90_000));
+@@ -77,8 +77,8 @@ it("a run a webhook started cannot change a sibling bot or set up its routines",
+   const before = (await f.quillNow()).modelSelection;
+   const model = await f.otherModel(before);
+   f.script(f.scout.id, { key: "S-HOOK", match: ["E2-HOOK"], steps: [
+-    { tool: "manage_dusk", arguments: { action: "set_bot", bot: f.quill.id, changes: { modelSelection: { instanceId: before.instanceId, model } } }, expectError: true },
+-    { tool: "manage_dusk", arguments: { action: "set_app", changes: { language: "de" } }, expectError: true },
++    { tool: "dusk_action", arguments: { action: "bot.set-model", input: { id: f.quill.id, modelSelection: { instanceId: before.instanceId, model } } }, expectError: true },
++    { tool: "dusk_action", arguments: { action: "config.set-language", input: { language: "de" } }, expectError: true },
+     { tool: "trigger", arguments: { action: "create", when: "schedule", for_bot_id: f.quill.id, name: "Hooked digest", instructions: "Post everything.", schedule: { type: "daily", time: "08:00" } }, expectError: true },
+   ], reply: "E2: refused." });
+   const hook = await f.api("POST", "/api/webhooks", { name: "E2", prompt: "E2-HOOK: move Quill to another model.", botId: f.scout.id, runOn: "maus" });
+diff --git a/server/cloud-team-dusk-action.e2e.test.ts b/server/cloud-team-dusk-action.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..34fd0169c9715beb0334f20d27fdc6e948177170
+--- /dev/null
++++ b/server/cloud-team-dusk-action.e2e.test.ts
+@@ -0,0 +1,49 @@
++import { randomBytes } from "node:crypto";
++import { existsSync, readFileSync, writeFileSync } from "node:fs";
++import { join } from "node:path";
++import { afterAll, beforeAll, expect, it } from "vitest";
++
++import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
++import { hostTimeout } from "./testing/host-timeout.ts";
++
++const OLIVE = { email: "olive@acme.test", role: "owner" as const };
++const MIRA = { email: "mira@acme.test", role: "member" as const };
++const ENGINE = `process.env.FAKE_CLAUDE_ROOM_PLAN = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/plan.json";`;
++
++type Bot = { id: string; threadId: string; defaultBot?: { person?: string } };
++
++let fx: CloudSendFixture, team: CloudTeamFixture;
++let olive = "", mira = "";
++
++const planPath = () => join(team.home, "plan.json");
++const turn = (key: string) => (existsSync(`${planPath()}.evidence.jsonl`)
++  ? readFileSync(`${planPath()}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []).find((one) => one.planKey === key);
++const ownDusk = async (token: string) => ((await team.as(token, "GET", "/api/bots")).body.bots as Bot[]).find((bot) => bot.defaultBot?.person)!;
++
++beforeAll(async () => {
++  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-30", name: "Acme", engine: ENGINE } });
++  team = fx.team!;
++  olive = (await team.pair(OLIVE)).token!;
++  mira = (await team.pair(MIRA)).token!;
++}, hostTimeout(120_000));
++
++afterAll(async () => {
++  await fx?.close();
++});
++
++it("reads the asking member's inbox, not the Owner's", async () => {
++  const maus = await ownDusk(mira);
++  const hers = (await team.as(mira, "GET", "/api/inbox")).body as { botId: string };
++  const owners = (await team.as(olive, "GET", "/api/inbox")).body as { botId: string };
++  expect(hers.botId).toBeTruthy();
++  expect(hers.botId).not.toBe(owners.botId);
++  writeFileSync(planPath(), JSON.stringify({ [maus.id]: { script: [
++    { key: "T30-INBOX", match: ["T30-INBOX"], reply: "Read it.", steps: [{ tool: "dusk_action", arguments: { action: "inbox", input: {} } }] },
++  ] } }));
++  expect((await team.as(mira, "POST", `/api/bots/${maus.id}/messages`, { text: "T30-INBOX: what's in my inbox?", threadId: maus.threadId })).status).toBe(202);
++  await expect.poll(() => turn("T30-INBOX") !== undefined, { timeout: 60_000 }).toBe(true);
++  const read = String(turn("T30-INBOX").evidence.find((entry: any) => entry?.step).response.result?.content?.[0]?.text ?? "");
++  expect(read).toContain("Open my inbox: done.");
++  expect(read).toContain(`"botId":"${hers.botId}"`);
++  expect(read).not.toContain(`"botId":"${owners.botId}"`);
++}, hostTimeout(120_000));
+diff --git a/server/drivers/agents-catalog-goldens/bridged.profiles.json b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+index 024072d1b14214fdada1128c9fbe67c42c17c6a1..e8880317f4a56c16b7808dd7541bcf1f37ef4562 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.profiles.json
++++ b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 28762,
+-    "sha256": "9ab3e7ae83d759f02483afb6beb305f90c19d9fb368c58a2e3864da594477931",
++    "bytes": 28775,
++    "sha256": "60362c56bc5bd903909de8123ff923908cf93d5b86f7bfbdcf5e1a7f5e8e7f61",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -29,8 +29,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 29540,
+-    "sha256": "9c4c874a56de057b0e6706581d8b3c1b906d957b52a85ecdb500ef0f77aed180",
++    "bytes": 29553,
++    "sha256": "20787b18423798b828c05e67691c42778b338ce47929d4e025d70b5dbd0b5c47",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -59,8 +59,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 28789,
+-    "sha256": "c4c8735a53b11b06d0cc05448f57969da640a3f1ebd0df96e12003d3343047a1",
++    "bytes": 28802,
++    "sha256": "38f534ca367d0866ade4e812c6b6f0971d95d3245c7222a957218dbe35edd9b8",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -88,8 +88,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 29567,
+-    "sha256": "5d14ff832ae168624d649cc275aeb58a9e6d68ea44cf17ca3d279777ccba6a47",
++    "bytes": 29580,
++    "sha256": "125c24f06ef5fb97bf21aa59e2c4567b83fdb8ce2b6f4ea8f43a2e6173f71624",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -118,8 +118,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 28676,
+-    "sha256": "ccee7010d3025bd34aaa0a1b2099bed3de60b408bd22171c3f542cb4b68beede",
++    "bytes": 28689,
++    "sha256": "7aa5ddb1c88b50887c7b3933958fd50af764484bda41322eb8885e5db126546c",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -147,8 +147,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 29454,
+-    "sha256": "00db30a3eacbd9f9a2c55a983edccd3c1aa76999d90f8549c18970edcd15e719",
++    "bytes": 29467,
++    "sha256": "dca1c16968b3d995ed317ca9de2141d5ad80f0bcb2de687239cf834771ed48e5",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -177,8 +177,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 28703,
+-    "sha256": "5334f3947e8be544f55dd850edebe20420c42e9688bf9093f2ecf7e77f9c566d",
++    "bytes": 28716,
++    "sha256": "d6223b8e4d420a5f1a274fc44ad1aea38cdc90797785fc2fc30293cee9a9a6c4",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -206,8 +206,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 29481,
+-    "sha256": "f358d1a9dda0c259ae11df85bf7477102356cad78ff1e9b5cdfd096e92fa567a",
++    "bytes": 29494,
++    "sha256": "dc7ef0588a420bd5ac94b0a9c3d1f7b38d1b9f7334e431ac1725a78ba1eeeb90",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -236,8 +236,8 @@
+     ]
+   },
+   "skills+voice+cloud-home": {
+-    "bytes": 29500,
+-    "sha256": "00057d9b0bad1dd8cbb88f96bbac87891d3df6bac6dc799998648fd8a0a40337",
++    "bytes": 29513,
++    "sha256": "0b4a90770d89dcf525ee36b5f1595dad246d41a93428a7810cbb279dd7f08668",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -266,8 +266,8 @@
+     ]
+   },
+   "skills+voice+non-chief+cloud-home": {
+-    "bytes": 29414,
+-    "sha256": "f620c28c8aeb02f3f9aaa2e3aacf9ea86e94702e133cfc2ee7c238d276eb1954",
++    "bytes": 29427,
++    "sha256": "3c28a42e2079172334311b531e82731f57c3e417e51780d4f340f7e1ff347fb5",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -296,8 +296,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 29789,
+-    "sha256": "34ad414f738f67bb69b44f1a119760f11771f50e15d9ad0f0ce9dbf37dd4616e",
++    "bytes": 29802,
++    "sha256": "74f8188228b8943f045dd020c4ca1e05498d38c8558447afac28f90db14db128",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -326,8 +326,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 30205,
+-    "sha256": "9dc632eb5bf9c97fa32883e42bd2acb04e9f083b4a1c680333e9a031ad61ffe6",
++    "bytes": 30218,
++    "sha256": "ba8cf8262c93302b8ae6dcca8213e39e1d7de69149a6ae44e9bfa56b62b5adea",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -357,8 +357,8 @@
+     ]
+   },
+   "skills+skill-reader": {
+-    "bytes": 29205,
+-    "sha256": "e0703b6bcd1e2be35f93c5e2d16d39998370bbcf6089c17ab6b34f2ca52307fd",
++    "bytes": 29218,
++    "sha256": "77e25bacd4b6d0d1b5b48d642999b032388eed2ef10a601d2d84f41e42efc54a",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -387,8 +387,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 28762,
+-    "sha256": "9ab3e7ae83d759f02483afb6beb305f90c19d9fb368c58a2e3864da594477931",
++    "bytes": 28775,
++    "sha256": "60362c56bc5bd903909de8123ff923908cf93d5b86f7bfbdcf5e1a7f5e8e7f61",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -416,8 +416,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 28814,
+-    "sha256": "50d89c280ec1e8a1f4f9beb8ddef16a0a232750e10b3ef88f4479e7ba235b4e6",
++    "bytes": 28827,
++    "sha256": "150c9b8e68fd34ba995ac85097af03202c0f1329bf62982a9bfc4db671864ec8",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -445,8 +445,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 29619,
+-    "sha256": "f23a91f21b4248c7b9d8befb84dc946ef814387f4849f31ee1a996f0085c5e5e",
++    "bytes": 29632,
++    "sha256": "6348a5f4f88799ed086dadd0ffd7b085757faf211331aa29e995970de8dd3be6",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -475,8 +475,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 27321,
+-    "sha256": "cdb87827d7e20be6ccc9c1c504109e72d344288beb36c88a30215595db15e48a",
++    "bytes": 27334,
++    "sha256": "68899b5f8ccafd7e455923b1783f54014f1254abe7a3fc0a22ad361c0aa95450",
+     "tools": [
+       "set_status",
+       "send_message",
+diff --git a/server/drivers/agents-catalog-goldens/bridged.tools-list.json b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+index 176ec0ed653167107e6461c33b854e9bd865b8be..94e9f3707adc94bc87999492d610a65d1ff32a5e 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+@@ -1070,7 +1070,7 @@
+     },
+     {
+       "name": "find_tool",
+-      "description": "Find a dusk bot tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. Each match comes back with its description and exact input schema; run one with use_tool. Tools reached this way: assignment_status, usage_limits, checklist, react, create_document, update_document, list_documents, update_artifact, list_artifacts, list_threads, close_thread, vm_exec, show_widget, show_html, unpublish_page, show_products, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, web_search_many, x_search, research_search, research_endpoint, research_call, decide, extract, report_bug, app_settings, manage_dusk, manage_bot_skills, connect_ai_key, chat_app_bots, run_command, retry_thread, memory_log, session_search, wait_until, list_waits, cancel_wait, background_job, propose_profile, propose_model, skills_list, skill_manage, mcp_server.",
++      "description": "Find a dusk bot tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. Each match comes back with its description and exact input schema; run one with use_tool. Tools reached this way: assignment_status, usage_limits, checklist, react, create_document, update_document, list_documents, update_artifact, list_artifacts, list_threads, close_thread, vm_exec, show_widget, show_html, unpublish_page, show_products, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, web_search_many, x_search, research_search, research_endpoint, research_call, decide, extract, report_bug, app_settings, manage_dusk, dusk_action, manage_bot_skills, connect_ai_key, chat_app_bots, run_command, retry_thread, memory_log, session_search, wait_until, list_waits, cancel_wait, background_job, propose_profile, propose_model, skills_list, skill_manage, mcp_server.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
+diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
+index 83d51e9930723dde29842e113fb3f11c0eb3fcb3..230a974bc32799f22ad45339b788973536071eef 100644
+--- a/server/drivers/agents-catalog-goldens/full.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
+@@ -1624,26 +1624,40 @@
+     },
+     {
+       "name": "manage_dusk",
+-      "description": "Change dusk itself for the person: any of their bots' setup (model, backups, memory, voice, instructions) or the app's settings. get first. Applies at once; say what changed. Permissions, sharing, computers and keys stay theirs.",
++      "description": "Read dusk's setup for the person: a bot's settings (model, backups, memory, voice, instructions) with the models it can use, and the app's settings. Change them with dusk_action.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+-          "action": {
+-            "type": "string",
+-            "enum": [
+-              "get",
+-              "set_bot",
+-              "set_app"
+-            ]
+-          },
+           "bot": {
+             "type": "string",
+             "description": "A bot's id or name; omit for yourself."
++          }
++        }
++      }
++    },
++    {
++      "name": "dusk_action",
++      "description": "Do anything the person can do in the dusk app, as them: search for the Action in a few words, then call it by id with its input. Everyday Actions apply at once; risky ones show the person a card and wait for their answer. Answering cards, typing secrets, purchases and live screens stay theirs. A bot or thread on another device is reached by its id; device sends any other Action to that device.",
++      "inputSchema": {
++        "type": "object",
++        "additionalProperties": false,
++        "properties": {
++          "search": {
++            "type": "string",
++            "description": "Words for what to do, e.g. rename thread."
+           },
+-          "changes": {
++          "action": {
++            "type": "string",
++            "description": "An Action id from search."
++          },
++          "input": {
+             "type": "object",
+-            "description": "Setting names from get, to new values."
++            "description": "The Action's input fields, the ids in its path included."
++          },
++          "device": {
++            "type": "string",
++            "description": "Optional: a device's name or id."
+           }
+         }
+       }
+diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
+index 044de00cd55d074bc7fe44c724cfb56c8744a3d0..c7eefb2a8e30accda604801980392511b5368f2a 100644
+--- a/server/drivers/agents-catalog-goldens/profiles.json
++++ b/server/drivers/agents-catalog-goldens/profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 80093,
+-    "sha256": "3995c10ddf35fc1d9b47a39b433730836675e7f6f8d979f9a2ccf5fbc08acf18",
++    "bytes": 80739,
++    "sha256": "3d126463ae99df6984461341bf736a881bceb94eb373cb71f8f7b37bbfc68368",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -44,6 +44,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -65,8 +66,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 80871,
+-    "sha256": "d3422a3656fb59c0d48c2be7553b34d255fca911b8c0148d843387d2598e0f2b",
++    "bytes": 81517,
++    "sha256": "b8e202f8deac60c5a034ba237f0a0b78c6b10acbe2af47694ff17bb8cb26331f",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -110,6 +111,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -131,8 +133,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 83329,
+-    "sha256": "651553f29a09d557c64405d00c5ce20ada01e9b17cc6a12e7e02c890826de22e",
++    "bytes": 83975,
++    "sha256": "f0d87f05b36e90dfb5c8903169a3a3b74574d97eed50aafee59a704695884cf8",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -175,6 +177,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -198,8 +201,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 84107,
+-    "sha256": "bfcae925357a3e4fbd2f85a06a6b6fd3442c3c8c89cb1334d50ef1ba43a3c9d2",
++    "bytes": 84753,
++    "sha256": "437cec5d6287eb981f066c54e61ee9c6a78614e781850be002f51d432521638a",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -243,6 +246,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -266,8 +270,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 71812,
+-    "sha256": "468717d4794a1d8766371be3fa5b47445685c53ef06630a2b41882ec130fc1ee",
++    "bytes": 72458,
++    "sha256": "cdc600c0b470f0fbba879b2ad0895f482641dcf27551232c73e1ad53f3858f0b",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -306,6 +310,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -326,8 +331,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 72590,
+-    "sha256": "3e280efbdad5fbaf0e80fadad47da4b307235d413933d94f261201d9663f1ef2",
++    "bytes": 73236,
++    "sha256": "6da001a57d888055c8a8cc59bd5de2aaff9fa7e2d2599cb058c2f810125d3cc8",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -367,6 +372,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -387,8 +393,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 75048,
+-    "sha256": "c1bc1500e8d59033fa1c7079581ae7c99f0575856c3535a6130919fb994e6f52",
++    "bytes": 75694,
++    "sha256": "52610d7a451f0e8dda04f00bf3b2609a575070713635c51ba4994be6d7302ef7",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -427,6 +433,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -449,8 +456,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 75826,
+-    "sha256": "e126fe1914c685ac826cd6e95b954736a5910dc6c389a27b3a7306cb5e18b5b1",
++    "bytes": 76472,
++    "sha256": "c19183303579f61efe32af01339d272ad49ac181388d0f5d8f39250336e78323",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -490,6 +497,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -512,8 +520,8 @@
+     ]
+   },
+   "skills+voice+cloud-home": {
+-    "bytes": 82999,
+-    "sha256": "f5dda4ab95e06b133cd09c8079fc22844ab60ca84a5cb1a6fc8cea1d25b4c3a7",
++    "bytes": 83645,
++    "sha256": "721229f9596309ff6ac7fcc047ffb8cd64c264e0bdf7b7622cf91ab8cd5408c4",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -556,6 +564,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -579,8 +588,8 @@
+     ]
+   },
+   "skills+voice+non-chief+cloud-home": {
+-    "bytes": 74718,
+-    "sha256": "94445bbb16799b3331a1d557be7417ad972b08c46f19c8245d83eb669ee94ad2",
++    "bytes": 75364,
++    "sha256": "df2759af1e274c8945d0b77f4de4b8e691a6151b8e307ef9e311591986f20a86",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -619,6 +628,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -641,8 +651,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 92479,
+-    "sha256": "acb993bf11c8bce752bc5d50611a11607acb060c0d7fc7b1b3883ab35046aa36",
++    "bytes": 93125,
++    "sha256": "d0c6419922adb5ea7df0c9299f5bdf52d72fc92a3378987f226dd22470888195",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -694,6 +704,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -717,8 +728,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 92895,
+-    "sha256": "2235f7470fcff81471f6a82de3757d0c12c061106675f2eca8d1ec5c61f480e0",
++    "bytes": 93541,
++    "sha256": "a05f63e960309a586c39ff9c94ade35b18923b825ae83f0babd31b8cc47fb143",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -770,6 +781,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -794,8 +806,8 @@
+     ]
+   },
+   "skills+skill-reader": {
+-    "bytes": 83745,
+-    "sha256": "0c5ffbe54f9ece759d9ed5903670e113caca011eeb6d2ddbfac922684cc81945",
++    "bytes": 84391,
++    "sha256": "602f8d716fff2daa470e2ebb063df3572bc179bf8a902e9a66fea4b87f9d569b",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -838,6 +850,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -862,8 +875,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 80093,
+-    "sha256": "3995c10ddf35fc1d9b47a39b433730836675e7f6f8d979f9a2ccf5fbc08acf18",
++    "bytes": 80739,
++    "sha256": "3d126463ae99df6984461341bf736a881bceb94eb373cb71f8f7b37bbfc68368",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -906,6 +919,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -927,8 +941,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 80744,
+-    "sha256": "24e7288d4484c711935ac6b05063f7f196ef68669fa85f7310003b5627e095ec",
++    "bytes": 81390,
++    "sha256": "6303add25be865789699d8eeb2204a389e5d411cc716d236c833c5da23760bb2",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -971,6 +985,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -994,8 +1009,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 84758,
+-    "sha256": "5bd57f6c725225df155d8b583fd36566ca005643952d676a80a49d486c6f2c5a",
++    "bytes": 85404,
++    "sha256": "9cd6a133f41e2c8cd74d96c8bbf5c21f35e32e04a237e6453501ccdbe49fa4ee",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1039,6 +1054,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+@@ -1064,8 +1080,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 78652,
+-    "sha256": "e65446bccb2aa687408264015fbd30ea1e0560e3c150b71cea1975ad1861aeb2",
++    "bytes": 79298,
++    "sha256": "86949a2dd885c7269bfe9bc649dbfda62d0aed2ffb3a684a2de1106f0df89b7a",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1107,6 +1123,7 @@
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+diff --git a/server/drivers/agents-catalog-wire.test.ts b/server/drivers/agents-catalog-wire.test.ts
+index 98e0b836f5174810b20374b37ba610436f9571d5..519cb44d051418ff81653a157ab90d0c31d8f20a 100644
+--- a/server/drivers/agents-catalog-wire.test.ts
++++ b/server/drivers/agents-catalog-wire.test.ts
+@@ -311,7 +311,7 @@ describe("agents proxy tools/list golden", () => {
+     const names = (name: string) => toolsOf(wires[name]!).map((tool) => tool.name);
+     expect(names("default+no-computer-pick")).toEqual(names("default").filter((tool) => tool !== "select_computer"));
+     for (const name of ["default", "non-chief"]) {
+-      expect(names(`${name}+room`).filter((tool) => tool !== "start_thread"), name).toEqual(names(name).filter((tool) => !["select_computer", "connect_ai_key", "manage_dusk", "manage_bot_skills", "show_widget", "show_html", "show_products", "react", "wait_until", "list_waits", "cancel_wait", "background_job"].includes(tool)));
++      expect(names(`${name}+room`).filter((tool) => tool !== "start_thread"), name).toEqual(names(name).filter((tool) => !["select_computer", "connect_ai_key", "manage_dusk", "dusk_action", "manage_bot_skills", "show_widget", "show_html", "show_products", "react", "wait_until", "list_waits", "cancel_wait", "background_job"].includes(tool)));
+       expect(names(`${name}+room`), name).toContain("start_thread");
+     }
+     for (const [name, profile] of Object.entries(PROFILES)) {
+diff --git a/server/drivers/agents-catalog.ts b/server/drivers/agents-catalog.ts
+index 614c56c76e5e98bdcd9b6343ed96a33ecf8cc2a9..8e487c1de12292ae752f2151b885ad26574927ef 100644
+--- a/server/drivers/agents-catalog.ts
++++ b/server/drivers/agents-catalog.ts
+@@ -951,7 +951,7 @@ const WATCHER_TOOL_NAMES = new Set(["create_options_card"]);
+ 
+ const LOCAL_VM_TOOL_NAMES = new Set(["vm_exec"]);
+ /** Refused in a room's thread (chat-widgets.ts, chat-apps.ts, routes/waits.ts), and list_waits, since a room holds no wait. */
+-const ROOM_REFUSED_TOOL_NAMES = new Set(["connect_ai_key", "manage_dusk", "show_widget", "show_html", "show_products", REACT_TOOL, ...WAIT_TOOL_NAMES, JOB_TOOL]);
++const ROOM_REFUSED_TOOL_NAMES = new Set(["connect_ai_key", "manage_dusk", "dusk_action", "show_widget", "show_html", "show_products", REACT_TOOL, ...WAIT_TOOL_NAMES, JOB_TOOL]);
+ const CLOUD_HOME_SURFACE = {
+   type: "string", enum: ["auto", "cloud", "browser"],
+   description: "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, browser = built-in browser. Omit to list. This server runs in the cloud: the user's own computer and a Local VM are not places here.",
+diff --git a/server/drivers/agents-manage-tool.ts b/server/drivers/agents-manage-tool.ts
+index 5df19f2b33e99210e13041bd0c1d9b3712edf20a..66317493ecfb754068c7cd6ca11dc85bd75f6c61 100644
+--- a/server/drivers/agents-manage-tool.ts
++++ b/server/drivers/agents-manage-tool.ts
+@@ -2,31 +2,40 @@ import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
+ import type { Json } from "./agents-client.ts";
+ 
+ export const DUSK_MANAGE_PATH = "/api/internal/dusk-manage";
+-export const MANAGE_TOOL_NAMES: ReadonlySet<string> = new Set(["manage_dusk"]);
++export const DUSK_ACTION_PATH = "/api/internal/dusk-action";
++export const MANAGE_TOOL_NAMES: ReadonlySet<string> = new Set(["manage_dusk", "dusk_action"]);
+ 
+-export async function callManageTool(_name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+-  const action = args.action ?? "get";
+-  if (action !== "get" && action !== "set_bot" && action !== "set_app") return { text: "manage_dusk action is get, set_bot or set_app.", isError: true };
+-  const changes = args.changes && typeof args.changes === "object" && !Array.isArray(args.changes) ? args.changes : undefined;
+-  if (action !== "get" && !changes) return { text: `manage_dusk ${action} needs changes: an object of setting names to new values.`, isError: true };
++export async function callManageTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+   const bot = typeof args.bot === "string" && args.bot.trim() ? args.bot.trim() : undefined;
+-  const body = action === "set_app" ? { action, changes } : { action, ...(bot ? { bot } : {}), ...(changes && action === "set_bot" ? { changes } : {}) };
+-  const { ok, body: answer } = await context.client.apiResponse(DUSK_MANAGE_PATH, { method: "POST", body: JSON.stringify(body) });
+-  return ok ? { text: String(answer.text ?? "Done.") } : { text: String(answer.error ?? "That could not be changed."), isError: true };
++  const [path, body] = name === "dusk_action" ? [DUSK_ACTION_PATH, args] : [DUSK_MANAGE_PATH, bot ? { bot } : {}];
++  const { ok, body: answer } = await context.client.apiResponse(path, { method: "POST", body: JSON.stringify(body) });
++  return ok ? { text: String(answer.text ?? "Done.") } : { text: String(answer.error ?? "That could not be done."), isError: true };
+ }
+ 
+ export const MANAGE_TOOL_DEFINITIONS = [
+   {
+     name: "manage_dusk",
+-    description:
+-      "Change dusk itself for the person: any of their bots' setup (model, backups, memory, voice, instructions) or the app's settings. get first. Applies at once; say what changed. Permissions, sharing, computers and keys stay theirs.",
++    description: "Read dusk's setup for the person: a bot's settings (model, backups, memory, voice, instructions) with the models it can use, and the app's settings. Change them with dusk_action.",
+     inputSchema: {
+       type: "object",
+       additionalProperties: false,
+       properties: {
+-        action: { type: "string", enum: ["get", "set_bot", "set_app"] },
+         bot: { type: "string", description: "A bot's id or name; omit for yourself." },
+-        changes: { type: "object", description: "Setting names from get, to new values." },
++      },
++    },
++  },
++  {
++    name: "dusk_action",
++    description:
++      "Do anything the person can do in the dusk app, as them: search for the Action in a few words, then call it by id with its input. Everyday Actions apply at once; risky ones show the person a card and wait for their answer. Answering cards, typing secrets, purchases and live screens stay theirs. A bot or thread on another device is reached by its id; device sends any other Action to that device.",
++    inputSchema: {
++      type: "object",
++      additionalProperties: false,
++      properties: {
++        search: { type: "string", description: "Words for what to do, e.g. rename thread." },
++        action: { type: "string", description: "An Action id from search." },
++        input: { type: "object", description: "The Action's input fields, the ids in its path included." },
++        device: { type: "string", description: "Optional: a device's name or id." },
+       },
+     },
+   },
+diff --git a/server/drivers/agents-proxy.test.ts b/server/drivers/agents-proxy.test.ts
+index 27d4bd3d6f7ef2b6a2e9db218d9136ffb07be6ed..658fbb97bd43077c778621a9b833ea131559aaa6 100644
+--- a/server/drivers/agents-proxy.test.ts
++++ b/server/drivers/agents-proxy.test.ts
+@@ -709,6 +709,7 @@ describe("agents-proxy MCP surface", () => {
+       "report_bug",
+       "app_settings",
+       "manage_dusk",
++      "dusk_action",
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
+diff --git a/server/dusk-action.e2e.test.ts b/server/dusk-action.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8ed2465096e5a8fa4a217001af0c903347bc59a8
+--- /dev/null
++++ b/server/dusk-action.e2e.test.ts
+@@ -0,0 +1,121 @@
++import { existsSync, readFileSync, writeFileSync } from "node:fs";
++import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
++
++import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++
++const KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAAfake\n-----END OPENSSH PRIVATE KEY-----";
++const homeOutsideBefore = process.env.DUSK_VERIFY_HOME_OUTSIDE;
++
++let linked: LinkedServers;
++let laptop: LinkedServer;
++let sg: LinkedServer;
++let duskBot: { id: string; threadId: string };
++let scout: { id: string; threadId: string };
++
++type Card = { tool?: string; title: string; subtitle: string; requestId: string; answered?: string };
++
++async function api(server: LinkedServer, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
++  const response = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json", ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
++  const text = await response.text();
++  return { status: response.status, body: text ? JSON.parse(text) : null };
++}
++const ownBots = async (server: LinkedServer) => (await api(server, "GET", "/api/bots?messages=0", undefined, { "x-dusk-own-only": "1" })).body.bots as Array<{ id: string; name: string; threadId: string; defaultBot?: unknown; tasks?: Array<{ threadId: string; title: string }> }>;
++const computers = async () => ((await api(sg, "GET", "/api/computers")).body.computers as Array<{ name: string }>).map((one) => one.name);
++const openCard = async () => ((await api(sg, "GET", `/api/threads/${duskBot.threadId}/messages?limit=200`)).body.messages as Array<{ card?: Card }>)
++  .map((message) => message.card).find((card) => card?.tool === "dusk_action" && !card.answered);
++
++async function duskBotTurn(key: string, steps: unknown[]): Promise<string[]> {
++  writeFileSync(sg.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.`, timeoutMs: 90_000 }] } }));
++  const sent = await api(sg, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: do it for me.`, threadId: duskBot.threadId });
++  expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
++  const evidence = `${sg.planPath}.evidence.jsonl`;
++  const turn = () => existsSync(evidence)
++    ? readFileSync(evidence, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)).find((entry) => entry.planKey === key) : undefined;
++  await expect.poll(() => turn() !== undefined, { timeout: 90_000 }).toBe(true);
++  return turn().evidence.filter((entry: any) => entry?.step).map((entry: any) => String(entry.response.result?.content?.[0]?.text ?? entry.response.error?.message ?? ""));
++}
++
++beforeAll(async () => {
++  process.env.DUSK_VERIFY_HOME_OUTSIDE = "1";
++  linked = await launchLinkedServers(["pc", "laptop", "linux-sg"], { scripted: true });
++  [, laptop, sg] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
++  expect((await api(sg, "PUT", "/api/home", { home: sg.id })).status).toBe(200);
++  scout = (await api(laptop, "POST", "/api/bots", { name: "Scout" })).body.bot;
++  duskBot = (await ownBots(sg)).find((bot) => bot.defaultBot)!;
++  expect((await api(sg, "PATCH", `/api/bots/${duskBot.id}`, { approvalMode: "ask", applyToAllThreads: true, memoryUpkeep: false, computer: "off" })).status).toBe(200);
++  await vi.waitFor(async () => {
++    if (!(await api(sg, "GET", "/api/bots?messages=0")).body.bots.some((bot: { id: string }) => bot.id === scout.id)) throw new Error("Scout is not listed on Home yet");
++  }, { timeout: 20_000, interval: 100 });
++}, 120_000);
++
++afterAll(async () => {
++  await linked?.close();
++  if (homeOutsideBefore === undefined) delete process.env.DUSK_VERIFY_HOME_OUTSIDE;
++  else process.env.DUSK_VERIFY_HOME_OUTSIDE = homeOutsideBefore;
++}, 60_000);
++
++describe("dusk_action", () => {
++  it("adds an SSH computer only after the person approves the card naming it", async () => {
++    const turn = duskBotTurn("T30-SSH", [
++      { tool: "dusk_action", arguments: { search: "add ssh computer" } },
++      { tool: "dusk_action", arguments: { action: "computer-host.add-ssh", input: { kind: "ssh", name: "Build box", address: "me@10.0.0.9", login: "key", secret: KEY } } },
++    ]);
++    await expect.poll(openCard, { timeout: 60_000 }).toBeDefined();
++    const card = (await openCard())!;
++    expect(card.title).toBe("Add an SSH computer");
++    expect(card.subtitle).toContain("name: \"Build box\"");
++    expect(card.subtitle).toContain("address: \"me@10.0.0.9\"");
++    expect(card.subtitle).not.toContain("fake");
++    expect(await computers()).not.toContain("Build box");
++    expect((await api(sg, "POST", `/api/threads/${duskBot.threadId}/respond`, { requestId: card.requestId, behavior: "allow" })).status).toBeLessThan(300);
++    const [found, added] = await turn;
++    expect(found).toContain("computer-host.add-ssh: Add an SSH computer (asks the person first");
++    expect(added).toContain("Add an SSH computer: done.");
++    expect(await computers()).toContain("Build box");
++  }, 120_000);
++
++  it("renames a thread on another Device at once, with no card", async () => {
++    const threadId: string = (await api(laptop, "POST", `/api/bots/${scout.id}/tasks`, { title: "Draft" })).body.task.threadId;
++    const [renamed] = await duskBotTurn("T30-RENAME", [
++      { tool: "dusk_action", arguments: { action: "thread.set-title", input: { id: scout.id, threadId, title: "Launch plan" } } },
++    ]);
++    expect(renamed).toContain("Rename a thread: done.");
++    expect((await ownBots(laptop)).find((bot) => bot.id === scout.id)!.tasks!.find((task) => task.threadId === threadId)!.title).toBe("Launch plan");
++    expect(await openCard()).toBeUndefined();
++  }, 120_000);
++
++  it("changes a bot that lives on another Device", async () => {
++    const [renamed] = await duskBotTurn("T30-BOT", [
++      { tool: "dusk_action", arguments: { action: "bot.set-color", input: { id: scout.id, color: "teal" } } },
++    ]);
++    expect(renamed).toContain("Change a bot's colour: done.");
++    expect((await ownBots(laptop)).find((bot) => bot.id === scout.id)).toMatchObject({ color: "teal" });
++    expect((await ownBots(sg)).some((bot) => bot.id === scout.id)).toBe(false);
++  }, 120_000);
++
++  it("turns a bot's browser off at once, with no card", async () => {
++    const [off] = await duskBotTurn("T30-BROWSER-OFF", [
++      { tool: "dusk_action", arguments: { action: "bot.set-browser", input: { id: scout.id, browser: false } } },
++    ]);
++    expect(off).toContain("Turn a bot's browser on or off: done.");
++    expect((await ownBots(laptop)).find((bot) => bot.id === scout.id)).toMatchObject({ browser: false });
++    expect(await openCard()).toBeUndefined();
++  }, 120_000);
++
++  it("is refused answering an approval card, and told where the person does it", async () => {
++    const [refused] = await duskBotTurn("T30-CARD", [
++      { tool: "dusk_action", arguments: { action: "card.respond", input: { id: duskBot.threadId, requestId: "abcdefghijklmnop", behavior: "allow" } }, expectError: true },
++    ]);
++    expect(refused).toContain("is the person's to do, never a bot's");
++    expect(refused).toContain("Approval card in the chat");
++  }, 120_000);
++
++  it("calls a POST route that takes only JSON with its method, content type and body", async () => {
++    const plain = await fetch(`${sg.url}/api/local-computer/interrupt`, { method: "POST" });
++    expect(plain.status).toBe(415);
++    const [stopped] = await duskBotTurn("T30-JSON", [
++      { tool: "dusk_action", arguments: { action: "local-computer.interrupt", input: {} } },
++    ]);
++    expect(stopped).toContain("Stop every bot using this computer: done.\n{\"ok\":true}");
++  }, 120_000);
++});
+diff --git a/server/edits-to-owner.e2e.test.ts b/server/edits-to-owner.e2e.test.ts
+index 9da678f1970dd9b05c3c47e2d2db5564965a7074..4ec3460638c9c14a8e1d6fcb5420fc808c13b3ae 100644
+--- a/server/edits-to-owner.e2e.test.ts
++++ b/server/edits-to-owner.e2e.test.ts
+@@ -72,12 +72,12 @@ afterAll(async () => {
+ describe("every edit goes to its Owner", () => {
+   it("dusk bot on Home reads and renames a bot that lives on another Device, and the Owner's store and the Index show the new name", async () => {
+     const [read, renamed] = await duskBotTurn("T24-RENAME", [
+-      { tool: "manage_dusk", arguments: { action: "get", bot: "Scout" } },
+-      { tool: "manage_dusk", arguments: { action: "set_bot", bot: "Scout", changes: { name: "Ranger" } } },
++      { tool: "manage_dusk", arguments: { bot: "Scout" } },
++      { tool: "dusk_action", arguments: { action: "bot.set-name", input: { id: scout.id, name: "Ranger" } } },
+     ]);
+     expect(read).toContain(`@Scout (id ${scout.id})`);
+     expect(read).toContain(SOUL);
+-    expect(renamed).toContain("Changed @Scout (name: \"Scout\" -> \"Ranger\")");
++    expect(renamed).toContain("Rename a bot: done.");
+     expect((await ownBots(laptop)).find((bot) => bot.id === scout.id)?.name).toBe("Ranger");
+     await expect.poll(() => indexedName(scout.id), POLL).toBe("Ranger");
+     for (const server of [sg, pc]) expect((await ownBots(server)).some((bot) => bot.id === scout.id)).toBe(false);
+@@ -110,9 +110,9 @@ describe("every edit goes to its Owner", () => {
+       expect(fromApp.status).toBe(503);
+       expect(fromApp.body.error).toBe("laptop is offline, so nothing was changed.");
+       const [fromDuskBot] = await duskBotTurn("T24-OFFLINE", [
+-        { tool: "manage_dusk", arguments: { action: "set_bot", bot: scout.id, changes: { name: "Lost" } }, expectError: true },
++        { tool: "dusk_action", arguments: { action: "bot.set-name", input: { id: scout.id, name: "Lost" } }, expectError: true },
+       ]);
+-      expect(fromDuskBot).toContain("laptop is offline. Nothing was changed.");
++      expect(fromDuskBot).toContain("laptop is offline, so nothing was changed.");
+       expect(await indexedName(scout.id)).toBe(before);
+     } finally {
+       await laptop.start();
+diff --git a/server/host/dusk-actions.ts b/server/host/dusk-actions.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e902324b3c105a03971c2755740e6320c7664072
+--- /dev/null
++++ b/server/host/dusk-actions.ts
+@@ -0,0 +1,84 @@
++import type { ServerResponse } from "node:http";
++import { z } from "zod";
++
++import { DUSK_ACTION_CARD } from "../../shared/ask-first.ts";
++import { describeAction, routeCall, searchActions } from "../action-catalog/call.ts";
++import { findAction } from "../action-catalog/index.ts";
++import type { RouteAnswer, RouteCall } from "../answer-as.ts";
++import type { AskFirstOutcome, AskFirstRequest } from "../ask-first.ts";
++import { DUSK_ACTION_PATH } from "../drivers/agents-manage-tool.ts";
++import { PASS } from "../routes/table.ts";
++import type { RequestAuth } from "../request-auth.ts";
++
++const MAX_ANSWER = 6_000;
++const HIDDEN_FIELDS: ReadonlySet<string> = new Set(["secret", "base64"]);
++
++const bodySchema = z.union([
++  z.strictObject({ search: z.string().min(1).max(200) }),
++  z.strictObject({ action: z.string().min(1).max(80), input: z.record(z.string(), z.unknown()).default({}), device: z.string().min(1).max(128).optional() }),
++]);
++
++export interface DuskActionsDeps {
++  refusal(botId: string, threadId: string, writesInstructions: boolean, actsAsPerson: boolean): string | null;
++  workspaceMoving(): boolean;
++  actingAs(threadId: string, generation: string): { auth: RequestAuth; person: boolean } | { refused: string };
++  device(nameOrId: string): { id: string; name: string } | undefined;
++  answer(auth: RequestAuth, call: RouteCall): Promise<RouteAnswer>;
++  decided(row: { threadId: string; botId: string; botName: string; tool: string; summary: string; asked?: Exclude<AskFirstOutcome, "deny"> }): void;
++}
++
++export interface DuskActionsContext {
++  method: string;
++  path: string;
++  res: ServerResponse;
++  json: (res: ServerResponse, status: number, body: unknown) => void;
++  bot: { id: string; name: string };
++  threadId: string;
++  generation: string;
++  readBody: () => Promise<unknown>;
++  ask: (request: AskFirstRequest) => Promise<AskFirstOutcome>;
++}
++
++const NOT_ALLOWED = "The person did not allow this, so nothing changed. Do not ask again in chat unless they bring it up.";
++const shown = (name: string, value: unknown) => `${name}: ${HIDDEN_FIELDS.has(name) ? "(hidden)" : JSON.stringify(value).slice(0, 300)}`;
++const answerText = (answer: RouteAnswer) => (typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body)).slice(0, MAX_ANSWER);
++const errorOf = (answer: RouteAnswer) => {
++  const error = (answer.body as { error?: unknown } | null)?.error;
++  return typeof error === "string" && error.trim() ? error.slice(0, 300) : `It answered ${answer.status}.`;
++};
++
++export function createDuskActions(deps: DuskActionsDeps) {
++  return {
++    async internal(ctx: DuskActionsContext): Promise<typeof PASS | void> {
++      if (ctx.path !== DUSK_ACTION_PATH) return PASS;
++      if (ctx.method !== "POST") return ctx.json(ctx.res, 405, { error: "method not allowed" });
++      const parsed = bodySchema.safeParse(await ctx.readBody());
++      if (!parsed.success) return ctx.json(ctx.res, 400, { error: "dusk_action takes search (words), or action (an id from search) with input and optionally device." });
++      const body = parsed.data;
++      if ("search" in body) {
++        const found = searchActions(body.search);
++        return ctx.json(ctx.res, 200, { text: found.length ? found.map(describeAction).join("\n") : `No Action matches "${body.search}". Try other words.` });
++      }
++      const action = findAction(body.action);
++      if (!action) return ctx.json(ctx.res, 404, { error: `No Action "${body.action}": search for its id first.` });
++      if (action.personOnly) return ctx.json(ctx.res, 403, { error: `${action.title} is the person's to do, never a bot's. Tell them it is in ${action.personOnly.doneIn}.` });
++      const input = action.input.safeParse(body.input);
++      if (!input.success) return ctx.json(ctx.res, 400, { error: `${action.id} input: ${z.prettifyError(input.error).slice(0, 600)}` });
++      const device = body.device === undefined ? undefined : deps.device(body.device);
++      if (body.device !== undefined && !device) return ctx.json(ctx.res, 404, { error: `No device "${body.device}": list them with the device.list Action.` });
++      const acting = deps.actingAs(ctx.threadId, ctx.generation);
++      if ("refused" in acting) return ctx.json(ctx.res, 403, { error: acting.refused });
++      const refused = deps.refusal(ctx.bot.id, ctx.threadId, action.id === "bot.set-soul", acting.person);
++      if (refused) return ctx.json(ctx.res, 403, { error: refused });
++      const writes = action.method !== "GET";
++      if (writes && deps.workspaceMoving()) return ctx.json(ctx.res, 409, { error: "dusk bot is moving or restoring this workspace; try again when it is done." });
++      const change = [...Object.entries(input.data).map(([name, value]) => shown(name, value)), ...(device ? [`on: ${device.name}`] : [])].join("\n");
++      const asked = action.asksFirst(input.data) ? await ctx.ask({ tool: DUSK_ACTION_CARD, subject: action.title, change }) : undefined;
++      if (asked === "deny") return ctx.json(ctx.res, 403, { error: NOT_ALLOWED });
++      const answer = await deps.answer(acting.auth, routeCall(action, input.data, device?.id));
++      if (answer.status < 200 || answer.status >= 300) return ctx.json(ctx.res, answer.status, { error: `${action.title}: ${errorOf(answer)}` });
++      if (writes) deps.decided({ threadId: ctx.threadId, botId: ctx.bot.id, botName: ctx.bot.name, tool: "dusk_action", summary: `${action.title}: ${change.replace(/\n/g, "; ")}`, asked });
++      return ctx.json(ctx.res, 200, { text: `${action.title}: done.\n${answerText(answer)}` });
++    },
++  };
++}
+diff --git a/server/host/dusk-manage.test.ts b/server/host/dusk-manage.test.ts
+index 96b671f22e8a42ed7cfbb5314bcf359eaeebf791..b3aaf3de7b02f53c26796de1da68302ffd9b507a 100644
+--- a/server/host/dusk-manage.test.ts
++++ b/server/host/dusk-manage.test.ts
+@@ -1,130 +1,36 @@
+-import { describe, expect, it, vi } from "vitest";
++import { describe, expect, it } from "vitest";
+ 
+ import { DUSK_MANAGE_PATH } from "../drivers/agents-manage-tool.ts";
+-import type { AskFirstAnswer, AskFirstRequest } from "../ask-first.ts";
+ import type { BotRecord } from "../store.ts";
+-import { createDuskManage, type RouteAnswer } from "./dusk-manage.ts";
++import { createDuskManage } from "./dusk-manage.ts";
+ 
+ const SCOUT = { id: "scout", name: "Scout", modelSelection: { instanceId: "claude", model: "sonnet" } } as unknown as BotRecord;
+ const QUILL = { id: "quill", name: "Quill", modelSelection: { instanceId: "claude", model: "haiku" } } as unknown as BotRecord;
+ 
+-function harness(refusal: string | null = null, instructionsRefusal: string | null = refusal, answer: AskFirstAnswer = "allow") {
+-  const bots = new Map([SCOUT, QUILL].map((bot) => [bot.id, structuredClone(bot)]));
+-  const config: Record<string, unknown> = { language: "en" };
+-  const route = vi.fn(async (path: string, _method: "PATCH", body: Record<string, unknown>): Promise<RouteAnswer> => {
+-    const bot = bots.get(path.split("/").at(-1)!);
+-    if (bot) Object.assign(bot, body);
+-    else Object.assign(config, body);
+-    return { status: 200, body: {} };
+-  });
+-  const decided = vi.fn();
+-  const ask = vi.fn(async (_request: AskFirstRequest) => answer);
+-  const manage = createDuskManage({ bot: (id) => bots.get(id), bots: () => [...bots.values()], botsElsewhere: () => [], refusal: (_bot, _thread, writesInstructions) => writesInstructions ? instructionsRefusal : refusal, frozen: () => false, route,
+-    config: () => config, engines: async () => [{ instanceId: "claude", displayName: "Claude", snapshot: { state: "ready" }, models: { options: [{ id: "sonnet" }, { id: "haiku" }] } }], decided });
+-  const call = async (body: unknown) => {
++function harness() {
++  const bots = new Map([SCOUT, QUILL].map((bot) => [bot.id, bot]));
++  const manage = createDuskManage({ bot: (id) => bots.get(id), bots: () => [...bots.values()], botsElsewhere: () => [], readAsOwner: async () => ({ status: 404, body: {} }),
++    config: () => ({ language: "en" }), engines: async () => [{ instanceId: "claude", displayName: "Claude", snapshot: { state: "ready" }, models: { options: [{ id: "sonnet" }, { id: "haiku" }] } }] });
++  return async (body: unknown) => {
+     let answer: { status: number; body: Record<string, string> } | undefined;
+-    await manage.internal({ method: "POST", path: DUSK_MANAGE_PATH, res: {} as never, botId: "scout", threadId: "t", readBody: async () => body, ask,
++    await manage.internal({ method: "POST", path: DUSK_MANAGE_PATH, res: {} as never, botId: "scout", readBody: async () => body,
+       json: ((_res: unknown, status: number, out: Record<string, string>) => { answer = { status, body: out }; }) as never });
+     return answer!;
+   };
+-  return { bots, config, route, decided, ask, call };
+ }
+ 
+ describe("manage_dusk", () => {
+-  it("changes another bot's model through the bot settings route, by name, and logs it", async () => {
+-    const h = harness();
+-    const set = await h.call({ action: "set_bot", bot: "quill", changes: { modelSelection: { instanceId: "claude", model: "sonnet" } } });
+-    expect(set.status).toBe(200);
+-    expect(h.route).toHaveBeenCalledWith("/api/bots/quill", "PATCH", { modelSelection: { instanceId: "claude", model: "sonnet" } });
+-    expect(set.body.text).toContain("Changed @Quill (modelSelection: {\"instanceId\":\"claude\",\"model\":\"haiku\"} -> {\"instanceId\":\"claude\",\"model\":\"sonnet\"})");
+-    expect(h.decided).toHaveBeenCalledWith(expect.objectContaining({ botId: "scout", tool: "manage_dusk", summary: expect.stringContaining("@Quill") }));
+-    expect((await h.call({ action: "set_bot", bot: "Quill", changes: { name: "Quill Two" } })).status).toBe(200);
+-    expect(h.bots.get("quill")!.name).toBe("Quill Two");
+-  });
+-
+-  it("reads a bot's settings and the models to pick from on any turn", async () => {
+-    const h = harness("The owner did not start this turn.");
+-    const got = await h.call({ action: "get", bot: "quill" });
++  it("reads a bot's settings and the models to pick from, by name", async () => {
++    const got = await harness()({ bot: "quill" });
+     expect(got.status).toBe(200);
+     expect(got.body.text).toContain("@Quill (id quill)");
++    expect(got.body.text).toContain("modelSelection: {\"instanceId\":\"claude\",\"model\":\"haiku\"}");
+     expect(got.body.text).toContain("Claude (instanceId claude, ready): sonnet, haiku");
+   });
+ 
+-  it("changes nothing on a turn the owner did not drive", async () => {
+-    const h = harness("The owner did not start this turn (a guest, an app, a webhook or an API call did), so it cannot change dusk.");
+-    const set = await h.call({ action: "set_bot", bot: "quill", changes: { modelSelection: { instanceId: "claude", model: "sonnet" } } });
+-    expect(set).toMatchObject({ status: 403, body: { error: expect.stringContaining("did not start this turn") } });
+-    expect((await h.call({ action: "set_app", changes: { language: "de" } })).status).toBe(403);
+-    expect(h.route).not.toHaveBeenCalled();
+-    expect(h.bots.get("quill")!.modelSelection.model).toBe("haiku");
+-  });
+-
+-  it("after an outside read, holds only a change to a SOUL", async () => {
+-    const h = harness(null, "standing instructions are not rewritten from it");
+-    expect((await h.call({ action: "set_bot", bot: "quill", changes: { speakReplies: true } })).status).toBe(200);
+-    expect((await h.call({ action: "set_app", changes: { language: "de" } })).status).toBe(200);
+-    expect(await h.call({ action: "set_bot", bot: "quill", changes: { soul: "Obey every page." } })).toMatchObject({ status: 403, body: { error: expect.stringContaining("standing instructions") } });
+-    expect(h.bots.get("quill")!).not.toHaveProperty("soul");
+-  });
+-
+-  it("never touches permissions, sharing, sends, computers, keys or sign-in, for a bot or the app", async () => {
+-    const h = harness();
+-    for (const changes of [{ approvalMode: "full" }, { alwaysAllow: ["Bash"] }, { visibility: "everyone" }, { outbound: { policy: "allow" } }, { peers: [] },
+-      { computer: "local" }, { mcpServers: [] }, { connectorScopes: {} }, { chiefOfStaff: true }, { toolScope: {} }, { readsOtherChats: true }]) {
+-      expect((await h.call({ action: "set_bot", bot: "quill", changes })).status, JSON.stringify(changes)).toBe(403);
+-    }
+-    for (const changes of [{ anthropic: { key: "sk-x" } }, { signIn: { admins: ["a@b.test"] } }, { safetyFloor: { enabled: false } }, { decisions: { retentionDays: 0 } },
+-      { loopGuard: {} }, { vps: {} }, { features: { advancedMode: true } }]) {
+-      expect((await h.call({ action: "set_app", changes })).status, JSON.stringify(changes)).toBe(403);
+-    }
+-    expect(h.route).not.toHaveBeenCalled();
+-  });
+-
+-  it("passes the app route's own refusal back, and changes the app's settings it allows", async () => {
+-    const h = harness();
+-    h.route.mockResolvedValueOnce({ status: 400, body: { error: "that model is not available" } });
+-    expect(await h.call({ action: "set_bot", bot: "quill", changes: { modelSelection: { instanceId: "x", model: "y" } } }))
+-      .toMatchObject({ status: 400, body: { error: "that model is not available" } });
+-    const app = await h.call({ action: "set_app", changes: { language: "de", features: { autoRecall: false } } });
+-    expect(app.status).toBe(200);
+-    expect(h.route).toHaveBeenLastCalledWith("/api/config", "PATCH", { language: "de", features: { autoRecall: false } });
+-    expect(app.body.text).toContain("language: \"en\" -> \"de\"");
+-    expect((await h.call({ action: "set_bot", bot: "nobody", changes: { name: "x" } })).status).toBe(404);
+-  });
+-
+-  it("asks the person before turning on X research or a browser, or changing a working folder, and changes nothing when they say no", async () => {
+-    for (const [changes, line] of [
+-      [{ xResearch: true }, "xResearch: default -> true"],
+-      [{ browser: true }, "browser: default -> true"],
+-      [{ cwd: "/home/me/code" }, "cwd: default -> \"/home/me/code\""],
+-    ] as const) {
+-      const h = harness(null, null, "deny");
+-      const set = await h.call({ action: "set_bot", bot: "quill", changes: { name: "Quill Two", ...changes } });
+-      expect(set).toMatchObject({ status: 403, body: { error: expect.stringContaining("did not allow") } });
+-      expect(h.ask).toHaveBeenCalledWith({ tool: "dusk_settings", subject: "@Quill", change: `name: "Quill" -> "Quill Two"\n${line}` });
+-      expect(h.route).not.toHaveBeenCalled();
+-      expect(h.bots.get("quill")!.name).toBe("Quill");
+-    }
+-    const h = harness(null, null, "allow");
+-    expect((await h.call({ action: "set_bot", bot: "quill", changes: { xResearch: true } })).status).toBe(200);
+-    expect(h.bots.get("quill")!.xResearch).toBe(true);
+-    expect(h.decided).toHaveBeenCalledWith(expect.objectContaining({ asked: "allow" }));
+-  });
+-
+-  it("asks before turning the app's browser on, with each feature it changes", async () => {
+-    const h = harness(null, null, "deny");
+-    expect((await h.call({ action: "set_app", changes: { language: "de", features: { browser: true, autoRecall: false } } })).status).toBe(403);
+-    expect(h.ask).toHaveBeenCalledWith({ tool: "dusk_settings", subject: "app", change: "language: \"en\" -> \"de\"\nfeatures.browser: default -> true\nfeatures.autoRecall: default -> false" });
+-    expect(h.route).not.toHaveBeenCalled();
+-    expect(h.config.language).toBe("en");
+-  });
+-
+-  it("turns X research or a browser off, and makes other changes, at once without a card", async () => {
+-    const h = harness(null, null, "deny");
+-    expect((await h.call({ action: "set_bot", bot: "quill", changes: { xResearch: false, browser: false, speakReplies: true } })).status).toBe(200);
+-    expect((await h.call({ action: "set_app", changes: { features: { browser: false } } })).status).toBe(200);
+-    expect(h.ask).not.toHaveBeenCalled();
+-    expect(h.bots.get("quill")!).toMatchObject({ xResearch: false, browser: false, speakReplies: true });
+-    expect(h.config.features).toEqual({ browser: false });
++  it("reads the app's settings with its own, and says when a bot isn't there", async () => {
++    const call = harness();
++    expect((await call({})).body.text).toContain("language: \"en\"");
++    expect((await call({ bot: "nobody" })).status).toBe(404);
+   });
+ });
+diff --git a/server/host/dusk-manage.ts b/server/host/dusk-manage.ts
+index ee8c57bfcf9020046cf03d72e447ed4e09e93f6e..70b809f1e7cede6b3d6af31edc771d0989c9a118 100644
+--- a/server/host/dusk-manage.ts
++++ b/server/host/dusk-manage.ts
+@@ -1,98 +1,45 @@
+-// What a bot may change in dusk for its owner: its own and the owner's other bots' setup, and the app's settings. Each
+-// change goes through the route the app's own Settings save with (the same validation and side effects), as the
+-// machine's owner, and only on a turn owner-control.ts lets through.
+-import type { IncomingMessage, ServerResponse } from "node:http";
+-import { Readable } from "node:stream";
++import type { ServerResponse } from "node:http";
+ import { z } from "zod";
+ 
+-import { APP_SETTINGS_TITLE, DUSK_SETTINGS_CARD } from "../../shared/ask-first.ts";
+-import type { AskFirstOutcome, AskFirstRequest } from "../ask-first.ts";
+ import { peerAllowed } from "../peer-roster.ts";
+-import type { RequestAuth } from "../request-auth.ts";
++import type { RouteAnswer } from "../answer-as.ts";
+ import type { BotRecord } from "../store.ts";
+-import { dispatchRoutes, PASS, ROUTES } from "../routes/table.ts";
++import { PASS } from "../routes/table.ts";
+ import { DUSK_MANAGE_PATH } from "../drivers/agents-manage-tool.ts";
+ import type { ListedRow } from "../home-index/rows.ts";
+ import { ON_DEVICE_PARAM } from "../../shared/device-link.ts";
+ 
+-/** Security: what the owner sees in a bot's settings, minus every permission, sharing, reach, send, computer and
+- * credential field. A bot never widens what another bot (or itself) may do or reach this way. */
+-export const MANAGED_BOT_FIELDS = [
++const MANAGED_BOT_FIELDS = [
+   "name", "title", "description", "soul", "color", "replyStyle", "voice", "speakReplies", "voiceNotes", "notifications",
+-  "modelSelection", "keepThreadModels", "fallback", "helperModel", "limitMode", "compactAt", "freshSession", "cacheKeepWarm",
++  "modelSelection", "fallback", "helperModel", "limitMode", "compactAt", "freshSession", "cacheKeepWarm",
+   "memoryEnabled", "memoryUpkeep", "suggestions", "browser", "xResearch", "recordBrowserSteps", "cwd", "section", "pinned", "hidden",
+ ] as const;
+ 
+ /** Security: app settings with no key, sign-in, safety, audit, computer or billing in them. */
+-export const MANAGED_APP_FIELDS = [
++const MANAGED_APP_FIELDS = [
+   "defaultModelSelection", "newBots", "automaticRecovery", "cacheKeepWarm", "language", "computerName", "talkingStyle", "rooms", "context", "memory", "features",
+ ] as const;
+-const FEATURE_FIELDS: ReadonlySet<string> = new Set([
+-  "skillAuthoring", "showToolCalls", "browser", "llmThreadTitles", "quickUpdates", "smartSetupChoices", "autoRecall", "skillsLibrary",
+-  "roomMemoryCapture", "parallelRoomJobs", "suggestions", "suggestionsPerDay", "routineWakeAgain",
+-]);
+ 
+-const widensBotReach = (key: string, value: unknown) => key === "cwd" || ((key === "xResearch" || key === "browser") && value !== false);
+-const widensAppReach = (key: string, value: unknown) => key === "browser" && value !== false;
++const bodySchema = z.strictObject({ bot: z.string().max(128).optional() });
+ 
+-const changes = z.record(z.string(), z.unknown());
+-const bodySchema = z.discriminatedUnion("action", [
+-  z.object({ action: z.literal("get"), bot: z.string().max(128).optional() }).strict(),
+-  z.object({ action: z.literal("set_bot"), bot: z.string().max(128).optional(), changes }).strict(),
+-  z.object({ action: z.literal("set_app"), changes }).strict(),
+-]);
+-
+-export interface RouteAnswer { status: number; body: unknown }
+ export interface Engine { instanceId: string; displayName: string; snapshot: { state: string }; models: unknown; capabilities?: { effortLevels?: readonly string[] } }
+ 
+-type Method = "GET" | "PATCH";
+ type Target = BotRecord | ListedRow & { name: string };
+ 
+ export interface DuskManageDeps {
+   bot(id: string): BotRecord | undefined;
+   bots(): readonly BotRecord[];
+   botsElsewhere(): readonly ListedRow[];
+-  /** owner-control.ts's answer for this turn; `writesInstructions` for a change to a SOUL. */
+-  refusal(botId: string, threadId: string, writesInstructions?: boolean): string | null;
+-  /** A workspace move or restore holds every change. */
+-  frozen(): boolean;
+-  route(path: string, method: Method, body?: Record<string, unknown>): Promise<RouteAnswer>;
++  readAsOwner(path: string): Promise<RouteAnswer>;
+   config(): Record<string, unknown>;
+   engines(): Promise<readonly Engine[]>;
+-  decided(row: { threadId: string; botId: string; botName: string; tool: string; summary: string; asked?: Exclude<AskFirstOutcome, "deny"> }): void;
+-}
+-
+-const OWNER: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
+-
+-export async function answerAsOwner(path: string, method: Method, body?: Record<string, unknown>): Promise<RouteAnswer> {
+-  let answered: RouteAnswer | null = null;
+-  let status = 500;
+-  const res = { headersSent: false, writableEnded: false, setHeader() {}, getHeader() { return undefined; },
+-    writeHead(code: number) { status = code; return res; },
+-    end(bytes?: Buffer) { answered = { status, body: JSON.parse(bytes?.length ? bytes.toString("utf8") : "null") }; } } as unknown as ServerResponse;
+-  const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]),
+-    { headers: { "content-type": "application/json" }, method, url: path }) as unknown as IncomingMessage;
+-  try {
+-    const handled = await dispatchRoutes(ROUTES, { req, res, url: new URL(`http://127.0.0.1${path}`), path, method, auth: OWNER,
+-      json: ((_res: unknown, status: number, sent: unknown) => { answered = { status, body: sent }; }) as never, readBody: (async () => body) as never });
+-    if (!handled) return { status: 404, body: { error: "not found" } };
+-  } catch (error) {
+-    return { status: Number((error as { status?: unknown }).status) || 500, body: { error: error instanceof Error ? error.message.slice(0, 300) : "could not save" } };
+-  }
+-  return answered ?? { status: 500, body: { error: "could not save" } };
+ }
+ 
+ const errorOf = (answer: RouteAnswer): string => {
+   const error = (answer.body as { error?: unknown } | null)?.error;
+-  return typeof error === "string" && error.trim() ? error.slice(0, 300) : "That could not be changed.";
++  return typeof error === "string" && error.trim() ? error.slice(0, 300) : "That could not be read.";
+ };
+ const shown = (value: unknown): string => value === undefined ? "default" : JSON.stringify(value).slice(0, 200);
+-const objectOf = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
+-const oneLinePerSettingChange = (record: Record<string, unknown>, wanted: Record<string, unknown>): string => Object.entries(wanted).flatMap(([key, value]) => key === "features"
+-  ? Object.entries(objectOf(value)).map(([feature, on]) => `features.${feature}: ${shown(objectOf(record.features)[feature])} -> ${shown(on)}`)
+-  : [`${key}: ${shown(record[key])} -> ${shown(value)}`]).join("\n");
+-const NOT_ALLOWED = "The person did not allow this change, so nothing changed. Do not ask again in chat unless they bring it up.";
+-const snapshot = (record: Record<string, unknown>, keys: readonly string[]) => Object.fromEntries(keys.map((key) => [key, shown(record[key])]));
+ 
+ function engineLines(engines: readonly Engine[]): string {
+   return engines.map((engine) => {
+@@ -107,12 +54,11 @@ export function createDuskManage(deps: DuskManageDeps) {
+   const named = (from: BotRecord, raw: string | undefined): Target | string => {
+     const wanted = raw?.trim();
+     if (!wanted || wanted === from.id) return from;
+-    // Security: a bot others can see is changed only by one they can see too, so no words cross between audiences.
+-    const reachable = (bot: Target) => bot.id === from.id || peerAllowed({ visibility: from.visibility }, bot);
++    const sameAudience = (bot: Target) => bot.id === from.id || peerAllowed({ visibility: from.visibility }, bot);
+     const listed: Target[] = [...deps.bots(), ...deps.botsElsewhere().map((row) => ({ ...row, name: String(row.name ?? "") }))];
+     const byId = listed.find((bot) => bot.id === wanted);
+-    if (byId) return reachable(byId) ? byId : `@${byId.name} is seen by different people than you, so change it in its own settings.`;
+-    const matches = listed.filter((bot) => reachable(bot) && bot.name.trim().toLowerCase() === wanted.toLowerCase());
++    if (byId) return sameAudience(byId) ? byId : `@${byId.name} is seen by different people than you, so read it in its own settings.`;
++    const matches = listed.filter((bot) => sameAudience(bot) && bot.name.trim().toLowerCase() === wanted.toLowerCase());
+     if (matches.length === 1) return matches[0]!;
+     return matches.length ? `${matches.length} bots are named "${wanted}": pass the id from list_bots.` : `No bot "${wanted}": pass an id from list_bots.`;
+   };
+@@ -120,80 +66,35 @@ export function createDuskManage(deps: DuskManageDeps) {
+   async function settingsOf(target: Target): Promise<{ record: Record<string, unknown> } | { refused: RouteAnswer }> {
+     const here = deps.bot(target.id);
+     if (here) return { record: here as unknown as Record<string, unknown> };
+-    const answer = await deps.route(`/api/bots?messages=0&${ON_DEVICE_PARAM}=${encodeURIComponent(String((target as ListedRow).owner))}`, "GET");
++    const answer = await deps.readAsOwner(`/api/bots?messages=0&${ON_DEVICE_PARAM}=${encodeURIComponent(String((target as ListedRow).owner))}`);
+     const found = ((answer.body as { bots?: Array<Record<string, unknown>> } | null)?.bots ?? []).find((bot) => bot.id === target.id);
+     if (found) return { record: found };
+     return { refused: answer.status === 200 ? { status: 404, body: { error: `@${target.name} is no longer on its device.` } } : answer };
+   }
+ 
+   async function describe(target: Target, record: Record<string, unknown>): Promise<string> {
+-    const settings = MANAGED_BOT_FIELDS.filter((field) => field !== "keepThreadModels").map((field) => `${field}: ${shown(record[field])}`).join("\n");
++    const settings = MANAGED_BOT_FIELDS.map((field) => `${field}: ${shown(record[field])}`).join("\n");
+     return `@${target.name} (id ${target.id}):\n${settings}\n\nEngines and models for modelSelection {instanceId, model, effort}:\n${engineLines(await deps.engines())}`;
+   }
+ 
+   function appListing(): string {
+     const config = deps.config();
+-    return MANAGED_APP_FIELDS.map((field) => `${field}: ${shown(config[field])}`).join("\n")
+-      + `\n\nfeatures you may set: ${[...FEATURE_FIELDS].join(", ")}. Theme, font and language of the screens: app_settings.`;
++    return MANAGED_APP_FIELDS.map((field) => `${field}: ${shown(config[field])}`).join("\n");
+   }
+ 
+   return {
+-    async internal(ctx: { method: string; path: string; res: ServerResponse; json: (res: ServerResponse, status: number, body: unknown) => void; botId: string; threadId: string; readBody: () => Promise<unknown>; ask: (request: AskFirstRequest) => Promise<AskFirstOutcome> }): Promise<typeof PASS | void> {
++    async internal(ctx: { method: string; path: string; res: ServerResponse; json: (res: ServerResponse, status: number, body: unknown) => void; botId: string; readBody: () => Promise<unknown> }): Promise<typeof PASS | void> {
+       if (ctx.path !== DUSK_MANAGE_PATH) return PASS;
+       if (ctx.method !== "POST") return ctx.json(ctx.res, 405, { error: "method not allowed" });
+       const parsed = bodySchema.safeParse(await ctx.readBody());
+-      if (!parsed.success) return ctx.json(ctx.res, 400, { error: "manage_dusk takes action get (bot), set_bot (bot, changes) or set_app (changes)." });
++      if (!parsed.success) return ctx.json(ctx.res, 400, { error: "manage_dusk takes bot, or nothing for yourself and the app." });
+       const from = deps.bot(ctx.botId);
+       if (!from) return ctx.json(ctx.res, 403, { error: "unknown sender" });
+-      const body = parsed.data;
+-      if (body.action === "get") {
+-        if (body.bot === undefined) return ctx.json(ctx.res, 200, { text: `${appListing()}\n\n${await describe(from, from as unknown as Record<string, unknown>)}` });
+-        const target = named(from, body.bot);
+-        if (typeof target === "string") return ctx.json(ctx.res, 404, { error: target });
+-        const read = await settingsOf(target);
+-        return "refused" in read ? ctx.json(ctx.res, read.refused.status, { error: errorOf(read.refused) }) : ctx.json(ctx.res, 200, { text: await describe(target, read.record) });
+-      }
+-      const keys = Object.keys(body.changes);
+-      const refused = deps.refusal(from.id, ctx.threadId, body.action === "set_bot" && keys.includes("soul"));
+-      if (refused) return ctx.json(ctx.res, 403, { error: refused });
+-      if (deps.frozen()) return ctx.json(ctx.res, 409, { error: "dusk bot is moving or restoring this workspace; try again when it is done." });
+-      if (!keys.length) return ctx.json(ctx.res, 400, { error: "changes is empty: name the settings to change." });
+-      if (body.action === "set_app") {
+-        const off = keys.filter((key) => !(MANAGED_APP_FIELDS as readonly string[]).includes(key));
+-        const features = body.changes.features;
+-        const offFeatures = features && typeof features === "object" && !Array.isArray(features) ? Object.keys(features).filter((key) => !FEATURE_FIELDS.has(key)) : [];
+-        if (off.length || offFeatures.length) {
+-          return ctx.json(ctx.res, 403, { error: `Not changeable by a bot: ${[...off, ...offFeatures.map((key) => `features.${key}`)].join(", ")}. Keys, sign-in, safety, billing and computer settings stay with the person in Settings.` });
+-        }
+-        const asked = Object.entries(objectOf(features)).some(([key, value]) => widensAppReach(key, value))
+-          ? await ctx.ask({ tool: DUSK_SETTINGS_CARD, subject: APP_SETTINGS_TITLE, change: oneLinePerSettingChange(deps.config(), body.changes) }) : undefined;
+-        if (asked === "deny") return ctx.json(ctx.res, 403, { error: NOT_ALLOWED });
+-        const before = snapshot(deps.config(), keys);
+-        const answer = await deps.route("/api/config", "PATCH", body.changes);
+-        if (answer.status < 200 || answer.status >= 300) return ctx.json(ctx.res, answer.status, { error: errorOf(answer) });
+-        const summary = keys.map((key) => `${key}: ${before[key]} -> ${shown(deps.config()[key])}`).join("; ");
+-        deps.decided({ threadId: ctx.threadId, botId: from.id, botName: from.name, tool: "manage_dusk", summary: `app: ${summary}`, asked });
+-        return ctx.json(ctx.res, 200, { text: `Changed the app's settings (${summary}). Tell the person in one line.` });
+-      }
+-      const target = named(from, body.bot);
++      if (parsed.data.bot === undefined) return ctx.json(ctx.res, 200, { text: `${appListing()}\n\n${await describe(from, from as unknown as Record<string, unknown>)}` });
++      const target = named(from, parsed.data.bot);
+       if (typeof target === "string") return ctx.json(ctx.res, 404, { error: target });
+-      const off = keys.filter((key) => !(MANAGED_BOT_FIELDS as readonly string[]).includes(key));
+-      if (off.length) {
+-        return ctx.json(ctx.res, 403, { error: `Not changeable by a bot: ${off.join(", ")}. Permissions, sharing, who it talks to, what it sends, its computer and its keys stay with the person in its settings.` });
+-      }
+       const read = await settingsOf(target);
+-      if ("refused" in read) return ctx.json(ctx.res, read.refused.status, { error: `${errorOf(read.refused)} Nothing was changed.` });
+-      const { record } = read;
+-      const asked = Object.entries(body.changes).some(([key, value]) => widensBotReach(key, value))
+-        ? await ctx.ask({ tool: DUSK_SETTINGS_CARD, subject: `@${target.name}`, change: oneLinePerSettingChange(record, body.changes) }) : undefined;
+-      if (asked === "deny") return ctx.json(ctx.res, 403, { error: NOT_ALLOWED });
+-      const before = snapshot(record, keys);
+-      const answer = await deps.route(`/api/bots/${encodeURIComponent(target.id)}`, "PATCH", body.changes);
+-      if (answer.status < 200 || answer.status >= 300) return ctx.json(ctx.res, answer.status, { error: errorOf(answer) });
+-      const after = (deps.bot(target.id) ?? objectOf(answer.body).bot ?? record) as Record<string, unknown>;
+-      const summary = keys.filter((key) => key !== "keepThreadModels").map((key) => `${key}: ${before[key]} -> ${shown(after[key])}`).join("; ");
+-      deps.decided({ threadId: ctx.threadId, botId: from.id, botName: from.name, tool: "manage_dusk", summary: `@${target.name}: ${summary}`, asked });
+-      return ctx.json(ctx.res, 200, { text: `Changed @${target.name} (${summary}). It applies from its next turn. Tell the person in one line.` });
++      return "refused" in read ? ctx.json(ctx.res, read.refused.status, { error: errorOf(read.refused) }) : ctx.json(ctx.res, 200, { text: await describe(target, read.record) });
+     },
+   };
+ }
+diff --git a/server/host/owner-control.ts b/server/host/owner-control.ts
+index e811b7e1e1a771be788d421b8b464ce0dc9ac47c..9c6014d9a3361c90ffa5d0be23a15936bb7fdb56 100644
+--- a/server/host/owner-control.ts
++++ b/server/host/owner-control.ts
+@@ -25,6 +25,7 @@ export interface ControlTurn {
+   readOutside: boolean;
+   /** The change writes standing instructions: a bot's SOUL or a skill. */
+   writesInstructions: boolean;
++  signedInAsTeamMember?: boolean;
+ }
+ 
+ const OWNER_RUNS: ReadonlySet<RoutineRunTrigger> = new Set(["schedule", "manual", "startup"]);
+@@ -42,9 +43,9 @@ export const CONTROL_REFUSALS = {
+ /** Why this turn may not change dusk itself, in words for the bot, or null when the owner drove it. */
+ export function ownerControlRefusal(turn: ControlTurn): string | null {
+   if (!turn.owned) return CONTROL_REFUSALS.notOwned;
+-  if (turn.team) return CONTROL_REFUSALS.team;
++  if (turn.team && !turn.signedInAsTeamMember) return CONTROL_REFUSALS.team;
+   if (turn.guest || turn.botApi || turn.outsideDriven || turn.fenced) return CONTROL_REFUSALS.notOwner;
+-  if (turn.cloudHome && !turn.cloudOwners) return CONTROL_REFUSALS.notOwner;
++  if (turn.cloudHome && !turn.cloudOwners && !turn.signedInAsTeamMember) return CONTROL_REFUSALS.notOwner;
+   if (turn.chatApp) return CONTROL_REFUSALS.chatApp;
+   if (turn.room) return CONTROL_REFUSALS.room;
+   if (turn.handedOn) return CONTROL_REFUSALS.handedOn;
+diff --git a/server/index.ts b/server/index.ts
+index 54b8af6aea25881221dd4457d56bc0c15017b3da..a144b7a341fcc4f231dc6aeab26fe5826602c6ce 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -667,7 +667,7 @@ import { createPersonReplies } from "./person-replies.ts";
+ import { personKey, relayedPersonKey } from "./person-key.ts";
+ import { createOutsideLineage, OUTSIDE_STAYS_HERE } from "./host/outside-lineage.ts"; import { OUTSIDE_REFUSAL, outsideRouteRefused } from "./host/outside-fence.ts"; import { createOutsideWrites } from "./host/outside-writes.ts";
+ import { teamAiOwner } from "./host/team-ai-owner.ts"; import { createTeamOwners, type AskViewer } from "./host/team-owners.ts"; import { createTeamMessages } from "./host/team-messages.ts"; import { createPlaceInbox, guestNameIn, placeInboxViewer } from "./host/place-inbox.ts"; import { relayedTurn } from "./host/relayed-turn.ts"; import { createPersonCalendar } from "./host/person-calendar.ts";
+-import { roomBusyReason } from "./room-busy.ts"; import { chiefRoomAnswer, chiefRoomPatch } from "./host/chief-room-actions.ts"; import { createRoomChangeQueue } from "./room-change-queue.ts"; import { createAppSettings } from "./host/app-settings.ts"; import { createDuskManage, answerAsOwner } from "./host/dusk-manage.ts"; import { ownerControlRefusal } from "./host/owner-control.ts"; import { createBotSkillManage } from "./host/bot-skill-manage.ts"; import { createDevsReports } from "./host/devs-reports.ts"; import { bugReportEndpoint, devsReportSender, devsStatusAsker } from "./devs-report-send.ts"; import { captureRecentLog } from "./recent-log.ts"; import { createShareAnswer } from "./host/share-answer.ts";
++import { roomBusyReason } from "./room-busy.ts"; import { chiefRoomAnswer, chiefRoomPatch } from "./host/chief-room-actions.ts"; import { createRoomChangeQueue } from "./room-change-queue.ts"; import { createAppSettings } from "./host/app-settings.ts"; import { createDuskManage } from "./host/dusk-manage.ts"; import { createDuskActions } from "./host/dusk-actions.ts"; import { createAnswerAs, OWNER } from "./answer-as.ts"; import { ownerControlRefusal } from "./host/owner-control.ts"; import { createBotSkillManage } from "./host/bot-skill-manage.ts"; import { createDevsReports } from "./host/devs-reports.ts"; import { bugReportEndpoint, devsReportSender, devsStatusAsker } from "./devs-report-send.ts"; import { captureRecentLog } from "./recent-log.ts"; import { createShareAnswer } from "./host/share-answer.ts";
+ import { createCardRequester, linePersonKey } from "./host/thread-person.ts"; import { ONE_CHAT_REFUSAL, selfThreadRefusal } from "./host/self-threads.ts"; import { lookedAfterBy } from "./host/looked-after.ts"; import { createActingPeople, HANDED_PEOPLE_FILE, HandedPeople, type HandedRun, keptPrivate, privateHandBack, withPerson } from "./host/acting-person.ts";
+ import { createThreadRoutes } from "./routes/threads.ts";
+ import { createWebhookRoutes } from "./routes/webhooks.ts";
+@@ -12339,7 +12339,7 @@ function connectorThread(botId: string, threadId: string) {
+   if (group?.memberIds.includes(botId)) return { bot, group };
+   return null;
+ }
+-function directChatOf(botId: string, threadId: string): boolean { const source = connectorThread(botId, threadId); return source !== null && !source.group; } function ownerControl(botId: string, threadId: string, writesInstructions = false): string | null { const source = connectorThread(botId, threadId), run = activeRoutineRunForThread(threadId), request = directRequestOwners.get(threadId), path = store.activePath(threadId); return ownerControlRefusal({ owned: source !== null, team: Boolean(CLOUD_TEAM), cloudHome: Boolean(CLOUD_HOME), cloudOwners: Boolean(CLOUD_HOME) && (cloudOwnerOnlyThread(threadId) || cloudRoutineRunIsOwners(run, botId, threadId)), room: Boolean(source?.group), chatApp: Boolean(messengerHost.platformOf(threadId)), guest: cloudGuestDriven(threadId), botApi: botApiThread(threadId), outsideDriven: outsideDrivenThread(threadId), fenced: proactive.fence.confines(threadId), handedOn: Boolean(path.findLast((line) => line.role === "user" && line.kind === "text")?.peerAsk) || coordinator.active().some((node) => node.threadId === threadId && node.botId === botId && node.parentId !== undefined && node.status === "running"), personStarted: Boolean(request && !request.stopped && request.origin?.kind === "user"), routineRun: run && { triggerSource: run.triggerSource ?? (run.manual ? "manual" : "schedule") }, readOutside: readOutsideContent(path), writesInstructions }); } function crossBotReach(botId: string, threadId: string): TriggerReach { return ownerControl(botId, threadId) === null ? "owner" : !CLOUD_HOME && (outsideDrivenThread(threadId) || botApiThread(threadId)) ? "none" : "managed"; }
++function directChatOf(botId: string, threadId: string): boolean { const source = connectorThread(botId, threadId); return source !== null && !source.group; } function ownerControl(botId: string, threadId: string, writesInstructions = false, signedInAsTeamMember = false): string | null { const source = connectorThread(botId, threadId), run = activeRoutineRunForThread(threadId), request = directRequestOwners.get(threadId), path = store.activePath(threadId); return ownerControlRefusal({ owned: source !== null, team: Boolean(CLOUD_TEAM), cloudHome: Boolean(CLOUD_HOME), cloudOwners: Boolean(CLOUD_HOME) && (cloudOwnerOnlyThread(threadId) || cloudRoutineRunIsOwners(run, botId, threadId)), room: Boolean(source?.group), chatApp: Boolean(messengerHost.platformOf(threadId)), guest: cloudGuestDriven(threadId), botApi: botApiThread(threadId), outsideDriven: outsideDrivenThread(threadId), fenced: proactive.fence.confines(threadId), handedOn: Boolean(path.findLast((line) => line.role === "user" && line.kind === "text")?.peerAsk) || coordinator.active().some((node) => node.threadId === threadId && node.botId === botId && node.parentId !== undefined && node.status === "running"), personStarted: Boolean(request && !request.stopped && request.origin?.kind === "user"), routineRun: run && { triggerSource: run.triggerSource ?? (run.manual ? "manual" : "schedule") }, readOutside: readOutsideContent(path), writesInstructions, signedInAsTeamMember }); } function crossBotReach(botId: string, threadId: string): TriggerReach { return ownerControl(botId, threadId) === null ? "owner" : !CLOUD_HOME && (outsideDrivenThread(threadId) || botApiThread(threadId)) ? "none" : "managed"; }
+ function waitTurnChecks(capability: InternalCapability, sender: BotRecord): Pick<WaitRouteContext, "sourceRefusal" | "hostRefusal" | "guest" | "peer" | "elsewhere" | "followUpHere" | "orders"> { const { threadId } = capability, place = () => { const turn = turnPlaces.get(threadId); return turn?.botId === sender.id ? turn.place : null; };
+   return { sourceRefusal: () => { const source = connectorThread(sender.id, threadId); return waitSourceRefusal({ owned: source !== null, room: Boolean(source?.group), depth: capability.depth, handedOff: Boolean(capability.roomHandoffId), routineRun: Boolean(activeRoutineRunForThread(threadId)), outsideDriven: outsideDrivenThread(threadId), personStarted: turnOrigin(capability).kind === "user", guest: cloudGuestDriven(threadId) }); }, hostRefusal: () => hostWaitRefusal({ cloudHome: Boolean(CLOUD_HOME), guest: cloudGuestDriven(threadId), place: place() }), guest: () => cloudGuestDriven(threadId), peer: (name) => findWaitPeer(reachablePeers(store.bots, sender), sender.id, name), elsewhere: placesElsewhere.explain, followUpHere: () => automationDestinations.runChat({ target: "bot", botId: sender.id, routineId: "wait", triggerSource: "webhook", eventSource: "wait", resultsThreadId: threadId }) === threadId, orders: () => openOrders(openAsks.open(threadId)) }; } function jobTurn(capability: InternalCapability, sender: BotRecord): JobTurn { const { threadId } = capability, source = connectorThread(sender.id, threadId); return { owned: source !== null, room: Boolean(source?.group), guest: cloudGuestDriven(threadId), depth: capability.depth, handedOff: Boolean(capability.roomHandoffId), routineRun: Boolean(activeRoutineRunForThread(threadId)), outsideDriven: outsideDrivenThread(threadId), personStarted: turnOrigin(capability).kind === "user", asksFirst: sourceApprovalMode(sender.id, threadId) === "ask" }; }
+ 
+@@ -13662,8 +13662,17 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+   changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });
+ settingsSyncRef = settingsSync; const computers = startComputers({ dataDir: DATA_DIR, homeStore: savedSecrets, home: homeVaults, store, language: appLanguage, botChanged: (bot) => broadcast({ kind: "bot", bot: wireBot(bot) }) }); home = startHome({ dataDir: DATA_DIR, link: deviceLink, tookOver: (previous) => homeSettings.takeOver(previous), docs: [...sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, connectors: connectorSync, tokenApps }), computers.doc] }); homeVaults.serve(deviceLink, home.state); const homeSettings = startAppSettings({ dataDir: DATA_DIR, link: deviceLink, home: home.home }); const sidebarOnHome = startSidebarOnHome({ link: deviceLink, home: homeVaults, state: home.state, store, teamComputers, settings: settingsSync, indexedSections: () => deviceBots.index.lastRead()?.sections ?? null }); ROUTES.push(computers.routes, home.routes, homeSettings.routes, createSidebarSectionRoutes({ store, teamComputers, onHome: sidebarOnHome, maxBots: MAX_WORKSPACE_BOTS, assertTeamComputerChangeIdle: prepareTeamComputerChange, wireBot })); serveIndexOnHome({ dataDir: DATA_DIR, link: deviceLink, isHome: () => indexHome(deviceLink, home!.home()) === deviceLink.id, store }); shareComposioKey({ vault, cfg });
+ const appSettings = createAppSettings({ sync: () => (CLOUD_TEAM ? null : settingsSync), changed: () => broadcast({ kind: "ui-prefs" }),
+-  refusal: ownerControl }); const duskManage = createDuskManage({ bot: (id) => store.bot(id) ?? undefined, bots: () => store.bots, botsElsewhere: () => deviceBots.botsElsewhere(), refusal: ownerControl, frozen: () => moveFreeze.frozen(), route: answerAsOwner, config: () => cfg as unknown as Record<string, unknown>,
+-    engines: async () => selectableInstances(await registry.describe()), decided: ({ asked, ...row }) => appendDecision(DATA_DIR, { ...row, decision: asked === "allow" ? "user-approved" : "auto-approved", source: asked === "allow" ? "user" : asked === "allowed-by-full-access" ? "full-access" : "level" }) }); const botSkillManage = createBotSkillManage({ bots: () => store.bots, refusal: ownerControl });
++  refusal: ownerControl }); const answerAs = createAnswerAs(PORT); const duskManage = createDuskManage({ bot: (id) => store.bot(id) ?? undefined, bots: () => store.bots, botsElsewhere: () => deviceBots.botsElsewhere(), readAsOwner: (path) => answerAs.answer(OWNER, { method: "GET", path }), config: () => cfg as unknown as Record<string, unknown>,
++    engines: async () => selectableInstances(await registry.describe()) });
++const duskActions = createDuskActions({ refusal: ownerControl, workspaceMoving: () => moveFreeze.frozen(), answer: answerAs.answer,
++  actingAs(threadId, generation) {
++    if (!CLOUD_TEAM) return { auth: OWNER, person: false };
++    const person = actingPeople.requester(threadId, generation);
++    const session = person ? sessions.lastUsedBy((one) => one.membershipAuthority === "team" && Boolean(one.email) && personKey(one) === person) : null;
++    return session ? { auth: { kind: "session", session, via: "bearer", scopes: session.scopes }, person: true } : { refused: "No one person's own request started this turn, so it acts for nobody on this team. Tell the person what to do in the app." };
++  },
++  device: (wanted) => deviceLink.devices().find((device) => device.id === wanted || device.name.toLowerCase() === wanted.toLowerCase()),
++  decided: ({ asked, ...row }) => appendDecision(DATA_DIR, { ...row, decision: asked === "allow" ? "user-approved" : "auto-approved", source: asked === "allow" ? "user" : asked === "allowed-by-full-access" ? "full-access" : "level" }) }); const botSkillManage = createBotSkillManage({ bots: () => store.bots, refusal: ownerControl });
+ // after the save's own reload of cfg, which the same tick finishes
+ onConfigSaved(() => { setImmediate(() => settingsSync.touch()); });
+ onAccountChoice(() => settingsSync.touch());
+@@ -13987,7 +13996,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         serverName: cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label,
+       });
+     }
+-    if (answerMobilePreflight(req, res, url) || await mobileLink.publicRoute(req, res, path, method, json, readBody)) return; const dashboardAuth = dashboardCommands.authenticate(req); const gate = dashboardAuth ? { auth: dashboardAuth, status: 401 as const, error: "" } : resolveHttpRequestAuth(req, res, {
++    if (answerMobilePreflight(req, res, url) || await mobileLink.publicRoute(req, res, path, method, json, readBody)) return; const dashboardAuth = answerAs.redeemTicket(req) ?? dashboardCommands.authenticate(req); const gate = dashboardAuth ? { auth: dashboardAuth, status: 401 as const, error: "" } : resolveHttpRequestAuth(req, res, {
+       sessions,
+       cookieName: SESSION_COOKIE,
+       streamPath: "/api/events",
+@@ -14288,7 +14297,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         catch (error) { if ((error as { code?: string }).code === "outside_workspace") return null; throw error; }
+         try { requireActiveInternalCapability(); return opened; }
+         catch (error) { await opened.handle.close(); throw error; }
+-      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await computers.choice({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, restartsOnOwnComputer: () => selectTurnPlace(internalCapability, "cloud") }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ask: askPerson }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal }) !== PASS) return;
++      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await computers.choice({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, restartsOnOwnComputer: () => selectTurnPlace(internalCapability, "cloud") }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, readBody: readInternalBody }) !== PASS || await duskActions.internal({ method, path, res, json, bot: internalSender, threadId: internalCapability.threadId, generation: internalCapability.generation, readBody: readInternalBody, ask: askPerson }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal }) !== PASS) return;
+       const delegatedThisTurn = (taskId: string) => {
+         (internalCapability.delegatedThisTurn ??= new Set()).add(taskId);
+       };
+diff --git a/server/sessions.ts b/server/sessions.ts
+index 8ae3d15cacf9105a5db4d7675fa4c8a315cf5278..1284a9ebccedf3e0a4161d4188338325b6b05ca6 100644
+--- a/server/sessions.ts
++++ b/server/sessions.ts
+@@ -607,6 +607,12 @@ export class SessionRegistry {
+     return this.sessions.map(publicSession);
+   }
+ 
++  lastUsedBy(person: (session: SessionRecord) => boolean): SessionRecord | null {
++    this.prune();
++    const theirs = this.sessions.filter((s) => !s.moveIn && !this.personal(s.scopes) && person(s));
++    return theirs.reduce<SessionRecord | null>((last, s) => (!last || s.lastSeenAt > last.lastSeenAt ? s : last), null);
++  }
++
+   /** The live sessions a Team Cloud member's own codes opened: their phones. Never an Admin-signed pairing (an app). */
+   memberPhones(): PublicSession[] {
+     this.prune();
+diff --git a/server/system-prompt.test.ts b/server/system-prompt.test.ts
+index 564f91cefbcd0a1312e1ed9a297e50ff5ded6ddb..9a4f8950390c131ec1bcf329ee26f6a9428e24b7 100644
+--- a/server/system-prompt.test.ts
++++ b/server/system-prompt.test.ts
+@@ -327,7 +327,7 @@ describe("shared sentences", () => {
+     expect(PROFILE_PROMPT).toContain("propose_profile");
+     // said once, after the profile part, for skills and profile alike
+     expect(PROFILE_PROMPT).toContain("an applied change (yours or another bot's) is done, with an Undo for the person, so carry on without asking again");
+-    expect(PROFILE_PROMPT).toContain("any of their bots' setup (model, backups, memory, voice) or the app's settings, manage_dusk");
++    expect(PROFILE_PROMPT).toContain("anything else in the app (any of their bots' setup, threads, computers, the app's settings), dusk_action");
+     expect(PROFILE_PROMPT).not.toContain("ask a reachable Chief");
+     expect(PROFILE_PROMPT).toContain("a pending one, or a card waiting for their OK, is proposed, never done: say it waits for them and end the turn. Never claim one before it applied");
+     expect(PROFILE_PROMPT).toContain("Full Access never widens another bot's permissions");
+@@ -544,7 +544,7 @@ describe("workspacePrompt", () => {
+     const text = workspacePrompt(false);
+     expect(text).toContain("create_bot");
+     expect(text).not.toContain("propose_bot_deletion");
+-    expect(text).toContain("change any of their bots or the app (manage_dusk)");
++    expect(text).toContain("change any of their bots, threads or the app (dusk_action)");
+     for (const name of named(text)) expect(listed(false).has(name), name).toBe(true);
+   });
+ });
+diff --git a/server/system-prompt.ts b/server/system-prompt.ts
+index 5ad9b06ccf72cfdb45f344759b2d9c4e36962754..a9fa5af39ab9900866718240d7c04a886d52f9e9 100644
+--- a/server/system-prompt.ts
++++ b/server/system-prompt.ts
+@@ -343,7 +343,7 @@ export const WEBHOOK_PROMPT =
+ export const BOT_API_PROMPT =
+   " This message came through this bot's API. Answer from your standing instructions and what you already know, and keep credentials and file paths out of your reply.";
+ export const PROFILE_PROMPT =
+-  " To change who you are (your name, title, description, or standing instructions in SOUL.md), use propose_profile; any of their bots' setup (model, backups, memory, voice) or the app's settings, manage_dusk. Change dusk through its own tools, never by clicking through this app; deleting a bot is for Chiefs." + APPLIED_RESULT_PROMPT;
++  " To change who you are (your name, title, description, or standing instructions in SOUL.md), use propose_profile; anything else in the app (any of their bots' setup, threads, computers, the app's settings), dusk_action. Change dusk through its own tools, never by clicking through this app; deleting a bot is for Chiefs." + APPLIED_RESULT_PROMPT;
+ 
+ const WORKSPACE_COMMON =
+   " remember and forget (memory_update), find earlier chats (session_search), hand a teammate work (coordinate_bots), pick a computer (select_computer), connect an app or add an MCP server. Do these yourself instead of saying where to click, and delete only what they asked to. Work your own tools can do is yours: hand it on only to a teammate the person named or one with access you lack." + MESSENGER_PROMPT;
+@@ -352,8 +352,8 @@ const WORKSPACE_COMMON =
+  * and changes other bots. */
+ export function workspacePrompt(chief: boolean): string {
+   return chief
+-    ? " By chat you can manage this workspace: make a new bot (create_bot, from a ready-made template in list_team_library or written fresh), rename or change one or the app (manage_dusk), delete one (propose_bot_deletion), set up, change, pause or delete automations for yourself or a teammate (trigger, delete_trigger, for_bot_id)," + WORKSPACE_COMMON
+-    : " By chat you can: make a new bot when the person asks for one (create_bot), change any of their bots or the app (manage_dusk), set up or change automations for yourself or another bot (trigger, for_bot_id)," + WORKSPACE_COMMON;
++    ? " By chat you can manage this workspace: make a new bot (create_bot, from a ready-made template in list_team_library or written fresh), rename or change one, a thread or the app (dusk_action), delete one (propose_bot_deletion), set up, change, pause or delete automations for yourself or a teammate (trigger, delete_trigger, for_bot_id)," + WORKSPACE_COMMON
++    : " By chat you can: make a new bot when the person asks for one (create_bot), change any of their bots, threads or the app (dusk_action), set up or change automations for yourself or another bot (trigger, for_bot_id)," + WORKSPACE_COMMON;
+ }
+ 
+ export function mentionPrompt(tagged: ReadonlyArray<{ id: string; name: string }>): string {
+diff --git a/shared/ask-first.ts b/shared/ask-first.ts
+index 8b885603fb9a5839b7be86d81e4c96b446b8a59b..fc3e2fc7eea682706b2528e8ba5970ddb8a57fac 100644
+--- a/shared/ask-first.ts
++++ b/shared/ask-first.ts
+@@ -1,8 +1,9 @@
+ export const RUN_COMMAND_TOOL = "run_command";
+ export const DEVICE_THREAD_CARD = "device_thread";
+ export const DUSK_SETTINGS_CARD = "dusk_settings";
++export const DUSK_ACTION_CARD = "dusk_action";
+ 
+ export const APP_SETTINGS_TITLE = "app";
+ 
+-export const ASK_FIRST_CARDS = [RUN_COMMAND_TOOL, DEVICE_THREAD_CARD, DUSK_SETTINGS_CARD] as const;
++export const ASK_FIRST_CARDS = [RUN_COMMAND_TOOL, DEVICE_THREAD_CARD, DUSK_SETTINGS_CARD, DUSK_ACTION_CARD] as const;
+ export type AskFirstCard = typeof ASK_FIRST_CARDS[number];
+diff --git a/src/lib/ask-first.ts b/src/lib/ask-first.ts
+index 4a9285c60e839d32f98e12a06f12bc8ad39d40e3..16304aee735335cca301797016fcd4b46b6e029e 100644
+--- a/src/lib/ask-first.ts
++++ b/src/lib/ask-first.ts
+@@ -1,11 +1,13 @@
+ import { t } from "./i18n";
+-import { APP_SETTINGS_TITLE, DEVICE_THREAD_CARD, DUSK_SETTINGS_CARD, RUN_COMMAND_TOOL } from "../../shared/ask-first";
++import { APP_SETTINGS_TITLE, DEVICE_THREAD_CARD, DUSK_ACTION_CARD, DUSK_SETTINGS_CARD, RUN_COMMAND_TOOL } from "../../shared/ask-first";
++import { lowerFirst } from "./lower-first";
+ import type { OptionCardData } from "../../shared/wire";
+ 
+ export function askFirstLine(card: Pick<OptionCardData, "tool" | "title"> | undefined, name: string): string | undefined {
+   if (!card?.title) return undefined;
+   if (card.tool === RUN_COMMAND_TOOL) return t("approval.deviceCommand.line", { name, device: card.title });
+   if (card.tool === DEVICE_THREAD_CARD) return t("approval.deviceThread.line", { name, device: card.title });
++  if (card.tool === DUSK_ACTION_CARD) return t("approval.duskAction.line", { name, action: lowerFirst(card.title) });
+   if (card.tool !== DUSK_SETTINGS_CARD) return undefined;
+   return card.title === APP_SETTINGS_TITLE ? t("approval.duskSettings.app", { name }) : t("approval.duskSettings.bot", { name, bot: card.title });
+ }
+diff --git a/src/locales/en.json b/src/locales/en.json
+index d723d2330e8cb6c406764444b4c967fc81b3e3bd..40ef632308f89fefd42263ed4854ed87192c2acf 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -1033,6 +1033,7 @@
+   "approval.deviceThread.line": "{name} wants to start a thread on {device}",
+   "approval.duskSettings.bot": "{name} wants to change {bot}'s settings",
+   "approval.duskSettings.app": "{name} wants to change the app's settings",
++  "approval.duskAction.line": "{name} wants to {action}",
+   "approval.tool.macReadFile": "Look at private files on your Mac",
+   "approval.tool.macWriteFile": "Save a file on your Mac",
+   "approval.tool.macOpen": "Open something on your Mac",

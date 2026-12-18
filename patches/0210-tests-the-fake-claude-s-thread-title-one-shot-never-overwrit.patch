@@ -1,0 +1,26 @@
+From 29cfa725baa90089598aac6f73dfb095eef6bacf Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 22:50:42 +0000
+Subject: [PATCH] tests: the fake Claude's thread-title one-shot never
+ overwrites the turn dump, so a conversation's first turn reads its own MCP
+ config (computer-engine-removal, cloud-onepassword)
+
+---
+ server/testing/fake-claude-cli.ts | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/server/testing/fake-claude-cli.ts b/server/testing/fake-claude-cli.ts
+index a3b39f7cc75f6b53cc02921b20db834069072418..528a0a8d3a0d0efe27e97e43d055b47da2a99d29 100755
+--- a/server/testing/fake-claude-cli.ts
++++ b/server/testing/fake-claude-cli.ts
+@@ -524,8 +524,8 @@ if (["text", "json"].includes(argAfter("--output-format") ?? "")) {
+     process.exit(1);
+   }
+   // Background one-shots never overwrite the shared turn dump; FAKE_CLAUDE_TEXT_DUMP records them.
+-  const upkeepCall = /You are the (?:CAPTURE|TIDY|ORGANIZE) step of a memory system|You are the SKILL REVIEW step|^You check a finished piece of work before it reaches the person/.test(prompt);
+-  const oneShotDump = process.env.FAKE_CLAUDE_TEXT_DUMP ?? (upkeepCall ? undefined : process.env.FAKE_CLAUDE_DUMP);
++  const backgroundCall = /You are the (?:CAPTURE|TIDY|ORGANIZE) step of a memory system|You are the SKILL REVIEW step|^You check a finished piece of work before it reaches the person|^Name the (?:conversation|voice call)/.test(prompt);
++  const oneShotDump = process.env.FAKE_CLAUDE_TEXT_DUMP ?? (backgroundCall ? undefined : process.env.FAKE_CLAUDE_DUMP);
+   if (oneShotDump) {
+     writeDumpAtomic(
+       oneShotDump,

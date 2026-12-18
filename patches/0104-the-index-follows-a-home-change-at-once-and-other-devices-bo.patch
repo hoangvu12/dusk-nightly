@@ -1,0 +1,129 @@
+From 21c1634ae9bac0f4d3bab3677df02f2e81625a73 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Wed, 16 Dec 2026 21:53:03 +0000
+Subject: [PATCH] The Index follows a Home change at once, and other Devices'
+ bots don't flash offline at start
+
+---
+ server/device-bots/routes.ts  | 23 ++++++++++++-----------
+ server/home-index.e2e.test.ts |  2 +-
+ server/home-index/device.ts   | 17 +++++++++++++++--
+ 3 files changed, 28 insertions(+), 14 deletions(-)
+
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+index 83bb6f427623ca462292ef2e809ef186c587a90a..755f5335a85056be4cad626f3ad94ce7bd50e934 100644
+--- a/server/device-bots/routes.ts
++++ b/server/device-bots/routes.ts
+@@ -57,6 +57,8 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+   store: Pick<Store, "bots" | "reorderBots" | "onChange">; own: Loopback; home(): string | null }): { routes: RouteHandler; index: HomeIndex; botsElsewhere(): ListedRow[] } {
+   const { link, broadcast, here, store } = deps;
+   const online = new Set<string>();
++  const heard = new Set<string>();
++  const isOnline = (deviceId: string) => heard.has(deviceId) ? online.has(deviceId) : link.devices().some((device) => device.id === deviceId && device.online);
+   const following = new Set<string>();
+   const owners = { bots: new Map<string, string>(), groups: new Map<string, string>(), threads: new Map<string, string>() };
+   const threadBots = new Map<string, string>();
+@@ -76,7 +78,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     }
+   };
+ 
+-  const shown = ({ owner, ...row }: ListedRow): Wire => ({ ...elsewhere(row), chiefOfStaff: undefined, deviceOffline: !online.has(owner) });
++  const shown = ({ owner, ...row }: ListedRow): Wire => ({ ...elsewhere(row), chiefOfStaff: undefined, deviceOffline: !isOnline(owner) });
+   const remoteBots = (view: IndexView | null) => (view?.bots ?? []).filter((row) => row.owner !== link.id && !here(row.id));
+   const listedElsewhere = (view: IndexView | null) => remoteBots(view).filter((row) => (row.movedTo as { state?: string } | undefined)?.state !== "moved");
+   const remoteGroups = (view: IndexView | null) => (view?.groups ?? []).filter((row) => row.owner !== link.id);
+@@ -122,13 +124,12 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     for (const row of remoteBots(index.lastRead()).filter((one) => one.owner === deviceId)) broadcast({ kind: "bot", bot: shown(row), [RELAYED_FIELD]: deviceId });
+     for (const row of remoteGroups(index.lastRead()).filter((one) => one.owner === deviceId)) broadcast({ kind: "group", group: shown(row), [RELAYED_FIELD]: deviceId });
+   };
+-  const wentOffline = (deviceId: string) => {
+-    if (online.delete(deviceId)) announce(deviceId);
+-  };
+-  const cameOnline = (deviceId: string) => {
+-    if (online.has(deviceId)) return;
+-    online.add(deviceId);
+-    announce(deviceId);
++  const heardFrom = (deviceId: string, answered: boolean) => {
++    const was = isOnline(deviceId);
++    heard.add(deviceId);
++    if (answered) online.add(deviceId);
++    else online.delete(deviceId);
++    if (was !== answered) announce(deviceId);
+   };
+ 
+   async function ask(deviceId: string, method: string, path: string, options: { body?: Buffer; type?: string; timeoutMs?: number } = {}) {
+@@ -168,11 +169,11 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+           await link.call(deviceId, appEvents, { stream, after, waitMs: POLL_WAIT_MS }, { timeoutMs: POLL_WAIT_MS + 5_000 });
+         stream = answer.stream;
+         after = answer.last;
+-        cameOnline(deviceId);
++        heardFrom(deviceId, true);
+         for (const frame of answer.frames) relay(deviceId, frame.payload);
+       } catch {
+         stream = null;
+-        wentOffline(deviceId);
++        heardFrom(deviceId, false);
+         await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+       }
+     }
+@@ -231,7 +232,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+       res.end(answer.bytes);
+     } catch (error) {
+       const status = Number(Reflect.get(Object(error), "status")) || 502;
+-      if (status >= 502) wentOffline(deviceId);
++      if (status >= 502) heardFrom(deviceId, false);
+       const name = link.devices().find((device) => device.id === deviceId)?.name ?? "That device";
+       const offline = status >= 502;
+       const offlineReason = method === "GET" || method === "HEAD" ? `${name} is offline.` : `${name} is offline, so nothing was changed.`;
+diff --git a/server/home-index.e2e.test.ts b/server/home-index.e2e.test.ts
+index 7650e234b30a03bdba04007c7bf468f73b387a18..4c85d3b2f32945765ad88e793bb3728920be9712 100644
+--- a/server/home-index.e2e.test.ts
++++ b/server/home-index.e2e.test.ts
+@@ -47,7 +47,7 @@ beforeAll(async () => {
+   [pc, laptop, sg] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
+   expect((await api(pc, "PUT", "/api/home", { home: sg.id })).status).toBe(200);
+   for (const server of [pc, laptop]) {
+-    await vi.waitFor(async () => { if ((await chat(server)).sharedList !== null) throw new Error(`${server.host} does not read the Index yet`); }, POLL);
++    await vi.waitFor(async () => { if ((await chat(server)).sharedList !== null) throw new Error(`${server.host} does not read the Index on the chosen Home yet`); }, { timeout: 3_000, interval: 100 });
+   }
+ }, 120_000);
+ 
+diff --git a/server/home-index/device.ts b/server/home-index/device.ts
+index 0731239d4170c11f72efa56c546729aca78b0378..bde70d532e6ef45496332140d4339aca45ff6600 100644
+--- a/server/home-index/device.ts
++++ b/server/home-index/device.ts
+@@ -6,6 +6,7 @@ const WRITE_AFTER_MS = 150;
+ const WATCH_WAIT_MS = 15_000;
+ const READ_TIMEOUT_MS = 2_500;
+ const RETRY_MS = 2_000;
++const HOME_CHECK_MS = 200;
+ 
+ export function indexHome(link: Pick<DeviceLink, "devices">, chosen: string | null): string | null {
+   const devices = link.devices();
+@@ -72,12 +73,24 @@ export function startHomeIndex(deps: {
+     }
+   }
+ 
++  async function untilHomeMoves<T>(from: string | null, work: Promise<T>): Promise<T | "moved"> {
++    let check: ReturnType<typeof setInterval> | undefined;
++    const moved = new Promise<"moved">((resolve) => {
++      check = setInterval(() => { if (deps.home() !== from) resolve("moved"); }, HOME_CHECK_MS);
++    });
++    try {
++      return await Promise.race([work, moved]);
++    } finally {
++      clearInterval(check);
++    }
++  }
++
+   async function watch(): Promise<void> {
+     for (;;) {
+       const home = deps.home();
+       if (home && written?.home !== home) writeOwnRowsSoon();
+-      const view = home ? await read(home, mirror && reachedHome === home ? mirror.version : 0, WATCH_WAIT_MS) : null;
+-      if (!view) await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
++      const view = home ? await untilHomeMoves(home, read(home, mirror && reachedHome === home ? mirror.version : 0, WATCH_WAIT_MS)) : null;
++      if (view === null) await untilHomeMoves(home, new Promise((resolve) => setTimeout(resolve, RETRY_MS)));
+     }
+   }
+   void watch();

@@ -1,0 +1,41 @@
+From d9b8e5f9242170f0689c8dee88e16c918e08713f Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 18:36:23 +0000
+Subject: [PATCH] tests: a server signed in to no dusk account reports
+ Artifacts off in its features, since 56 offers them only with a sign-in
+
+---
+ server/index.test.ts | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/server/index.test.ts b/server/index.test.ts
+index 368418f64616856410a8d28383a1116085a7c709..5ce04367aeefdb1fc412960c01cf57ac1aaba399 100644
+--- a/server/index.test.ts
++++ b/server/index.test.ts
+@@ -8762,7 +8762,7 @@ describe("harness HTTP API", () => {
+   it("keeps skill authoring on by default and persists an explicit opt-out", async () => {
+     const before = await api("GET", "/api/config");
+     expect(before.status).toBe(200);
+-    expect(before.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: true, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: true });
++    expect(before.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: true, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: false });
+     const untouched = JSON.parse(readFileSync(join(home, ".duskbot", "config.json"), "utf8"));
+     expect(untouched.features?.skillAuthoring).toBeUndefined();
+     expect(untouched.features?.skillReview).toBeUndefined();
+@@ -8771,7 +8771,7 @@ describe("harness HTTP API", () => {
+       features: { skillAuthoring: false },
+     });
+     expect(saved.status).toBe(200);
+-    expect(saved.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: true });
++    expect(saved.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: false });
+ 
+     const disk = JSON.parse(readFileSync(join(home, ".duskbot", "config.json"), "utf8"));
+     // Earlier browser coverage may have persisted its own toggle: opting out must preserve sibling settings.
+@@ -8779,7 +8779,7 @@ describe("harness HTTP API", () => {
+ 
+     const tools = await api("PATCH", "/api/config", { features: { showToolCalls: true } });
+     expect(tools.status).toBe(200);
+-    expect(tools.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: true });
++    expect(tools.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: false });
+ 
+     const bot = (await api("POST", "/api/bots", {})).body.bot;
+     try {

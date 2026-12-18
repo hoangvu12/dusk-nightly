@@ -1,0 +1,157 @@
+From 06ec7f3883d766977fa0ce3de72ee4221b98b01e Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 09:04:25 +0000
+Subject: [PATCH] Teammates elsewhere: names say what they hold (used limits,
+ unsettled work), no comments
+
+---
+ server/coordinator.ts         |  9 +++------
+ server/index.ts               |  4 ++--
+ server/runtime-coordinator.ts |  8 ++++----
+ server/teammates/teammates.ts | 15 ++++++---------
+ 4 files changed, 15 insertions(+), 21 deletions(-)
+
+diff --git a/server/coordinator.ts b/server/coordinator.ts
+index 93257eb0cd1d6a732e8f4863699e1c0dc363d224..7c50d5e46d07b883c2959bec414297e017fe780d 100644
+--- a/server/coordinator.ts
++++ b/server/coordinator.ts
+@@ -25,7 +25,7 @@ export type CoordinateBotsCall = {
+ 
+ export type { LegacyThreadResolver };
+ 
+-export type Carried = { depth: number; requests: number };
++export type Used = { depth: number; requests: number };
+ 
+ export type HandoffStatus = "source" | "queued" | "running" | "waiting" | "resume" | "completed" | "failed" | "cancelled";
+ 
+@@ -173,11 +173,8 @@ export interface Coordinator {
+   /** A generation with no root is refused; throws an Error whose message is the typed refusal shown to the model. */
+   enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
+     options?: HandoffOptions): { node: HandoffView; duplicate: boolean };
+-  /** How deep `id` sits and how many requests its root made since its last progress, on top of what work handed here from
+-   * another Device had already used there. */
+-  spent(id: string, carried?: Carried): Carried | undefined;
+-  /** Why `id`, running work handed here from another Device that had already used `carried`, may not hand on `adding` more. */
+-  carriedRefusal(id: string, carried: Carried, adding: number): string | undefined;
++  used(id: string, carried?: Used): Used | undefined;
++  carriedRefusal(id: string, carried: Used, adding: number): string | undefined;
+   status(id: string): StatusView | undefined;
+   /** Every assignment this conversation was given that was open at `since` or began after, with all handed out under it; rows oldest first. */
+   job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] };
+diff --git a/server/index.ts b/server/index.ts
+index d2099619059ab562e8f52f095528b65d0f575cd9..f98ef40decc3415585c053f10810f746993ed43c 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -4283,7 +4283,7 @@ const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoor
+       const away = teammateAway(node.botId);
+       if (away) {
+         const parent = coordinator.node(node.parentId ?? "")!, root = coordinator.node(node.rootId)!;
+-        const spent = coordinator.spent(node.id, teammates.carriedInto(root.threadId))!;
++        const spent = coordinator.used(node.id, teammates.carriedInto(root.threadId))!;
+         return teammates.run(away, node, store.bot(parent.botId)!, parent.threadId, composed.text, actingPeople.handedOrigin(root.origin ?? OUTSIDE, node.id), spent, signal);
+       }
+       const group = node.groupId ? store.group(node.groupId) : undefined;
+@@ -13392,7 +13392,7 @@ const workerBatches = createWorkerBatches({ startQueuedTurns: drainQueuedSends,
+ } });
+ const teammates = createTeammates({ dataDir: DATA_DIR, link: deviceLink, rows: deviceBots.botsElsewhere, store, progress: (threadId) => coordinator.progress(threadId),
+   start: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, false, origin, () => {}, asker), stop: (botId, threadId) => stopThreadForPerson(botId, threadId),
+-  live: (botId, threadId) => threadBusy(botId, threadId) || queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId) || coordinator.awaitingAnswer(threadId) || coordinator.awaitingTeammateThreads().has(threadId) || coordinator.outstandingFor(threadId).length > 0 });
++  unsettled: (botId, threadId) => threadBusy(botId, threadId) || queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId) || coordinator.awaitingAnswer(threadId) || coordinator.awaitingTeammateThreads().has(threadId) || coordinator.outstandingFor(threadId).length > 0 });
+ setInterval(() => retireDuskBotOffHome({ store, self: deviceLink.id, chosenHome: () => home?.home() ?? null, index: deviceBots.index, keepUnder: remoteThreads.keepUnder, moveTo: deviceMoves.moveDuskTo }), 2_000).unref();
+ // `routines` is assigned at boot, so it is read per request.
+ serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
+diff --git a/server/runtime-coordinator.ts b/server/runtime-coordinator.ts
+index 1b2587a12ba892a6cca0bb00fe56ff8525575b55..8bac38f8da57e6f79b0170e1a7ffe3831f435499 100644
+--- a/server/runtime-coordinator.ts
++++ b/server/runtime-coordinator.ts
+@@ -1,6 +1,6 @@
+ import { join } from "node:path";
+ 
+-import type { BeginTurnRequest, Carried, Coordinator, CoordinatorHost, CoordinatorOptions, HandoffOptions, HandoffView, HostTurnResult, LiveHandoffEdge, RoomAddress } from "./coordinator.ts";
++import type { BeginTurnRequest, Used, Coordinator, CoordinatorHost, CoordinatorOptions, HandoffOptions, HandoffView, HostTurnResult, LiveHandoffEdge, RoomAddress } from "./coordinator.ts";
+ import type { WorkOrigin } from "./peer-provenance.ts";
+ import { composeEnvelope, composeQuestion, composeReport, composeResume, composeRootTurn, continuationLine, envelopeNote } from "./runtime/envelope.ts";
+ import { Runtime } from "./runtime/runtime.ts";
+@@ -277,15 +277,15 @@ export class RuntimeCoordinator implements Coordinator {
+     return { node: view(result.assignment, parent), duplicate: result.duplicate };
+   }
+ 
+-  spent(id: string, carried: Carried = { depth: 0, requests: 0 }): Carried | undefined {
++  used(id: string, carried: Used = { depth: 0, requests: 0 }): Used | undefined {
+     this.ready();
+     const node = this.store.get(id);
+     if (!node) return undefined;
+     return { depth: carried.depth + node.depth, requests: carried.requests + (this.store.get(node.rootId)?.budgets?.requests ?? 0) };
+   }
+ 
+-  carriedRefusal(id: string, carried: Carried, adding: number): string | undefined {
+-    const spent = this.spent(id, carried);
++  carriedRefusal(id: string, carried: Used, adding: number): string | undefined {
++    const spent = this.used(id, carried);
+     if (!spent) return undefined;
+     if (spent.depth + 1 > this.limits.depth) return DEPTH;
+     if (spent.requests + adding > this.limits.requests) return BUDGET;
+diff --git a/server/teammates/teammates.ts b/server/teammates/teammates.ts
+index 7235c5b75962efbc345ed84a96e7eee498c048fd..077b6c3c33dddbc8a55a6a198a0b56235f772e30 100644
+--- a/server/teammates/teammates.ts
++++ b/server/teammates/teammates.ts
+@@ -5,7 +5,7 @@ import { APPROVAL_MODES, approvalModeFor, type ApprovalMode } from "../../shared
+ import type { DefaultBotFields } from "../../shared/default-bot.ts";
+ import type { BotActivity } from "../../shared/wire.ts";
+ import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
+-import type { Carried } from "../coordinator.ts";
++import type { Used } from "../coordinator.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
+ import type { ListedRow } from "../home-index/rows.ts";
+@@ -40,7 +40,6 @@ const savedRun = z.object({
+ });
+ type Run = z.infer<typeof savedRun>;
+ 
+-/** A bot that lives on another of the person's Devices, as its Index row lists it. */
+ export interface Teammate extends RosterMember {
+   owner: string;
+   device: string;
+@@ -57,8 +56,7 @@ export interface TeammatesDeps {
+   rows(): ListedRow[];
+   store: Pick<Store, "ownBot" | "taskByThread" | "createTask" | "workThread" | "activePath">;
+   start(botId: string, threadId: string, text: string, origin: WorkOrigin, asker: { botId: string; name: string }): Promise<Opened>;
+-  /** Whether the work in this thread is still going: running, queued, waiting on the person or on its own teammates. */
+-  live(botId: string, threadId: string): boolean;
++  unsettled(botId: string, threadId: string): boolean;
+   stop(botId: string, threadId: string): Promise<void>;
+   progress(threadId: string): void;
+ }
+@@ -105,7 +103,7 @@ export function createTeammates(deps: TeammatesDeps) {
+     }
+   }
+ 
+-  async function run(to: Teammate, node: { id: string; threadId: string }, from: BotRecord, fromThreadId: string, brief: string, origin: WorkOrigin, carry: Carried, signal: AbortSignal): Promise<{ ok: boolean; text: string }> {
++  async function run(to: Teammate, node: { id: string; threadId: string }, from: BotRecord, fromThreadId: string, brief: string, origin: WorkOrigin, carry: Used, signal: AbortSignal): Promise<{ ok: boolean; text: string }> {
+     try {
+       await link.call(to.owner, teammateRun, { nodeId: node.id, botId: to.id, threadId: node.threadId, from: askerOf(from, fromThreadId), text: brief, origin, carried: carry });
+     } catch (error) {
+@@ -177,7 +175,7 @@ export function createTeammates(deps: TeammatesDeps) {
+   link.handle(teammateState, async ({ nodeId }, caller) => {
+     const record = handedBy(nodeId, caller.id);
+     if (!record.done) {
+-      if (deps.live(record.botId, record.threadId)) return { state: "running" as const };
++      if (deps.unsettled(record.botId, record.threadId)) return { state: "running" as const };
+       const path = store.activePath(record.threadId);
+       const ended = lastOutcome(record.since ? path.slice(path.findIndex((message) => message.id === record.since) + 1) : path);
+       record.done = ended ? { ok: ended.ok, result: ended.result } : { ok: false, result: "The thread ended without a reply." };
+@@ -189,12 +187,11 @@ export function createTeammates(deps: TeammatesDeps) {
+ 
+   link.handle(teammateStop, async ({ nodeId }, caller) => {
+     const record = handedBy(nodeId, caller.id);
+-    if (!record.done && deps.live(record.botId, record.threadId)) await deps.stop(record.botId, record.threadId);
++    if (!record.done && deps.unsettled(record.botId, record.threadId)) await deps.stop(record.botId, record.threadId);
+     return {};
+   });
+ 
+-  /** What the work running in this thread had already used on the Device that handed it here. */
+-  const carriedInto = (threadId: string): Carried | undefined => [...runs.values()].findLast((record) => record.threadId === threadId && !record.done)?.carried;
++  const carriedInto = (threadId: string): Used | undefined => [...runs.values()].findLast((record) => record.threadId === threadId && !record.done)?.carried;
+ 
+   return { elsewhere, row, offline, open, run, level: (threadId: string) => levels.get(threadId), carriedInto };
+ }
