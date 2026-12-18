@@ -3,7 +3,17 @@
 // facts that are word for word the same pair up. The losing line is struck through as merged, never deleted.
 import { cosine, embedderReady, embedPassages } from "./memory-embed.ts";
 import { factIdentity, type MemoryEntryLine } from "./memory-entries.ts";
-import { differInDetail, SAME_FACT } from "./memory-recall.ts";
+
+export const SAME_FACT = 0.95;
+const NEGATION = /\b(?:not|no|never|none|n't|without|stopped|quit|no longer)\b/i;
+const PROPER = /\b\p{Lu}[\p{L}'-]{2,}\b/gu;
+const NOT_NAMES = new Set("I What When Where Who Which Why How Did Do Does Have Has Is Are Was Were Can Could Should Will Would The This That My Our Your Please Tell Remind Remember".split(" "));
+const numbers = (text: string) => (text.match(/-?\d+(?:[.,]\d+)?/g) ?? []).sort().join(" ");
+const names = (text: string) => [...new Set([...text.matchAll(PROPER)].map((m) => m[0]).filter((word) => !NOT_NAMES.has(word)))];
+
+export function differInDetail(a: string, b: string): boolean {
+  return numbers(a) !== numbers(b) || NEGATION.test(a) !== NEGATION.test(b) || names(a).sort().join(" ") !== names(b).sort().join(" ");
+}
 
 export const MERGE_MARKER = "You are the MERGE step of a memory system";
 export const MAX_MERGE_PAIRS = 20;

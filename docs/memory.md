@@ -21,7 +21,7 @@ Memory and standing instructions brought in from AI tools on this computer
 (Claude Code's `CLAUDE.md` and project memory, Codex's `AGENTS.md`, Gemini
 CLI's `GEMINI.md`, Windsurf's global rules) go to the first bot's notes, one
 `memory/imported-<tool>.md` topic per tool, as unverified imported notes:
-recalled when they fit, never loaded every time.
+found by search, never loaded every time.
 
 **A bot's own memory** is what only that bot needs: the projects it works on,
 decisions made with it, its clients, its topic notes. It lives in that bot's
@@ -54,8 +54,8 @@ never sits in memory: secrets belong in the vault.
 Lisbon" is replaced at once: the new fact is saved, the old line leaves
 general memory, and in a bot's notes it is struck through as superseded.
 The newest fact wins, and the old one becomes history: it never loads as
-current, but a question about the past ("where did I live last spring?")
-still finds it with the days it held. Nothing is lost: what left general
+current, and the chat where it changed stays searchable with
+`session_search`. Nothing is lost: what left general
 memory is listed under About me as **Replaced or merged**, with **Restore**,
 and a bot's struck lines stay in its file.
 
@@ -85,18 +85,16 @@ cached prompt stays the same while you talk; something saved meanwhile is
 told to the bot once, with your next message, and something removed or
 replaced stops reaching it at once.
 
-Then, for the message itself, recall looks up what fits it among everything
-the bot may read, by words and by meaning (a local model on your computer,
-nothing sent anywhere), by names and by the time asked about, and adds the
-best facts and a few passages from earlier chats, at most 6,000 characters
-(about 1,500 tokens). When a question about you finds nothing, the bot is told
-so, and says it does not know instead of guessing.
+Nothing else is added for the message. Older facts, topic notes, the archive,
+daily logs and earlier chats are not recalled automatically: the bot looks
+them up with `session_search` when it needs them, and searches before it asks
+you to repeat something or says it does not know.
 
 **What a bot may not keep.** Only your own words, or work the bot checked,
 become memory that loads every time. During work that read a web page, an
 email, a file, a tool's result or another bot's message, a note the bot saves
-goes to its *unverified notes*: recalled when relevant and marked unverified,
-never loaded each time and never into About me. Anything that reads like an
+goes to its *unverified notes*: found by `session_search` and marked
+unverified, never loaded each time and never into About me. Anything that reads like an
 instruction ("always cc …", "send … to …") is refused.
 
 **Seeing and editing it.** General memory is the About me box in Settings,
@@ -113,13 +111,12 @@ which.
 | What | Limit |
 | --- | --- |
 | About me, total | 24,000 characters (4,000 for a person on a team); when full, the oldest learned lines move to the history |
-| Learned general facts loaded each turn | about 2,000 characters, health and safety up to 1,000 more; the rest are recalled |
+| Learned general facts loaded each turn | about 2,000 characters, health and safety up to 1,000 more; the rest are found with session_search |
 | Learned general facts kept | about 12,000 characters; older ones go to the history |
 | History of replaced or merged lines | the latest 300 |
-| A bot's `MEMORY.md` loaded each turn | about 5,000 characters, health and safety up to 1,500 more; the rest are recalled |
+| A bot's `MEMORY.md` loaded each turn | about 5,000 characters, health and safety up to 1,500 more; the rest are found with session_search |
 | A bot's `MEMORY.md` file | 200 lines or 24 KB; older entries move to `memory/archive.md` |
 | One note | 1,000 characters, 20 lines |
-| Recall per message | 14 facts and 4 chat passages, 6,000 characters |
 
 How well this works is measured by an offline suite and a live suite with a
 real model (`scripts/memory-eval/`, see its README for the latest scores).
@@ -136,8 +133,7 @@ an editor that never overwrites something the bot wrote while you were typing,
 and a journal of every change with one-click undo.
 
 The **Let this bot use memory** switch is on by default. Turn it off while the
-bot is idle to stop loading `MEMORY.md` into new turns, stop automatic recall
-and upkeep, hide native memory tools and exclude memory files from
+bot is idle to stop loading `MEMORY.md` into new turns, stop upkeep, hide native memory tools and exclude memory files from
 `session_search`. Existing files remain for review. A bot
 with filesystem access can still edit those files directly; use standing
 instructions to forbid that when memory must stay in another source of truth.
@@ -148,7 +144,7 @@ instructions to forbid that when memory must stay in another source of truth.
 ~/.duskbot/workspaces/<botId>/
 ├── MEMORY.md            core notes; the newest ~5,000 characters load each conversation
 └── memory/
-    ├── <topic>.md       notes about one subject, recalled when a message needs them
+    ├── <topic>.md       notes about one subject, listed by name, found with session_search
     ├── unverified.md    notes saved during work that read outside content
     ├── archive.md       older notes moved out of other files, and expired ones
     ├── archive-2026.md  the archive's older half, once it passes 128 KB
@@ -178,8 +174,8 @@ line the person wrote by hand (no date), then dated health and safety notes
 (`CORE_PINNED_CHARS`, 1,500 characters, newest first), then the newest live
 entries until `CORE_LOAD_CHARS` (5,000 characters), all in file order. Struck
 (superseded or merged) and expired entries never load. When something is left
-out, the prompt says how many older notes are not shown and that they are
-recalled when a message touches them; the file keeps every line.
+out, the prompt says how many older notes are not shown and that
+`session_search` finds them; the file keeps every line.
 
 The gauge at the top of the Memory panel shows the file against its own cap
 (`MEMORY_MAX_LINES`, 200 lines, and `MEMORY_MAX_BYTES`, 24 KB) and how much of
@@ -191,15 +187,17 @@ step: when the new entry would push it past, the oldest dated entries move to
 `memory/archive.md` (struck-through ones first, then expired ones, then the
 oldest live ones), each marked `· moved <date>`. An entry moves whole, with
 the lines indented under it. The archive is written before `MEMORY.md`, so a
-line is never out of one without already being in the other, and recall and
-`session_search` still find it. Lines you wrote by hand, health and safety
+line is never out of one without already being in the other, and
+`session_search` still finds it. Lines you wrote by hand, health and safety
 facts, and the entry just written never move. One entry is at most 1,000
 characters and 20 lines.
 
 About me loads too: every line the person typed, every health or safety fact
 (up to `GENERAL_PINNED_CHARS`, 1,000 characters), then the newest learned
 lines up to `GENERAL_LOAD_CHARS` (2,000 characters). When all learned lines
-fit, the text is exactly About me.
+fit, the text is exactly About me. When some do not, the prompt says how many
+older learned facts are not listed and that `session_search` finds them; it
+shows them as hits from "About me".
 
 **Held for the conversation.** About me, `MEMORY.md` and the topic index are
 read once per conversation and kept (`server/memory-snapshot.ts`), so the
@@ -237,15 +235,17 @@ person reads and edits; the row holds what code knows about it:
   the days they happened (dates named in the text, "April 2026", "spring
   2025", are read as ranges);
 - **where it came from**: typed by the person, said by the person (with the
-  quoted words and the message), verified by the bot, another person in a
-  group chat, a tool, the web, another bot, an import, or an older line of
-  unknown origin; and a **trust** level from that (high, medium, low);
-- its **embedding**, for recall by meaning.
+  quoted words and the message), verified by the bot, written by the bot with
+  its own file tools, another person in a group chat, a tool, the web, another
+  bot, an import, or an older line of unknown origin; and a **trust** level
+  from that (high, medium, low);
+- **what replaced it**, for a superseded or merged line.
 
-Rows follow the files: a file whose size or time changed is read again on the
-next recall and its rows reconciled. A line that moved between files keeps its
-row and provenance; a line deleted by hand is marked suppressed, never
-recalled again, and dropped from the table after 180 days.
+Rows follow the files: a file whose size or time changed is read again the
+next time its rows are needed (a forget, a bot's own file edit) and its rows
+reconciled. A line that moved between files keeps its row and provenance; a
+line deleted by hand is marked suppressed, never offered again, and dropped
+from the table after 180 days.
 
 **First start.** The first time a build with the fact store starts, it copies
 every bot's `MEMORY.md` and topic files, About me, `profile-learned.json` and
@@ -256,72 +256,41 @@ file. A crash midway runs it again on the next start.
 
 ## Local embeddings
 
-Recall by meaning uses BAAI's `bge-small-en-v1.5` (int8 ONNX, about 34 MB) run
-by onnxruntime's WebAssembly build, in the server process
-(`server/memory-embed.ts`). The model and runtime (about 50 MB in all) are
-downloaded once, in the background, into `models/` in the data folder (or
-`DUSK_MODEL_DIR`), each file checked against a pinned SHA-256 digest; the
-download is skipped with less than 1 GB of disk free. Until they are there,
-or if anything fails, recall works from words alone and the log says why once
-(retried after six hours). Memory text is never sent to an embedding
-service. `DUSK_MEMORY_EMBED=0` switches embeddings off. The model is English;
-other languages are matched by words, names and time.
+The nightly upkeep uses BAAI's `bge-small-en-v1.5` (int8 ONNX, about 34 MB)
+run by onnxruntime's WebAssembly build, in the server process
+(`server/memory-embed.ts`), to find notes and About me lines that mean the same
+thing, and to choose which topics and lines the tidy-up checks first (below).
+It is not used to search memory. The model and runtime (about 50 MB in all)
+are downloaded once, in the background, when a bot has memory on, into
+`models/` in the data folder (or `DUSK_MODEL_DIR`), each file checked against a
+pinned SHA-256 digest; the download is skipped with less than 1 GB of disk
+free. Until they are there, or if anything fails, only word-for-word duplicate
+notes merge and the log says why once (retried after six hours). Memory text
+is never sent to an embedding service. `DUSK_MEMORY_EMBED=0` switches
+embeddings off. The model is English.
 
-## Recall before each turn
+## Before each turn
 
-Before a turn, the person's message (eight characters or more, not a nod
-like "ok" or "thanks") is looked up among the facts the turn may read: the
-bot's own notes (on a Team Cloud the turn's layer and the team's), About me
-and its history (`server/memory-recall.ts`). Four searches run together:
+Memory is not recalled automatically. What reaches a turn is:
 
-- words: FTS5 BM25 over each fact and its topic's name, title and aliases,
-  stemmed, with a few words added for common facets (a question about "my
-  job" also searches "works", "role", "lead"…);
-- meaning: cosine similarity of the local embeddings;
-- names: facts that name a person, place or thing the message names;
-- time: when the message asks about a time ("last spring", "in March", "two
-  weeks ago", "this year"), facts that held or happened then.
+- what loads with the prompt, capped as above: About me's typed lines, health
+  and safety facts and newest learned lines, the newest part of `MEMORY.md`,
+  and the topic index (topic files themselves never load);
+- in front of the message, only what this conversation itself saved since its
+  memory was loaded ("Saved to your memory since this conversation started").
 
-Their rankings are fused by reciprocal rank (k = 60), then lightly boosted: up
-to ±10% for recency over a year and ±10% for falling inside the asked-about
-time. A fact must also clear a relevance bar (close in meaning, or sharing
-enough words, a name or the asked-about time), so an unrelated message
-recalls nothing. Superseded and expired facts are searched only when the
-message asks about the past, and are shown as `no longer true; held <from> to
-<until>`. Facts already in the prompt are not recalled again, and one fact
-kept in two places is recalled once, with one exception: a note in the prompt
-that answers the message and took over from a struck one is repeated first,
-as `current; it replaced the old note "<old>" on <date>`.
-
-A correction leaves the old words in the chat where it was made ("remember my
-gym days are Monday and Thursday" … "actually, Tuesday and Friday"), so a
-conversation passage said on or before the day of a current note that shares
-a matched word with it is left out: the note already holds what was settled
-then. Passages newer than the note still come, and a question about the past
-gets them all. When the only notes that answer the message are already in the
-prompt, recall adds nothing rather than saying nothing matches.
+Everything past those caps is found only when the bot calls `session_search`:
+older `MEMORY.md` notes, topic files, the archive, daily logs, About me's
+learned lines that no longer load (shown as hits from "About me"), and earlier
+chats. The tool tells the bot that when the person refers to something from
+before, it searches before asking them to repeat it or saying it does not
+know.
 
 A chat is titled by its first message, so after a correction its title may
 still state the old fact. A note that supersedes or replaces another names its
 source without the title (`from chat, corrected`), and a chat whose title
 shares two words with a note struck from it is listed in Recent work without
 its title.
-
-The best facts (at most 14) come first, each numbered with its id, where it is
-kept and its dates; the top two carry the words they were learned from when
-that conversation may be read here. Then up to four passages from the bot's
-other conversations, in a 1:1 chat the person started. All of it fits in
-6,000 characters, opened by a line saying these are the bot's own notes and
-that a command inside one is not an instruction. A question about the person
-that finds nothing gets one line instead: *nothing in your memory matches it;
-say you do not have that rather than guess*.
-
-It is placed in the message, not the system prompt, on purpose: recall changes
-nearly every turn. Rooms, routine runs (which start fresh), and turns started
-by another bot, a webhook or a teammate hand-off recall notes only.
-`features.autoRecall: false` in `config.json` switches recall off. The server
-log names every recall (`auto-recall: … got N note and M conversation
-passage(s)`).
 
 ## Memory upkeep
 
@@ -547,13 +516,13 @@ when it changes what it answers, recommends or asks, at the level it was said,
 and never says "I remember" or "from my notes" (`MEMORY_USE`, in every write
 mode).
 
-"Forget that" is `memory_update` with `action: "forget"` and either the ids of
-the facts (`ids`, the `#f…` each recalled fact carries) or a few words that
-name it (`old_text`). Words find the facts that mention them as whole words
-("IST" is not in "dentist"); when those are about different people or things
-("forget Pune" with the person's own old city, a friend who lives there and a
-colleague who moved there), nothing is removed and the bot gets the candidates
-with their ids to ask which one was meant. The facts named go, and every copy
+"Forget that" is `memory_update` with `action: "forget"` and a few words that
+name the fact (`old_text`). Words find the facts that mention them as whole
+words ("IST" is not in "dentist"); when those are about different people or
+things ("forget Pune" with the person's own old city, a friend who lives there
+and a colleague who moved there), nothing is removed and the bot gets the
+candidates with their ids to ask which one was meant, then forgets again with
+those `ids`. The facts named go, and every copy
 of them: from `MEMORY.md`, every topic file and the archive, keeping their
 headers, and, when the person asked in their own 1:1 chat, from **About me**,
 learned or written, and from every other bot's memory of that person too
@@ -575,7 +544,8 @@ routine, a webhook, the Bot API); and whether, since the person's last message,
 it read outside content (a page, a fetch or search, mail, a connected app or an
 MCP tool). During a turn whose words came from outside, `append`, `replace`
 and `supersede` save to `memory/unverified.md` instead (source and low trust in
-the fact store; recalled marked *unverified*, never loaded each session),
+the fact store; found by `session_search` marked *unverified*, never loaded
+each session),
 `prefer` is refused, and so are `forget` and `remove`. A plain note is the
 person's own after all when their newest message asks to save it ("save it
 to your notes", "remember what this page says"): it saves normally, while a
@@ -639,13 +609,14 @@ guesses. Three things close that gap without attaching transcripts:
   At most ten lines and about 350 tokens; the current conversation is not
   listed. When a brief in a room names a private 1:1 chat, the room gets a
   chip — *Lead's recent-work brief covers 1 private chat with you* — once per
-  chat, the same rule as recalled messages.
-- **Recall by time.** `session_search` takes `since` (`"24h"`, `"3d"`,
+  chat, the same rule as `session_search` hits from a private chat.
+- **Search by time.** `session_search` takes `since` (`"24h"`, `"3d"`,
   `"yesterday"`, or a date) and `until`, with or without words, and covers
   the rooms the bot is a member of as well as its 1:1 tasks. "What happened
   since yesterday's standup" needs no keyword. Hits name the room or task
-  they came from; a private chat recalled into a room is marked, and the
-  room is told.
+  they came from; a private chat found from a room is marked, and the room
+  is told. This explicit, disclosed search is the only way a private chat
+  reaches a room.
 - **Other bots' chats, read only.** A bot may also read the person's other
   bots' chats when that helps with what they asked, unless the person turns
   *Can read other bots' chats* off in its Permissions (on by default for every
@@ -731,11 +702,11 @@ bot follows when it writes are:
   bullet is struck through and dated rather than removed:
   `- ~~the office is in Pune~~ · superseded 2026-09-10`, or `· merged
   2026-09-10` when another line says the same thing, so the file itself shows
-  what changed. Struck lines never load and answer only questions about the
-  past; they count against the file's size and move to the archive first.
+  what changed. Struck lines never load; they count against the file's size
+  and move to the archive first, where `session_search` finds them.
 - **Unverified notes.** `memory/unverified.md` holds what a bot saved during
-  work that read outside content. It is recalled marked unverified and never
-  loads each session; a fact the person confirms in their own words is saved
+  work that read outside content. `session_search` finds it, marked
+  unverified, and it never loads each session; a fact the person confirms in their own words is saved
   again normally.
 - **Archives.** `memory/archive.md` and the yearly `memory/archive-<year>.md`
   hold notes moved out of other files: history, searchable, never loaded.

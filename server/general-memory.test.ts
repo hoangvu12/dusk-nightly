@@ -5,13 +5,12 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createAboutMe } from "./about-me.ts";
 import { DATA_DIR } from "./config.ts";
 import {
-  applyNotebookChange, CONSOLIDATE_MARKER, consolidatePrompt, generalForPrompt, listGeneralHistory, namesFact, parseConsolidation,
+  applyNotebookChange, CONSOLIDATE_MARKER, consolidatePrompt, generalForPrompt, listGeneralHistory, namesFact, omittedAboutMatching, parseConsolidation,
   parseGeneral, planConsolidation, recordGeneralHistory, restoreGeneralHistory, withoutLearnedFacts, type NotebookLine,
 } from "./general-memory.ts";
 import { parseMemoryEntries } from "./memory-entries.ts";
 import { createMemoryUpkeep, type UpkeepBot, type UpkeepEngine } from "./memory-upkeep.ts";
 import { closeMessageDb } from "./message-db.ts";
-import { buildRecall } from "./recall.ts";
 import { listLearnedFacts } from "./profile-learned.ts";
 import { ensureWorkspace, workspaceDir, writeMemoryFile, WORKSPACES_DIR } from "./workspace.ts";
 
@@ -47,16 +46,12 @@ describe("what loads each turn", () => {
     expect(omitted.map((line) => line.fact)).toEqual(["Likes long walks on Sundays", "Plays the cello"]);
   });
 
-  it("recalls a left-out fact when the message shares its words, and nothing loaded twice", async () => {
-    const text = [learned("2026-03-01", "Scout", "Plays the cello every Sunday"), learned("2026-02-01", "Scout", "Likes long walks"), learned("2026-04-01", "Scout", "Prefers dark mode")].join("\n");
-    const recall = (message: string, loaded: string[] = []) =>
-      buildRecall({ botId: "gm-recall", message, threadIds: [], label: () => "", author: () => "", about: { owner: "about", text }, loaded, today: TODAY });
-    const cello = (await recall("any good cello teachers near me?"))?.text ?? "";
-    expect(cello).toContain("about the person");
-    expect(cello).toContain("Plays the cello every Sunday");
-    expect(cello).not.toContain("long walks");
-    expect(await recall("what's the weather in town today")).toBeNull();
-    expect((await recall("is dark mode on everywhere?", [text]))?.text ?? "").not.toContain("Prefers dark mode");
+  it("lets session_search find a learned line that no longer loads, by a word it shares, and nothing that loads", () => {
+    const filler = Array.from({ length: 40 }, (_, i) => learned(`2026-05-${String((i % 28) + 1).padStart(2, "0")}`, "Scout", `Keeps project note number ${i} about the quarterly report layout`));
+    const text = [learned("2026-01-01", "Scout", "Plays the cello every Sunday"), ...filler, learned("2026-06-01", "Scout", "Prefers dark mode")].join("\n");
+    expect(generalForPrompt(text).text).not.toContain("cello");
+    expect(omittedAboutMatching(text, "any cello teachers?")).toEqual([{ file: "About me", snippet: "Plays the cello every Sunday", at: Date.parse("2026-01-01") }]);
+    expect(omittedAboutMatching(text, "is dark mode on?")).toEqual([]);
   });
 });
 

@@ -7,15 +7,18 @@ import { launchVerificationServer, runControlDusk } from "../scripts/control-dus
 import type { WireBot } from "../shared/wire.ts";
 import { TIDY_MARKER } from "./memory-tidy.ts";
 
-it("recalls and tidies a bot's memory, and a finished turn writes nothing to it", async () => {
+it("sends a turn no recalled notes, leaves them to session_search, tidies memory, and a finished turn writes nothing to it", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "dusk-memory-layer-"));
   const routes = join(scratch, "routes.json");
   const prompts = join(scratch, "prompts.jsonl");
+  const tools = join(scratch, "tools.json");
+  const toolResults = join(scratch, "tool-results.jsonl");
   const future = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
   writeFileSync(routes, JSON.stringify({
     [TIDY_MARKER]: '{"pairs": []}',
   }));
-  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_TEXT_ROUTES: routes, FAKE_CLAUDE_PROMPTS: prompts });
+  writeFileSync(tools, "[]");
+  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_TEXT_ROUTES: routes, FAKE_CLAUDE_PROMPTS: prompts, FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: toolResults });
   const control = (...args: string[]) => runControlDusk([...args, "--url", fixture.info.url]);
   const api = async <T = any>(path: string, method = "GET", body?: unknown, status = 200): Promise<T> => {
     const response = await fetch(fixture.info.url + path, {
@@ -42,23 +45,18 @@ it("recalls and tidies a bot's memory, and a finished turn writes nothing to it"
     await api(`/api/bots/${bot.id}/memory/file`, "PUT", { path: "memory/dining.md", text: "---\ntitle: Dining\naliases: [food, restaurants, lunch]\n---\n- Loves pasta, hates olives\n" });
     const preview = JSON.stringify(await api(`/api/bots/${bot.id}/system-prompt`));
     expect(preview).toContain("memory/dining.md: Dining (also: food, restaurants, lunch)");
-    let before = sentCount();
+    const before = sentCount();
+    writeFileSync(tools, JSON.stringify([{ server: "agents", name: "session_search", input: { query: "pasta" } }]));
     await turn(bot.id, bot.threadId, "Can you suggest some restaurants for Friday?");
-    expect(sentSince(before)).toContain("Recalled for this message");
-    expect(sentSince(before)).toContain("Loves pasta, hates olives");
-
-    await turn(bot.id, bot.threadId, "Note for later: the project codename is Bluebird.");
-    const created = await api<any>(`/api/bots/${bot.id}/tasks`, "POST", { title: "New chat" }, 201);
-    const second: string = created.task?.threadId ?? created.threadId;
-    before = sentCount();
-    await turn(bot.id, second, "What was the project codename again?");
-    expect(sentSince(before)).toContain("Bluebird");
-    expect(sentSince(before)).toMatch(/your main chat|chat \\"[^"\\]+\\"/);
+    writeFileSync(tools, "[]");
+    expect(sentSince(before)).toContain("Can you suggest some restaurants for Friday?");
+    expect(sentSince(before)).not.toContain("Recalled for this message");
+    expect(sentSince(before)).not.toContain("Loves pasta, hates olives");
+    const searched = readFileSync(toolResults, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { name: string; ok: boolean; content: Array<{ text?: string }> });
+    expect(searched.map((result) => [result.name, result.ok])).toEqual([["session_search", true]]);
+    expect(searched[0]!.content.map((part) => part.text ?? "").join("\n")).toMatch(/memory file memory\/dining\.md\].*Loves \W*pasta\W*, hates olives/);
 
     await api(`/api/bots/${bot.id}`, "PATCH", { memoryEnabled: false });
-    before = sentCount();
-    await turn(bot.id, second, "Can you suggest some restaurants for Friday?");
-    expect(sentSince(before)).not.toContain("Recalled for this message");
     expect(JSON.stringify(await api(`/api/bots/${bot.id}/system-prompt`))).not.toContain("memory/dining.md");
     await api(`/api/bots/${bot.id}`, "PATCH", { memoryEnabled: true });
 
@@ -77,7 +75,6 @@ it("recalls and tidies a bot's memory, and a finished turn writes nothing to it"
     const untouched = await memoryFile(bot.id);
     const journalBefore = await api(`/api/bots/${bot.id}/memory/journal`);
     await turn(bot.id, bot.threadId, "Just so you know, I'm vegetarian and I have exams this weekend. The account balance is -10.");
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
     expect((await memoryFile(bot.id)).text).toBe(untouched.text);
     expect(await api(`/api/bots/${bot.id}/memory/journal`)).toEqual(journalBefore);
     expect((await api("/api/profile/learned")).learned).toEqual([]);

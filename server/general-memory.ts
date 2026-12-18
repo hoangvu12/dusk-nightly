@@ -11,6 +11,7 @@ import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { alwaysCore, factIdentity, foldForMatch, type MemoryEntryLine } from "./memory-entries.ts";
 import { BLOCKED_LINE, looksLikeInstruction } from "./memory-trust.ts";
+import { recallTerms, type MemoryHit } from "./message-db.ts";
 
 /** Learned lines loaded into every turn beyond the person's own lines; the rest reach a turn through recall. */
 export const GENERAL_LOAD_CHARS = 2_000;
@@ -69,6 +70,13 @@ export function generalForPrompt(raw: string, budget = GENERAL_LOAD_CHARS): { te
   const omitted = learned.filter((entry) => !keep.has(entry.line));
   const drop = new Set(omitted.map((entry) => entry.line));
   return { text: text.split("\n").filter((_, index) => !drop.has(index)).join("\n"), omitted };
+}
+
+export function omittedAboutMatching(aboutMe: string, query: string): MemoryHit[] {
+  const terms = recallTerms(query);
+  return generalForPrompt(aboutMe).omitted
+    .filter((line) => recallTerms(line.fact).some((word) => terms.includes(word)))
+    .map((line) => ({ file: "About me", snippet: line.fact, at: line.date ? Date.parse(line.date) : 0 }));
 }
 
 /** A line of one bot's MEMORY.md offered to consolidation. */

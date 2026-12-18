@@ -461,7 +461,7 @@ describe("workspace", () => {
     const memory = loadMemory(BOT);
     expect(memory).toMatchObject({ truncated: true, lines: 150 });
     const managed = memorySystemPrompt(BOT, { managedWrites: true });
-    expect(managed).toContain(`[${memory!.omitted} older notes are not shown here; they are recalled when a message touches them.]`);
+    expect(managed).toContain(`[${memory!.omitted} older notes are not shown here; session_search finds them.]`);
     expect(managed).toContain("Its newest notes, up to about 5k characters, are shown to you at the start of every session");
     expect(managed).not.toContain("archive");
     expect(managed).not.toContain("short and curated");

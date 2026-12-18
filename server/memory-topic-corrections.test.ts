@@ -4,7 +4,6 @@ import { DATA_DIR } from "./config.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { createMemoryUpkeep } from "./memory-upkeep.ts";
 import { writeMemoryTopic, readMemoryTopic, ensureWorkspace } from "./workspace.ts";
-import { buildRecall } from "./recall.ts";
 import { TIDY_MARKER } from "./memory-tidy.ts";
 beforeEach(() => { closeMessageDb(); rmSync(DATA_DIR, { recursive: true, force: true }); });
 const bot = { id: "learning", name: "Editor" };
@@ -19,10 +18,7 @@ it("reconciles a correction in a two-entry project topic, retaining the old vers
   expect(report.superseded).toBe(1);
   expect(report.note).toBeUndefined();
   expect(readMemoryTopic(bot.id, "tapa.md")).toContain("~~Use blue treatment~~");
-  const recall = async (message: string) => (await buildRecall({ botId: bot.id, message, threadIds: [], label: () => "", author: () => "" }))?.text ?? "";
-  expect(await recall("which treatment do we use now")).not.toContain("blue");
-  expect(await recall("which treatment do we use now")).toContain("orange");
-  expect(await recall("what treatment did we use before")).toContain("no longer true");
+  expect(readMemoryTopic(bot.id, "tapa.md")).toContain("- 2026-10-02 · Use orange treatment\n");
   upkeep.stop();
 });
 

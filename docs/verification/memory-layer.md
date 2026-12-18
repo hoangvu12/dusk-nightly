@@ -1,7 +1,10 @@
-# Memory: recall, upkeep and the tidy-up
+# Memory: search, upkeep and the tidy-up
 
-Automatic recall, the topic index and until dates only read memory. Only the
-bot writes notes, during a turn, with `memory_update` and `memory_log`; a
+Memory is not recalled automatically: a turn gets the capped memory that loads
+with the prompt and, in front of the message, only what that conversation
+saved since its memory was loaded; older notes are found when the bot calls
+`session_search`. The topic index, until dates and `session_search` only read
+memory. Only the bot writes notes, during a turn, with `memory_update` and `memory_log`; a
 finished turn writes nothing on its own. Memory upkeep (the nightly tidy-up,
 the near-duplicate merge, bounded files and general memory consolidation) is
 on unless a bot's switch is off, and every memory write is a journaled,
@@ -26,12 +29,14 @@ The API fixture launches the shared isolated server with the fake engine. The
 tidy-up model call is answered by `FAKE_CLAUDE_TEXT_ROUTES`, a JSON file
 mapping a prompt marker (`TIDY_MARKER`) to a reply, re-read on every call so a
 step can change it. `FAKE_CLAUDE_PROMPTS` records every turn the engine
-received, which is where recall shows.
+received, which shows that no recalled block reaches it.
+`FAKE_CLAUDE_TOOL_CALLS_FILE` makes the fake engine call `session_search`, and
+`FAKE_CLAUDE_TOOL_RESULTS` records what the tool answered.
 
 Evidence covers:
 
-- A topic file is listed with its title and aliases, and found by an alias the text never uses.
-- A fact said in one chat is recalled in a new chat, named by its source.
+- A topic file is listed in the prompt with its title and aliases, and leaves it when the bot's memory is switched off.
+- A turn's message reaches the engine with no "Recalled for this message" block and without the topic's note; `session_search` called in that turn finds the note.
 - An entry past its until date leaves the prompt; one without a date stays.
 - A new bot has upkeep on; switched off, **Tidy up now** is refused.
 - Upkeep on: a turn that mentions facts about the person ("I'm vegetarian", "the account balance is -10") leaves `MEMORY.md`, the journal and the learned About me lines as they were.
@@ -44,8 +49,8 @@ Unit tests add the share limit on small notebooks (no contradiction change below
 five entries), a contradiction's loser struck with no new line for what it
 still held, the nightly schedule (once a day after the hour, never while the
 bot is busy, catching up after sleep), backup pauses, and engines without a
-one-shot text call. They also cover expired topic facts disappearing from both
-alias recall and the search index after midnight without a file edit, Unicode
+one-shot text call. They also cover expired topic facts disappearing from the
+search index after midnight without a file edit, Unicode
 topic names, and stopping upkeep writes when its switch changes during a model
 call. Search checks use actual index results for signed-number/symbol false
 matches and historical files crowding out current topics. The dream writes

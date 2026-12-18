@@ -206,7 +206,7 @@ function subjectOf(text: string, passage: string): string {
 export function factsToForget(owners: readonly string[], ask: { ids?: readonly string[]; passage?: string }): { facts: FactRow[] } | { ambiguous: FactRow[] } | { error: string } {
   if (ask.ids?.length) {
     const facts = ask.ids.map((id) => factById(id.replace(/^#/, ""))).filter((fact): fact is FactRow => Boolean(fact && owners.includes(fact.owner) && fact.status !== "suppressed"));
-    return facts.length ? { facts } : { error: "None of those ids is a fact in this conversation's memory. Use the #f… ids from recalled notes, or name it in old_text." };
+    return facts.length ? { facts } : { error: "None of those ids is a fact in this conversation's memory. Name it in old_text instead." };
   }
   const mentions = passageMatcher(ask.passage ?? "");
   if (!mentions) return { error: "forget needs ids, or old_text: a few words that name what to forget, at least three letters." };

@@ -37,7 +37,7 @@ const WHOLE = ["language", "talkingStyle", "spokenProgress", "voiceInput", "defa
  * goes before its voice, which a change of provider clears. */
 const FIELDS = [
   "profile.name", "profile.aboutMe", "profile.avatarUrl",
-  ...["skillAuthoring", "skillReview", "skillReviewSteps", "showToolCalls", "advancedMode", ...ADVANCED_FEATURE_KEYS, "browser", "llmThreadTitles", "quickUpdates", "smartSetupChoices", "autoRecall",
+  ...["skillAuthoring", "skillReview", "skillReviewSteps", "showToolCalls", "advancedMode", ...ADVANCED_FEATURE_KEYS, "browser", "llmThreadTitles", "quickUpdates", "smartSetupChoices",
     "skillsLibrary", "shareLearnedSkills", "parallelRoomJobs", "acpPlanLines", "agentsToolBridge", "suggestions", "suggestionsPerDay", "routineWakeAgain"].map((name) => `features.${name}`),
   "onboarding.hintsSeen", "onboarding.reelSeen",
   "anthropic.everyClaudeBot",

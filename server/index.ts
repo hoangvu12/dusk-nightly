@@ -124,14 +124,14 @@ import * as composio from "./composio.ts";
 import { connectorCallFromFrame, connectorRefusalText, connectorScopeRefusalText, connectorUnrecognizedText, evaluateConnectorTools } from "./connector-verdict.ts";
 import { connectorCardDescription, connectorCardText } from "./connector-card-text.ts";
 import { BOT_LIMIT_CODE } from "../shared/bot-limit.ts"; import { createBotLimit } from "./host/starter-bot-limit.ts"; import { chiefOfStaffSystemPrompt } from "./chief-of-staff.ts"; import { chiefLevel, readTeamRolesWith } from "./chief-level.ts"; import { defaultBotRefusal, ensureDefaultBot, renameLegacyDefaultBots } from "./default-bot.ts";
-import { buildRecall, otherRoomsHidden, recallRooms, recallThreadIds, withRecalled } from "./recall.ts";
+import { recallRooms, recallThreadIds, withRecalled } from "./recall.ts";
 import { heldMemory, releaseHeldMemory, takeMemoryDelta } from "./memory-snapshot.ts";
-import { aboutOwner, embedPendingFacts, hasPendingFactsToEmbed } from "./memory-facts.ts";
+import { aboutOwner } from "./memory-facts.ts";
+import { omittedAboutMatching } from "./general-memory.ts";
 import { migrateMemory, repairBotWrittenLines } from "./memory-migrate.ts";
 import { keepLegacyWaitingImports } from "./import-distill.ts";
 import { personsOwnWords, readOutsideContent } from "./memory-trust.ts"; import { skillAppliesNow, skillTrustWarnings } from "./skill-write-trust.ts";
-import { embedderSettled, stopEmbedder, warmEmbedder } from "./memory-embed.ts";
-import { generalForPrompt, listGeneralHistory } from "./general-memory.ts";
+import { stopEmbedder, warmEmbedder } from "./memory-embed.ts";
 import { computerFailuresToResolve, RESOLVE_SCAN } from "./computer-failure-resolution.ts";
 import { HANDOFF_BRIEF_RULE } from "./handoff-brief.ts"; import { hostTimeZone, personTimeZone, takesTurnClock, withTurnClock } from "./turn-clock.ts"; import { createStartFreshSession } from "./fresh-session.ts";
 import { createMemoryUpkeep, dreamConversations } from "./memory-upkeep.ts";
@@ -179,7 +179,6 @@ import {
   skillAuthoringEnabled,
   skillReviewEnabled,
   skillReviewSteps,
-  autoRecallEnabled,
   tidyHour,
   builtInBrowserEnabled,
   persistableInstanceConfigs, withProviderChosen,
@@ -251,7 +250,7 @@ import { createFailureNotices } from "./host/failure-notices.ts";
 import { createHandoffTicks } from "./handoff-ticks.ts"; import { IDLE_HTTP_SERVER } from "./due-timer.ts";
 
 const SESSION_READ_MAX_CHARS = 8_000;
-import { personOf, promptWithReply, quotedRoomBlock, replyTargetIn, speakerOf, transcriptText, type PersonName, type ReplyTarget } from "./replies.ts"; import { quotedAttachmentBlock, withQuotedImages } from "./reply-attachments.ts";
+import { promptWithReply, quotedRoomBlock, replyTargetIn, speakerOf, transcriptText, type PersonName, type ReplyTarget } from "./replies.ts"; import { quotedAttachmentBlock, withQuotedImages } from "./reply-attachments.ts";
 import type { DataContext } from "./data-context.ts";
 import { promptWithDataContext } from "../shared/data-context.ts";
 import { admit, roomTurnHolds } from "./admission.ts";
@@ -349,7 +348,7 @@ import {
   workspaceLocationsPrompt,
   supportsWorkspaceFiles,
   appendMemoryLog,
-  loadMemory, readMemoryFile,
+  readMemoryFile,
   memorySystemPrompt,
   memoryTopicIndex,
   readMemoryRaw, memoryNotesOnly,
@@ -1187,39 +1186,8 @@ function memoryWriteTrust(botId: string, threadId: string): WriteTrust {
   return { from: "person" };
 }
 
-/** Other conversations only for a 1:1 turn the person started: another bot, a webhook or a room must not pull a private chat into its reply. */
-async function autoRecallPrompt(bot: BotRecord, threadId: string, message: string, opts: { conversations: boolean; userName: PersonName }): Promise<string> {
-  if (bot.memoryEnabled === false) return "";
-  const delta = takeMemoryDelta(heldKey(bot.id, threadId));
-  if (!autoRecallEnabled(cfg)) return delta;
-  const roomByThread = opts.conversations ? recallRooms(store.groups, bot, roomFeedsBot) : new Map<string, GroupRecord>();
-  const threadIds = opts.conversations
-    ? recallThreadIds(bot, roomByThread).filter((id) => id !== threadId && threadReadableFrom(threadId)(id) && outsideLineage.mayReach(id, threadId))
-    : [];
-  try {
-    const memoryIds = teamHost.memoryIds(bot.id, threadId);
-    const aboutText = teamHost.profileFor(threadId, cfg.profile)?.aboutMe?.trim() ?? "";
-    const recalled = await buildRecall({
-      botId: bot.id, memoryIds,
-      message,
-      threadIds, ...otherRoomsHidden(store.groups, store.groupByThread(threadId)),
-      about: { owner: aboutOwnerFor(bot.id, threadId), text: aboutText, history: CLOUD_TEAM ? [] : listGeneralHistory() },
-      loaded: [generalForPrompt(aboutText).text, ...memoryIds.map((id) => loadMemory(id)?.text ?? "")],
-      label: (id) => {
-        const room = roomByThread.get(id);
-        if (room) return `room ${JSON.stringify(room.name)}`;
-        const task = store.taskByThread(bot.id, id);
-        if (task) return `chat ${JSON.stringify(task.title)}`;
-        return id === bot.threadId ? "your main chat" : "an earlier chat";
-      },
-      author: (hit) => (hit.role === "user" ? hit.peer ?? personOf(opts.userName, typeof opts.userName === "string" ? {} : store.messagesFor(hit.threadId).find((line) => line.id === hit.messageId) ?? {}) : hit.from ?? bot.name),
-    });
-    if (recalled) console.log(`auto-recall: ${bot.name} (${bot.id}) got ${recalled.notes} note and ${recalled.conversations} conversation passage(s) in ${threadId}`);
-    return [delta, recalled?.text ?? ""].filter(Boolean).join("\n\n");
-  } catch (err) {
-    console.warn(`auto-recall failed for ${bot.id}: ${(err as Error).message}`);
-    return delta;
-  }
+function savedSinceLoaded(bot: BotRecord, threadId: string): string {
+  return bot.memoryEnabled === false ? "" : takeMemoryDelta(heldKey(bot.id, threadId));
 }
 
 /** A room is one transcript: a restricted bot's words would otherwise feed a teammate everyone can see. */
@@ -9372,11 +9340,7 @@ async function beginTurn(
       ].filter((part) => (apiFenced ? BOT_API_PARTS.has(part.id) : !confined || READ_AND_DRAFT_PARTS.has(part.id))), integrations.agents, { replyStyle: liveBot?.replyStyle ?? bot.replyStyle, talkingStyle: cfg.talkingStyle, voice: botVoice(liveBot ?? bot), quickUpdates: quickUpdatesEnabled(cfg) && sideJobs.text("turn-beat", bot.id, { instance }) !== null });
       turnPromptBytes.set(threadId, { stable: Buffer.byteLength(prompt.stable), volatile: Buffer.byteLength(prompt.volatile) });
       // Recall rides in front of this turn's message, never the system prompt, whose volatile half is re-sent whole on any change.
-      const recalled = carried ? "" : await autoRecallPrompt(bot, threadId, resolvedImages.text, {
-        // A routine run starts fresh, and a webhook is untrusted: neither pulls earlier conversations in.
-        conversations: commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended && !apiFenced,
-        userName: userNameFor(threadId),
-      });
+      const recalled = carried ? "" : savedSinceLoaded(bot, threadId);
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
         throw new DirectTurnSetupCancelled("turn stopped before dispatch");
       }
@@ -11271,7 +11235,7 @@ async function runClaimedGroupMemberTurn(
       : store.groupTaskByThread(liveGroup.id, threadId)?.turnTimeoutMinutes,
   );
   // A private chat reaches a room only through the explicit, disclosed session_search, never automatically.
-  const roomRecalled = cardContinuation ? "" : await autoRecallPrompt(bot, threadId, resolvedLatestImages.text, { conversations: false, userName }); const roomDocuments = await prepareAttachedDocuments(cardContinuation ? "" : [...burstOverrides.map((line) => line.text), latestUser?.text ?? ""].join("\n"), { vision: usesNativeImageInput, imageRoom: TURN_IMAGE_MAX_COUNT - turnImages.length }); const roomRefs = cardContinuation || !store.activePath(threadId).some((line) => line.refs?.length) ? "" : await references.turnContext(threadId, liveGroup.memberIds, [latestUser, ...store.activePath(threadId).filter((line) => line.role === "user" && line.queueId !== undefined && burstIds.has(line.queueId))], latestUser?.sender);
+  const roomRecalled = cardContinuation ? "" : savedSinceLoaded(bot, threadId); const roomDocuments = await prepareAttachedDocuments(cardContinuation ? "" : [...burstOverrides.map((line) => line.text), latestUser?.text ?? ""].join("\n"), { vision: usesNativeImageInput, imageRoom: TURN_IMAGE_MAX_COUNT - turnImages.length }); const roomRefs = cardContinuation || !store.activePath(threadId).some((line) => line.refs?.length) ? "" : await references.turnContext(threadId, liveGroup.memberIds, [latestUser, ...store.activePath(threadId).filter((line) => line.role === "user" && line.queueId !== undefined && burstIds.has(line.queueId))], latestUser?.sender);
   const outcome = await new Promise<GroupMemberTurnOutcome>((resolve) => {
     let done = false;
     let unsub = () => {};
@@ -12857,7 +12821,6 @@ function configStatus() {
       shareLearnedSkills: skillsHost.mode(),
       ...advancedStatus(cfg),
       browser: builtInBrowserEnabled(cfg),
-      autoRecall: autoRecallEnabled(cfg),
       parallelRoomJobs: parallelRoomJobsEnabled(cfg),
       llmThreadTitles: llmThreadTitlesEnabled(cfg), quickUpdates: quickUpdatesEnabled(cfg), suggestions: cfg.features?.suggestions !== false, artifacts: artifacts.available(), ...(artifactsEnabled() && artifacts.linkNeeded() ? { artifactsLink: "needed" as const } : {}),
     },
@@ -14748,7 +14711,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         if (scope === "chats") { const listed = pastChats.list({ botId: from.id, fromThreadId, other: other ?? null, recall: () => recallThreads(from, internalCapability), q, ...(range ? { range } : {}), limit: rawLimit, disclose: (ids) => discloseRecall(from, fromThreadId, ids) }); return json(res, listed.status, listed.body); }
         if (!q && since === null) return json(res, 400, { error: "q or since is required" });
         const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.trunc(rawLimit), 25) : 12;
-        const memoryHits = other || scope === "conversations" || !q || from.memoryEnabled === false ? [] : teamHost.memoryIds(from.id, fromThreadId).flatMap((id) => searchMemoryFiles(id, q, limit)).slice(0, limit);
+        const memoryHits = other || scope === "conversations" || !q || from.memoryEnabled === false ? [] : [...omittedAboutMatching(teamHost.profileFor(fromThreadId, cfg.profile)?.aboutMe?.trim() ?? "", q), ...teamHost.memoryIds(from.id, fromThreadId).flatMap((id) => searchMemoryFiles(id, q, limit))].slice(0, limit);
         if (scope === "memory") return json(res, 200, { hits: [], memoryHits });
         if (other) return json(res, 200, { otherBot: other.bot.name, memoryHits: [], hits: (q ? searchOwnMessages(q, other.threads, limit, range) : recentMessages(other.threads, range ?? {}, limit)).map((hit) => ({ ...hit, task: store.taskByThread(other.bot.id, hit.threadId)?.title, current: false, crossed: false })) });
         const { roomByThread, ownThreads } = recallThreads(from, internalCapability);
@@ -16704,7 +16667,7 @@ const firstSnapshot = whenFirstSnapshotServed(server); server.listen(PORT, "127.
     () => moveFreeze.hold(() => { routines!.start(); botWaits.start(); proactive.start(); offers.start(); }, () => { routines!.stop(); botWaits.stop(); proactive.stop(); offers.stop(); }),
     () => { slackHost.start(); messengerHost.start(); jobs.start(); },
     () => moveFreeze.hold(() => memoryUpkeep.start(), () => memoryUpkeep.stop()),
-    () => { if (store.bots.some((bot) => bot.memoryEnabled !== false) && hasPendingFactsToEmbed()) { warmEmbedder(); void embedderSettled().then(async (ready) => { while (ready && (await embedPendingFacts(undefined, 400)) > 0); }).catch((error: unknown) => console.warn(`memory: embedding stored facts stopped: ${(error as Error).message}`)); } },
+    () => { if (store.bots.some((bot) => bot.memoryEnabled !== false)) warmEmbedder(); },
   ], { served: firstSnapshot, stopped: () => companyShutdown });
 });
 

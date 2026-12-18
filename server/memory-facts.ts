@@ -1,6 +1,6 @@
 // The structured side of memory. The text of every fact stays where the person can read and edit it (MEMORY.md, the
 // topic files, the archive, About me); each line also has a row here with what code knows about it: where it came
-// from, how far it is trusted, when it held, what replaced it, and its embedding for recall. Rows follow the files:
+// from, how far it is trusted, when it held, and what replaced it. Rows follow the files:
 // a changed file is re-read and its rows reconciled, so an edit in the panel, in Obsidian or by a bot's file tools
 // is never lost or contradicted here.
 import { createHash, randomBytes } from "node:crypto";
@@ -10,7 +10,6 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { parseGeneral, type HistoryEntry } from "./general-memory.ts";
 import { factIdentity, isExpired, parseMemoryEntries } from "./memory-entries.ts";
-import { blobVector, EMBED_MODEL, embedderReady, embedPassages, vectorBlob } from "./memory-embed.ts";
 import { factDates } from "./memory-time.ts";
 import { parseTopicHeader } from "./memory-topics.ts";
 import { memoryStoreDb } from "./message-db.ts";
@@ -383,70 +382,6 @@ export function factsOf(owners: readonly string[], statuses: readonly FactStatus
 export function factById(id: string): FactRow | null {
   const raw = db().prepare(`SELECT ${COLUMNS} FROM memory_facts WHERE id = ?`).get(id) as RawRow | undefined;
   return raw ? rowOf(raw) : null;
-}
-
-/** FTS5 BM25 over fact text and its topic's words, best first. */
-export function searchFactText(owners: readonly string[], match: string, statuses: readonly FactStatus[], limit: number): string[] {
-  if (!owners.length) return [];
-  const rows = db()
-    .prepare(
-      `SELECT f.id FROM memory_facts_fts JOIN memory_facts f ON f.rowid = memory_facts_fts.rowid
-       WHERE memory_facts_fts MATCH ? AND f.owner IN (${owners.map(() => "?").join(", ")}) AND f.status IN (${statuses.map(() => "?").join(", ")})
-       ORDER BY bm25(memory_facts_fts, 1.0, 0.4) LIMIT ?`,
-    )
-    .all(match, ...owners, ...statuses, limit) as Array<{ id: string }>;
-  return rows.map((row) => row.id);
-}
-
-export function factVectors(owners: readonly string[], statuses: readonly FactStatus[]): Map<string, Float32Array> {
-  if (!owners.length) return new Map();
-  const rows = db()
-    .prepare(`SELECT id, embedding FROM memory_facts WHERE owner IN (${owners.map(() => "?").join(", ")}) AND status IN (${statuses.map(() => "?").join(", ")}) AND embedding IS NOT NULL AND embed_model = ?`)
-    .all(...owners, ...statuses, EMBED_MODEL) as Array<{ id: string; embedding: Uint8Array }>;
-  return new Map(rows.map((row) => [row.id, blobVector(row.embedding)]));
-}
-
-const EMBED_BATCH = 16;
-let embedding: Promise<number> | null = null;
-
-export function hasPendingFactsToEmbed(): boolean {
-  try {
-    return db()
-      .prepare("SELECT 1 FROM memory_facts WHERE (embedding IS NULL OR embed_model != ?) AND status != 'suppressed' LIMIT 1")
-      .get(EMBED_MODEL) !== undefined;
-  } catch {
-    return false;
-  }
-}
-
-/** Embeds rows that have no vector yet, a batch at a time, never on a turn's path. Returns how many it embedded. */
-export function embedPendingFacts(owners?: readonly string[], max = 400): Promise<number> {
-  if (!embedderReady()) return Promise.resolve(0);
-  if (embedding) return embedding;
-  embedding = (async () => {
-    let done = 0;
-    try {
-      while (done < max) {
-        const where = owners?.length ? `AND owner IN (${owners.map(() => "?").join(", ")})` : "";
-        const rows = db()
-          .prepare(`SELECT id, text, keys FROM memory_facts WHERE (embedding IS NULL OR embed_model != ?) AND status != 'suppressed' ${where} LIMIT ?`)
-          .all(EMBED_MODEL, ...(owners ?? []), EMBED_BATCH) as Array<{ id: string; text: string; keys: string }>;
-        if (!rows.length) break;
-        const vectors = await embedPassages(rows.map((row) => (row.keys ? `${row.keys}: ${row.text}` : row.text)));
-        if (!vectors) break;
-        const save = db().prepare("UPDATE memory_facts SET embedding = ?, embed_model = ? WHERE id = ?");
-        rows.forEach((row, i) => save.run(vectorBlob(vectors[i]!), EMBED_MODEL, row.id));
-        done += rows.length;
-        await new Promise((resolve) => setImmediate(resolve));
-      }
-    } catch {
-      // a closed or replaced database mid-batch: the next call picks up where this stopped
-    }
-    return done;
-  })().finally(() => {
-    embedding = null;
-  });
-  return embedding;
 }
 
 export function setFactStatus(ids: readonly string[], status: FactStatus, extra: { replacedBy?: string; now?: number } = {}): void {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { cosine, embeddingsWanted, embedPassages, embedQuery, embedderSettled, warmEmbedder, wasmPrefix } from "./memory-embed.ts";
+import { cosine, embeddingsWanted, embedPassages, embedderSettled, warmEmbedder, wasmPrefix } from "./memory-embed.ts";
 
 describe("local embeddings", () => {
   it("stay off under a test runner unless asked for, and off when switched off", () => {
@@ -16,7 +16,6 @@ describe("local embeddings", () => {
 
   it("answer null, never throw, before the model is there", async () => {
     expect(await embedPassages(["anything"])).toBeNull();
-    expect(await embedQuery("anything")).toBeNull();
   });
 
   // Windows loads embeddings through this prefix, and a bare C:\... path made the wasm init fail on every start.
@@ -34,14 +33,10 @@ describe("local embeddings", () => {
 
   // Runs only where the model files were placed (DUSK_MODEL_DIR), so CI never downloads 50 MB.
   const dir = process.env.DUSK_MODEL_DIR;
-  it.skipIf(!dir || !existsSync(join(dir, "model_quantized.onnx")) || process.env.DUSK_MEMORY_EMBED !== "1")("rank a paraphrase above unrelated facts", async () => {
+  it.skipIf(!dir || !existsSync(join(dir, "model_quantized.onnx")) || process.env.DUSK_MEMORY_EMBED !== "1")("score a reworded note above unrelated ones", async () => {
     warmEmbedder();
     expect(await embedderSettled()).toBe(true);
-    const facts = ["Ana is the person's sister; her email is ana.r@example.com", "The person goes to the gym on Fridays", "Atlas deploys to Railway"];
-    const vectors = (await embedPassages(facts))!;
-    const query = (await embedQuery("what's my sibling's email?"))!;
-    const scores = vectors.map((vector) => cosine(query, vector));
-    expect(scores.indexOf(Math.max(...scores))).toBe(0);
-    expect(scores[0]).toBeGreaterThan(0.6);
+    const [note, reworded, gym, deploys] = (await embedPassages(["The person's sister Ana lives in Pune", "Ana, the person's sister, lives in Pune", "The person goes to the gym on Fridays", "Atlas deploys to Railway"]))!;
+    expect(cosine(note!, reworded!)).toBeGreaterThan(Math.max(cosine(note!, gym!), cosine(note!, deploys!)));
   });
 });

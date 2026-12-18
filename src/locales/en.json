@@ -4723,7 +4723,7 @@
   "botPanel.memory.revertFailed": "Couldn't undo that change.",
   "botPanel.memory.undoChange": "Undo: {change}",
   "botPanel.memory.capacity": "Main notes {percent}% full",
-  "botPanel.memory.capacityPartial": "Main notes {percent}% full. The newest load each turn; older ones come back when a chat needs them.",
+  "botPanel.memory.capacityPartial": "Main notes {percent}% full. The newest load each turn; the bot searches for older ones when a chat needs them.",
   "botPanel.memory.capacityOver": "Main notes are past their size limit. Forget a few to make room.",
   "botPanel.skills.remove": "Remove {name}",
   "botPanel.skills.removeConfirm": "Remove the skill “{name}”?",

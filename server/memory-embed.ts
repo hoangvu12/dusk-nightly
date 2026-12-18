@@ -22,7 +22,6 @@ const FILES = [
   { name: "tokenizer.json", url: `${HF}/tokenizer.json`, sha256: "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66" },
 ] as const;
 /** bge v1.5 retrieves best when the question, not the stored passage, carries this instruction. */
-const QUERY_PREFIX = "Represent this sentence for searching relevant passages: ";
 const MIN_FREE_BYTES = 1024 ** 3;
 const RETRY_AFTER_MS = 6 * 60 * 60_000;
 const DEFAULT_IDLE_MS = 60_000;
@@ -209,7 +208,6 @@ function runWorker(dir: string, texts: readonly string[], timeoutMs: number): Pr
   });
 }
 
-/** Starts the one-time download and verification in the background; recall never waits for it. */
 export function warmEmbedder(): void {
   if (!embeddingsWanted() || readyDir || loading || (failedAt && Date.now() - failedAt < RETRY_AFTER_MS)) return;
   const dir = modelDir();
@@ -224,7 +222,7 @@ export function warmEmbedder(): void {
       return readyDir;
     } catch (error) {
       failedAt = Date.now();
-      log(`memory: local embeddings unavailable, recall uses words only: ${(error as Error).message}`);
+      log(`memory: local embeddings unavailable, only word-for-word duplicate notes merge: ${(error as Error).message}`);
       return null;
     } finally {
       loading = null;
@@ -259,22 +257,8 @@ export function embedIn(dir: string, texts: readonly string[], timeoutMs = REQUE
   return next;
 }
 
-export async function embedQuery(text: string): Promise<Float32Array | null> {
-  const vectors = await embedPassages([`${QUERY_PREFIX}${text}`]);
-  return vectors?.[0] ?? null;
-}
-
 export function cosine(a: Float32Array, b: Float32Array): number {
   let dot = 0;
   for (let i = 0; i < a.length && i < b.length; i++) dot += a[i]! * b[i]!;
   return dot;
-}
-
-export function vectorBlob(vector: Float32Array): Uint8Array {
-  return new Uint8Array(vector.buffer.slice(vector.byteOffset, vector.byteOffset + vector.byteLength));
-}
-
-export function blobVector(blob: Uint8Array): Float32Array {
-  const copy = new Uint8Array(blob);
-  return new Float32Array(copy.buffer, 0, Math.floor(copy.byteLength / 4));
 }
