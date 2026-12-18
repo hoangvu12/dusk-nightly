@@ -142,7 +142,7 @@ function rewrite(threadId: string, real: Message[], threads: ReturnType<typeof s
   const script = threads.get(threadId);
   if (!script) return null;
   const firstUser = real.findIndex((message) => message.role === "user");
-  const kept = (firstUser < 0 ? [] : real.slice(firstUser)).map(({ unconfirmed: _unconfirmed, ...message }) => message as Message);
+  const kept = firstUser < 0 ? [] : real.slice(firstUser);
   const head = script.tail ? [...script.messages, script.tail] : script.messages;
   if (kept[0]) kept[0] = { ...kept[0], parentId: head.at(-1)!.id };
   const all = [...head, ...kept];
