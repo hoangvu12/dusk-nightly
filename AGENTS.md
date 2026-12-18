@@ -30,4 +30,10 @@ name, a type, an extracted function, one shared helper. A rule ("never X",
 "must match Y") belongs in a type, a test or a lint rule. Never suppress a lint
 rule that guards correctness; fix the code.
 
+## Rules and what enforces them
+
+| Rule | Enforced by |
+|---|---|
+| A test asserts what a caller gets: no markup or class-name assertions, no reads of source text, no fakes of React or of our own modules, no spies on our own code | `scripts/testing/test-pattern-ratchet.test.ts` |
+
 More specific `AGENTS.md` files override this note within their directories.
