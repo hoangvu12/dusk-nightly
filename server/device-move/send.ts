@@ -5,6 +5,7 @@ import { z } from "zod";
 import { createCloudSend, type CloudSendSession } from "../../electron/cloud-send.mjs";
 import { readSavedStateOrEmpty, writeFileAtomic } from "../atomic.ts";
 import { botMoveRefusal, createBotMoves, type BotMovesDeps } from "../bot-moves.ts";
+import type { AutoChoice } from "../computers/auto-computer.ts";
 import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
@@ -16,6 +17,7 @@ export interface SendDeps extends Omit<BotMovesDeps, "now"> {
   sessions: SelfSessions;
   loopbackUrl: string;
   dataDir: string;
+  autoChoice(botId: string): AutoChoice | undefined;
 }
 
 const PART_BYTES = 512 * 1024;
@@ -114,9 +116,11 @@ export function createDeviceMoveSender(deps: SendDeps): { routes: RouteHandler; 
   async function finish(bot: string): Promise<void> {
     const move = journal[bot]!;
     const team = { id: move.to, name: move.name };
-    const on = (deps.store.bot(bot)?.movedTo?.held ?? []).filter((key) => key.startsWith("routine:"));
+    const record = deps.store.bot(bot);
+    const on = (record?.movedTo?.held ?? []).filter((key) => key.startsWith("routine:"));
+    const computer = { computer: record?.computer, vpsAlias: record?.vpsAlias, auto: deps.autoChoice(bot) };
     try {
-      await deps.link.call(move.to, moveDone, { bot, on }, { timeoutMs: REQUEST_MS });
+      await deps.link.call(move.to, moveDone, { bot, on, computer }, { timeoutMs: REQUEST_MS });
     } catch (error) {
       const arrivalGone = error instanceof DeviceLinkError && error.status === 409;
       if (arrivalGone) return failed(bot, error);

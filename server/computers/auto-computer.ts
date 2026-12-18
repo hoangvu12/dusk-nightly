@@ -27,11 +27,14 @@ export function createAutoComputer(deps: AutoComputerDeps) {
   })()));
   const save = () => writeFileAtomicIfChanged(deps.file, `${JSON.stringify(Object.fromEntries(choices), null, 2)}\n`);
 
-  const choose = (botId: string, computer: WireComputer): boolean => {
-    const changed = choices.get(botId)?.computerId !== computer.id;
-    choices.set(botId, { computerId: computer.id, kind: computer.kind });
+  const keep = (botId: string, choice: AutoChoice): void => {
+    choices.set(botId, choice);
     save();
     deps.hostsChanged();
+  };
+  const choose = (botId: string, computer: WireComputer): boolean => {
+    const changed = choices.get(botId)?.computerId !== computer.id;
+    keep(botId, { computerId: computer.id, kind: computer.kind });
     return changed;
   };
 
@@ -47,6 +50,7 @@ export function createAutoComputer(deps: AutoComputerDeps) {
 
   return {
     choices: (): ReadonlyMap<string, AutoChoice> => choices,
+    keep,
     async settle(botId: string): Promise<void> {
       const computers = deps.computers();
       const boxes = computers.filter((computer) => computer.kind === "ssh");

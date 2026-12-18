@@ -331,5 +331,6 @@ export function startComputers(deps: ComputersDeps) {
     return json(res, removed.status, removed.body);
   };
 
-  return { doc, routes, choice: choice.route, computerName: (computerId: string) => current().computers.find((one) => one.id === computerId)?.name };
+  return { doc, routes, choice: choice.route, computerName: (computerId: string) => current().computers.find((one) => one.id === computerId)?.name,
+    autoChoice: (botId: string) => auto.choices().get(botId), keepAutoChoice: auto.keep };
 }

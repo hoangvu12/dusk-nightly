@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { readSavedStateOrEmpty, writeFileAtomic } from "../atomic.ts";
+import type { AutoChoice } from "../computers/auto-computer.ts";
 import type { DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError } from "../device-link/route.ts";
 import type { RoutineManager } from "../routines.ts";
@@ -18,6 +19,7 @@ export interface ReceiveDeps {
   sessions: SelfSessions;
   loopbackUrl: string;
   dataDir: string;
+  keepAutoChoice(botId: string, choice: AutoChoice): void;
 }
 
 const arrivalSchema = z.object({ from: z.string(), state: z.enum(["arriving", "done"]), at: z.number() });
@@ -119,7 +121,7 @@ export function startReceiving(deps: ReceiveDeps): void {
     return { status: response.status, body: parsed };
   });
 
-  deps.link.handle(moveDone, async ({ bot, on }, caller) => {
+  deps.link.handle(moveDone, async ({ bot, on, computer }, caller) => {
     const arrival = arrivals[bot];
     if (arrival?.state === "done" && arrival.from === caller.id) return { switched: 0 };
     arriving(bot, caller.id);
@@ -131,7 +133,9 @@ export function startReceiving(deps: ReceiveDeps): void {
       const routine = id ? routines?.listRoutines().find((held) => held.id === id && held.botId === bot) : undefined;
       if (routine && !routine.enabled && routines!.update(routine.id, { enabled: true })) switched++;
     }
-    deps.store.patchBot(bot, { movedTo: undefined });
+    const machineLeftBehind = computer?.computer === "local" || computer?.computer === "vm";
+    deps.store.patchBot(bot, { movedTo: undefined, computer: machineLeftBehind ? undefined : computer?.computer, vpsAlias: computer?.vpsAlias });
+    if (computer?.auto) deps.keepAutoChoice(bot, computer.auto);
     arrivals[bot] = { ...arrival!, state: "done", at: Date.now() };
     save();
     closeApi(bot);
