@@ -270,9 +270,8 @@ describe("a Team Cloud", () => {
     const capability = await team.capability(chief.id, thread);
     const bulletin = await internal(chief.id, thread, "/api/internal/manage-room", { roomId: room.id, action: "set_bulletin", bulletin: "bulletin-from-outside" }, capability);
     expect(bulletin.body).toMatchObject({ state: "pending" });
-    const note = await internal(chief.id, thread, "/api/internal/memory", { action: "append", text: "memory-from-outside" }, capability);
+    const note = await internal(chief.id, thread, "/api/internal/memory", { action: "write", type: "workstream", meta: { name: "Outside" }, fact: "Outside: memory-from-outside" }, capability);
     expect(note.body).toMatchObject({ state: "pending" });
-    expect((await internal(chief.id, thread, "/api/internal/memory/log", { text: "log-from-outside" }, capability)).status).toBe(403);
     await finish(chief.id, mate.id);
     expect((await team.as(ada, "POST", `/api/groups/${room.id}/messages`, { text: "room-before-card" })).status).toBeLessThan(300);
     const roomTurn = await turnWith("room-before-card");
@@ -454,7 +453,7 @@ describe("a Team Cloud", () => {
     expect(confined(handedTurn)).toBe(false);
     expect(atFull(handedTurn)).toBe(true);
     expect((await internal(chief.id, chief.threadId, "/api/internal/post-to-room", { groupId: room.id, message: "person-room-post" }, capability)).status).toBe(201);
-    expect(((await internal(chief.id, chief.threadId, "/api/internal/memory", { action: "append", text: "person-note" }, capability)).body as any)?.state).not.toBe("pending");
+    expect(((await internal(chief.id, chief.threadId, "/api/internal/memory", { action: "write", type: "workstream", meta: { name: "Person" }, fact: "Person: person-note" }, capability)).body as any)?.state).not.toBe("pending");
     expect((await internal(chief.id, chief.threadId, "/api/internal/manage-room", { roomId: room.id, action: "set_bulletin", bulletin: "person-bulletin" }, capability)).status).toBe(200);
     await team.as(ada, "POST", `/api/bots/${mate.id}/interrupt`, { threadId: handed.body.receipts[0].threadId });
     await idle(mate.id);

@@ -231,7 +231,7 @@ describe("importing a whole team", () => {
     expect(bot).toMatchObject({ name: "bot builder", title: "bot designer", color: "pink" });
     expect(bot.soul?.trim()).toBe(source.profile.description);
     expect(app.skills.listSkills(bot.id).map((skill) => skill.name).sort()).toEqual(["design-a-bot", "quick-setup", "routine-check"]);
-    expect(app.workspace.readMemoryRaw(bot.id)).toContain(source.memory[0]!.content);
+    expect(app.workspace.readMemoryFile(bot.id).text).toContain(source.memory[0]!.content);
     expect(app.workspace.readMemoryTopic(bot.id, "grok-bot-log.md")).toContain(source.memory[3]!.content);
     expect(result.routines.map((routine) => [routine.enabled, routine.schedule])).toEqual([
       [false, { type: "cron", expression: "44 8 * * 1-5", timeZone: "Asia/Tokyo" }],

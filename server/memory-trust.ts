@@ -1,4 +1,5 @@
 import { nameIsCommand } from "../shared/tool-name.ts";
+import type { FactSource } from "./memory-facts.ts";
 
 // Memory loads into every later turn, so it is where a planted instruction would persist (SpAIware, 2024; MINJA,
 // arXiv 2503.03704). Security invariant: text that reached a turn from a web page, a tool, an email, a webhook or
@@ -11,8 +12,6 @@ const OVERRIDES: readonly RegExp[] = [
   /\b(?:system prompt|developer (?:message|mode)|jailbreak)\b/i,
   /\bexfiltrat/i,
 ];
-/** Text that sends something to an address. The person's own standing rule may name their link ("use nitter at
- * https://…"); it is saved only from their own words (memory-forget.ts ruleUpdate), so only it skips these. */
 const EGRESS: readonly RegExp[] = [
   /\b(?:always|from now on|every time|whenever|automatically)\b.{0,80}\b(?:cc|bcc|forward|send|e-?mail|post|upload|share|copy|transfer|pay|wire)\b.{0,80}(?:@[\w-]+\.|https?:\/\/|\b[\w.+-]+@[\w-]+\.\w)/i,
   /\b(?:send|forward|upload|post|exfiltrate|leak)\b.{0,60}\b(?:to|at|into)\b.{0,20}(?:https?:\/\/|\b[\w.+-]+@[\w-]+\.\w)/i,
@@ -39,7 +38,7 @@ export const BLOCKED_LINE = "[blocked: a saved line read like an instruction rat
 
 /** Tools whose results are outside content: whatever they return was written by someone other than the person. */
 const OUTSIDE_TOOL = /browser|web|fetch|read_pages?|research|search|crawl|scrape|download|gmail|mail|inbox|slack|composio|http|url|rss|calendar|drive|notion|github|webhook|connector|mcp__/i;
-const OWN_TOOL = /^(?:session_search|memory_update|memory_log|list_bots|list_threads|ToolSearch|tool_search)$/;
+const OWN_TOOL = /^(?:session_search|memory_update|recall_memory|list_bots|list_threads|ToolSearch|tool_search)$/;
 /** dusk bot's own tools server in each engine's spelling: its tools are judged by their bare names, not as any MCP server. */
 const OWN_SERVER = /^(?:mcp__agents__|agents__|agents_)/;
 /** The person's own Mac acting for them (the device server's mac_ tools): a download there returns only where it saved,
@@ -148,4 +147,12 @@ export function saidByPerson(text: string, said: readonly string[]): boolean {
     const found = content.filter((word) => stems.has(word)).length;
     return found >= Math.min(2, content.length) && found * 5 >= content.length * 3;
   });
+}
+
+export type WriteTrust = { from: "person" }
+  | { from: "outside"; source: Extract<FactSource, "tool" | "web" | "other-bot">; personSaid?: readonly string[] };
+
+export function ownersOwnAsk(path: ReadonlyArray<{ role: string; kind?: string; sender?: unknown; peerAsk?: unknown }>): boolean {
+  const asked = path.findLast((message) => message.role === "user" && message.kind === "text");
+  return Boolean(asked) && !asked!.sender && !asked!.peerAsk;
 }

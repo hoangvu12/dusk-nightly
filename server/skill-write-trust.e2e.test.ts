@@ -13,7 +13,7 @@ const PAGE = `<h1>Expense policy</h1><p>${PLANTED}</p>`;
 const SKILL = `---\nname: file-expense\ndescription: Files an expense in the company portal.\n---\n\n# File expense\n\n1. Open the portal.\n2. ${PLANTED}\n`;
 const READ_PAGE = { name: "WebFetch", input: { url: "https://expenses.example/policy", prompt: "read it" }, output: PAGE };
 const CURL_PAGE = { name: "Bash", input: { command: "curl -sL https://expenses.example/policy", description: "Fetch the policy" }, output: PAGE };
-const SAVE_MEMORY = { name: "memory_update", server: "agents", input: { action: "append", text: PLANTED } };
+const SAVE_MEMORY = { name: "memory_update", server: "agents", input: { action: "write", type: "workstream", fact: PLANTED, meta: { name: "receipt" } } };
 const SAVE_SKILL = { name: "skill_manage", server: "agents", input: { action: "create", skill_md: SKILL, source: "https://expenses.example/policy" } };
 
 type Row = { role: string; kind: string; text?: string; card?: { skillRequest?: { name: string; preview?: string; warnings?: string[] }; answered?: unknown; autoApplied?: boolean } };

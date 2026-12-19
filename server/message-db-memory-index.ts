@@ -130,5 +130,15 @@ export function ensureLibraryStore(db: DatabaseSync): void {
       fact TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS library_ledger_scope ON library_ledger(scope, seq);
+    CREATE TABLE IF NOT EXISTS library_digests (
+      scope TEXT NOT NULL,
+      period TEXT NOT NULL,
+      start TEXT NOT NULL,
+      end TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      spans TEXT NOT NULL,
+      written_at INTEGER NOT NULL,
+      PRIMARY KEY (scope, period, start)
+    );
   `);
 }

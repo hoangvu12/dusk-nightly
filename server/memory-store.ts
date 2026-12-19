@@ -134,7 +134,6 @@ export interface MemoryOverview {
   logs: MemoryFileInfo[];
 }
 
-/** The same selection loadMemory() makes: what loads each turn, against the file's own size cap. */
 export function memoryCapacity(raw: string, today = memoryDate()): MemoryCapacity {
   const lines = raw === "" ? 0 : raw.split("\n").length;
   const loaded = raw.trim() && !isMemorySeed(raw) ? coreForPrompt(raw, today).text : raw;

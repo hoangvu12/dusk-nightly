@@ -32,7 +32,6 @@ const PHONE = /(?:\+|\b)\d[\d\s().-]{6,}\d\b/;
 const STREET = /\b\d{1,5}[a-z]?\s+(?:[\p{L}'.-]+\s+){1,4}(?:street|st|avenue|ave|road|rd|lane|ln|boulevard|blvd|drive|dr|way|court|ct|place|pl|terrace|crescent|close|square|highway|hwy|rua|calle|avenida|strasse|straße)\b\.?/iu;
 const POSTCODE = /\b(?:\d{5}(?:-\d{4})?|[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}|\d{5}-\d{3})\b/;
 
-/** The kind of contact detail a line carries, if any: what memory points to the Vault for instead of keeping. */
 export function contactDetail(text: string): ContactField | null {
   if (EMAIL.test(text)) return "email";
   const phone = PHONE.exec(text)?.[0];
@@ -103,7 +102,6 @@ export function createVaultContacts(options: { dataDir: string; now?: () => numb
       return read().filter((contact) => contact.owner === owner).map(shown).sort((a, b) => a.name.localeCompare(b.name));
     },
 
-    /** With `id`, changes that contact; without, adds details to the one contact by that name or makes it. */
     save(owner: string, input: ContactInput & { id?: string }, mode: "replace" | "merge" = "replace"): ContactSave {
       const name = typeof input.name === "string" ? input.name.replace(/\s+/g, " ").trim() : "";
       const relation = typeof input.relation === "string" ? input.relation.replace(/\s+/g, " ").trim() : "";
@@ -133,7 +131,6 @@ export function createVaultContacts(options: { dataDir: string; now?: () => numb
       return true;
     },
 
-    /** One field of one contact, found by its name or by how it relates to the owner. */
     lookup(owner: string, name: string, field: ContactField): ContactLookup {
       const found = matches(owner, name);
       if (!found.length) return { ok: false, error: `No contact named ${name} is in the Vault. Ask the person, and offer to save it in Vault → Contacts.` };

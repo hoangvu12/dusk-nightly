@@ -25,6 +25,8 @@ import { listLearnedFacts, removeLearned } from "../profile-learned.ts";
 import { listGeneralHistory, restoreGeneralHistory } from "../general-memory.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { importDistillBody, keepImported } from "../import-distill.ts";
+import { importMemoryText } from "../memory-library-import.ts";
+import { memoryDate } from "../workspace.ts";
 import { isArchiveTopic } from "../../shared/memory-topics.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -37,7 +39,7 @@ function memoryNotes(id: string, overview: MemoryOverview): MemoryDoc[] {
 export interface BotMemoryRouteDeps {
   bot(id: string): { id: string; memoryUpkeep?: boolean } | null | undefined;
   taskByThread(botId: string, threadId: string): { title?: string } | undefined;
-  upkeep: Pick<MemoryUpkeep, "status" | "tidy"> & Partial<Pick<MemoryUpkeep, "consolidateGeneral" | "generalStatus">>;
+  upkeep: Pick<MemoryUpkeep, "status">;
   /** Whether there is one general memory (About me) for the whole server: false on a Team Cloud, where each person has
    * their own and its history is not kept here. */
   generalTier?: boolean;
@@ -89,6 +91,7 @@ export function createBotMemoryRoutes(deps: BotMemoryRouteDeps): RouteHandler {
             via: "ui",
             expectedHash: parsed.data.expectedHash,
           }));
+          importMemoryText(id, parsed.data.path, parsed.data.text, memoryDate());
           return json(res, 200, { ok: true, ...doc, entry: entry ? journalEntryForClient(id, entry) : null, overview: memoryOverview(id) });
         } catch (error) {
           return replyMemoryError(res, error);
@@ -170,14 +173,8 @@ export function createBotMemoryRoutes(deps: BotMemoryRouteDeps): RouteHandler {
       return json(res, 200, { learned: listLearnedFacts() });
     }
     if (path.startsWith("/api/profile/general")) {
-      if (!deps.generalTier || !deps.upkeep.consolidateGeneral || !deps.upkeep.generalStatus) return json(res, 404, { error: "There is no shared general memory here." });
-      if (method === "GET" && path === "/api/profile/general") {
-        return json(res, 200, { history: listGeneralHistory().reverse(), ...deps.upkeep.generalStatus() });
-      }
-      if (method === "POST" && path === "/api/profile/general/consolidate") {
-        const report = await deps.upkeep.consolidateGeneral();
-        return json(res, 200, { ok: true, report, aboutMe: deps.aboutMe(auth), history: listGeneralHistory().reverse() });
-      }
+      if (!deps.generalTier) return json(res, 404, { error: "There is no shared general memory here." });
+      if (method === "GET" && path === "/api/profile/general") return json(res, 200, { history: listGeneralHistory().reverse() });
       m = path.match(/^\/api\/profile\/general\/history\/([\w-]+)\/restore$/);
       if (m && method === "POST") {
         const restored = restoreGeneralHistory(m[1], deps.aboutMe(auth));
@@ -205,15 +202,6 @@ export function createBotMemoryRoutes(deps: BotMemoryRouteDeps): RouteHandler {
       const parsed = importDistillBody.safeParse(await readBody(req, 64 * 1024));
       if (!parsed.success) return json(res, 400, { error: "body must be { from, chunks }" });
       return json(res, 200, { added: keepImported(bot.id, parsed.data.from, parsed.data.chunks) });
-    }
-    m = path.match(/^\/api\/bots\/([\w-]+)\/memory\/tidy$/);
-    if (m && method === "POST") {
-      const bot = deps.bot(m[1]);
-      if (!bot) return json(res, 404, { error: "no such bot" });
-      if (!upkeepEnabled(bot)) return json(res, 409, { error: "Switch on Memory upkeep for this bot first." });
-      const report = await deps.upkeep.tidy(bot.id);
-      await flushMemoryJournal(bot.id);
-      return json(res, 200, { report, overview: memoryOverview(bot.id) });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/memory\/open$/);
     if (m && method === "POST") {

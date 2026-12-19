@@ -10,7 +10,7 @@ import { parseTeamBackup } from "../shared/team-backup.ts";
 import { approvalModeFor } from "../shared/approval-mode.ts";
 import { WIDGET_SAMPLES } from "../shared/widget-samples.ts";
 import { soulFile, soulHash } from "./bot-folder.ts";
-import { appendMemoryLog, readMemoryFile, readMemoryLog, readMemoryTopic, searchMemoryFiles, updateMemory, workspaceDir, writeMemoryTopic } from "./workspace.ts";
+import { readMemoryFile, readMemoryLog, readMemoryTopic, workspaceDir, writeMemoryFile, writeMemoryLog, writeMemoryTopic } from "./workspace.ts";
 
 const selection = () => ({ instanceId: "fixture", model: "fixture-model" });
 
@@ -122,10 +122,9 @@ describe("additive portable team backups", () => {
 
   it("carries each bot's memory, topic notes and daily logs, scrubbed on the way out and private on the way in", () => {
     const { store, routines, chief, scout } = fixture();
-    const now = new Date(2026, 8, 10, 12);
-    updateMemory(chief.id, { action: "append", text: "The user's name is Ada" }, { source: 'chat "Setup"', now });
+    writeMemoryFile(chief.id, '- 2026-09-10 · from chat "Setup" · The user\'s name is Ada\n');
     writeMemoryTopic(chief.id, "deploys.md", "railway up from main\n");
-    appendMemoryLog(chief.id, "shipped 0.1.70", { source: 'chat "Deploy"', now });
+    writeMemoryLog(chief.id, "2026-09-10.md", '- 12:00 · from chat "Deploy" · shipped 0.1.70\n');
     const key = `sk-ant-api03-${"k".repeat(40)}`;
     writeFileSync(join(workspaceDir(chief.id), "memory", "keys.md"), `anthropic: ${key}\n`);
 
@@ -154,7 +153,6 @@ describe("additive portable team backups", () => {
         expect(statSync(join(dir, file)).mode & 0o777, file).toBe(0o600);
       }
     }
-    expect(searchMemoryFiles(imported.id, "railway").map((hit) => hit.file)).toEqual(["memory/deploys.md"]);
     expect(readMemoryFile(chief.id).text).toBe(exported.file);
     const noMemory = result.bots.find((bot) => bot.name === "Scout 2")!;
     expect(readMemoryFile(noMemory.id).text).toBe("");

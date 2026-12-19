@@ -6,7 +6,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { TIDY_MARKER } from "./memory-tidy.ts";
 import { SKILL_REVIEW_MARKER } from "./skill-review.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { workerPort } from "./testing/worker-port.ts";
@@ -46,7 +45,6 @@ async function boot(extraConfig: Record<string, unknown>) {
   mkdirSync(join(home, ".duskbot"), { recursive: true });
   const routes = join(home, "one-shot-routes.json");
   writeFileSync(routes, JSON.stringify({
-    [TIDY_MARKER]: '{"pairs": []}',
     [SUMMARY_MARKER]: SUMMARY,
     [SKILL_REVIEW_MARKER]: JSON.stringify({ changes: [{ action: "create", skill_md: SKILL_MD, gist: "Five-bullet weekly report." }] }),
   }));
@@ -135,12 +133,6 @@ posixOnly("the helper model, through the real server", () => {
     instanceId: "claude", driverKind: "claudeAgent", model: "claude-haiku-5-5", threadId: expect.stringMatching(new RegExp(`^${job}-`)),
     trigger: expect.objectContaining({ kind: "helper", job }),
   });
-  const tidyWithModel = async (botId: string) => {
-    const notes = ["Ships on Fridays", "Reviews on Mondays", "Uses pnpm", "Works from Pune", "Drinks tea"].map((text, i) => `- 2026-01-0${i + 1} · ${text}\n`).join("");
-    expect((await server.api("PUT", `/api/bots/${botId}/memory/file`, { path: "MEMORY.md", text: notes })).status).toBe(200);
-    expect((await server.api("POST", `/api/bots/${botId}/memory/tidy`)).status).toBe(200);
-  };
-
   const compacted = async (bot: { id: string; threadId: string }) => {
     expect((await server.api("POST", `/api/bots/${bot.id}/compact`, { threadId: bot.threadId })).status).toBe(202);
     await server.waitFor(async () => {
@@ -226,25 +218,11 @@ posixOnly("the helper model, through the real server", () => {
     const bot = await newBot("codex");
     expect((await api("GET", `/api/bots/${bot.id}/memory/upkeep`)).body).toMatchObject({ enabled: true, modelSteps: true });
     await turn(bot, "Just so you know, I'm vegetarian.");
-    await tidyWithModel(bot.id);
-    await waitFor(() => ledger(bot.id).some((row) => row.threadId.startsWith("memory-")), "Codex's own tidy call to be booked");
-    expect(ledger(bot.id).filter((row) => row.threadId.startsWith("memory-")).every((row) => row.driverKind === "codex" && row.trigger.kind === "upkeep" && row.trigger.job === "memory")).toBe(true);
-
     expect(await compacted(bot)).toContain(`Checkpoint written by a helper model (may be incomplete):\n${SUMMARY}`);
     await waitFor(() => ledger(bot.id).some((row) => row.trigger.job === "compaction"), "the summary call to be booked");
     expect(ledger(bot.id)).toContainEqual(helperRow("compaction"));
     expect(ledger(bot.id).filter((row) => row.trigger.kind === "helper").map((row) => row.trigger.job)).toEqual(["compaction"]);
   }, 240_000);
-
-  it("leaves a Claude bot writing with its own engine and its own quick model", async () => {
-    const { waitFor, newBot, ledger } = server;
-    const bot = await newBot("claude");
-    await tidyWithModel(bot.id);
-    await waitFor(() => ledger(bot.id).some((row) => row.threadId.startsWith("memory-")), "the tidy call to be booked");
-    const background = ledger(bot.id).filter((row) => row.threadId.startsWith("memory-"));
-    expect(background.every((row) => row.trigger.kind === "upkeep" && row.trigger.job === "memory" && row.model === "claude-haiku-5-5")).toBe(true);
-    expect(ledger(bot.id).some((row) => row.trigger.kind === "helper")).toBe(false);
-  }, 180_000);
 });
 
 posixOnly("without a helper model, through the real server", () => {

@@ -11,7 +11,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { parseGeneral, type HistoryEntry } from "./general-memory.ts";
 import { factIdentity, isExpired, parseMemoryEntries } from "./memory-entries.ts";
 import { factDates } from "./memory-time.ts";
-import { parseTopicHeader } from "./memory-topics.ts";
+import { parseTopicHeader } from "../shared/memory-topics.ts";
 import { memoryStoreDb } from "./message-db.ts";
 import { isArchiveTopic, isMemorySeed, listMemoryTopics, memoryDate, readMemoryText, workspaceDir } from "./workspace.ts";
 
@@ -377,11 +377,6 @@ export function factsOf(owners: readonly string[], statuses: readonly FactStatus
     .prepare(`SELECT ${COLUMNS} FROM memory_facts WHERE owner IN (${owners.map(() => "?").join(", ")}) AND status IN (${statuses.map(() => "?").join(", ")})`)
     .all(...owners, ...statuses) as RawRow[];
   return rows.map(rowOf);
-}
-
-export function factById(id: string): FactRow | null {
-  const raw = db().prepare(`SELECT ${COLUMNS} FROM memory_facts WHERE id = ?`).get(id) as RawRow | undefined;
-  return raw ? rowOf(raw) : null;
 }
 
 export function setFactStatus(ids: readonly string[], status: FactStatus, extra: { replacedBy?: string; now?: number } = {}): void {

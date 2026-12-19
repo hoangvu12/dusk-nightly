@@ -21,7 +21,6 @@ import { closeMessageDb,
   readMessageText,
   recentMessages,
   recentNotificationLog,
-  recallMemory,
   removeMemoryFile,
   readThread,
   readThreadTail,
@@ -281,24 +280,16 @@ describe("message-db", () => {
     expect(readMessageText("dm", "m-bot")!.peer).toBeUndefined();
   });
 
-  it("memory recall ranks one bot's files, names the file, and never shows another bot's", () => {
+  it("keeps one bot's memory file index apart from another's, updated and removed by path", () => {
     indexMemoryFile("bot-a", "MEMORY.md", "- 2026-09-01 · from chat \"Audit\" · the site audit covers broken links monthly\n", { mtimeMs: 1000.7, bytes: 70 });
     indexMemoryFile("bot-a", "memory/log/2026-09-01.md", "- 10:00 · audit run, three broken links found\n", { mtimeMs: 2000, bytes: 44 });
     indexMemoryFile("bot-a", "memory/deploys.md", "railway up from main\n", { mtimeMs: 3000, bytes: 21 });
     indexMemoryFile("bot-b", "MEMORY.md", "- broken links are bot-b's secret audit\n", { mtimeMs: 4000, bytes: 40 });
-    const hits = recallMemory("broken links audit", "bot-a");
-    expect(hits.map((hit) => hit.file).sort()).toEqual(["MEMORY.md", "memory/log/2026-09-01.md"]);
-    expect(hits.find((hit) => hit.file === "MEMORY.md")?.snippet).toContain("[audit] covers [broken] [links]");
-    expect(hits.find((hit) => hit.file === "MEMORY.md")?.at).toBe(1000);
-    expect(recallMemory("broken links audit", "bot-b").map((hit) => hit.file)).toEqual(["MEMORY.md"]);
-    expect(recallMemory("secret", "bot-a")).toEqual([]);
-    expect(recallMemory("", "bot-a")).toEqual([]);
+    expect(indexedMemoryFiles("bot-a")).toEqual(expect.arrayContaining([{ path: "MEMORY.md", mtimeMs: 1000, bytes: 70 }]));
+    expect(indexedMemoryFiles("bot-b")).toEqual([{ path: "MEMORY.md", mtimeMs: 4000, bytes: 40 }]);
     indexMemoryFile("bot-a", "memory/deploys.md", "fly deploy from main\n", { mtimeMs: 5000, bytes: 21 });
-    expect(recallMemory("railway", "bot-a")).toEqual([]);
-    expect(recallMemory("fly deploy", "bot-a").map((hit) => hit.file)).toEqual(["memory/deploys.md"]);
     expect(indexedMemoryFiles("bot-a")).toEqual(expect.arrayContaining([{ path: "memory/deploys.md", mtimeMs: 5000, bytes: 21 }]));
     removeMemoryFile("bot-a", "memory/deploys.md");
-    expect(recallMemory("fly deploy", "bot-a")).toEqual([]);
     expect(indexedMemoryFiles("bot-a").map((file) => file.path).sort()).toEqual(["MEMORY.md", "memory/log/2026-09-01.md"]);
   });
 

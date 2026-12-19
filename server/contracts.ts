@@ -114,8 +114,6 @@ export interface SendTurnInput {
   text: string;
   /** A run of a routine, trigger or webhook rather than the person's own message: its replies never set up more later work. */
   automationRun?: boolean;
-  /** The recall block the harness put in front of `text`; it informs this turn only, so a replay can leave it out. */
-  recalled?: string;
   /** Reasserted every turn so a resumed native session cannot keep a stale, more permissive mode. */
   approvalMode?: ApprovalMode;
   /** The conversation's level right now, which the person may change while the turn runs. A driver that gates its own

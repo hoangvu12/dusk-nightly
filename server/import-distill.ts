@@ -5,8 +5,9 @@ import { z } from "zod";
 import { DISTILL_CHUNK_CHARS } from "../shared/memory-distill.ts";
 import { factIdentity } from "./memory-entries.ts";
 import { annotateFact } from "./memory-facts.ts";
+import { importMemoryText } from "./memory-library-import.ts";
 import { journalMemoryWrite } from "./memory-journal.ts";
-import { ensureWorkspace, memoryEntry, readMemoryTopic } from "./workspace.ts";
+import { ensureWorkspace, memoryDate, memoryEntry, readMemoryTopic } from "./workspace.ts";
 
 const MAX_IMPORT_CHUNKS = 10;
 
@@ -35,7 +36,9 @@ export function keepImported(botId: string, from: string, chunks: readonly strin
   const head = existing?.trim() ? existing.replace(/\s+$/, "")
     : `---\ntitle: From ${from}\ndescription: Notes imported from ${from}, as it kept them. Unverified: found when a search needs them, never loaded every session.\n---\n`;
   const source = `${from} import, unverified`;
-  journalMemoryWrite(botId, path, `${head}\n${fresh.map((note) => memoryEntry(note, { source })).join("\n")}\n`, { actor: "import", via: "import-distill" });
+  const text = `${head}\n${fresh.map((note) => memoryEntry(note, { source })).join("\n")}\n`;
+  journalMemoryWrite(botId, path, text, { actor: "import", via: "import-distill" });
+  importMemoryText(botId, path, text, memoryDate());
   for (const note of fresh) annotateFact(botId, path, note, { source: "import" });
   return fresh.length;
 }

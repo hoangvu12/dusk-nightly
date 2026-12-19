@@ -8,16 +8,17 @@ import { parseGeneral } from "./general-memory.ts";
 import { factIdentity, isExpired, parseMemoryEntries, RULE_PREFIX, standingRule } from "./memory-entries.ts";
 import { factsOf, syncWorkspaceFacts } from "./memory-facts.ts";
 import {
-  botScope, clearLedger, deleteScope, inLibraryTransaction, insertFact, ledgerSince, libraryGeneration, setGeneration,
+  botScope, clearLedger, deleteScope, inLibraryTransaction, insertFact, ledgerSince, libraryGeneration, scopeReport, setGeneration,
   type FactState, type LibraryType, type Scope, type StoredFact,
 } from "./memory-library.ts";
 import { looksLikeInstruction } from "./memory-trust.ts";
 import { memoryStoreDb } from "./message-db.ts";
 import { contactDetail } from "./host/vault-contacts.ts";
 import { isArchiveTopic, parseTopicHeader, topicBody } from "../shared/memory-topics.ts";
-import { isMemorySeed, syncMemoryIndex, workspaceDir } from "./workspace.ts";
+import { isMemorySeed, syncMemoryIndex, workspaceDir, WORKSPACES_DIR } from "./workspace.ts";
 
 const UNVERIFIED_FILE = "memory/unverified.md";
+const IMPORTED_TOPIC = /^imported-[^/]+\.md$/;
 const LOG_DAY = /^memory\/log\/(\d{4}-\d{2}-\d{2})\.md$/;
 const LOG_MONTH = /^memory\/log\/\d{4}-\d{2}\.md$/;
 const LOG_LINE = /^\s*-\s*(\d{2}):(\d{2}) · (?:from [^·\n]* · )?(.*)$/;
@@ -55,7 +56,6 @@ export interface ImportPlan {
   skipped: number;
 }
 
-/** Every regular file of a layer's legacy memory, by its path in the workspace. */
 function legacyFiles(layer: string): Record<string, string> {
   const root = workspaceDir(layer);
   const out: Record<string, string> = {};
@@ -93,9 +93,12 @@ function verifiedRuleRows(layer: string): Map<string, string> {
   return new Map(rows.map((row) => [row.ident, row.message_id]));
 }
 
-/** Reads a layer's legacy memory into library facts without changing anything. */
 export function planLibraryImport(layer: string, today: string, importedAt = Date.now()): ImportPlan {
   const files = legacyFiles(layer);
+  return { layer, files, hash: hashOf(files), ...itemsOf(layer, files, today, importedAt) };
+}
+
+function itemsOf(layer: string, files: Record<string, string>, today: string, importedAt: number): { scope: Scope; items: ImportItem[]; skipped: number } {
   const scope = botScope(layer);
   const rules = verifiedRuleRows(layer);
   const forgotten = new Set(factsOf([layer], ["suppressed"]).map((fact) => fact.ident));
@@ -169,15 +172,15 @@ export function planLibraryImport(layer: string, today: string, importedAt = Dat
     } else if (path.startsWith("memory/") && !path.slice("memory/".length).includes("/")) {
       const topic = path.slice("memory/".length);
       if (isArchiveTopic(topic)) entriesOf(path, raw, "journal", null, (struck, expired) => (struck || expired ? "history" : "live"));
+      else if (IMPORTED_TOPIC.test(topic)) entriesOf(path, raw, "profile", parseTopicHeader(raw).title ?? topic.replace(/\.md$/, ""), () => "quarantine");
       else entriesOf(path, raw, "profile", parseTopicHeader(raw).title ?? topic.replace(/\.md$/, ""), (struck, expired) => (struck || expired ? "history" : "live"));
     } else {
       skipped += raw.split("\n").filter((line) => line.trim()).length;
     }
   }
-  return { scope, layer, files, hash: hashOf(files), items, skipped };
+  return { scope, items, skipped };
 }
 
-/** The learned lines of a person's About me, which become their shared profile with the assistant that wrote each. */
 export function planProfileImport(owner: string, aboutMe: string, writerByName: (name: string) => string | undefined): { scope: Scope; items: ImportItem[]; kept: string } {
   const scope: Scope = `user:${owner}`;
   const items: ImportItem[] = [];
@@ -212,7 +215,6 @@ export interface Sealer {
   open(data: Buffer): string;
 }
 
-/** A key of its own beside the backups, like saved logins'. */
 export function backupSealer(dataDir: string): Sealer {
   const keyFile = join(dataDir, "memory-backups", "key");
   const key = (): string => {
@@ -257,8 +259,6 @@ function latestBackup(dataDir: string, sealer: Sealer, scope: Scope): Backup | n
 
 export type ApplyResult = { ok: true; report: ImportReport } | { ok: false; error: string };
 
-/** Backs a layer's legacy memory up, imports it, checks every input is accounted for, then makes the library the
- * layer's memory and takes the legacy files out of the bot's folder. */
 export function applyLibraryImport(plan: ImportPlan, deps: { dataDir: string; sealer: Sealer; now?: number }): ApplyResult {
   const now = deps.now ?? Date.now();
   if (libraryGeneration(plan.scope) === "library") return { ok: false, error: "This memory was imported already." };
@@ -280,7 +280,6 @@ export function applyLibraryImport(plan: ImportPlan, deps: { dataDir: string; se
   return { ok: true, report };
 }
 
-/** The shared profile's import: learned About me lines move into the library, the person's own lines stay. */
 export function applyProfileImport(plan: ReturnType<typeof planProfileImport>, aboutMe: { read(): string; write(text: string): void }, deps: { dataDir: string; sealer: Sealer; now?: number }): ApplyResult {
   const now = deps.now ?? Date.now();
   if (libraryGeneration(plan.scope) === "library") return { ok: false, error: "This profile was imported already." };
@@ -304,7 +303,6 @@ function legacyTopicFor(fact: StoredFact): string {
   return `memory/${fact.type === "workstream" ? "project-" : ""}${slug}.md`;
 }
 
-/** Writes the layer's memory back in the old format: the backup, then every change made since the import, deletes last. */
 export function restoreLegacy(scope: Scope, deps: { dataDir: string; sealer: Sealer; aboutMe?: { read(): string; write(text: string): void } }): { ok: true; replayed: number } | { ok: false; error: string } {
   if (libraryGeneration(scope) !== "library") return { ok: false, error: "This memory is not in the library." };
   const backup = latestBackup(deps.dataDir, deps.sealer, scope);
@@ -346,4 +344,39 @@ export function restoreLegacy(scope: Scope, deps: { dataDir: string; sealer: Sea
   deleteScope(scope);
   setGeneration(scope, "legacy", { rolledBack: true, at: Date.now() });
   return { ok: true, replayed: changes.length };
+}
+
+const rolledBack = (scope: Scope) => (scopeReport(scope) as { rolledBack?: boolean } | null)?.rolledBack === true;
+
+export function importLegacyMemory(deps: { dataDir: string; layers: readonly string[]; today: string; profile: { owner: string; aboutMe: { read(): string; write(text: string): void }; writerByName(name: string): string | undefined } | null }):
+  { layers: number; facts: number; failed: string[] } {
+  const sealer = backupSealer(deps.dataDir);
+  const out = { layers: 0, facts: 0, failed: [] as string[] };
+  let onDisk: string[] = [];
+  try {
+    onDisk = readdirSync(WORKSPACES_DIR).filter((name) => /^[\w:.-]{1,200}$/.test(name));
+  } catch {
+  }
+  for (const layer of new Set([...deps.layers, ...onDisk])) {
+    const scope = botScope(layer);
+    if (libraryGeneration(scope) === "library" || rolledBack(scope)) continue;
+    const applied = applyLibraryImport(planLibraryImport(layer, deps.today), { dataDir: deps.dataDir, sealer });
+    if (!applied.ok) {
+      out.failed.push(`${layer}: ${applied.error}`);
+      continue;
+    }
+    out.layers++;
+    out.facts += applied.report.inputs;
+  }
+  const profile = deps.profile;
+  if (profile && libraryGeneration(`user:${profile.owner}`) !== "library" && !rolledBack(`user:${profile.owner}`)) {
+    const applied = applyProfileImport(planProfileImport(profile.owner, profile.aboutMe.read(), profile.writerByName), profile.aboutMe, { dataDir: deps.dataDir, sealer });
+    if (applied.ok) out.facts += applied.report.inputs;
+    else out.failed.push(`profile: ${applied.error}`);
+  }
+  return out;
+}
+
+export function importMemoryText(layer: string, path: string, text: string, today: string): void {
+  insertItems(botScope(layer), itemsOf(layer, { [path]: text }, today, Date.now()).items);
 }

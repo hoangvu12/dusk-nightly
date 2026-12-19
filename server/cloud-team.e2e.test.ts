@@ -1,13 +1,9 @@
-// A real Team Cloud (DUSK_CLOUD_ROLE=team) beside the cloud fixture's two servers: three people paired with the Admin's
-// signed member claims, the audience rule on chats, memory, recall and files, the team's connected apps, and a My Cloud
-// that refuses a team claim. The engine is the synthetic Claude CLI, so this proves the plumbing, not a model's judgement.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { TEAM_SESSION_MAX_MS } from "./cloud-team.ts";
-import { personKey } from "./person-key.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
@@ -16,14 +12,11 @@ const OWNER = { email: "olive@acme.test", role: "owner" as const };
 const ADMIN = { email: "ben@acme.test", role: "admin" as const };
 const MEMBER_A = { email: "ada@acme.test", role: "member" as const };
 const MEMBER_C = { email: "cleo@acme.test", role: "member" as const };
-const ENGINE = `import { readFileSync as readToolCalls } from "node:fs";
-process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/dump.json";
-try { process.env.FAKE_CLAUDE_TOOL_CALLS = readToolCalls(process.env.FAKE_CLAUDE_FIXTURE_DIR + "/tool-calls.json", "utf8"); } catch {}`;
+const ENGINE = `process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/dump.json";`;
 
 let fx: CloudSendFixture, team: CloudTeamFixture, broker: BrokerFake;
 let owner = "", admin = "", ada = "", cleo = "";
 let bot: { id: string; mainThreadId: string };
-const adaKey = personKey({ id: "", email: MEMBER_A.email }), benKey = personKey({ id: "", email: ADMIN.email });
 
 beforeAll(async () => {
   broker = await startBrokerFake();
@@ -44,12 +37,6 @@ afterAll(async () => {
 });
 
 const dump = () => JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")) as { systemPrompt: string; prompt: unknown; mcpConfig: { mcpServers: Record<string, unknown> } };
-const scriptToolCalls = (calls: unknown[] | null) => {
-  const file = join(team.home, "tool-calls.json");
-  if (calls) writeFileSync(file, JSON.stringify(calls)); else rmSync(file, { force: true });
-};
-const ws = (id: string, ...rest: string[]) => join(team.home, ".duskbot", "workspaces", id, ...rest);
-const layerOf = (audience: string) => `${bot.id}--${audience}`;
 const messages = async (token: string, threadId: string) => team.as(token, "GET", `/api/threads/${threadId}/messages?limit=200`);
 const idle = async (token: string) => ((await team.as(token, "GET", "/api/bots")).body.bots as Array<{ id: string; activity?: string; busy?: boolean }>)
   .every((entry) => entry.activity !== "working" && !entry.busy);
@@ -110,22 +97,9 @@ it("keeps every member's session across a restart, never sleeps, and exports for
 
 let adaThread = "", roomId = "", roomThread = "";
 
-it("a member's private chat with a team bot reads her notes and the team's, never another member's; she alone sees it", async () => {
-  // The team's layer is the bot's own folder; Ben's private layer is a sibling folder of his own.
-  mkdirSync(ws(bot.id, "memory"), { recursive: true });
-  writeFileSync(ws(bot.id, "MEMORY.md"), "# Memory\n\n- The office plant is called Fernando (team)\n");
-  mkdirSync(ws(layerOf(`member-${benKey}`), "memory"), { recursive: true });
-  writeFileSync(ws(layerOf(`member-${benKey}`), "MEMORY.md"), "# Memory\n\n- Ben's badge code is BADGE-4471\n");
+it("a member's private chat with a team bot is hers alone", async () => {
   adaThread = await newThread(ada, "Ada and Scout");
-  scriptToolCalls([{ name: "memory_update", server: "agents", input: { action: "append", text: "Ada prefers oolong tea" } }]);
-  const seen = await turn(ada, adaThread, "My cat is called Kumquat.");
-  expect(seen.systemPrompt).toContain("Fernando");
-  expect(seen.systemPrompt).not.toContain("BADGE-4471");
-  // Named as the prompt quotes a path (workspace.ts, JSON.stringify): Windows' backslashes come doubled.
-  expect(seen.systemPrompt).toContain(JSON.stringify(ws(layerOf(`member-${adaKey}`), "MEMORY.md")));
-  // Her note landed in her own layer, not the team's.
-  expect(readFileSync(ws(layerOf(`member-${adaKey}`), "MEMORY.md"), "utf8")).toContain("oolong");
-  expect(readFileSync(ws(bot.id, "MEMORY.md"), "utf8")).not.toContain("oolong");
+  await turn(ada, adaThread, "My cat is called Kumquat.");
   // Neither Ben (Admin), the Owner nor Cleo (Member) sees the conversation or its words.
   expect((await messages(admin, adaThread)).status).toBe(404);
   expect((await messages(owner, adaThread)).status).toBe(404);
@@ -146,21 +120,13 @@ it("a member's private chat with a team bot reads her notes and the team's, neve
   expect((await team.as(admin, "PATCH", `/api/bots/${bot.id}/tasks/${adaThread}`, { title: "Ada and Scout" })).status).toBe(404);
 }, hostTimeout(120_000));
 
-it("a room's turn reads the room's layer and the team's, never a member's notes, and both members see its answer", async () => {
+it("both members see a room's turn and its answer", async () => {
   const created = await team.as(owner, "POST", "/api/groups", { name: "Launch", memberIds: [bot.id], setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   roomId = created.body.group.id; roomThread = created.body.group.threadId;
-  scriptToolCalls([{ name: "memory_update", server: "agents", input: { action: "append", text: "Room decision: launch on Tuesday" } }]);
-  const seen = await turn(ada, roomThread, "@Scout when do we launch?", roomId);
-  expect(seen.systemPrompt).toContain("Fernando");
-  expect(seen.systemPrompt).not.toContain("oolong");
-  expect(seen.systemPrompt).not.toContain("BADGE-4471");
-  expect(readFileSync(ws(layerOf(`room-${roomId}`), "MEMORY.md"), "utf8")).toContain("Tuesday");
-  expect(readFileSync(ws(layerOf(`member-${adaKey}`), "MEMORY.md"), "utf8")).not.toContain("Tuesday");
-  expect(readFileSync(ws(bot.id, "MEMORY.md"), "utf8")).not.toContain("Tuesday");
+  await turn(ada, roomThread, "@Scout when do we launch?", roomId);
   for (const token of [ada, admin, cleo]) expect(JSON.stringify((await messages(token, roomThread)).body)).toContain("when do we launch");
   // Ben writes in the room too, and Ada sees his line.
-  scriptToolCalls(null);
   await turn(admin, roomThread, "@Scout Ben says Wednesday.", roomId);
   expect(JSON.stringify((await messages(ada, roomThread)).body)).toContain("Ben says Wednesday");
 }, hostTimeout(120_000));
@@ -216,23 +182,18 @@ it("sends a person's read of a room to their own streams only", async () => {
   }
 }, hostTimeout(60_000));
 
-it("recall never crosses: a room's fact never surfaces in a private chat and a private chat's never in the room", async () => {
+it("recall never crosses: a room's conversation never surfaces in a private chat and a private chat never in the room", async () => {
   const search = async (threadId: string, q: string) => {
     const token = await team.capability(bot.id, threadId);
     // A bot's tools call the harness over loopback, with the turn's own bearer.
     const answer = await fetch(`${team.base}/api/internal/session-search?fromBotId=${bot.id}&q=${encodeURIComponent(q)}`, { headers: { authorization: `Bearer ${token}` } });
     expect(answer.status).toBe(200);
-    return await answer.json() as { hits: Array<{ threadId: string }>; memoryHits: Array<{ snippet: string; file: string }> };
+    return await answer.json() as { hits: Array<{ threadId: string }> };
   };
-  const fromAda = await search(adaThread, "Tuesday launch");
-  expect(fromAda.memoryHits.map((hit) => hit.snippet).join("\n")).not.toContain("Tuesday");
+  const fromAda = await search(adaThread, "when do we launch");
   expect(fromAda.hits.map((hit) => hit.threadId)).not.toContain(roomThread);
-  const fromRoom = await search(roomThread, "oolong tea");
-  expect(fromRoom.memoryHits.map((hit) => hit.snippet).join("\n")).not.toContain("oolong");
+  const fromRoom = await search(roomThread, "cat Kumquat");
   expect(fromRoom.hits.map((hit) => hit.threadId)).not.toContain(adaThread);
-  // The team's fact reaches both.
-  expect((await search(adaThread, "Fernando plant")).memoryHits.map((hit) => hit.snippet).join("\n")).toContain("Fernando");
-  expect((await search(roomThread, "Fernando plant")).memoryHits.map((hit) => hit.snippet).join("\n")).toContain("Fernando");
   // list_threads names only the conversations a turn may read: a title is words too.
   const listed = async (threadId: string) => {
     const token = await team.capability(bot.id, threadId);
@@ -242,9 +203,6 @@ it("recall never crosses: a room's fact never surfaces in a private chat and a p
   };
   expect(await listed(bot.mainThreadId)).not.toContain(adaThread);
   expect(await listed(adaThread)).toContain(adaThread);
-  // Each conversation's own fact reaches itself.
-  expect((await search(adaThread, "oolong tea")).memoryHits.map((hit) => hit.snippet).join("\n")).toContain("oolong");
-  expect((await search(roomThread, "Tuesday launch")).memoryHits.map((hit) => hit.snippet).join("\n")).toContain("Tuesday");
 }, hostTimeout(60_000));
 
 it("a member's upload is hers alone; a team file is everyone's; About you is per person", async () => {
@@ -254,7 +212,6 @@ it("a member's upload is hers alone; a team file is everyone's; About you is per
     expect(response.status).toBe(201);
     return `/api/attachments/${((await response.json()) as { path: string }).path.split(/[\\/]/).pop()}`;
   };
-  scriptToolCalls(null);
   const hers = await upload(ada);
   await turn(ada, adaThread, `Keep this picture: ![cat](${hers})`);
   const theirs = await upload(owner);

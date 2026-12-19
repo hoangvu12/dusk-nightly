@@ -1,6 +1,3 @@
-// A Team Cloud member's own Dusk: its main chat is theirs alone, on a Team Cloud with the synthetic Claude CLI. No
-// admin or other member reads it through any route, and its notes go to the person's own layer. A Dusk made before
-// this gets the same at the next start, its earlier notes moved out of the bot's own folder.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +12,6 @@ const MIRA = { email: "mira@acme.test", role: "member" as const };
 const BEN = { email: "ben@acme.test", role: "member" as const };
 const ENGINE = `process.env.FAKE_CLAUDE_ROOM_PLAN = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/plan.json";`;
 const SAID = "MAIN-CHAT-LINE Kestrel19";
-const NOTE = "Mira prefers the Kestrel19 supplier";
 const OLD_NOTE = "Ben's old note Heron77";
 
 type Task = { threadId: string; private?: true };
@@ -53,7 +49,7 @@ afterAll(async () => {
   await fx?.close();
 });
 
-it("is the person's own: private on the wire, its notes in their layer, and nobody else reads it through any route", async () => {
+it("is the person's own: private on the wire, and nobody else reads it through any route", async () => {
   const maus = await ownDusk(mira);
   expect(maus.tasks!.find((task) => task.threadId === maus.threadId)?.private, "her main chat is marked hers").toBe(true);
   expect((maus as Bot & { mainThreadId?: string }).mainThreadId, "and it is still her Dusk's main chat").toBe(maus.threadId);
@@ -61,12 +57,10 @@ it("is the person's own: private on the wire, its notes in their layer, and nobo
   expect(other.status).toBe(201);
   expect(((await botsOf(mira)).find((bot) => bot.id === maus.id) as Bot & { mainThreadId?: string }).mainThreadId, "a newer chat of hers doesn't become it").toBe(maus.threadId);
   writeFileSync(planPath(), JSON.stringify({ [maus.id]: { script: [
-    { key: "M-NOTE", repeat: true, match: ["MAIN-CHAT-LINE"], reply: "Noted Kestrel19.", steps: [{ tool: "memory_update", arguments: { action: "append", text: NOTE } }] },
+    { key: "M-NOTE", repeat: true, match: ["MAIN-CHAT-LINE"], reply: "Noted Kestrel19." },
   ] } }));
   expect((await team.as(mira, "POST", `/api/bots/${maus.id}/messages`, { text: SAID, threadId: maus.threadId })).status).toBe(202);
   await expect.poll(() => turns().some((one) => one.planKey === "M-NOTE"), { timeout: 60_000 }).toBe(true);
-  await expect.poll(() => read(layer(maus, MIRA.email)), { timeout: 30_000 }).toContain(NOTE);
-  expect(read(dataDir("workspaces", maus.id, "MEMORY.md"))).not.toContain(NOTE);
 
   expect(await everything(mira, maus)).toContain("Kestrel19");
   expect((await team.as(olive, "GET", `/api/threads/${maus.threadId}/messages?limit=1`)).status, "the Owner").toBe(404);

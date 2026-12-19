@@ -1,7 +1,7 @@
 {
   "default": {
-    "bytes": 87445,
-    "sha256": "9170741ab43fc7bc5098a5360a92388804663752eb194912e8f576b20ab6ade4",
+    "bytes": 89259,
+    "sha256": "14c211b8b75bba7a89527ae3f155ecf3e697f4d7ed63e7d8aeae57b7caca22dc",
     "tools": [
       "set_status",
       "send_message",
@@ -52,6 +52,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -63,7 +65,8 @@
       "run_command",
       "memory_update",
       "retry_thread",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -79,8 +82,8 @@
     ]
   },
   "voice": {
-    "bytes": 88241,
-    "sha256": "3decc2c9a5dfe8d01312d774f088d96e4d7aa99a5fa4068474fba3bf0c10d372",
+    "bytes": 90055,
+    "sha256": "b2dcfdd8a122893c2114cb7327ca452516a6ad49b43249f3bfab7626a0c9c5ae",
     "tools": [
       "set_status",
       "send_message",
@@ -132,6 +135,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -143,7 +148,8 @@
       "run_command",
       "memory_update",
       "retry_thread",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -159,8 +165,8 @@
     ]
   },
   "skills": {
-    "bytes": 90412,
-    "sha256": "92e5ea1e02035a743bfce3f0500ec3951720e2b4cc1ef6841d84400eb3279b7c",
+    "bytes": 92226,
+    "sha256": "6c79326b8a7735e7821227ffd635b85d1a8afe9e5b2a2513a3c84c63971f4735",
     "tools": [
       "set_status",
       "send_message",
@@ -211,6 +217,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -222,7 +230,8 @@
       "run_command",
       "memory_update",
       "retry_thread",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -240,8 +249,8 @@
     ]
   },
   "skills+voice": {
-    "bytes": 91208,
-    "sha256": "b2e7633a212742b89777ded2c724839783e9d2838365cfd24676dcb7b3efad76",
+    "bytes": 93022,
+    "sha256": "638bd3e771f5e397a9e839e1d85b5d1bad5b6e95479ff00a6816d806f0aa9225",
     "tools": [
       "set_status",
       "send_message",
@@ -293,6 +302,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -304,7 +315,8 @@
       "run_command",
       "memory_update",
       "retry_thread",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -322,8 +334,8 @@
     ]
   },
   "non-chief": {
-    "bytes": 79720,
-    "sha256": "c9f20151c87f4b9b5b36bd70181340c6b0a7c9c6840285a45f445760ed7787c3",
+    "bytes": 81534,
+    "sha256": "033104f658d2fb83db31d81be00ca4a7a3251d8c8e9f6da72e0d98cb87064f9b",
     "tools": [
       "set_status",
       "send_message",
@@ -370,6 +382,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -380,7 +394,8 @@
       "list_devices",
       "run_command",
       "memory_update",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -396,8 +411,8 @@
     ]
   },
   "voice+non-chief": {
-    "bytes": 80516,
-    "sha256": "c7f208b6d7f399b5dc3ef05f39bf3e76b44ee9e9d6e5eb3293416b0d90a7f1ce",
+    "bytes": 82330,
+    "sha256": "c18e7f2626459232b3225c76fdd363e964175aee5820f4f17eb2706c24eb230d",
     "tools": [
       "set_status",
       "send_message",
@@ -445,6 +460,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -455,7 +472,8 @@
       "list_devices",
       "run_command",
       "memory_update",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -471,8 +489,8 @@
     ]
   },
   "skills+non-chief": {
-    "bytes": 82687,
-    "sha256": "81699bc87e7fd987d9a27c9dfff54f7509aa3cd630e62be0b93fc9fa0ef0465f",
+    "bytes": 84501,
+    "sha256": "dc68fc84e68ed9e0fa47c625ae893ea86ea1e1d1915867b5099a67384e9c01d2",
     "tools": [
       "set_status",
       "send_message",
@@ -519,6 +537,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -529,7 +549,8 @@
       "list_devices",
       "run_command",
       "memory_update",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -547,8 +568,8 @@
     ]
   },
   "skills+voice+non-chief": {
-    "bytes": 83483,
-    "sha256": "90df24d06c0759f717bc9f551d42d310694cba8326aea7d34bc6407f9ad2f6f1",
+    "bytes": 85297,
+    "sha256": "3bc3fc66dcd530b361731c78e012dce5a14cc601e5b847cad6321601045b7e3b",
     "tools": [
       "set_status",
       "send_message",
@@ -596,6 +617,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -606,7 +629,8 @@
       "list_devices",
       "run_command",
       "memory_update",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -624,8 +648,8 @@
     ]
   },
   "skills+voice+cloud-home": {
-    "bytes": 90127,
-    "sha256": "fbf4b5a665fbefae15c8fca0706b872905e93e1e3b134e8ad26c89fca6f152f7",
+    "bytes": 91941,
+    "sha256": "194cda3b8f92742e018a638f2fe4239ba66158174cc1e22f3fb94d882c47d6c1",
     "tools": [
       "set_status",
       "send_message",
@@ -676,6 +700,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -687,7 +713,8 @@
       "run_command",
       "memory_update",
       "retry_thread",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -705,8 +732,8 @@
     ]
   },
   "skills+voice+non-chief+cloud-home": {
-    "bytes": 82402,
-    "sha256": "bffcfc9068db49d5a695a1b0464816ac11f86876f23352613f9a871c36910ed9",
+    "bytes": 84216,
+    "sha256": "42bebf76b8c267a4a9f01b3e6c6c59eb945147b82f0d7ba47183130a4c7d18df",
     "tools": [
       "set_status",
       "send_message",
@@ -753,6 +780,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -763,7 +792,8 @@
       "list_devices",
       "run_command",
       "memory_update",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -781,8 +811,8 @@
     ]
   },
   "skills+voice+x": {
-    "bytes": 100155,
-    "sha256": "162f103af63fd2d62b30f2d285b9dc455b459189f6e04b3428e3672a9206dca5",
+    "bytes": 101969,
+    "sha256": "81e9bb72794448db5bd23f4229ccc431dad92bc3ea458d6251d282d66096f2dc",
     "tools": [
       "set_status",
       "send_message",
@@ -843,6 +873,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -854,7 +886,8 @@
       "run_command",
       "memory_update",
       "retry_thread",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -872,8 +905,8 @@
     ]
   },
   "skills+voice+x+team": {
-    "bytes": 100155,
-    "sha256": "162f103af63fd2d62b30f2d285b9dc455b459189f6e04b3428e3672a9206dca5",
+    "bytes": 101969,
+    "sha256": "81e9bb72794448db5bd23f4229ccc431dad92bc3ea458d6251d282d66096f2dc",
     "tools": [
       "set_status",
       "send_message",
@@ -934,6 +967,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -945,7 +980,8 @@
       "run_command",
       "memory_update",
       "retry_thread",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -963,8 +999,8 @@
     ]
   },
   "default+legacy-switches": {
-    "bytes": 87445,
-    "sha256": "9170741ab43fc7bc5098a5360a92388804663752eb194912e8f576b20ab6ade4",
+    "bytes": 89259,
+    "sha256": "14c211b8b75bba7a89527ae3f155ecf3e697f4d7ed63e7d8aeae57b7caca22dc",
     "tools": [
       "set_status",
       "send_message",
@@ -1015,6 +1051,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -1026,7 +1064,8 @@
       "run_command",
       "memory_update",
       "retry_thread",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -1042,8 +1081,8 @@
     ]
   },
   "default+dusk": {
-    "bytes": 88096,
-    "sha256": "7326c4f64fddf5728e5e67b5036a5976991927e564e0324e9c0ff057c0cd4289",
+    "bytes": 89910,
+    "sha256": "1c0b6dcb0e03a05523af4caa86028b3c2a579e960f16ddf6c82385231a7556e2",
     "tools": [
       "set_status",
       "send_message",
@@ -1094,6 +1133,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -1105,7 +1146,8 @@
       "run_command",
       "memory_update",
       "retry_thread",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -1123,8 +1165,8 @@
     ]
   },
   "skills+voice+dusk": {
-    "bytes": 91859,
-    "sha256": "24ff72e7ae8ce096ccf0ca168a9038c939a25e182774a23381c26a5c4b15b8ed",
+    "bytes": 93673,
+    "sha256": "8cc74ca1a113f26894c04b5a8262be70b11010c422a0ccecc888df302e71135d",
     "tools": [
       "set_status",
       "send_message",
@@ -1176,6 +1218,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -1187,7 +1231,8 @@
       "run_command",
       "memory_update",
       "retry_thread",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -1207,8 +1252,8 @@
     ]
   },
   "default+no-computer-pick": {
-    "bytes": 85825,
-    "sha256": "2d7346eeb6b0bfe5355061d3b6db685b92071f42dcb86ed0a05cc89052a15d05",
+    "bytes": 87639,
+    "sha256": "a82cf113a95453bf41dcac4416510b4ddf40c453e606365590b55032e8d652bd",
     "tools": [
       "set_status",
       "send_message",
@@ -1258,6 +1303,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "manage_dusk",
@@ -1269,7 +1316,8 @@
       "run_command",
       "memory_update",
       "retry_thread",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -1285,8 +1333,8 @@
     ]
   },
   "default+room": {
-    "bytes": 70581,
-    "sha256": "181e3cd9f33ef2293cf07f9b3e5b6c8a66f1c063caa06b50dca58b02c8b0e049",
+    "bytes": 72395,
+    "sha256": "9be261ec99a95a1baf823d49a584e7809652609cfbcdb48441f29436f7e20648",
     "tools": [
       "set_status",
       "send_message",
@@ -1330,6 +1378,8 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "chat_app_bots",
@@ -1337,7 +1387,8 @@
       "run_command",
       "memory_update",
       "retry_thread",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",
@@ -1349,8 +1400,8 @@
     ]
   },
   "non-chief+room": {
-    "bytes": 62856,
-    "sha256": "9d3a99cb7fc04505ddbb328b01d104487cd2fd293aafc6b7bfce86474769fa18",
+    "bytes": 64670,
+    "sha256": "df0f07faeb6ed2d90f5465bfd8c16c0c5340c902a4c2a3019ae7a2eacd384660",
     "tools": [
       "set_status",
       "send_message",
@@ -1390,13 +1441,16 @@
       "decide",
       "extract",
       "message_person",
+      "tell_me_about",
+      "commitment",
       "report_bug",
       "app_settings",
       "chat_app_bots",
       "list_devices",
       "run_command",
       "memory_update",
-      "memory_log",
+      "recall_memory",
+      "vault_contact",
       "session_search",
       "trigger_info",
       "trigger",

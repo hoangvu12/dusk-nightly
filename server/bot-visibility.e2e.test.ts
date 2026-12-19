@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -494,20 +494,10 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     });
     const { token } = await minted.json() as { token: string };
     const search = await fetch(`${BASE}/api/internal/session-search?fromBotId=${ids.pub}&q=SECRET-ROOM-42`, { headers: { authorization: `Bearer ${token}` } });
-    const found = await search.json() as { hits: Array<{ threadId: string }>; memoryHits: unknown[] };
+    const found = await search.json() as { hits: Array<{ threadId: string }> };
     expect(search.status, JSON.stringify(found)).toBe(200);
     expect(found.hits.map((hit) => hit.threadId)).not.toContain(ids.roomMixedThread);
 
-    const logLines = () => {
-      const dir = join(home, ".duskbot", "workspaces", ids.pub, "memory", "log");
-      let text = "";
-      try {
-        for (const file of readdirSync(dir)) text += readFileSync(join(dir, file), "utf8");
-      } catch {
-      }
-      return text.split("\n").filter((line) => line.includes('from room "Pay questions"')).length;
-    };
-    const linesBefore = logLines();
     expect((await api("POST", `/api/groups/${ids.roomMixed}/messages`, { text: "SECRET-AFTER-77 severance list" }, BOSS)).status).toBe(202);
     expect(await waitFor(async () => {
       const { body } = await api("GET", `/api/threads/${ids.roomMixedThread}/messages`, undefined, BOSS);
@@ -515,15 +505,13 @@ posixOnly("per-bot visibility on a shared workspace", () => {
       const asked = messages.findIndex((m: any) => m.text?.includes("SECRET-AFTER-77"));
       return asked >= 0 && messages.slice(asked + 1).some((m: any) => m.role === "bot" && m.from?.botId === ids.pub && m.text);
     })).toBe(true);
-    await new Promise((r) => setTimeout(r, 500));
-    expect(logLines()).toBe(linesBefore);
     const roomToken = await fetch(`${BASE}/api/testing/internal-capability`, {
       method: "POST", headers: { "content-type": "application/json", "x-dusk-test-capability": CAPABILITY_KEY },
       body: JSON.stringify({ botId: ids.pub, threadId: ids.roomMixedThread }),
     });
-    const note = await fetch(`${BASE}/api/internal/memory/log`, {
+    const note = await fetch(`${BASE}/api/internal/memory`, {
       method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${(await roomToken.json() as { token: string }).token}` },
-      body: JSON.stringify({ text: "SECRET-AFTER-77 noted" }),
+      body: JSON.stringify({ action: "write", type: "workstream", fact: "Severance list: SECRET-AFTER-77 noted", meta: { name: "Severance list" } }),
     });
     expect(note.status).toBe(403);
     expect(((await note.json()) as { error: string }).error).toMatch(/visible to fewer people than you are/);

@@ -38,8 +38,10 @@ type Bot = { id: string; threadId: string; modelSelection: { instanceId: string;
 const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
 const messages = async (server: LinkedServer, botId: string, threadId: string): Promise<Array<{ role: string; text?: string }>> =>
   ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: never[] }).messages;
-const memoryText = async (server: LinkedServer, botId: string): Promise<string> =>
-  ((await (await fetch(`${server.url}/api/bots/${botId}/memory?notes`)).json()) as { notes: Array<{ text: string }> }).notes.map((note) => note.text).join("\n");
+const memoryText = async (server: LinkedServer, botId: string): Promise<string> => {
+  const { facts, review } = (await (await fetch(`${server.url}/api/bots/${botId}/library`)).json()) as { facts: Array<{ text: string }>; review: Array<{ text: string }> };
+  return [...facts, ...review].map((fact) => fact.text).join("\n");
+};
 const json = (body: unknown) => ({ headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 const startedByNova: string[] = [];
@@ -117,7 +119,7 @@ beforeAll(async () => {
   linked = await launchLinkedServers(["desktop-d", "server-a"]);
   [desktopD, serverA] = linked.servers as [LinkedServer, LinkedServer];
   const fake = (environment: Record<string, string>) => ({ driver: "claudeAgent", displayName: "Fixture", config: { cli: FAKE_CLI }, environment });
-  const remember = (text: string) => ({ server: "agents", name: "memory_update", input: { action: "append", text } });
+  const remember = (text: string, name: string) => ({ server: "agents", name: "memory_update", input: { action: "write", type: "workstream", fact: text, meta: { name } } });
   const onServerA = (calls: unknown[], extra: Record<string, string> = {}) =>
     fake({ FAKE_CLAUDE_TOOL_CALLS: JSON.stringify(calls), FAKE_CLAUDE_DUMP_DIR: serverADumps, FAKE_CLAUDE_TOOL_RESULTS: serverAResults, ...extra });
   const configs: Array<[LinkedServer, Record<string, unknown>]> = [
@@ -126,10 +128,10 @@ beforeAll(async () => {
       claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: join(scratch, "server-a-tools.json"), FAKE_CLAUDE_DUMP_DIR: serverADumps, FAKE_CLAUDE_TOOL_RESULTS: serverAResults, FAKE_CLAUDE_RELEASE: release }),
       quiet: onServerA([]),
       chosen: onServerA([], { DUSK_TEST_ENGINE: "chosen" }),
-      writer: onServerA([remember(WRITTEN)]),
-      writerA: onServerA(writerNotes("A").map(remember)),
-      writerB: onServerA(writerNotes("B").map(remember)),
-      away: onServerA([{ name: "Bash", input: { command: "true" }, hold: true, output: "ok" }, remember(WHILE_AWAY)], { FAKE_CLAUDE_RELEASE: release }),
+      writer: onServerA([remember(WRITTEN, "shed key")]),
+      writerA: onServerA(writerNotes("A").map((note) => remember(note, "Writer A"))),
+      writerB: onServerA(writerNotes("B").map((note) => remember(note, "Writer B"))),
+      away: onServerA([{ name: "Bash", input: { command: "true" }, hold: true, output: "ok" }, remember(WHILE_AWAY, "bike")], { FAKE_CLAUDE_RELEASE: release }),
     }],
   ];
   for (const [server, instances] of configs) {
@@ -143,7 +145,7 @@ beforeAll(async () => {
   }, { timeout: 20_000, interval: 250 });
   [nova, serverADusk] = await Promise.all([desktopD, serverA].map(async (server) => (await bots(server))[0]!.id));
   expect((await fetch(`${desktopD.url}/api/bots/${nova}`, { method: "PATCH", ...json({ name: "Nova", soul: INSTRUCTION }) })).status).toBe(200);
-  expect((await fetch(`${desktopD.url}/api/bots/${nova}/memory`, { method: "PUT", ...json({ text: `# Memory\n\n- 2026-12-16 · ${REMEMBERED}\n` }) })).status).toBe(200);
+  expect((await fetch(`${desktopD.url}/api/bots/${nova}/library/facts`, { method: "POST", ...json({ type: "world", fact: REMEMBERED, meta: { kind: "person", name: "Odalys" } }) })).status).toBe(200);
   const skill = `---\nname: haiku-habit\ndescription: How Nova writes haiku.\n---\n${SKILL}\n`;
   const added = await fetch(`${desktopD.url}/api/bots/${nova}/skill-template`, { method: "POST", ...json({ name: "haiku-habit", description: "How Nova writes haiku.", source: "test", text: skill, enabled: true }) });
   expect(added.status).toBe(201);
@@ -199,18 +201,13 @@ describe("a bot's thread on another device", () => {
     expect(await memoryText(serverA, serverADusk)).not.toContain(WRITTEN);
   }, 180_000);
 
-  it("keeps every note of two threads writing memory at once, each thread's in its order", async () => {
+  it("keeps every note of two threads writing memory at once", async () => {
     await desktopDTurn([startOnServerA("Garden A", "writerA"), startOnServerA("Garden B", "writerB")]);
     const all = [...writerNotes("A"), ...writerNotes("B")];
     await expect.poll(async () => {
       const text = await memoryText(desktopD, nova);
       return all.filter((note) => text.includes(note)).length;
     }, { timeout: 60_000 }).toBe(all.length);
-    const text = await memoryText(desktopD, nova);
-    for (const writer of ["A", "B"]) {
-      const at = writerNotes(writer).map((note) => text.indexOf(note));
-      expect(at).toEqual([...at].sort((a, b) => a - b));
-    }
   }, 180_000);
 
   it("with plain, the thread gets only its task: none of the bot's instructions, skills or memory", async () => {
@@ -279,7 +276,7 @@ describe("a bot's thread on another device", () => {
   }, 120_000);
 
   it("keeps a tool the bot is denied unavailable on the other device", async () => {
-    await startAs("Limited", { toolScope: { deny: ["mcp:agents:memory_update"] } }, [{ server: "agents", name: "memory_update", input: { action: "append", text: "Forbidden note" } }]);
+    await startAs("Limited", { toolScope: { deny: ["mcp:agents:memory_update"] } }, [{ server: "agents", name: "memory_update", input: { action: "write", type: "workstream", fact: "Forbidden note", meta: { name: "Forbidden note" } } }]);
     expect(await serverAResult("Forbidden note")).toContain('"ok":false');
   }, 90_000);
 
@@ -313,12 +310,12 @@ describe("a bot's thread on another device", () => {
   }, 120_000);
 
   it("shows a refusal for late memory and results when the bot moved", async () => {
-    const { bot, threadId } = await startAs("Travelling", {}, [{ name: "Bash", input: { command: "true" }, hold: true }, { server: "agents", name: "memory_update", input: { action: "append", text: "Late garden note" } }]);
+    const { bot, threadId } = await startAs("Travelling", {}, [{ name: "Bash", input: { command: "true" }, hold: true }, { server: "agents", name: "memory_update", input: { action: "write", type: "workstream", fact: "Late garden note", meta: { name: "garden" } } }]);
     const route = `${desktopD.url}/api/device-moves/${bot.id}`;
     expect((await fetch(route, { method: "POST", ...json({ deviceId: serverA.id }) })).status).toBe(202);
     await expect.poll(async () => ((await (await fetch(route)).json()) as { move: { state: string } }).move.state, { timeout: 60_000 }).toBe("moved");
     writeFileSync(files().release, "");
-    expect(await serverAResult("Late garden note")).toContain("Not saved: desktop-d refused it: Travelling lives on server-a now. Put this in your result instead.");
+    expect(await serverAResult("Late garden note")).toContain("Not done: desktop-d refused it: Travelling lives on server-a now. Put this in your result instead.");
     await expect.poll(async () => (await rows(threadId)).map((line) => line.tool), { timeout: 15_000 }).toContainEqual({ name: expect.stringContaining("Travelling lives on server-a now"), ok: false });
     rmSync(files().release, { force: true });
   }, 120_000);
@@ -329,7 +326,7 @@ describe("a bot's thread on another device", () => {
     await desktopD.stop();
     await otherOffline(serverA);
     writeFileSync(files().release, "");
-    expect(await serverAResult(WHILE_AWAY)).toMatch(recentlyOfflineError("Not saved: your memory lives on desktop-d, and desktop-d", ". Put this in your result instead."));
+    expect(await serverAResult(WHILE_AWAY)).toMatch(recentlyOfflineError("Not done: your memory lives on desktop-d, and desktop-d", ". Put this in your result instead."));
     await desktopD.start();
     const main = (await bots(desktopD)).find((bot) => bot.id === nova)!.threadId;
     await expect.poll(async () => (await messages(desktopD, nova, main)).some((message) => message.role === "user" && message.text?.includes("#Tidy the shed on server-a finished")), { timeout: 60_000 }).toBe(true);

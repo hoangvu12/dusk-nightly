@@ -903,7 +903,7 @@ describe("OpenAICompatDriver", () => {
       });
       const recorder = recordEvents(inst.adapter);
       let turns = 0;
-      const send = async (input: { text: string; volatile: string; transcript: Array<{ role: "user" | "assistant"; text: string }>; threadId?: string; mentionTurn?: boolean; recalled?: string }) => {
+      const send = async (input: { text: string; volatile: string; transcript: Array<{ role: "user" | "assistant"; text: string }>; threadId?: string; mentionTurn?: boolean }) => {
         const threadId = input.threadId ?? "thread-replay";
         const settled = ++turns;
         await inst.adapter.sendTurn({
@@ -914,7 +914,6 @@ describe("OpenAICompatDriver", () => {
           systemVolatile: input.volatile,
           transcript: input.transcript,
           ...(input.mentionTurn ? { mentionTurn: true } : {}),
-          ...(input.recalled ? { recalled: input.recalled } : {}),
         });
         await recorder.until((e) => e.type === "turn.completed" && e.threadId === threadId &&
           recorder.events.filter((x) => x.type === "turn.completed").length >= settled);
@@ -984,32 +983,6 @@ describe("OpenAICompatDriver", () => {
         { role: "assistant", content: "hi" },
       ]);
       expect(trimmed.at(-1)).toEqual({ role: "user", content: NOTE + "Memory: likes tea.\n\nthird" });
-      await done();
-    });
-
-    it("leaves automatic recall out of the replay and keeps the added bytes bounded", async () => {
-      const { send, done } = await fixture();
-      const transcript: Array<{ role: "user" | "assistant"; text: string }> = [];
-      const bytes = (messages: any[]) => Buffer.byteLength(JSON.stringify(messages));
-      let previous: any[] = [];
-      for (let turn = 0; turn < 20; turn++) {
-        const minute = String(turn).padStart(2, "0");
-        const recalled = `<recalled turn="${turn}">\n${"r".repeat(6000)}\n</recalled>`;
-        const typed = `message ${turn}`;
-        const messages = await send({
-          text: `${clock(minute)}${recalled}\n\n${typed}`,
-          recalled,
-          volatile: `Recent work: ${"w".repeat(2000)} ${turn}`,
-          transcript: [...transcript],
-        });
-        expect(messages.at(-1).content).toContain(recalled);
-        if (turn > 0) expect(messages.slice(0, previous.length - 1)).toEqual(previous.slice(0, -1));
-        for (const message of messages.slice(1, -1)) expect(message.content).not.toContain("<recalled");
-        const stored = [{ role: "system", content: "Standing rules." }, ...transcript.map((m) => ({ role: m.role, content: m.text }))];
-        expect(bytes(messages.slice(0, -1)) - bytes(stored)).toBeLessThanOrEqual(24_000 + 2_000);
-        previous = messages;
-        transcript.push({ role: "user", text: typed }, { role: "assistant", text: "hi" });
-      }
       await done();
     });
 

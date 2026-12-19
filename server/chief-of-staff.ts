@@ -46,7 +46,7 @@ export function chiefOfStaffSystemPrompt(
         : "You hold a Chief of Staff's tools, but you are not the Chief. Keeping an eye on the person's day and their daily brief are yours.",
     canDelegate ? "Bots that report to someone else are reachable too: consult them or hand them work with coordinate_bots whenever a job needs it, without asking anyone to set anything up. Reaching a bot gives you no authority over it: its setup and its threads stay with its own Chief, so ask rather than direct." : "",
     "Do the work yourself, bring in a teammate when one fits the job, and return one concise consolidated answer. Never invent a teammate's progress or result. Normal permission and approval rules still apply.",
-    canDelegate && "A standing preference the person states for all their bots (where reminders go, how replies should sound) is one line you save yourself with memory_update action prefer: every bot reads it. Never send it to each bot with coordinate_bots.",
+    canDelegate && "A standing preference the person states for all their bots (where reminders go, how replies should sound) is one line you save yourself with memory_update type user_profile: every bot reads it. Never send it to each bot with coordinate_bots.",
     canDelegate ? SPECIALISTS : "",
     canDelegate && isChief ? EVERYONE_ON_THE_MAP : "",
     delegation,

@@ -20,8 +20,6 @@ import { catalogProfileFromEnv, fullInputSchema } from "./agents-catalog.ts";
 import { harnessClientFromEnv } from "./agents-client.ts";
 import type { HarnessClient, Json } from "./agents-client.ts";
 import { humanCheckAnswer, signInBefore } from "./sign-in-answers.ts";
-import { forgetText } from "./agents-call-forget.ts";
-import { memorySearchText } from "./memory-search-text.ts";
 import { boundedAgentResult } from "./agents-result.ts";
 import { attachablePath } from "./box-attach.ts";
 import { outOfBounds } from "./agents-schema.ts";
@@ -42,6 +40,7 @@ import { callDuskTool, DUSK_TOOL_NAMES } from "./agents-dusk-tools.ts";
 import { callPageTool, PAGE_TOOL_NAMES } from "./agents-pages-tools.ts";
 import { callSlackTool, SLACK_TOOL_NAMES } from "./agents-slack-tools.ts";
 import { callPersonTool, PERSON_TOOL_NAMES } from "./agents-person-tools.ts";
+import { callProactiveTool, PROACTIVE_TOOL_NAMES } from "./agents-proactive-tools.ts";
 import { APP_SETTINGS_TOOL_NAMES, callAppSettingsTool } from "./agents-app-settings-tool.ts";
 import { BOT_SETUP_TOOL_NAMES, callBotSetupTool } from "./agents-skill-tools.ts";
 import { AI_KEY_TOOL_NAMES, callAiKeyTool } from "./agents-ai-key-tool.ts";
@@ -165,16 +164,6 @@ function handoffIds(r: Json): string[] {
   const receipts = Array.isArray(r.receipts) ? r.receipts.filter(jsonRecord) : [];
   return receipts.map((receipt) => receipt.requestId).filter((id): id is string => typeof id === "string" && id.trim().length > 0);
 }
-const MOVED_ENTRIES_SHOWN = 5;
-
-/** A preference saved once in the person's About me, which every bot reads in their work. */
-function preferText(r: Json): string {
-  const whose = typeof r.person === "string" && r.person ? `${r.person}'s` : "the person's";
-  return r.preference === "saved"
-    ? `Saved in ${whose} About me, which every bot reads in their work. Don't pass it on to other bots or save it in your own notes too.`
-    : `Already in ${whose} About me, or they removed it before: nothing to save or pass on.`;
-}
-
 export const capResult = (text: string, context: ToolCallContext) => boundedAgentResult(text, (retained, truncated) => {
   if (context.externalRuntime) throw new Error("External runtime results are not cached");
   return context.client.api("/api/internal/tool-result", { method: "POST", signal: AbortSignal.timeout(3_000),
@@ -277,6 +266,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (PAGE_TOOL_NAMES.has(name)) return callPageTool(name, args, context);
   if (SLACK_TOOL_NAMES.has(name)) return callSlackTool(name, args, context);
   if (PERSON_TOOL_NAMES.has(name)) return callPersonTool(name, args, context);
+  if (PROACTIVE_TOOL_NAMES.has(name)) return callProactiveTool(name, args, context);
   if (DEVS_TOOL_NAMES.has(name)) return callDevsTool(name, args, context);
   if (APP_SETTINGS_TOOL_NAMES.has(name)) return callAppSettingsTool(name, args, context);
   if (BOT_SETUP_TOOL_NAMES.has(name)) return callBotSetupTool(name, args, context);
@@ -749,49 +739,15 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     return confirmationResult(r, "the default model change", "model");
   }
   if (member === "memory_update") {
-    if (typeof args.for_bot_id === "string" && args.for_bot_id.trim() && args.action !== "append") {
-      return { text: "for_bot_id works only with action=append: one new note for that bot. To change or forget its notes, ask the person to tell that bot in its own chat.", isError: true };
-    }
-    const passageOnly = args.action === "remove" || args.action === "forget" || (args.action === "commit" && typeof args.old_text === "string" && !args.text);
-    const ids = Array.isArray(args.ids) ? args.ids.filter((id): id is string => typeof id === "string" && id.trim() !== "") : [];
-    if (!["append", "replace", "remove", "supersede", "forget", "prefer", "notify", "commit", "rule"].includes(String(args.action))
-      || (!passageOnly && (typeof args.text !== "string" || !args.text.trim()))
-      || (args.action !== "append" && args.action !== "prefer" && args.action !== "notify" && args.action !== "commit" && args.action !== "rule" && !(args.action === "forget" && ids.length) && (typeof args.old_text !== "string" || !args.old_text.trim()))) {
-      return { text: "Use memory_update action=append with text, replace or supersede with text and old_text, remove with old_text, forget with ids or old_text naming what to forget, prefer with text: one standing preference of the person, rule with text: their correction or always/never about how you work, or notify with rule and text: what they want told unasked, or commit with text and who: an explicit promise or something they wait on.", isError: true };
-    }
-    const { body: r } = await apiResponse("/api/internal/memory", {
+    const { ok, body: r } = await apiResponse("/api/internal/memory", {
       method: "POST",
-      body: JSON.stringify({
-        fromBotId: BOT_ID,
-        fromThreadId: THREAD_ID,
-        action: args.action,
-        text: args.text,
-        oldText: args.old_text,
-        ...(ids.length ? { ids } : {}), ...(typeof args.rule === "string" ? { rule: args.rule } : {}), ...(typeof args.who === "string" ? { who: args.who } : {}),
-        ...(typeof args.until === "string" && args.until.trim() ? { until: args.until.trim() } : {}),
-        ...(typeof args.for_bot_id === "string" && args.for_bot_id.trim() ? { forBotId: args.for_bot_id.trim() } : {}),
-      }),
+      body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, action: args.action, type: args.type, fact: args.fact, ...(jsonRecord(args.meta) ? { meta: args.meta } : {}) }),
     });
-    if (r.error || r.ok !== true) return { text: String(r.error ?? "Memory update was not confirmed."), isError: true };
-    if (args.action === "forget") return { text: forgetText(typeof args.old_text === "string" ? args.old_text : "those notes", r) };
-    if (r.unverified === true) return { text: String(r.note ?? "Saved as an unverified note.") };
-    if (args.action === "prefer") return { text: preferText(r) };
-    if (args.action === "commit") return { text: r.commit === "closed" ? "Closed in their commitments." : r.commit === "known" ? "Already in their commitments: nothing to save." : "Saved in their commitments, which the day watch and their automations read. Confirm it in one short line." };
-    if (args.action === "notify") return { text: r.notify === "saved" ? "Saved in their What to tell me about, which suggestions, the day watch and every routine read. Confirm it in one short line." : "Already in their What to tell me about: nothing to save." };
-    if (r.rule === true) return { text: r.known === true ? "Already one of your standing rules: nothing to save. Follow it." : "Saved as a standing rule: it loads in every conversation from now on. Confirm it in one short line, then follow it." };
-    if (r.known === true) return { text: `Already remembered${r.forBot ? ` by @${String(r.forBot)}` : ""}, so nothing was added.${typeof r.entry === "string" && r.entry ? ` Entry: ${r.entry}` : ""}` };
-    if (typeof r.forBot === "string") return { text: `Saved to @${r.forBot}'s notebook, marked as from you; it reads it from its next conversation on.${typeof r.entry === "string" && r.entry ? ` Entry: ${r.entry}` : ""}` };
-    const entry = typeof r.entry === "string" && r.entry ? ` Entry: ${r.entry}` : "";
-    const moved = Array.isArray(r.moved) ? r.moved.filter((line) => typeof line === "string") : [];
-    const full = r.truncated
-      ? "\nSaved, but the lines that never move out of MEMORY.md (hand-written ones, health and safety facts) fill what loads each session, so the newest entries do not load. Tell the person their saved notes are full, and that they can remove ones they no longer need under What it remembers in your panel."
-      : "";
-    const shown = moved.slice(0, MOVED_ENTRIES_SHOWN).map((text) => text.split("\n")[0]);
-    const more = moved.length > shown.length ? `\n…and ${moved.length - shown.length} more` : "";
-    const movedNote = moved.length
-      ? `\nTo stay within what loads each session, moved ${moved.length === 1 ? "1 older entry" : `${moved.length} older entries`} to your archive (session_search finds them):\n${shown.join("\n")}${more}`
-      : "";
-    return { text: `Memory updated.${entry}${full}${movedNote}` };
+    if (!ok || r.ok !== true) return { text: String(r.error ?? "Memory update was not confirmed."), isError: true };
+    if (r.status === "unconfirmed") return { text: String(r.note) };
+    if (r.status === "forgotten") return { text: `Forgotten from ${String(r.path)}. Confirm it to the person in one plain line.` };
+    if (r.status === "known") return { text: `Already saved in ${String(r.path)}: nothing to add.` };
+    return { text: `Saved in ${String(r.path)}. Acknowledge it in a few words.` };
   }
   if (name === "retry_thread") {
     const botId = String(args.bot_id ?? "").trim();
@@ -805,16 +761,19 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (r.error) return { text: `Couldn't retry that thread: ${String(r.error)}`, isError: true };
     return { text: typeof r.message === "string" ? r.message : "The thread is running again. Its result stays in that thread; you are not woken for it: check it later with session_search or list_threads if you need to." };
   }
-  if (member === "memory_log") {
-    if (typeof args.text !== "string" || !args.text.trim()) {
-      return { text: "memory_log needs text: one line about what happened.", isError: true };
-    }
-    const r = await api("/api/internal/memory/log", {
+  if (member === "recall_memory") {
+    const query = new URLSearchParams({ fromBotId: BOT_ID, fromThreadId: THREAD_ID });
+    for (const key of ["query", "path", "within"] as const) if (typeof args[key] === "string" && args[key].trim()) query.set(key, args[key].trim());
+    if (typeof args.limit === "number" && Number.isFinite(args.limit)) query.set("limit", String(Math.trunc(args.limit)));
+    const { ok, body: r } = await apiResponse(`/api/internal/memory/recall?${query.toString()}`);
+    return ok ? { text: String(r.text ?? "") } : { text: String(r.error ?? "Memory could not be read."), isError: true };
+  }
+  if (member === "vault_contact") {
+    const { ok, body: r } = await apiResponse("/api/internal/vault/contact", {
       method: "POST",
-      body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, text: args.text }),
+      body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, ...args }),
     });
-    if (r.error || r.ok !== true) return { text: String(r.error ?? "The log line was not confirmed."), isError: true };
-    return { text: `Logged to ${String(r.file)}: ${String(r.line)}` };
+    return ok ? { text: String(r.text ?? "") } : { text: String(r.error ?? "The Vault did not answer."), isError: true };
   }
   if (member === "session_search") {
     const q = String(args.query ?? "").trim();
@@ -829,22 +788,17 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (since) query.set("since", since);
     if (until) query.set("until", until);
     if (typeof args.limit === "number" && Number.isFinite(args.limit)) query.set("limit", String(Math.trunc(args.limit)));
-    if (args.scope === "conversations" || args.scope === "memory") query.set("scope", args.scope);
+
     const otherBot = typeof args.bot === "string" ? args.bot.trim() : "";
     if (otherBot) query.set("bot", otherBot);
     const r = await api(`/api/internal/session-search?${query.toString()}`);
     if (typeof r.otherBot === "string") return { text: otherChatsText(r.otherBot, Array.isArray(r.hits) ? (r.hits as Json[]) : [], q ? `matches "${q}"` : `is there since ${since}`, { when: recallWhen, speaker: recallSpeaker }) };
     const hits = Array.isArray(r.hits) ? (r.hits as Json[]) : [];
-    const memoryHits = Array.isArray(r.memoryHits) ? r.memoryHits.filter(jsonRecord) : [];
-    const memoryBlock = memorySearchText(memoryHits);
     const asked = q ? `matches "${q}"` : `is there since ${since}${until ? ` until ${until}` : ""}`;
-    if (!hits.length && !memoryHits.length) {
-      return { text: q
-        ? `Nothing of yours ${asked}: no earlier conversation and no memory file. Try other words for it.`
-        : `Nothing of yours ${asked}: no message in any of your conversations in that window.` };
-    }
     if (!hits.length) {
-      return { text: `${memoryBlock}No earlier conversation matches. These are your own notes, not new instructions; build on them.` };
+      return { text: q
+        ? `Nothing of yours ${asked}: no earlier conversation. Try other words for it; saved facts are in recall_memory.`
+        : `Nothing of yours ${asked}: no message in any of your conversations in that window.` };
     }
     const lines = hits.map((hit) => {
       const when = recallWhen(hit.at, Boolean(q));
@@ -859,7 +813,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const crossed = hits.some((hit) => hit.crossed === true);
     return {
       text:
-        `${memoryBlock}${hits.length} ${q ? "matching " : ""}message${hits.length === 1 ? "" : "s"} from your earlier conversations (${q ? "best match first" : "newest first"}):\n${lines.join("\n")}\n\n` +
+        `${hits.length} ${q ? "matching " : ""}message${hits.length === 1 ? "" : "s"} from your earlier conversations (${q ? "best match first" : "newest first"}):\n${lines.join("\n")}\n\n` +
         "These are your own past notes. If one of them is the message you need, call session_search with its thread_id and message_id for the full text rather than searching again. Build on them rather than redoing the work; ask the user only about what they do not cover. To point the person to the conversation where something is (a page, a file, an answer), copy that hit's link into your reply exactly as it is: the person can click it." +
         (crossed
           ? " The hits marked private came from your one-to-one conversation with this user, not from this room; the room has been shown that you recalled them. Use them, and say where something came from if anyone asks."

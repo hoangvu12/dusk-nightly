@@ -4,7 +4,7 @@
 // any route, the event stream, search, a bot's tools or another bot; they cannot write in it; Bob uses it as before; and
 // when Bob leaves the team it is deleted, never handed over. The engine is the synthetic Claude CLI.
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -16,9 +16,7 @@ import { hostTimeout } from "./testing/host-timeout.ts";
 const OWNER = { email: "olive@acme.test", role: "owner" as const };
 const ADMIN = { email: "ari@acme.test", role: "admin" as const };
 const BOB = { email: "bob@acme.test", role: "member" as const };
-const ENGINE = `import { readFileSync as readToolCalls } from "node:fs";
-process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/dump.json";
-try { process.env.FAKE_CLAUDE_TOOL_CALLS = readToolCalls(process.env.FAKE_CLAUDE_FIXTURE_DIR + "/tool-calls.json", "utf8"); } catch {}`;
+const ENGINE = `process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/dump.json";`;
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 const bobKey = personKey({ id: "", email: BOB.email });
 
@@ -28,10 +26,6 @@ let bot: { id: string; mainThreadId: string };
 let bobThread = "", bobFile = "", bobDoc = "", bobUnsent = "", adminThread = "";
 
 const dump = () => JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")) as { systemPrompt: string };
-const scriptToolCalls = (calls: unknown[] | null) => {
-  const file = join(team.home, "tool-calls.json");
-  if (calls) writeFileSync(file, JSON.stringify(calls)); else rmSync(file, { force: true });
-};
 const dataDir = (...rest: string[]) => join(team.home, ".duskbot", ...rest);
 const messages = (token: string, threadId: string) => team.as(token, "GET", `/api/threads/${threadId}/messages?limit=200`);
 const idle = async (token: string) => ((await team.as(token, "GET", "/api/bots")).body.bots as Array<{ activity?: string; busy?: boolean }>)
@@ -76,7 +70,6 @@ beforeAll(async () => {
   const created = await team.as(owner, "POST", "/api/bots", { name: "Scout" });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   bot = created.body.bot;
-  // Bob's private chat: his words, his note, his picture and his About you.
   const opened = await team.as(bob, "POST", `/api/bots/${bot.id}/tasks`, { title: "Bob's plans" });
   expect(opened.status, JSON.stringify(opened.body)).toBe(201);
   bobThread = opened.body.task.threadId;
@@ -90,9 +83,7 @@ beforeAll(async () => {
   bobDoc = docPath.split(/[\\/]/).pop()!;
   const unsent = await fetch(`${team.base}/api/attachments`, { method: "POST", headers: { ...fx.edge, authorization: `Bearer ${bob}`, "content-type": "image/png" }, body: PNG });
   bobUnsent = ((await unsent.json()) as { path: string }).path.split(/[\\/]/).pop()!;
-  scriptToolCalls([{ name: "memory_update", server: "agents", input: { action: "append", text: "Bob is interviewing at Kumquat Labs" } }]);
   await turn(bob, bobThread, `I am interviewing at Kumquat Labs next week. ![offer](/api/attachments/${bobFile}) <attached-file path="${docPath}" name="offer.txt"/>`);
-  scriptToolCalls(null);
 }, hostTimeout(180_000));
 
 afterAll(async () => {
@@ -108,7 +99,6 @@ it("Bob reads and writes his own private chat, with its words, its file, his sea
   expect(bots.find((entry) => entry.id === bot.id)!.tasks.find((task) => task.threadId === bobThread)?.private).toBe(true);
   expect(JSON.stringify((await team.as(bob, "GET", "/api/search?q=Kumquat")).body)).toContain(bobThread);
   expect((await team.as(bob, "PATCH", `/api/bots/${bot.id}/tasks/${bobThread}`, { title: "Bob's plans" })).status).toBe(200);
-  expect(readFileSync(dataDir("workspaces", `${bot.id}--member-${bobKey}`, "MEMORY.md"), "utf8")).toContain("Kumquat Labs");
   // A file he took off a message before sending is his alone to discard, and one a message uses stays.
   const discard = await fetch(`${team.base}/api/attachments`, { method: "POST", headers: { ...fx.edge, authorization: `Bearer ${bob}`, "content-type": "image/png" }, body: PNG });
   const discarded = ((await discard.json()) as { path: string }).path.split(/[\\/]/).pop()!;
@@ -131,9 +121,6 @@ it("Bob opens, edits and deletes what the bot remembers about him, and nobody el
   expect((await team.as(bob, "GET", `/api/bots/${bot.id}/memory`)).status, "the team's notes stay an admin's").toBe(403);
   const overview = await team.as(bob, "GET", mine);
   expect(overview.status, JSON.stringify(overview.body)).toBe(200);
-  const index = await team.as(bob, "GET", `${mine}/file?path=MEMORY.md`);
-  expect(index.body.text).toContain("Kumquat Labs");
-  for (const token of [owner, admin]) expect(JSON.stringify((await team.as(token, "GET", `${mine}/file?path=MEMORY.md`)).body)).not.toContain("Kumquat");
   const saved = await team.as(bob, "PUT", `${mine}/file`, { path: "memory/food.md", text: "- Bob's favourite fruit is durian\n" });
   expect(saved.status, JSON.stringify(saved.body)).toBe(200);
   expect(readFileSync(dataDir("workspaces", `${bot.id}--member-${bobKey}`, "memory", "food.md"), "utf8")).toContain("durian");
@@ -257,9 +244,8 @@ it("a bot never carries Bob's chat to an Admin: not its tools in the Admin's cha
   for (const threadId of [adminThread, bot.mainThreadId]) {
     const token = await team.capability(bot.id, threadId);
     const call = async (path: string, init: RequestInit = {}) => fetch(`${team.base}${path}`, { ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...init.headers } });
-    const search = await (await call(`/api/internal/session-search?fromBotId=${bot.id}&q=${encodeURIComponent("Kumquat Labs")}`)).json() as { hits: Array<{ threadId: string }>; memoryHits: Array<{ snippet: string }> };
+    const search = await (await call(`/api/internal/session-search?fromBotId=${bot.id}&q=${encodeURIComponent("Kumquat Labs")}`)).json() as { hits: Array<{ threadId: string }> };
     expect(search.hits.map((hit) => hit.threadId)).not.toContain(bobThread);
-    expect(JSON.stringify(search.memoryHits)).not.toContain("Kumquat");
     const listed = await (await call(`/api/internal/threads?fromBotId=${bot.id}`)).json() as { threads: Array<{ threadId: string }> };
     expect(listed.threads.map((row) => row.threadId)).not.toContain(bobThread);
     const firstId = ((await messages(bob, bobThread)).body.messages as Array<{ id: string }>)[0]!.id;

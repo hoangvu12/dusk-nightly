@@ -5,11 +5,13 @@ import { livesOn, type MovedOutEntries } from "../device-move/moved-out.ts";
 import type { McpServerSpec, RemoteMcpSpec } from "../contracts.ts";
 import { onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
 import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
-import { botMemoryUpdate, type WriteTrust } from "../memory-forget.ts";
+import { aboutOwner } from "../memory-facts.ts";
+import { botScope, userScope } from "../memory-library.ts";
+import { memoryProjection, memoryRecall, memoryUpdate, type MemoryTurn } from "../memory-library-tools.ts";
+import type { WriteTrust } from "../memory-trust.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import type { BotRecord, Store } from "../store.ts";
 import { botPersona } from "../system-prompt.ts";
-import { appendMemoryLog, loadMemory } from "../workspace.ts";
 
 const SKILLS_MAX_CHARS = 16_000;
 
@@ -22,8 +24,12 @@ const writeTrust = z.union([
 ]);
 
 const saveForPersona = linkRoute("remote-persona-memory",
-  z.object({ botId: z.string().min(1), log: z.boolean(), body: z.record(z.string(), z.unknown()), trust: writeTrust, source: z.string() }),
+  z.object({ botId: z.string().min(1), body: z.record(z.string(), z.unknown()), trust: writeTrust }),
   z.record(z.string(), z.unknown()));
+
+const recallForPersona = linkRoute("remote-persona-recall",
+  z.object({ botId: z.string().min(1), ask: z.object({ query: z.string().optional(), path: z.string().optional(), within: z.string().optional(), limit: z.number().optional() }) }),
+  z.object({ text: z.string(), isError: z.literal(true).optional() }));
 
 const readPersona = linkRoute("remote-persona-read",
   z.object({ botId: z.string().min(1) }),
@@ -47,7 +53,9 @@ export interface PersonasDeps {
 
 const PLAIN: TurnPersona = { persona: "You run one task another device sent here.", soul: "", memory: "", skills: "", mcp: {}, apps: {} };
 
-const statusOf = (result: Record<string, unknown>) => result.ok === true ? 200 : result.code === "conflict" || result.code === "ambiguous" ? 409 : 400;
+const statusOf = (result: Record<string, unknown>) => result.ok === true ? 200 : 400;
+const hostedTurn = (bot: Pick<BotRecord, "id" | "name">, trust: WriteTrust): MemoryTurn =>
+  ({ scope: botScope(bot.id), shared: userScope(aboutOwner()), writer: { id: bot.id, name: bot.name }, trust, profileWrites: false });
 
 export function createPersonas({ link, store, movedOut, skills, mcp }: PersonasDeps, hosted: (threadId: string) => { bot?: HostedBot; plain?: boolean } | undefined) {
   const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
@@ -64,11 +72,16 @@ export function createPersonas({ link, store, movedOut, skills, mcp }: PersonasD
     return bot;
   }
 
-  link.handle(saveForPersona, async ({ botId, log, body, trust, source }, caller) => {
+  link.handle(saveForPersona, async ({ botId, body, trust }) => {
     const bot = ownBot(botId);
     if (bot.memoryEnabled === false) throw new DeviceLinkError(403, "Memory is turned off for this bot.");
-    const from = `${source} on ${deviceName(caller.id)}`;
-    return log ? appendMemoryLog(bot.id, String(body.text ?? ""), { source: from }) : botMemoryUpdate(bot.id, body, { source: from, aboutMe: null, trust });
+    return memoryUpdate(hostedTurn(bot, trust), body);
+  });
+
+  link.handle(recallForPersona, async ({ botId, ask }) => {
+    const bot = ownBot(botId);
+    if (bot.memoryEnabled === false) throw new DeviceLinkError(403, "Memory is turned off for this bot.");
+    return memoryRecall(hostedTurn(bot, { from: "person" }), ask);
   });
 
   link.handle(readPersona, async ({ botId }) => {
@@ -81,7 +94,7 @@ export function createPersonas({ link, store, movedOut, skills, mcp }: PersonasD
       return [{ name: skill.name, text }];
     });
     return {
-      name: bot.name, persona: botPersona(bot), soul: bot.soul ?? "", memory: bot.memoryEnabled === false ? "" : loadMemory(bot.id)?.text ?? "", skills: enabled,
+      name: bot.name, persona: botPersona(bot), soul: bot.soul ?? "", memory: bot.memoryEnabled === false ? "" : memoryProjection(hostedTurn(bot, { from: "person" }), { tools: true }), skills: enabled,
       mcp: Object.fromEntries(Object.entries(await mcp(bot)).filter((entry): entry is [string, RemoteMcpSpec] => "url" in entry[1])),
       apps: { composio: bot.composio, connectorTools: bot.connectorTools, connectorScopes: bot.connectorScopes },
     };
@@ -92,8 +105,7 @@ export function createPersonas({ link, store, movedOut, skills, mcp }: PersonasD
       name, mcp, apps,
       persona: `${persona} This thread runs on this device for you; you live on ${owner}.`,
       soul,
-      memory: ` Your memory lives on ${owner}. memory_update and memory_log save there; when ${owner} is offline they report the note as not saved, so put it in your result instead.` +
-        (memory ? `\n\nYour memory (MEMORY.md; older and topic notes stay on ${owner}):\n${memory}` : ""),
+      memory: memory ? `${memory}\n\nYour memory lives on ${owner}: when it is offline, memory_update reports a fact as not saved, so put it in your result instead.` : "",
       skills: enabled.length ? `\n\nYour skills (from ${owner}). If one fits the task, follow it:\n${enabled.map((skill) => `<skill name=${JSON.stringify(skill.name)}>\n${skill.text.trim()}\n</skill>`).join("\n")}` : "",
     };
   }
@@ -129,21 +141,26 @@ export function createPersonas({ link, store, movedOut, skills, mcp }: PersonasD
     return record.plain ? PLAIN : thisTurn.get(threadId);
   }
 
-  const memoryRoutes = (scope: { threadId: string; trust(): WriteTrust; source(): string; readBody(): Promise<Record<string, unknown>> }): RouteHandler =>
-    async ({ res, path, method, json }) => {
+  const memoryRoutes = (scope: { threadId: string; trust(): WriteTrust; readBody(): Promise<Record<string, unknown>> }): RouteHandler =>
+    async ({ res, url, path, method, json }) => {
       const record = hosted(scope.threadId);
-      if (!record?.bot || method !== "POST" || (path !== "/api/internal/memory" && path !== "/api/internal/memory/log")) return PASS;
-      if (record.plain) return json(res, 400, { error: "Not saved: a plain thread keeps no memory. Put this in your result instead." });
-      const body = await scope.readBody();
-      if (typeof body.forBotId === "string" && body.forBotId.trim()) return json(res, 400, { error: "From a thread on another device you can save only to your own memory." });
+      const recall = method === "GET" && path === "/api/internal/memory/recall";
+      if (!record?.bot || !(recall || (method === "POST" && path === "/api/internal/memory"))) return PASS;
+      if (record.plain) return json(res, 400, { error: "A plain thread keeps no memory. Put this in your result instead." });
       const owner = deviceName(record.bot.ownerDeviceId);
       try {
-        const result = await link.call(record.bot.ownerDeviceId, saveForPersona, { botId: record.bot.botId, log: path.endsWith("/log"), body, trust: scope.trust(), source: scope.source() });
+        if (recall) {
+          const limit = url.searchParams.get("limit");
+          const ask = { ...Object.fromEntries((["query", "path", "within"] as const).flatMap((key) => url.searchParams.get(key) ? [[key, url.searchParams.get(key)!]] : [])), ...(limit ? { limit: Number(limit) } : {}) };
+          const found = await link.call(record.bot.ownerDeviceId, recallForPersona, { botId: record.bot.botId, ask });
+          return json(res, found.isError ? 400 : 200, found.isError ? { error: found.text } : { text: found.text });
+        }
+        const result = await link.call(record.bot.ownerDeviceId, saveForPersona, { botId: record.bot.botId, body: await scope.readBody(), trust: scope.trust() });
         return json(res, statusOf(result), result);
       } catch (error) {
         if (!(error instanceof DeviceLinkError)) throw error;
         const why = error.status === 504 || error.status === 503 ? `your memory lives on ${owner}, and ${away(record.bot.ownerDeviceId)}` : `${owner} refused it: ${error.message}`;
-        return json(res, 502, { error: `Not saved: ${why.replace(/\.$/, "")}. Put this in your result instead.` });
+        return json(res, 502, { error: `Not done: ${why.replace(/\.$/, "")}. Put this in your result instead.` });
       }
     };
 

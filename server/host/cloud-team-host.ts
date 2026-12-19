@@ -10,7 +10,9 @@ import { type Audience, baseBotId, layerAudience, layerId, mayRead, memberAudien
 import type { CloudTeam, TeamRole } from "../cloud-team.ts";
 import { createPeopleAbout, type PeopleAbout, type PersonProfilePatch, type SeedField } from "../people-about.ts";
 import { personKey } from "../person-key.ts";
-import { ensureWorkspace, loadMemory, workspaceDir } from "../workspace.ts";
+import { ensureWorkspace, workspaceDir } from "../workspace.ts";
+import { botScope } from "../memory-library.ts";
+import { notesText } from "../memory-library-tools.ts";
 import type { EngineHomes } from "../engine-homes/engine-homes.ts";
 import { storeThreads, type StoreBotThreads } from "../engine-homes/migrate.ts";
 
@@ -21,7 +23,6 @@ export interface CloudTeamHostDeps {
   starters: { get(threadId: string): string | undefined };
   /** Keys that name no person (nobody, outside). */
   markers: ReadonlySet<string>;
-  language?: () => string | undefined;
   /** config.json's one profile. On a team it is nobody's: it is handed to the member whose address it names, then
    * cleared. */
   serverProfile?: { read(): ServerProfile | undefined; clear(): void };
@@ -59,7 +60,7 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
   const layer = (botId: string, threadId: string): string => {
     if (!team) return botId;
     const id = layerId(botId, audienceOf(threadId));
-    if (id !== botId) ensureWorkspace(id, deps.language?.());
+    if (id !== botId) ensureWorkspace(id);
     return id;
   };
   const claimed = (session: MemberSession) => session.email?.trim().toLowerCase() ?? "";
@@ -127,15 +128,6 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
         .map((name) => join(chats, name));
       return own === botId ? siblings : [workspaceDir(own), ...siblings];
     },
-    /** Captured facts about the person, into that person's own "About you"; nothing for the team's or a room's layer. */
-    learnAbout(layerOrBotId: string, plan: (current: string) => { next: string; count: number } | null): number {
-      const person = team ? audienceMember(layerAudience(layerOrBotId)) : null;
-      if (!person) return 0;
-      const planned = plan(people.read(person));
-      if (!planned) return 0;
-      people.write(person, planned.next);
-      return planned.count;
-    },
     /** Whether a turn in `threadId` may read `other` (the read rule). Off a team: everything, as before. */
     readableFrom(threadId: string): (other: string) => boolean {
       if (!team) return () => true;
@@ -145,9 +137,9 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     /** The team's notes, read-only, for a turn that writes elsewhere (a room's or a member's layer). */
     sharedNotesPrompt(botId: string, threadId: string): string {
       if (!team || layer(botId, threadId) === botId) return "";
-      const shared = loadMemory(botId);
+      const shared = notesText(botScope(botId));
       if (!shared) return "";
-      return `\n\n${team.name}'s shared notes with you (read-only here; what you save in this conversation stays with it):\n${shared.text}`;
+      return `\n\n${team.name}'s shared notes with you (read-only here; what you save in this conversation stays with it):\n${shared}`;
     },
     /** "About the user" for a turn: on a team only a member's own, with their name, in their own conversations; the
      * server's profile otherwise. */

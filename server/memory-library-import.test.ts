@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { beforeEach, expect, it } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
+import { keepImported } from "./import-distill.ts";
 import { recordStandingRule, verifiedRules } from "./standing-rule-store.ts";
 import { applyLibraryImport, applyProfileImport, backupSealer, planLibraryImport, planProfileImport, restoreLegacy } from "./memory-library-import.ts";
 import { botScope, factsIn, forgetExact, insertFact, libraryGeneration, recallFacts, userScope } from "./memory-library.ts";
 import { closeMessageDb } from "./message-db.ts";
-import { appendMemoryLog, workspaceDir, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
+import { workspaceDir, writeMemoryFile, writeMemoryLog, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
 
 beforeEach(() => {
   closeMessageDb();
@@ -34,7 +35,7 @@ function seed(layer: string): void {
   writeMemoryTopic(layer, "trips.md", "---\ntitle: Trips\n---\n- 2026-04-02 · Kyoto in April 2026 with Sam\n");
   writeMemoryTopic(layer, "archive.md", "- 2026-01-01 · Old gym day was Monday · moved 2026-05-01\n");
   writeMemoryTopic(layer, "unverified.md", "- 2026-11-01 · from a page, unverified · The owner likes jazz\n");
-  appendMemoryLog(layer, "Deployed the site", { now: new Date(2026, 10, 2, 9, 30) });
+  writeMemoryLog(layer, "2026-11-02.md", "- 09:30 · Deployed the site\n");
 }
 
 const deps = () => ({ dataDir: DATA_DIR, sealer: backupSealer(DATA_DIR) });
@@ -102,4 +103,11 @@ it("moves learned About me lines into the shared profile with their writer, leav
   expect(factsIn([userScope("about")]).map((fact) => [fact.text, fact.writerName])).toEqual([["Plays the cello", "Scout"], ["Works night shifts", "Quill"]]);
   expect(restoreLegacy(userScope("about"), { ...deps(), aboutMe: store }).ok).toBe(true);
   expect(aboutMe).toContain("learned by Quill · Works night shifts");
+});
+
+it("holds notes brought over from another assistant for review instead of loading them, and saves them once", () => {
+  keepImported("scout", "ChatGPT", ["- Runs a bakery in Porto\n- Has two cats"]);
+  keepImported("scout", "ChatGPT", ["- Runs a bakery in Porto"]);
+  expect(factsIn([botScope("scout")])).toEqual([]);
+  expect(factsIn([botScope("scout")], ["quarantine"]).map((fact) => fact.text).sort()).toEqual([expect.stringContaining("Has two cats"), expect.stringContaining("Runs a bakery in Porto")]);
 });

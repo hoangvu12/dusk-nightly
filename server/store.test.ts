@@ -2805,10 +2805,8 @@ describe("soul", () => {
 
     expect(existsSync(journalFile(bot.id))).toBe(false);
     expect(mdb.indexedMemoryFiles(bot.id)).toEqual([]);
-    expect(mdb.recallMemory("vendor", bot.id)).toEqual([]);
     expect(existsSync(journalFile(other.id))).toBe(true);
     expect(mdb.indexedMemoryFiles(other.id).map((file) => file.path)).toEqual(["memory/notes.md"]);
-    expect(mdb.recallMemory("notes", other.id).map((hit) => hit.file)).toEqual(["memory/notes.md"]);
     beginMemoryTurn(bot.id, "after-delete");
     expect(endMemoryTurn("after-delete")).toEqual([]);
     expect(existsSync(journalFile(bot.id))).toBe(false);

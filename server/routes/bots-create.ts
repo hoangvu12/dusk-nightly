@@ -12,7 +12,6 @@ import type { createCloudRoutineAuthors } from "../cloud-owner-turns.ts";
 import type { AppConfig } from "../config.ts";
 import type { ModelSelection } from "../contracts.ts";
 import { botMcpListError } from "../claude-code-mcp.ts";
-import { journalMemoryWrite } from "../memory-journal.ts";
 import { resolveBotCreationDefaults } from "../new-bot-defaults.ts";
 import { PRESET_UNAVAILABLE_MESSAGE, applyPresetToBot, presetOffered, type OrgInstallStatus, type PresetStore } from "../presets.ts";
 import { adminOnlyBotSetting, clientBotPatchViolation, type RequestAuth } from "../request-auth.ts";
@@ -20,7 +19,8 @@ import type { RoutineManager } from "../routines.ts";
 import { installOrgSkill, installSkill, parseSkillMd, setSkillEnabled } from "../skills.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { TeamPeople } from "../team-people.ts";
-import { writeMemoryFile, writeMemoryTopic } from "../workspace.ts";
+import { memoryDate } from "../workspace.ts";
+import { importMemoryText } from "../memory-library-import.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export type ModelSelectionCheck = { ok: true; selection: ModelSelection } | { ok: false; status: number; error: string };
@@ -208,13 +208,13 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
         const presetNotes = new Set(Object.keys(preset?.preset.seed?.memory ?? {}));
         for (const [file, text] of Object.entries(template.memory)) {
           if (presetNotes.has(file)) continue;
-          journalMemoryWrite(bot.id, file, text, { actor: "person", via: "api" });
+          importMemoryText(bot.id, file, text, memoryDate());
         }
         if (preset) {
           applyPresetToBot(bot.id, preset, {
             store,
             skills: { install: installSkill, setEnabled: setSkillEnabled, installOrg: installOrgSkill },
-            memory: { writeIndex: writeMemoryFile, writeTopic: writeMemoryTopic },
+            memory: { writeIndex: (botId, text) => importMemoryText(botId, "MEMORY.md", text, memoryDate()), writeTopic: (botId, name, text) => importMemoryText(botId, `memory/${name}`, text, memoryDate()) },
           });
         }
         for (const skill of template.skills) {

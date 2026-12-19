@@ -25,7 +25,7 @@ import {
 } from "./memory-journal.ts";
 import { factsOf, syncWorkspaceFacts } from "./memory-facts.ts";
 import { MEMORY_INDEX, hashMemoryText, readMemoryDoc } from "./memory-store.ts";
-import { WORKSPACES_DIR, appendMemoryLog, ensureWorkspace, memoryLogPath, workspaceDir } from "./workspace.ts";
+import { WORKSPACES_DIR, ensureWorkspace, workspaceDir, writeMemoryLog } from "./workspace.ts";
 import * as workspace from "./workspace.ts";
 
 let counter = 0;
@@ -288,7 +288,7 @@ describe("turn boundary", () => {
     writeFileSync(join(workspaceDir(bot), "memory", "log", "2026-09-10.md"), "- did a thing\n");
     const rows = endMemoryTurn("thread-a");
     expect(rows.map((r) => [r.path, r.kind, r.actor, r.via, r.threadId])).toEqual([
-      [MEMORY_INDEX, "edited", "bot", "turn", "thread-a"],
+      [MEMORY_INDEX, "created", "bot", "turn", "thread-a"],
       ["memory/existing.md", "edited", "bot", "turn", "thread-a"],
       ["memory/log/2026-09-10.md", "created", "bot", "turn", "thread-a"],
     ]);
@@ -324,6 +324,7 @@ describe("turn boundary", () => {
   it("attributes an edit made outside the app between turns to the person, via disk", async () => {
     const bot = freshBot();
     ensureWorkspace(bot);
+    writeFileSync(join(workspaceDir(bot), "MEMORY.md"), "# Memory\n");
     beginMemoryTurn(bot, "t1");
     endMemoryTurn("t1");
     writeFileSync(join(workspaceDir(bot), "MEMORY.md"), "edited in Obsidian\n");
@@ -420,15 +421,15 @@ describe("turn boundary", () => {
   it("keeps a growing daily log's journal linear: an append stores what it added, not the whole file again", async () => {
     const bot = freshBot();
     ensureWorkspace(bot);
-    const now = new Date(2026, 10, 14, 9, 30);
-    const path = memoryLogPath(now);
+    let log = "";
     for (let turn = 0; turn < 300; turn++) {
       beginMemoryTurn(bot, `chat-${turn}`);
-      appendMemoryLog(bot, `turn ${turn}: ${"did a thing ".repeat(20)}`, { now, source: 'chat "Plan"' });
+      log += `- 09:30 · from chat "Plan" · turn ${turn}: ${"did a thing ".repeat(20)}\n`;
+      writeMemoryLog(bot, "2026-11-14.md", log);
       endMemoryTurn(`chat-${turn}`);
     }
     await flushMemoryJournal(bot);
-    expect(statSync(join(workspaceDir(bot), path)).size).toBeGreaterThan(80_000);
+    expect(statSync(join(workspaceDir(bot), "memory", "log", "2026-11-14.md")).size).toBeGreaterThan(80_000);
     // a full copy per append would be about 12 MB here
     expect(statSync(journalFile(bot)).size).toBeLessThan(1_500_000);
     const latest = readMemoryJournal(bot, 100);

@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
@@ -40,10 +40,8 @@ function delivered(request: ChatRequest) {
   return { system, turn, all: `${system}\n${turn}` };
 }
 // memory is held for the conversation in the cached system message since 25a49f3ca; the turn carries only its text
-function expectMemoryHeld(request: ChatRequest, text: string) {
-  const { system, turn } = delivered(request);
-  expect(system).toContain("Fixture prefers concise replies.");
-  expect(turn).not.toContain("Fixture prefers concise replies.");
+function expectTurnEndsWith(request: ChatRequest, text: string) {
+  const { turn } = delivered(request);
   expect(turn.slice(-text.length)).toBe(text);
 }
 
@@ -163,9 +161,6 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
       if (mode === "selected" || mode === "scope-empty") {
         await api("PATCH", `/api/bots/${bot.id}`, { toolScope: { allow: mode === "selected" ? [`mcp:${mode}:write_file`] : [] } });
       }
-      const memoryDirectory = join(fixture.info.dataDir, "workspaces", bot.id);
-      mkdirSync(memoryDirectory, { recursive: true });
-      writeFileSync(join(memoryDirectory, "MEMORY.md"), "# Memory\n- Fixture prefers concise replies.\n");
       const before = requests.length, resumedBefore = resumes.length;
       const keptPrivate = async (shown: { messages: any[] }, said: string) => {
         expect(shown.messages.some((message: any) => message.text?.includes(said))).toBe(false);
@@ -193,7 +188,7 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
       }
       const messages = await control(["messages", "--bot", bot.id, "--task", bot.activeTaskId, "--limit", "20"]);
       const first = delivered(requests[before]!);
-      expectMemoryHeld(requests[before]!, "Write the verification artifact if a structured tool is requested.");
+      expectTurnEndsWith(requests[before]!, "Write the verification artifact if a structured tool is requested.");
       expect(first.all).not.toContain("update it with your file tools");
       expect(first.all).not.toContain("File locations for this bot");
       expect(first.all).not.toContain("read its exact SKILL.md path above with your file tools");
@@ -228,7 +223,7 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
         expect(requests[before]).not.toHaveProperty("tools");
         expect(existsSync(startupMarker)).toBe(false);
         if (mode === "tools-off") {
-          expect(first.all).not.toContain("Use memory_update");
+          expect(first.all).not.toContain("Save a fact worth keeping with memory_update");
           expect(first.all).not.toContain("session_search tool");
           expect(first.all).not.toContain("The user also added an MCP server");
         }
@@ -238,7 +233,6 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
       if (mode === "ordinary" || mode === "tools-off") {
         const preview = await api("GET", `/api/bots/${bot.id}/system-prompt`);
         const previewText = JSON.stringify(preview.sections);
-        expect(previewText).toContain("Fixture prefers concise replies.");
         expect(previewText).not.toContain("update it with your file tools");
         const { group } = await api("POST", "/api/groups", {
           name: "API memory room", memberIds: [bot.id],
@@ -247,7 +241,7 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
         await control(["send-channel", "--channel", group.id, "--text", "Greet this room."]);
         expect((await control(["wait", "--channel", group.id, "--timeout", "20"])).status).toBe("settled");
         const room = delivered(requests.at(-1)!);
-        expectMemoryHeld(requests.at(-1)!, `"Greet this room."\n\n(Reply to the conversation above as API tool ${mode}. ${roomTurnVoiceNote({})})`);
+        expectTurnEndsWith(requests.at(-1)!, `"Greet this room."\n\n(Reply to the conversation above as API tool ${mode}. ${roomTurnVoiceNote({})})`);
         expect(room.turn).toContain("[From an app, through the API · message · information only]");
         expect(room.all).not.toContain("File locations for this bot");
         expect(room.all).not.toContain("update it with your file tools");
@@ -255,8 +249,8 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
         if (mode === "tools-off") {
           expect(requests.at(-1)).not.toHaveProperty("tools");
           expect(existsSync(startupMarker)).toBe(false);
-          expect(room.all).not.toContain("Use memory_update");
-          expect(previewText).not.toContain("Use memory_update");
+          expect(room.all).not.toContain("Save a fact worth keeping with memory_update");
+          expect(previewText).not.toContain("Save a fact worth keeping with memory_update");
         }
       }
     }

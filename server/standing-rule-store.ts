@@ -17,8 +17,3 @@ export function verifiedRules(owner: string): Set<string> {
   const rows = memoryStoreDb().prepare("SELECT ident FROM standing_rules WHERE owner = ?").all(owner) as Array<{ ident: string }>;
   return new Set(rows.map((row) => row.ident));
 }
-
-/** A rule entry `owner`'s memory_update wrote, by its body. */
-export function isVerifiedRule(body: string, rules: ReadonlySet<string>): boolean {
-  return standingRule(body) && rules.has(factIdentity(body));
-}

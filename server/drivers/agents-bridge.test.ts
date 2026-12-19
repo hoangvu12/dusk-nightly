@@ -237,7 +237,6 @@ describe("find_tool", () => {
     ["switch this bot to a different model", "propose_model"],
     ["run a shell command in the VM", "vm_exec"],
     ["add an MCP server", "mcp_server"],
-    ["write a line to today's log", "memory_log"],
     ["save this procedure as a reusable skill", "skill_manage"],
     ["create a new specialist bot", "create_bot"],
     ["rename a room or change its members", "manage_room"],
@@ -378,7 +377,7 @@ describe("use_tool", () => {
   });
 
   it("runs a listed tool too", () => {
-    const remember = { name: "memory_update", arguments: { action: "append", text: "The deploy script lives in scripts/." } };
+    const remember = { name: "memory_update", arguments: { action: "write", type: "workstream", fact: "The deploy script lives in scripts/.", meta: { name: "Deploys" } } };
     expect(bridgeFor().use(remember)).toEqual(remember);
     const hand = { name: "coordinate_bots", arguments: { bot_ids: ["bot-helper"], message: "please review the patch" } };
     expect(bridgeFor().use(hand)).toEqual(hand);

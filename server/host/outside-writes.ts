@@ -10,7 +10,6 @@ import type { BotRecord, GroupRecord, Message, Store } from "../store.ts";
 import { OUTSIDE_STAYS_HERE } from "./outside-lineage.ts";
 
 type Write = NonNullable<NonNullable<Message["card"]>["outsideWrite"]>;
-const MEMORY_ACTIONS: ReadonlySet<string> = new Set(["append", "replace", "remove", "supersede", "forget"]);
 /** A card shows all of what it would save, or it isn't offered. */
 const SHOWN_CHARS = 2_000;
 const OPEN_CARDS = 5;
@@ -20,7 +19,7 @@ export interface OutsideWriteDeps {
   store: Pick<Store, "appendMessage" | "messagesFor" | "patchMessage" | "botByThread" | "bot" | "group" | "patchGroup">;
   language(threadId: string): string | undefined;
   /** The error in words when it could not be written, or null. */
-  writeMemory(botId: string, threadId: string, change: { action: string; text?: string; oldText?: string; until?: string }): string | null;
+  writeMemory(botId: string, threadId: string, change: Omit<Extract<Write, { kind: "memory" }>, "kind">): string | null;
   decide(row: Omit<DecisionRow, "at">): void;
   notify(notification: Notification | null): void;
 }
@@ -58,12 +57,12 @@ export function createOutsideWrites(deps: OutsideWriteDeps) {
       return propose(from, threadId, serverLine(deps.language(threadId), "server.outside.bulletinTitle"), `${room.name}: ${bulletin}`, { kind: "room-bulletin", roomId: room.id, bulletin });
     },
 
-    submitMemory(from: Pick<BotRecord, "id" | "name" | "color">, threadId: string, body: { action?: unknown; text?: unknown; oldText?: unknown; until?: unknown }) {
-      const action = typeof body?.action === "string" ? body.action : "";
-      if (!MEMORY_ACTIONS.has(action)) return { status: 403, body: { error: OUTSIDE_STAYS_HERE } };
-      const change = { action, ...(typeof body.text === "string" ? { text: body.text } : {}), ...(typeof body.oldText === "string" ? { oldText: body.oldText } : {}), ...(typeof body.until === "string" ? { until: body.until } : {}) };
-      const title = serverLine(deps.language(threadId), action === "append" ? "server.outside.memoryTitle" : "server.outside.memoryChangeTitle");
-      return propose(from, threadId, title, [change.oldText, change.text].filter(Boolean).join(" → ") || action, { kind: "memory", ...change });
+    submitMemory(from: Pick<BotRecord, "id" | "name" | "color">, threadId: string, body: Record<string, unknown>) {
+      const action = body.action === "write" || body.action === "forget" ? body.action : null;
+      if (!action || (body.type !== "world" && body.type !== "workstream") || typeof body.fact !== "string" || !body.fact.trim()) return { status: 403, body: { error: OUTSIDE_STAYS_HERE } };
+      const meta = body.meta && typeof body.meta === "object" ? body.meta as { kind?: string; name?: string } : undefined;
+      const title = serverLine(deps.language(threadId), action === "write" ? "server.outside.memoryTitle" : "server.outside.memoryChangeTitle");
+      return propose(from, threadId, title, `${meta?.name ? `${meta.name}: ` : ""}${body.fact}`, { kind: "memory", action, type: body.type, fact: body.fact, ...(meta ? { meta } : {}) });
     },
 
     /** A person's answer to the card; null when the request is not one of these cards. */

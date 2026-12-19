@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { DATA_DIR } from "./config.ts";
 import { journalFile, JOURNAL_DIR } from "./memory-journal.ts";
 import { moveMemoryLayer } from "./memory-move.ts";
-import { ensureWorkspace, isMemorySeed, workspaceDir } from "./workspace.ts";
+import { ensureWorkspace, workspaceDir } from "./workspace.ts";
 
 const at = (layer: string, path: string) => join(workspaceDir(layer), path);
 const put = (layer: string, path: string, text: string) => {
@@ -32,7 +32,7 @@ describe("moving one memory layer's notes into another", () => {
     expect(readFileSync(at("maus--member-p", "MEMORY.md"), "utf8")).toMatch(/her own note[\s\S]*old note/);
     expect(readFileSync(at("maus--member-p", "memory/people.md"), "utf8")).toMatch(/Lisbon[\s\S]*tea/);
     expect(readFileSync(at("maus--member-p", "memory/log/2026-11-01.md"), "utf8")).toContain("talked about tea");
-    expect(isMemorySeed(readFileSync(at("maus", "MEMORY.md"), "utf8"))).toBe(true);
+    expect(existsSync(at("maus", "MEMORY.md"))).toBe(false);
     expect(existsSync(at("maus", "memory/people.md"))).toBe(false);
     expect(existsSync(journalFile("maus"))).toBe(false);
     const row = JSON.parse(readFileSync(journalFile("maus--member-p"), "utf8").trim());

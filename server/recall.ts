@@ -15,7 +15,3 @@ export function recallRooms<Room extends RecallRoom, Bot extends RecallOwner>(ro
 export function recallThreadIds(bot: RecallOwner, rooms: ReadonlyMap<string, unknown>): string[] {
   return [...new Set([bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId), ...rooms.keys()])];
 }
-
-export function withRecalled(recalled: string, text: string): string {
-  return recalled ? `${recalled}\n\n${text}` : text;
-}

@@ -1,8 +1,4 @@
-// Managing the workspace by chat, end to end on a real server with the fake engine scripting each tool call the way a
-// model would: the person asks Dusk for a bot that watches competitors and to tell it they like short reports. Dusk makes
-// it from a ready-made template, passes the preference into its notebook once, gives it an automation and searches
-// earlier chats; the new bot then says hello in its own chat. No model and no real account is reached.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -12,7 +8,7 @@ const HELLO = "Hi, I'm Scout. I keep watch on your competitors. Which ones shoul
 const QUILL = "Hi, I'm Quill. I draft your weekly report. Want this week's now?";
 const agents = (name: string, input: Record<string, unknown>) => ({ server: "agents", name, input });
 
-it("a bot makes a bot from a template, passes a note to it once, gives it an automation, the new bot says hello and makes a bot its person asks it for", async () => {
+it("a bot makes a bot from a template, gives it an automation, the new bot says hello and makes a bot its person asks it for", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "dusk-workspace-by-chat-"));
   const fixture = await launchVerificationServer({
     ...process.env,
@@ -22,9 +18,6 @@ it("a bot makes a bot from a template, passes a note to it once, gives it an aut
       [
         agents("list_team_library", {}),
         agents("create_bot", { template: "research", name: "Scout", role: "Competitor watcher", color: "purple" }),
-        agents("memory_update", { action: "append", text: "Prefers short reports.", for_bot_id: "Scout" }),
-        agents("memory_update", { action: "append", text: "prefers short reports", for_bot_id: "Scout" }),
-        agents("memory_update", { action: "forget", old_text: "short reports", for_bot_id: "Scout" }),
         agents("trigger", { action: "create", when: "schedule", name: "Competitor watch", instructions: "Check the competitors' sites and send me what changed.",
           schedule: { type: "daily", time: "09:00" }, for_bot_id: "Scout" }),
         agents("session_search", { since: "1d" }),
@@ -54,22 +47,13 @@ it("a bot makes a bot from a template, passes a note to it once, gives it an aut
     await expect.poll(async () => (await rows(scout.threadId)).some((row) => row.role === "bot" && row.text === HELLO), { timeout: 60_000 }).toBe(true);
     expect((await rows(scout.threadId)).filter((row) => row.role === "user")).toEqual([]);
 
-    // the person's preference is in Scout's notebook once, marked as from Dusk; forget for another bot was refused
-    const notebook = join(fixture.info.dataDir, "workspaces", scout.id, "MEMORY.md");
-    await expect.poll(() => existsSync(notebook) && readFileSync(notebook, "utf8").includes("Prefers short reports."), { timeout: 30_000 }).toBe(true);
-    const notes = readFileSync(notebook, "utf8");
-    expect(notes).toContain(`from @${dusk.name} · Prefers short reports.`);
-    expect(notes.match(/short reports/gi)).toHaveLength(1);
-
     await expect.poll(async () => (await rows(dusk.threadId)).some((row) => row.text === "Made Scout and told it you like short reports."), { timeout: 60_000 }).toBe(true);
     // the automation belongs to Scout
     await expect.poll(async () => ((await get("/api/routines")).routines as any[]).find((routine) => routine.name === "Competitor watch")?.botId, { timeout: 30_000 }).toBe(scout.id);
 
-    // every scripted call reached its tool: the person sees one row per call, and only the refused forget failed
     await expect.poll(async () => (await rows(dusk.threadId)).some((row) => row.text === "Made Scout and told it you like short reports."), { timeout: 60_000 }).toBe(true);
     const results = (await rows(dusk.threadId)).filter((row) => row.tool).map((row) => [row.tool!.name, row.tool!.ok]);
-    expect(results).toEqual([["list_team_library", true], ["create_bot", true], ["memory_update", true], ["memory_update", true],
-      ["memory_update", false], ["trigger", true], ["session_search", true]]);
+    expect(results).toEqual([["list_team_library", true], ["create_bot", true], ["trigger", true], ["session_search", true]]);
 
     // an ordinary bot asked directly by its person makes a bot too, and that one says hello
     expect(scout.chiefOfStaff).toBeFalsy();

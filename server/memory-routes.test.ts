@@ -126,6 +126,7 @@ describe("memory routes through an isolated HTTP fixture", () => {
     expect(gone.status).toBe(200);
     expect(gone.body.entry).toMatchObject({ kind: "deleted", actor: "person" });
     expect(gone.body.overview.logs).toEqual([]);
+    writeFileSync(join(workspace(), "MEMORY.md"), "- kept\n");
     const index = await api("DELETE", `/api/bots/${botId}/memory/file?path=MEMORY.md`);
     expect(index.status).toBe(400);
     expect(index.body.error).toMatch(/cannot be deleted/);
@@ -188,7 +189,6 @@ describe("memory routes through an isolated HTTP fixture", () => {
     expect(changed.status).toBe(200);
     expect(changed.body.bot.memoryEnabled).toBe(false);
     expect((await api("GET", `/api/bots/${botId}/memory/upkeep`)).body.enabled).toBe(false);
-    expect((await api("POST", `/api/bots/${botId}/memory/tidy`)).status).toBe(409);
     const before = (await api("GET", `/api/bots/${botId}/memory`)).body;
     const logSizes = (overview: typeof before) => overview.logs.map((log: { path: string; bytes: number }) => [log.path, log.bytes]);
     const target = join(fixture.info.dataDir, "memory-target.txt");

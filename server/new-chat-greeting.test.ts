@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanGreeting, greetingHasHistory, greetingPrompt, writeGreeting, type GreetingFacts } from "./new-chat-greeting.ts";
-import { memoryNotesOnly } from "./workspace.ts";
+import { cleanGreeting, greetingPrompt, writeGreeting, type GreetingFacts } from "./new-chat-greeting.ts";
 
 const facts: GreetingFacts = {
   botName: "Pepper",
@@ -32,12 +31,5 @@ describe("new chat greeting", () => {
     expect(await writeGreeting({ ...base, facts: { ...facts, notes: "" }, generate: async () => { throw new Error("never called"); } })).toBe("fallback");
     expect(await writeGreeting({ ...base, stillEmpty: () => false, generate: async () => "Hello there, friend." })).toBe("skipped");
     expect(posted).toEqual(["Fresh start. Ready to book Memmo, or is this something new?", base.fallback, base.fallback, base.fallback]);
-  });
-
-  it("reads a fresh MEMORY.md as no history, so a new bot gets the plain opener without a model call", () => {
-    const seed = "# Memory\n\nDurable notes this bot keeps between tasks. The first 200 lines\nload at the start of every session: keep this file short and curated.\nLonger notes belong in memory/<topic>.md files, read on demand.\n";
-    expect(memoryNotesOnly(seed)).toBe("");
-    expect(greetingHasHistory({ botName: "Pepper", notes: memoryNotesOnly(seed) })).toBe(false);
-    expect(memoryNotesOnly(`${seed}\n- 2026-11-20 Prefers walkable areas.`)).toBe("- 2026-11-20 Prefers walkable areas.");
   });
 });

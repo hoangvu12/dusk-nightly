@@ -7,7 +7,7 @@ import { aboutOwner, factsOf, syncWorkspaceFacts } from "./memory-facts.ts";
 import { flushMemoryJournal, recordMemoryChange } from "./memory-journal.ts";
 import { BACKUP_DIR, MIGRATION_FILE, migrateMemory, repairBotWrittenLines } from "./memory-migrate.ts";
 import { closeMessageDb } from "./message-db.ts";
-import { appendMemoryLog, workspaceDir, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
+import { workspaceDir, writeMemoryFile, writeMemoryLog, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
 
 beforeEach(() => {
   closeMessageDb();
@@ -34,7 +34,7 @@ it("copies every file as it was, reads every line into the store once, and never
   writeMemoryTopic("bot-a", "trips.md", "---\ntitle: Trips\naliases: [travel]\n---\n- 2026-04-02 · Kyoto in April 2026 with Sam\n- 2026-07-01 · Lisbon weekend\n");
   writeMemoryTopic("bot-a", "archive.md", "- 2026-01-01 · Old gym day was Monday · moved 2026-05-01\n");
   writeMemoryTopic("bot-b", "atlas.md", "- 2026-02-01 · Atlas deploys to Railway\n");
-  appendMemoryLog("bot-a", "a log line, not a fact");
+  writeMemoryLog("bot-a", "2026-11-14.md", "- 09:30 · a log line, not a fact\n");
   const aboutMe = "My name is Priya.\n- 2026-02-01 · learned by Scout · Plays the cello\n- 2026-03-01 · learned by Scout · Plays the cello";
   const before = readFileSync(join(workspaceDir("bot-a"), "MEMORY.md"), "utf8");
 

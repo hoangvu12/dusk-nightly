@@ -2,7 +2,7 @@
 import { ARTIFACT_PROMPT } from "./artifact-prompt.ts";
 import { soulSystemPrompt } from "./bot-folder.ts";
 import { agentsToolBridged } from "./drivers/agents-bridge.ts";
-import { hiddenInRooms } from "./drivers/agents-catalog.ts";
+import { hiddenInRooms, MEMORY_TOOL_NAMES } from "./drivers/agents-catalog.ts";
 import { catalogProfileFromEnv } from "./drivers/agents-catalog-profile.ts";
 import type { ConnectorToolGrant } from "../shared/wire.ts";
 import { loginLabel, type LoginPlace } from "../shared/logins.ts";
@@ -48,12 +48,13 @@ export const AGENTS_TOOL_BRIDGE_PROMPT =
 
 const TOOL_MAP: ReadonlyArray<readonly [string, readonly string[]]> = [
   ["bots", ["list_bots", "get_bot"]], ["Devices", ["list_devices"]], ["hand-offs", ["assignment_status"]], ["threads", ["list_threads", "read_thread"]],
-  ["automations", ["trigger_info"]], ["past chats, and anything in memory not already loaded", ["session_search"]],
+  ["automations", ["trigger_info"]], ["past chats", ["session_search"]], ["saved facts not shown here", ["recall_memory"]],
 ];
 
 export function agentsToolMap(env: Record<string, string | undefined> = {}): string {
-  const room = catalogProfileFromEnv(env).room;
-  const groups = TOOL_MAP.map(([what, tools]) => `${what} → ${tools.filter((tool) => !(room && hiddenInRooms(tool))).join(", ")}`);
+  const { room, memoryEnabled } = catalogProfileFromEnv(env);
+  const shown = (tool: string) => !(room && hiddenInRooms(tool)) && (memoryEnabled !== false || !MEMORY_TOOL_NAMES.has(tool));
+  const groups = TOOL_MAP.flatMap(([what, tools]) => tools.some(shown) ? [`${what} → ${tools.filter(shown).join(", ")}`] : []);
   return `\n\nCheck the live tool when current state matters, rather than trusting earlier messages or this prompt: ${groups.join("; ")}.`;
 }
 

@@ -65,7 +65,6 @@ export function freshSessionStart<M extends { id: string; role: string; at: numb
 export function createStartFreshSession(deps: {
   store(): Pick<Store, "bot" | "activePath" | "appendMessage" | "taskByThread">;
   isContextMessage: (message: Message) => boolean;
-  beforeCompaction(botId: string, threadId: string): void;
   timeZone(): string;
 }) {
   return (bot: BotRecord, threadId: string, message: Pick<Message, "id" | "at">): void => {
@@ -75,7 +74,6 @@ export function createStartFreshSession(deps: {
     const start = freshSessionStart(store.activePath(threadId), message.id, deps.isContextMessage);
     const due = start.started || !start.foldedThroughId ? null : freshSessionDue(policy, start.previousAt, message.at, deps.timeZone());
     if (!due || !start.foldedThroughId) return;
-    deps.beforeCompaction(bot.id, threadId);
     store.appendMessage(threadId, {
       role: "bot", kind: "compaction",
       compaction: { summary: "", firstKeptId: message.id, foldedThroughId: start.foldedThroughId, tokensBefore: store.taskByThread(bot.id, threadId)?.usage?.context?.tokens ?? 0, by: "harness", fresh: due },

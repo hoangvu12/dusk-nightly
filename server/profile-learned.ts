@@ -1,17 +1,13 @@
 // Facts bots added to About me on their own; a removed fact is remembered by identity and never added again.
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
-import { factIdentity, foldForMatch, passageMatcher, traceMatcher } from "./memory-entries.ts";
-import { redactSecretsInText } from "./redact.ts";
+import { factIdentity } from "./memory-entries.ts";
 
 const MAX_KEPT = 200;
 const MAX_REMOVED = 500;
-const MAX_FORGOTTEN = 200;
-const TEXT_MAX = 300;
 
 export interface LearnedFact {
   id: string;
@@ -25,8 +21,6 @@ export interface LearnedFact {
 interface LearnedFile {
   learned: LearnedFact[];
   removed: string[];
-  /** What the person asked a bot to forget, as they named it: no bot learns a fact that mentions one again. */
-  forgotten?: string[];
 }
 
 function filePath(): string {
@@ -41,10 +35,9 @@ function load(): LearnedFile {
         Boolean(f) && typeof f.id === "string" && typeof f.text === "string" && typeof f.line === "string" && typeof f.botId === "string" && typeof f.botName === "string" && typeof f.at === "number")
       : [];
     const removed = Array.isArray(parsed.removed) ? parsed.removed.filter((r): r is string => typeof r === "string") : [];
-    const forgotten = Array.isArray(parsed.forgotten) ? parsed.forgotten.filter((r): r is string => typeof r === "string") : [];
-    return { learned, removed, forgotten };
+    return { learned, removed };
   } catch {
-    return { learned: [], removed: [], forgotten: [] };
+    return { learned: [], removed: [] };
   }
 }
 
@@ -57,89 +50,17 @@ export function listLearnedFacts(): LearnedFact[] {
   return [...load().learned].reverse();
 }
 
-export function aboutMeLine(fact: { text: string; botName: string }, today: string): string {
-  return `- ${today} · learned by ${fact.botName.replace(/·/g, "-").replace(/\s+/g, " ").trim().slice(0, 60)} · ${fact.text}`;
-}
-
-/** A line aboutMeLine wrote: learned from chats, not typed by the person. */
 export const LEARNED_LINE = /^\s*-\s*\d{4}-\d{2}-\d{2} · learned by [^·\n]* · /;
 
 function lineIdentity(line: string): string {
   return factIdentity(line.replace(LEARNED_LINE, ""));
 }
 
-export function planLearned(from: { botId: string; botName: string }, texts: readonly string[], aboutMe: string, today: string, now = Date.now()): LearnedFact[] {
-  const file = load();
-  const known = new Set([...file.removed, ...aboutMe.split("\n").map(lineIdentity)]);
-  const forgotten = forgottenIn(file);
-  const out: LearnedFact[] = [];
-  for (const raw of texts) {
-    const text = redactSecretsInText(raw.replace(/\s+/g, " ").trim()).slice(0, TEXT_MAX);
-    const key = factIdentity(text);
-    if (!key || known.has(key) || forgotten(text)) continue;
-    known.add(key);
-    out.push({ id: randomUUID(), text, line: aboutMeLine({ text, botName: from.botName }, today), botId: from.botId, botName: from.botName, at: now });
-  }
-  return out;
-}
-
-export function commitLearned(facts: readonly LearnedFact[]): void {
-  if (!facts.length) return;
-  const file = load();
-  file.learned = [...file.learned, ...facts].slice(-MAX_KEPT);
-  save(file);
-}
-
-export function appendAboutMe(aboutMe: string, lines: readonly string[], maxChars = 24_000): string | null {
+function appendAboutMe(aboutMe: string, lines: readonly string[], maxChars = 24_000): string | null {
   if (!lines.length) return aboutMe;
   const base = aboutMe.replace(/\s+$/, "");
   const next = base ? `${base}\n${lines.join("\n")}` : lines.join("\n");
   return next.length > maxChars ? null : next;
-}
-
-function forgottenIn(file: LearnedFile): (text: string) => boolean {
-  const matchers = (file.forgotten ?? []).map(passageMatcher).filter((match): match is (text: string) => boolean => match !== null);
-  return (text) => matchers.some((matches) => matches(text));
-}
-
-export function isForgotten(text: string): boolean {
-  return forgottenIn(load())(text);
-}
-
-/** Whether a chat title, a source quote or a log line names something the person had forgotten. */
-export function forgottenTraces(): (text: string) => boolean {
-  const forgotten = load().forgotten ?? [];
-  const named = forgottenIn({ learned: [], removed: [], forgotten });
-  const traced = traceMatcher(forgotten);
-  return (text) => named(text) || Boolean(traced?.(text));
-}
-
-/** Learned facts that mention it are dropped and never added again, and so is any fact that mentions it later. */
-export function rememberForgotten(passage: string, mentions: (text: string) => boolean): void {
-  const file = load();
-  const gone = file.learned.filter((fact) => mentions(fact.text));
-  const folded = foldForMatch(passage);
-  file.learned = file.learned.filter((fact) => !mentions(fact.text));
-  file.removed = [...file.removed, ...gone.map((fact) => factIdentity(fact.text))].slice(-MAX_REMOVED);
-  file.forgotten = [...(file.forgotten ?? []).filter((kept) => kept !== folded), folded].slice(-MAX_FORGOTTEN);
-  save(file);
-}
-
-/** The person asked to remember something again: what they forgot before stops blocking it. */
-export function clearForgotten(text: string): void {
-  const file = load();
-  const kept = (file.forgotten ?? []).filter((passage) => !passageMatcher(passage)?.(text));
-  if (kept.length === (file.forgotten ?? []).length) return;
-  save({ ...file, forgotten: kept, removed: file.removed.filter((identity) => identity !== factIdentity(text)) });
-}
-
-/** Lines that left About me because a newer fact replaced them: no longer listed, and free to be learned again. */
-export function dropLearnedLines(lines: readonly string[]): void {
-  if (!lines.length) return;
-  const gone = new Set(lines);
-  const file = load();
-  const kept = file.learned.filter((fact) => !gone.has(fact.line));
-  if (kept.length !== file.learned.length) save({ ...file, learned: kept });
 }
 
 /** Save About me before committing removal, so a failed profile save leaves the fact retryable. */

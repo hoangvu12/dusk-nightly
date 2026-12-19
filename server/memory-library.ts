@@ -11,7 +11,6 @@ export const LEGACY_TYPES = ["profile", "journal"] as const;
 export type LibraryType = WritableType | typeof LEGACY_TYPES[number];
 export type FactState = "live" | "history" | "quarantine";
 
-/** A bot layer's private library, or one person's profile that all of their assistants read. */
 export type Scope = `bot:${string}` | `user:${string}`;
 export const botScope = (layer: string): Scope => `bot:${layer}`;
 export const userScope = (owner: string): Scope => `user:${owner}`;
@@ -84,7 +83,6 @@ function fileByPath(scope: Scope, path: string): FileRow | null {
   return (db().prepare("SELECT id, scope, type, kind, name, norm, path FROM library_files WHERE scope = ? AND path = ?").get(scope, path) as FileRow | undefined) ?? null;
 }
 
-/** The one file a type and name lives in: a namesake gets its own path, never a merge. */
 export function resolveFile(scope: Scope, type: LibraryType, meta: FactMeta, create: boolean, now = Date.now()): FileRow | null {
   const kind = type === "world" ? meta.kind ?? null : null;
   const folder = folderOf(type, kind);
@@ -114,6 +112,11 @@ function insertFile(scope: Scope, type: LibraryType, kind: string | null, name: 
 export function libraryGeneration(scope: Scope): "legacy" | "library" {
   const row = db().prepare("SELECT generation FROM library_scopes WHERE scope = ?").get(scope) as { generation: string } | undefined;
   return row?.generation === "library" ? "library" : "legacy";
+}
+
+export function libraryCutover(scope: Scope): number | null {
+  const row = db().prepare("SELECT imported_at FROM library_scopes WHERE scope = ? AND generation = 'library'").get(scope) as { imported_at: number | null } | undefined;
+  return row?.imported_at ?? null;
 }
 
 export function libraryRevision(scope: Scope): number {
@@ -149,7 +152,6 @@ export function clearLedger(scope: Scope): void {
   db().prepare("DELETE FROM library_ledger WHERE scope = ?").run(scope);
 }
 
-/** What the ledger keeps of a fact, enough to rebuild it elsewhere. */
 export interface StoredFact {
   type: LibraryType;
   kind: string | null;
@@ -173,7 +175,6 @@ export interface NewFact {
 
 export type WriteOutcome = { status: "saved" | "known"; path: string; id: string };
 
-/** Adds one fact to its file; the same words already live there are left as they are. */
 export function insertFact(scope: Scope, fact: NewFact, opts: { ledger?: boolean } = {}): WriteOutcome {
   return inLibraryTransaction(() => {
     const now = fact.learnedAt ?? Date.now();
@@ -186,7 +187,7 @@ export function insertFact(scope: Scope, fact: NewFact, opts: { ledger?: boolean
     if (fact.importKey && db().prepare("SELECT 1 FROM library_facts WHERE import_key = ?").get(fact.importKey)) return { status: "known", path: file.path, id: "" };
     const id = randomUUID();
     db().prepare("INSERT INTO library_facts (id, file_id, text, ident, learned_at, writer, writer_name, source, message_id, state, import_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, file.id, text, ident, now, fact.writer?.id || null, fact.writer?.name ?? null, fact.source ?? null, fact.messageId ?? null, state, fact.importKey ?? null);
+      .run(id, file.id, text, ident, now, fact.writer?.id || null, fact.writer?.name || null, fact.source ?? null, fact.messageId ?? null, state, fact.importKey ?? null);
     bump(scope);
     if (opts.ledger !== false && state === "live") record(scope, "write", storedFact(file, text, now, fact.writer?.id ?? null), now);
     return { status: "saved", path: file.path, id };
@@ -197,9 +198,7 @@ const storedFact = (file: FileRow, text: string, learnedAt: number, writer: stri
 
 export type ForgetOutcome = { status: "forgotten"; path: string } | { status: "missing" } | { status: "foreign"; writerName: string };
 
-/** Removes the one live fact with exactly these words from the file its type and name pick. `writer`: in a shared
- * profile, only that assistant's own facts go. */
-export function forgetExact(scope: Scope, type: LibraryType, meta: FactMeta, text: string, writer: string | null): ForgetOutcome {
+export function forgetExact(scope: Scope, type: LibraryType, meta: FactMeta, text: string, onlyBy: string | null): ForgetOutcome {
   return inLibraryTransaction(() => {
     const file = resolveFile(scope, type, meta, false);
     if (!file) return { status: "missing" };
@@ -207,7 +206,7 @@ export function forgetExact(scope: Scope, type: LibraryType, meta: FactMeta, tex
     const row = db().prepare("SELECT id, text, learned_at, writer, writer_name FROM library_facts WHERE file_id = ? AND ident = ? AND state = 'live'").get(file.id, ident) as
       { id: string; text: string; learned_at: number; writer: string | null; writer_name: string | null } | undefined;
     if (!row) return { status: "missing" };
-    if (writer !== null && row.writer !== writer) return { status: "foreign", writerName: row.writer_name ?? "the person" };
+    if (onlyBy !== null && row.writer !== onlyBy) return { status: "foreign", writerName: row.writer_name ?? "the person" };
     removeFacts([row.id]);
     bump(scope);
     record(scope, "forget", storedFact(file, row.text, row.learned_at, row.writer), Date.now());
@@ -215,7 +214,6 @@ export function forgetExact(scope: Scope, type: LibraryType, meta: FactMeta, tex
   });
 }
 
-/** Deletes facts by id, and any file left with none. */
 export function removeFacts(ids: readonly string[]): void {
   if (!ids.length) return;
   const handle = db();
@@ -231,8 +229,7 @@ export function removeFacts(ids: readonly string[]): void {
   }
 }
 
-/** A person's own edit from the memory panel: no assistant's ownership applies. */
-export function forgetById(scopes: readonly Scope[], id: string): LibraryFact | null {
+export function personForgets(scopes: readonly Scope[], id: string): LibraryFact | null {
   const fact = factsIn(scopes, ["live", "history", "quarantine"]).find((one) => one.id === id);
   if (!fact) return null;
   inLibraryTransaction(() => {
@@ -253,7 +250,6 @@ export function deleteScope(scope: Scope): void {
   });
 }
 
-/** Facts across scopes, oldest first within each file. */
 export function factsIn(scopes: readonly Scope[], states: readonly FactState[] = ["live"]): LibraryFact[] {
   if (!scopes.length || !states.length) return [];
   const rows = db().prepare(
@@ -285,7 +281,6 @@ function withinMatches(fact: LibraryFact, within: string): boolean {
   return fact.path === folder || fact.path.startsWith(`${folder}/`);
 }
 
-/** Recall by the words a fact, its file name and its path share with the query, or a whole file by its exact path. */
 export function recallFacts(scopes: readonly Scope[], ask: RecallAsk): RecallResult {
   const query = ask.query?.trim() ?? "";
   const path = ask.path?.trim() ?? "";
@@ -310,9 +305,8 @@ export function recallFacts(scopes: readonly Scope[], ask: RecallAsk): RecallRes
   return { facts: literal, mode: literal.length ? "substring" : "none" };
 }
 
-/** Facts other than standing rules and the shared profile, newest first, within `budget` characters. */
-export function recentSlice(scope: Scope, budget: number): { facts: LibraryFact[]; omitted: number } {
-  const notes = factsIn([scope]).filter((fact) => fact.type !== "behavior").sort((a, b) => b.learnedAt - a.learnedAt || a.id.localeCompare(b.id));
+export function recentNotesWithin(scope: Scope, budget: number): { facts: LibraryFact[]; omitted: number } {
+  const notes = factsIn([scope]).filter((fact) => fact.type !== "behavior" && fact.type !== "journal").sort((a, b) => b.learnedAt - a.learnedAt || a.id.localeCompare(b.id));
   const facts: LibraryFact[] = [];
   let used = 0;
   for (const fact of notes) {
@@ -324,7 +318,6 @@ export function recentSlice(scope: Scope, budget: number): { facts: LibraryFact[
   return { facts, omitted: notes.length - facts.length };
 }
 
-/** A file as Markdown, for opening and export. */
 export function renderFile(facts: readonly LibraryFact[]): string {
   if (!facts.length) return "";
   const head = facts[0]!;
@@ -333,3 +326,14 @@ export function renderFile(facts: readonly LibraryFact[]): string {
 }
 
 export const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+export function keepQuarantined(scopes: readonly Scope[], id: string): LibraryFact | null {
+  const fact = factsIn(scopes, ["quarantine"]).find((one) => one.id === id);
+  if (!fact) return null;
+  inLibraryTransaction(() => {
+    db().prepare("UPDATE library_facts SET state = 'live' WHERE id = ?").run(id);
+    bump(fact.scope);
+    record(fact.scope, "write", { type: fact.type, kind: fact.kind, name: fact.name, text: fact.text, learnedAt: fact.learnedAt, writer: fact.writer }, Date.now());
+  });
+  return { ...fact, state: "live" };
+}

@@ -42,7 +42,6 @@ async function setup(env: NodeJS.ProcessEnv = {}) {
     const dump = existsSync(dumped) ? JSON.parse(readFileSync(dumped, "utf8")) : {};
     return { prompt: lines("prompts.jsonl").slice(before).join("\n"), system: String(dump.systemPrompt ?? ""), results };
   };
-  const memory = async (botId: string) => (await api(`/api/bots/${botId}/memory/file?path=MEMORY.md`)).text as string;
   const out = process.env.DUSK_PAST_CHATS_TRANSCRIPTS;
   const record = (name: string, text: string) => {
     if (!out) return;
@@ -51,13 +50,13 @@ async function setup(env: NodeJS.ProcessEnv = {}) {
   };
   const log = () => readFileSync(fixture.info.logPath, "utf8");
   const close = async () => { await fixture.close(); await removeTempDir(scratch); };
-  return { fixture, api, turn, memory, lines, record, log, close };
+  return { fixture, api, turn, lines, record, log, close };
 }
 
 const shown = (step: Awaited<ReturnType<Awaited<ReturnType<typeof setup>>["turn"]>>) =>
   step.results.map((result) => `--- ${result.name} (${result.ok ? "ok" : "failed"})\n${result.output}`).join("\n\n");
 
-it("after /new nothing of the old chat is written to memory, and the bot finds, reads and saves a detail only the old chat has", async () => {
+it("after /new the bot finds and reads a detail only the old chat has", async () => {
   const f = await setup();
   try {
     const { bot } = await f.api("/api/bots", "POST", { name: "Atlas" }, 201);
@@ -68,31 +67,25 @@ it("after /new nothing of the old chat is written to memory, and the bot finds, 
     await f.turn(bot.id, chat1, "Let's plan the launch. We decided the launch date is March 3 and the vendor is Nordlane.", { reply: "Got it: March 3, with Nordlane." });
     await f.turn(bot.id, chat1, "For the banner, use teal #0FA3A3 with the tagline 'Ship at dusk'.", { reply: "Banner: teal #0FA3A3, 'Ship at dusk'." });
     await f.turn(other.id, other.threadId, "My locker code is zebra-4471, keep it to yourself.", { reply: "Kept." });
-    expect(await f.memory(bot.id)).not.toContain("March 3");
 
-    const before = await f.memory(bot.id);
     const fresh = await f.api(`/api/bots/${bot.id}/messages`, "POST", { threadId: chat1, text: "/new", sendId: randomUUID() });
     expect(fresh).toMatchObject({ ok: true, command: "new", fresh: true });
     const chat2 = fresh.threadId as string;
     const asked = await f.turn(bot.id, chat2, "When is the launch, and who is the vendor?", { reply: "Let me look." });
     expect(asked.system + asked.prompt).toContain("session_search");
-    expect(await f.memory(bot.id)).toBe(before);
-    f.record("1-nothing-written-at-new.txt", `/new answered ${JSON.stringify(fresh)}\nMEMORY.md after it:\n\n${before}`);
 
-    // a detail memory never kept: the bot lists its chats, finds the one about the banner and reads it
-    const pulled = await f.turn(bot.id, chat2, "Go through our previous conversations about the banner and add what we decided to memory.", {
-      reply: "Saved the banner decision to memory.",
+    const pulled = await f.turn(bot.id, chat2, "Go through our previous conversations about the banner.", {
+      reply: "Found the banner decision.",
       tools: [
         agents("session_search", { scope: "chats" }),
         agents("session_search", { scope: "chats", query: "banner" }),
         agents("session_search", { query: "banner teal" }),
         agents("session_search", { thread_id: chat1 }),
-        agents("memory_update", { action: "append", text: "Launch banner: teal #0FA3A3, tagline 'Ship at dusk'." }),
       ],
     });
     f.record("3-find-read-and-save.txt", shown(pulled));
-    const [all, about, hit, read, saved] = pulled.results;
-    expect(pulled.results.map((result) => [result.name, result.ok])).toEqual([["session_search", true], ["session_search", true], ["session_search", true], ["session_search", true], ["memory_update", true]]);
+    const [all, about, hit, read] = pulled.results;
+    expect(pulled.results.map((result) => [result.name, result.ok])).toEqual([["session_search", true], ["session_search", true], ["session_search", true], ["session_search", true]]);
     expect(all!.output).toContain(chat1);
     expect(all!.output).toContain("(this conversation)");
     expect(all!.output).toContain("opened with \"Let's plan the launch.");
@@ -102,14 +95,10 @@ it("after /new nothing of the old chat is written to memory, and the bot finds, 
     expect(read!.output).toContain("For the banner, use teal #0FA3A3");
     expect(read!.output).toContain("We decided the launch date is March 3");
     expect(read!.output).toMatch(/messages 1-\d+ of \d+/);
-    expect(saved!.output).not.toMatch(/error|couldn't/i);
-    expect(await f.memory(bot.id)).toContain("Launch banner: teal #0FA3A3");
     for (const result of pulled.results) expect(result.output).not.toContain("zebra-4471");
 
-    // the next chat has it from memory too
     const third = await f.api(`/api/bots/${bot.id}/messages`, "POST", { threadId: chat2, text: "/new", sendId: randomUUID() });
-    const later = await f.turn(bot.id, third.threadId, "What colour is the banner?", { reply: "Teal, #0FA3A3." });
-    expect(later.system + later.prompt).toContain("Launch banner: teal #0FA3A3");
+    await f.turn(bot.id, third.threadId, "What colour is the banner?", { reply: "Teal, #0FA3A3." });
 
     // "continue what we did": the latest stretch of a chat, and the part around a hit
     const hitId = /message ([\w-]+)/.exec(hit!.output.split("\n").find((line) => line.includes("For the [banner]")) ?? "")?.[1];

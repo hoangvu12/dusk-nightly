@@ -403,10 +403,9 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       : `${text}\n\n${TEXT_ONLY_ATTACHMENT_NOTE}`;
     const userTurn = note ? { ...turn, text: withContextNote(note, turn.text) } : turn;
     const content = options.computerUse && seesImages(turn) ? chatUserContent(userTurn) : textOnly(userTurn.text);
-    const kept = turn.recalled ? turn.text.replace(`${turn.recalled}\n\n`, "") : turn.text;
     const record = {
-      text: kept,
-      sent: textOnly(withContextNote(note, kept)),
+      text: turn.text,
+      sent: textOnly(withContextNote(note, turn.text)),
       ...(note ? { volatile } : {}),
       after: transcript.length ? fingerprint(transcript.at(-1)!.text) : "",
     };

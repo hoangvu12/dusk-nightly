@@ -255,11 +255,10 @@ it("a moved conversation is its owner's on My Cloud, so its bot saves to memory 
     expect((await fx.onCloud("POST", `/api/bots/${pip.id}/messages`, { text: "Note what we planned.", threadId: pip.threadId })).status).toBe(202);
     agents = connectMcp((await turnDump(pip.id, pip.threadId, seen)).mcpConfig!.mcpServers!.agents!, { PATH: process.env.PATH, HOME: scratch });
     await agents.request("initialize", { protocolVersion: "2024-11-05" });
-    const logged = await agents.request("tools/call", { name: "memory_log", arguments: { text: line } });
-    expect(logged.result?.isError, JSON.stringify(logged)).not.toBe(true);
-    const logs = ((await fx.onCloud("GET", `/api/bots/${pip.id}/memory`)).body?.logs ?? []) as Array<{ path: string }>;
-    const texts = await Promise.all(logs.map(async (log) => (await fx.onCloud("GET", `/api/bots/${pip.id}/memory/file?path=${encodeURIComponent(log.path)}`)).body.text as string));
-    expect(texts.join("\n")).toContain(line);
+    const saved = await agents.request("tools/call", { name: "memory_update", arguments: { action: "write", type: "workstream", fact: line, meta: { name: "Trip plan" } } });
+    expect(saved.result?.isError, JSON.stringify(saved)).not.toBe(true);
+    const recalled = await agents.request("tools/call", { name: "recall_memory", arguments: { query: line } });
+    expect(JSON.stringify(recalled.result)).toContain(line);
   } finally {
     await agents?.close();
     writeFileSync(release, "");

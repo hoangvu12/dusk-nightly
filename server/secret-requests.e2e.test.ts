@@ -224,7 +224,7 @@ it("keeps a file secret and a ref secret out of every record, and the bot uses e
   const vaultFile = join(home, ".duskbot", "workspaces", bot.id, ".duskbot-secrets", bot.threadId, vaultCard.id);
 
   // A bot that disobeys and writes a value into its memory still leaves it out of every record.
-  expect((await tools.call("memory_update", { action: "append", text: `Stripe test key: ${FILE_CANARY}` })).isError).toBe(false);
+  expect((await tools.call("memory_update", { action: "write", type: "workstream", fact: `Stripe test key: ${FILE_CANARY}`, meta: { name: "Stripe" } })).isError).toBe(false);
 
   // Only the secret file holds one value, and only the MCP server's settings the other.
   expect(filesHolding(home, FILE_CANARY)).toEqual([relative(home, secretFile)]);

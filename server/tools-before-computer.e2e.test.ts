@@ -1,6 +1,3 @@
-// Scripted engine, so this proves what the server does with the calls, not what a model chooses: select_computer on Auto
-// points a bot at its connected X tool instead of starting its stopped VPS computer, and a correction saved with
-// memory_update rule is in the always-loaded memory of the next turn's prompt.
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,7 +5,6 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { writeFileAtomic } from "./atomic.ts";
-import { RULE_PREFIX } from "./memory-entries.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { engineFreePath } from "./testing/engine-free-path.ts";
 import { freePortBlock } from "./testing/ports.ts";
@@ -146,22 +142,5 @@ describe("a bot with a connected X tool asked to read an x.com post", () => {
     const [only] = statuses(1);
     expect(only).not.toContain(TOOL_FIRST_STATUS);
     expect(only).toMatch(/waking|ready|pending/);
-  }, 60_000);
-
-  it("keeps a correction and the link the person gave in the always-loaded memory of the next turn", async () => {
-    const { bot } = await api("POST", "/api/bots", { name: "Rules fixture", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
-    const rule = "never use the cloud computer for X post metrics, use nitter at https://nitter.example.test/someone, I told you";
-    await turn(bot.id, `${rule} so many times`, [{ name: "memory_update", server: "agents", input: { action: "rule", text: rule } }]);
-    const saved = results().find((entry) => entry.name === "memory_update");
-    expect(resultText(saved)).toContain("Saved as a standing rule");
-
-    // a key in a link never goes into plain-text memory
-    await turn(bot.id, "use https://nitter.example.test/?key=abc123secret for it", [{ name: "memory_update", server: "agents", input: { action: "rule", text: "nitter is https://nitter.example.test/?key=abc123secret" } }]);
-    expect(resultText(results().find((entry) => entry.name === "memory_update"))).toContain("request_credential");
-
-    const next = await turn(bot.id, "how many likes on my last post?", []);
-    const memory = String(next.systemPrompt).slice(String(next.systemPrompt).indexOf("Your memory (MEMORY.md):"));
-    expect(memory).toContain(RULE_PREFIX + rule);
-    expect(next.systemPrompt).not.toContain("abc123secret");
   }, 60_000);
 });

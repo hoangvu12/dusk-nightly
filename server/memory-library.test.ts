@@ -34,8 +34,8 @@ it("gives a different kind with the same name its own path instead of merging", 
 it("finds a fact by a word in its path alone, and falls back to a literal match when no word does", () => {
   insertFact(mine, { type: "workstream", meta: { name: "Atlas launch" }, text: "Goal: ship v2 by March", writer: scout });
   insertFact(mine, { type: "behavior", meta: {}, text: "Use the code QX-7 in invoice subjects", writer: scout });
-  const byPath = recallFacts([mine], { query: "atlas" });
-  expect("facts" in byPath && byPath.facts.map((fact) => fact.text)).toEqual(["Goal: ship v2 by March"]);
+  const byPath = recallFacts([mine], { query: "workstream" });
+  expect("facts" in byPath && [byPath.mode, byPath.facts.map((fact) => fact.text)]).toEqual(["words", ["Goal: ship v2 by March"]]);
   const literal = recallFacts([mine], { query: "voice subj" });
   expect("facts" in literal && [literal.mode, literal.facts.map((fact) => fact.text)]).toEqual(["substring", ["Use the code QX-7 in invoice subjects"]]);
 });

@@ -1,11 +1,13 @@
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { DATA_DIR } from "../config.ts";
 import { json, onJsonBody, readBody } from "../harness/http.ts";
 import { recordMemoryChange } from "../memory-journal.ts";
-import { commitLearned, planLearned } from "../profile-learned.ts";
+import type { LearnedFact } from "../profile-learned.ts";
 import { requiredScope } from "../request-auth.ts";
 import { launchVerificationServer, type VerificationServer } from "../../scripts/control-dusk.ts";
 import { createBotMemoryRoutes, type BotMemoryRouteDeps } from "./bot-memory.ts";
@@ -17,11 +19,18 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
 });
 
+function learned(text: string): LearnedFact[] {
+  const facts = [{ id: "learned-1", text, line: `- 2026-09-28 · learned by Memo · ${text}`, botId: "bot-123", botName: "Memo", at: 1 }];
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(join(DATA_DIR, "profile-learned.json"), JSON.stringify({ learned: facts, removed: [] }));
+  return facts;
+}
+
 /** As index.ts runs the table: hooks may be installed before dispatchRoutes, and anything passed on falls to a stand-in. */
 async function serve(deps: Partial<BotMemoryRouteDeps> = {}, beforeDispatch?: (res: import("node:http").ServerResponse) => void): Promise<string> {
   const routes = [createBotMemoryRoutes({
     bot: (id) => BOTS[id], taskByThread: () => undefined,
-    upkeep: { status: () => ({ modelSteps: false }), tidy: async () => { throw new Error("unexpected tidy"); } },
+    upkeep: { status: () => ({ modelSteps: false }) },
     aboutMe: () => "", saveAboutMe: () => { throw new Error("unexpected profile save"); },
     ...deps,
   })];
@@ -94,7 +103,6 @@ describe("the bot-memory module through the route table", () => {
       ["GET", "/api/bots/missing/memory/journal"],
       ["POST", "/api/bots/missing/memory/journal/e1/revert"],
       ["GET", "/api/bots/missing/memory/upkeep"],
-      ["POST", "/api/bots/missing/memory/tidy"],
       ["POST", "/api/bots/missing/memory/open", { target: "folder" }],
     ] as Array<[string, string, unknown?]>) {
       const response = await fetch(`${base}${path}`, { method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
@@ -103,30 +111,20 @@ describe("the bot-memory module through the route table", () => {
     }
   });
 
-  it("uses the upkeep service and refuses tidying when the bot has switched it off", async () => {
+  it("reports the upkeep status and whether the bot has switched upkeep off", async () => {
     let enabled = true;
-    const tidied: string[] = [];
-    const report = { at: 1, expired: 2, duplicates: 0, superseded: 0, deferred: 0, contradictionsChecked: false };
+    const lastDream = { at: 1, conversations: 2, ideas: ["Send brief project updates"] };
     const base = await serve({
       bot: (id) => ({ id, memoryUpkeep: enabled }),
-      upkeep: {
-        status: () => ({ modelSteps: false, lastTidy: report }),
-        tidy: async (id) => { tidied.push(id); return report; },
-      },
+      upkeep: { status: () => ({ modelSteps: false, lastDream }) },
     });
-    expect(await (await fetch(`${base}/api/bots/bot-123/memory/upkeep`)).json()).toEqual({ enabled: true, modelSteps: false, lastTidy: report });
-    const tidy = await fetch(`${base}/api/bots/bot-123/memory/tidy`, { method: "POST" });
-    expect(tidy.status).toBe(200);
-    expect(await tidy.json()).toMatchObject({ report, overview: { botId: "bot-123" } });
+    expect(await (await fetch(`${base}/api/bots/bot-123/memory/upkeep`)).json()).toEqual({ enabled: true, modelSteps: false, lastDream });
     enabled = false;
     expect(await (await fetch(`${base}/api/bots/bot-123/memory/upkeep`)).json()).toMatchObject({ enabled: false });
-    expect((await fetch(`${base}/api/bots/bot-123/memory/tidy`, { method: "POST" })).status).toBe(409);
-    expect(tidied).toEqual(["bot-123"]);
   });
 
   it("removes learned facts through the current About me and save seams", async () => {
-    const facts = planLearned({ botId: "bot-123", botName: "Memo" }, ["Prefers tea"], "", "2026-09-28");
-    commitLearned(facts);
+    const facts = learned("Prefers tea");
     let aboutMe = `Handwritten note\n${facts[0]!.line}`;
     const saved: string[] = [];
     const base = await serve({ aboutMe: () => aboutMe, saveAboutMe: (text) => { aboutMe = text; saved.push(text); } });
@@ -140,9 +138,7 @@ describe("the bot-memory module through the route table", () => {
   });
 
   it("keeps a learned fact retryable when saving About me fails", async () => {
-    const from = { botId: "bot-123", botName: "Memo" };
-    const facts = planLearned(from, ["Prefers quiet cafes"], "", "2026-09-28");
-    commitLearned(facts);
+    const facts = learned("Prefers quiet cafes");
     const original = `Handwritten note\n${facts[0]!.line}`;
     let aboutMe = original;
     let failSave = true;
@@ -157,13 +153,12 @@ describe("the bot-memory module through the route table", () => {
     expect((await remove()).status).toBe(500);
     expect(aboutMe).toBe(original);
     expect(await (await fetch(`${base}/api/profile/learned`)).json()).toEqual({ learned: facts });
-    expect(planLearned(from, [facts[0]!.text], "", "2026-09-28")).toHaveLength(1);
 
     failSave = false;
     const retried = await remove();
     expect(retried.status).toBe(200);
     expect(await retried.json()).toEqual({ ok: true, aboutMe: "Handwritten note", learned: [] });
-    expect(planLearned(from, [facts[0]!.text], aboutMe, "2026-09-28")).toEqual([]);
+    expect(await (await fetch(`${base}/api/profile/learned`)).json()).toEqual({ learned: [] });
     expect((await remove()).status).toBe(404);
   });
 
@@ -175,7 +170,6 @@ describe("the bot-memory module through the route table", () => {
       ["DELETE", "/api/bots/bot-123/memory/journal"],
       ["GET", "/api/bots/bot-123/memory/open"],
       ["POST", "/api/bots/bot-123/memory/upkeep"],
-      ["GET", "/api/bots/bot-123/memory/tidy"],
       ["POST", "/api/profile/learned"],
       ["GET", "/api/profile/learned/e1/remove"],
       ["POST", "/api/profile/learned/e1/remove/extra"],
@@ -206,7 +200,6 @@ describe("the bot-memory module through the route table", () => {
       ["GET", "/api/bots/b1/memory/journal"],
       ["POST", "/api/bots/b1/memory/journal/e1/revert"],
       ["GET", "/api/bots/b1/memory/upkeep"],
-      ["POST", "/api/bots/b1/memory/tidy"],
       ["GET", "/api/profile/learned"],
       ["POST", "/api/profile/learned/e1/remove"],
       ["POST", "/api/bots/b1/memory/open"],
@@ -227,7 +220,6 @@ describe("the bot-memory family behind the gate on a real server", () => {
     ["GET", "/api/bots/b1/memory/journal"],
     ["POST", "/api/bots/b1/memory/journal/e1/revert"],
     ["GET", "/api/bots/b1/memory/upkeep"],
-    ["POST", "/api/bots/b1/memory/tidy"],
     ["GET", "/api/profile/learned"],
     ["POST", "/api/profile/learned/e1/remove"],
     ["POST", "/api/bots/b1/memory/open", { target: "folder" }],
