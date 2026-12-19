@@ -123,12 +123,16 @@ describe("the room transcript", () => {
 });
 
 describe("isRoomContextMessage", () => {
-  it("is what a room turn reads: text, digests and teammate results, never a compaction record", () => {
+  it("is what a room turn reads: text, digests of turns that did something and teammate results, never a compaction record", () => {
     expect(isRoomContextMessage({ kind: "text", text: "cut the intro" })).toBe(true);
     expect(isRoomContextMessage({ kind: "text", text: "" })).toBe(false);
     expect(isRoomContextMessage({ kind: "activity", roomRequest: { id: "r1", phase: "result" } })).toBe(true);
     expect(isRoomContextMessage({ kind: "activity", roomRequest: { id: "r1", phase: "request" } })).toBe(false);
     expect(isRoomContextMessage({ kind: "digest", text: "[digest]" })).toBe(false);
+    const turn = { turnId: "t1", botId: "writer", threadId: "room", at: 1, durationMs: 100, tools: [], memory: [], reply: "", hookCoverage: "none" as const };
+    expect(isRoomContextMessage({ kind: "digest", digest: turn }), "a turn that passed in silence").toBe(false);
+    expect(isRoomContextMessage({ kind: "digest", digest: { ...turn, reply: "Saved." } })).toBe(true);
+    expect(isRoomContextMessage({ kind: "digest", digest: { ...turn, tools: [{ name: "Write", count: 1, failed: 0 }] } })).toBe(true);
     expect(isRoomContextMessage({ kind: "compaction" })).toBe(false);
     expect(isRoomContextMessage({ kind: "activity", text: "Bash" })).toBe(false);
   });

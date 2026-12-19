@@ -1,3 +1,4 @@
+import type { TurnDigest } from "../../shared/digest.ts";
 import { digestPromptLine } from "../digest.ts";
 import { escapeNotes, peerProvenanceNote, webhookPostNote } from "../peer-provenance.ts";
 import { lineNote } from "../provenance-label.ts";
@@ -20,7 +21,12 @@ export interface RoomWindow {
 }
 
 export function isRoomContextMessage(m: Pick<Message, "kind" | "text" | "digest" | "roomRequest">): boolean {
-  return Boolean((m.kind === "text" && m.text) || (m.kind === "digest" && m.digest) || m.roomRequest?.phase === "result");
+  return Boolean((m.kind === "text" && m.text) || (m.kind === "digest" && m.digest && !passedTurn(m.digest)) || m.roomRequest?.phase === "result");
+}
+
+function passedTurn(digest: TurnDigest): boolean {
+  return !digest.tools.length && !digest.toolsDropped && !digest.memory.length && !digest.reply.trim() &&
+    !digest.files?.changed.length && !digest.files?.added.length && !digest.files?.deleted.length;
 }
 
 export interface RoomTranscriptDeps {
