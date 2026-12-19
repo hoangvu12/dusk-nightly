@@ -41,7 +41,24 @@ export interface DreamSource {
     webhookPost?: boolean;
     relayed?: boolean;
     via?: string;
+    at?: number;
   }[];
+}
+
+export type IsOwner = (sender: ResolvedSender | undefined) => boolean;
+type PathMessage = ReturnType<DreamSource["activePath"]>[number];
+
+export function ownersPath(source: DreamSource, threadId: string, isOwner: IsOwner): PathMessage[] {
+  const excludedRequests = new Set<string>();
+  const kept = source.activePath(threadId).filter((message) => {
+    if (message.automation || (message.role === "user" && (!isOwner(message.sender) || message.peerAsk || message.aside || message.webhookPost || message.relayed || message.via === "api"))) {
+      if (message.id) excludedRequests.add(message.id);
+      return false;
+    }
+    return true;
+  });
+  return kept.filter((message) => message.kind === "text" && Boolean(message.text?.trim()) && (message.role === "user" || message.role === "bot")
+    && !(message.role === "bot" && message.requestMessageId && excludedRequests.has(message.requestMessageId)));
 }
 
 const UTF8 = new TextEncoder();
@@ -53,7 +70,7 @@ const clean = (text: string, max: number) => text.replace(/<attached-image\b[^>]
  * own lines count as the person's; a teammate's ask, an aside, a webhook post or another sender is left out.
  */
 export function dreamConversations(source: DreamSource, botId: string, since: number, allow: (threadId: string) => boolean = () => true,
-  isOwner: (sender: ResolvedSender | undefined) => boolean = (sender) => !sender): DreamConversation[] {
+  isOwner: IsOwner = (sender) => !sender): DreamConversation[] {
   const threads = source.tasks(botId)
     .filter((task) => !apartThread(task) && (task.askedAt ?? 0) > since && allow(task.threadId))
     .sort((a, b) => (b.askedAt ?? 0) - (a.askedAt ?? 0))
@@ -63,22 +80,12 @@ export function dreamConversations(source: DreamSource, botId: string, since: nu
   for (const task of threads) {
     const lines: DreamLine[] = [];
     let size = 0;
-    const excludedRequests = new Set<string>();
-    const path = source.activePath(task.threadId).filter((message) => {
-      if (message.automation || (message.role === "user" && (!isOwner(message.sender) || message.peerAsk || message.aside || message.webhookPost || message.relayed || message.via === "api"))) {
-        if (message.id) excludedRequests.add(message.id);
-        return false;
-      }
-      return true;
-    });
+    const path = ownersPath(source, task.threadId, isOwner);
     for (let i = path.length - 1; i >= 0; i--) {
       const message = path[i]!;
-      if (message.kind !== "text" || !message.text?.trim()) continue;
-      if (message.role === "bot" && message.requestMessageId && excludedRequests.has(message.requestMessageId)) continue;
-      if (message.role !== "user" && message.role !== "bot") continue;
       const line: DreamLine = message.role === "user"
-        ? { by: "person", text: clean(message.text, LINE_CHARS) }
-        : { by: "bot", text: clean(message.text, REPLY_CHARS) };
+        ? { by: "person", text: clean(message.text ?? "", LINE_CHARS) }
+        : { by: "bot", text: clean(message.text ?? "", REPLY_CHARS) };
       if (!line.text) continue;
       const cost = bytes(line.text);
       if (size + cost > DREAM_CONVERSATION_BYTES || total + size + cost > DREAM_TOTAL_BYTES) break;

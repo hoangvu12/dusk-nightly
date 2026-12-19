@@ -9,6 +9,7 @@ import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { SkillReview } from "../skill-review.ts";
+import { dropDigestsCiting } from "../memory-digests.ts";
 import { isProjectEmoji, type BotRecord, type Store, type TaskRecord } from "../store.ts";
 import { parseSurface } from "../surface.ts";
 import type { ThreadStarters } from "../thread-starters.ts";
@@ -108,6 +109,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
     const result = store.deleteTasks(botId, threadIds);
     for (const threadId of result?.deleted ?? []) {
       clearTurnDigestState(threadId);
+      dropDigestsCiting(threadId);
       skillReview.dropThread(threadId);
       revokeInternalCapabilitiesForThread(threadId);
       handoffs.forget(threadId);

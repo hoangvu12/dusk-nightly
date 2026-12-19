@@ -1,14 +1,12 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, loadConfig, parseConfigPatch, parseStoredConfig } from "./config.ts";
 import type { TextGenerationOptions } from "./contracts.ts";
-import { TIDY_MARKER } from "./memory-tidy.ts";
-import { createMemoryUpkeep, NO_TEXT_ENGINE, type UpkeepBot } from "./memory-upkeep.ts";
+import { createMemoryUpkeep, NO_DREAM_ENGINE, type UpkeepBot } from "./memory-upkeep.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { createSideJobs, helperSelection, type SideJobBot, type SideJobInstance, type SideJobsDeps } from "./side-jobs.ts";
-import { ensureWorkspace, workspaceDir, writeMemoryFile, WORKSPACES_DIR } from "./workspace.ts";
 
 type Booked = { row: Parameters<SideJobsDeps["book"]>[0]; tokensReported: boolean };
 type Call = { prompt: string; options?: TextGenerationOptions };
@@ -553,18 +551,13 @@ describe("when the helper is not used", () => {
   });
 });
 
-// server/memory-upkeep.test.ts drives upkeep with a scripted engine; here the
-// engine is whatever the resolver hands it, as server/index.ts wires it.
 describe("memory upkeep through the resolver", () => {
   const BOT: UpkeepBot = { id: "pi", name: "Bot pi" };
-  const NOTES = ["Ships on Fridays", "Reviews on Mondays", "Uses pnpm", "Lives in Pune", "Lives in Goa"].map((text, i) => `- 2026-09-0${i + 1} · ${text}\n`).join("");
+  const IDEAS = '{"ideas":[{"text":"Send brief project updates on a schedule","from":[1,2]}]}';
 
   beforeEach(() => {
     closeMessageDb();
     rmSync(DATA_DIR, { recursive: true, force: true });
-    rmSync(WORKSPACES_DIR, { recursive: true, force: true });
-    ensureWorkspace(BOT.id);
-    writeMemoryFile(BOT.id, NOTES);
   });
 
   const upkeep = (jobs: ReturnType<typeof setup>["jobs"]) => createMemoryUpkeep({
@@ -572,42 +565,40 @@ describe("memory upkeep through the resolver", () => {
     bot: (id) => (id === BOT.id ? BOT : undefined),
     engine: (botId) => jobs.text("memory", botId),
     busy: () => false,
+    conversations: () => ["a", "b"].map((threadId) => ({ threadId, lines: [{ by: "person", text: "Keep project updates brief." }] })),
     tidyHour: () => 3,
     now: () => new Date(2026, 8, 25, 10, 0),
   });
-  const memory = () => readFileSync(join(workspaceDir(BOT.id), "MEMORY.md"), "utf8");
 
-  it("checks a Pi bot's notes for contradictions once a helper is set", async () => {
+  it("dreams for a Pi bot once a helper is set", async () => {
     const { jobs, state } = setup();
-    state.instances.set("claude", textEngine("claude", "claudeAgent", (prompt) => (prompt.includes(TIDY_MARKER) ? '{"pairs": [{"a": 3, "b": 4, "keep": "b"}]}' : '{"same": []}')).instance);
+    state.instances.set("claude", textEngine("claude", "claudeAgent", () => IDEAS).instance);
     const service = upkeep(jobs);
     expect(service.status(BOT.id).modelSteps).toBe(true);
-    expect(await service.tidy(BOT.id)).toMatchObject({ contradictionsChecked: true, superseded: 1 });
-    expect(memory()).toMatch(/~~Lives in Pune~~ · superseded/);
+    expect((await service.dream(BOT.id)).ideas).toEqual(["Send brief project updates on a schedule"]);
     expect(state.booked.length).toBeGreaterThan(0);
     expect(state.booked.every((entry) => entry.row.botId === BOT.id && entry.row.instanceId === "claude" && entry.row.trigger.kind === "helper")).toBe(true);
   });
 
-  it("checks nothing without a helper, and says the engine cannot, as today", async () => {
+  it("dreams nothing without a helper, and says the engine cannot, as today", async () => {
     const service = upkeep(setup({ helper: null }).jobs);
     expect(service.status(BOT.id).modelSteps).toBe(false);
-    expect(await service.tidy(BOT.id)).toMatchObject({ contradictionsChecked: false, note: NO_TEXT_ENGINE });
+    expect(await service.dream(BOT.id)).toMatchObject({ ideas: [], note: NO_DREAM_ENGINE });
   });
 
-  it("checks nothing for a bot switched to never use the helper, with a helper set: the same answer as with none", async () => {
+  it("dreams nothing for a bot switched to never use the helper, with a helper set: the same answer as with none", async () => {
     const { jobs, state, claude } = setup();
     state.bots.set(BOT.id, { ...bot(BOT.id, "pi"), helperModel: false });
     const service = upkeep(jobs);
     expect(service.status(BOT.id).modelSteps).toBe(false);
-    expect(await service.tidy(BOT.id)).toMatchObject({ contradictionsChecked: false, note: NO_TEXT_ENGINE });
+    expect(await service.dream(BOT.id)).toMatchObject({ ideas: [], note: NO_DREAM_ENGINE });
     expect(claude.calls).toEqual([]);
   });
 
-  it("writes nothing and fails nothing when the helper throws", async () => {
+  it("keeps no ideas and fails nothing when the helper throws", async () => {
     const failing = setup();
     failing.state.instances.set("claude", textEngine("claude", "claudeAgent", () => Promise.reject(new Error("503 from the provider"))).instance);
-    expect(await upkeep(failing.jobs).tidy(BOT.id)).toMatchObject({ contradictionsChecked: false, note: "The contradiction check did not answer in time." });
-    expect(memory()).toBe(NOTES);
+    expect(await upkeep(failing.jobs).dream(BOT.id)).toMatchObject({ ideas: [], note: "The dream did not answer in time." });
   });
 });
 

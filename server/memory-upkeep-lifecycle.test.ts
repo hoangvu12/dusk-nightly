@@ -1,17 +1,15 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
-import { DREAM_MARKER } from "./memory-dream.ts";
-import { TIDY_MARKER } from "./memory-tidy.ts";
+import { DREAM_MARKER, type DreamConversation } from "./memory-dream.ts";
+import { botScope } from "./memory-library.ts";
 import { createMemoryUpkeep, TIDY_CHECK_MS, type MemoryUpkeep } from "./memory-upkeep.ts";
 import { createMoveFreeze } from "./move-freeze.ts";
-import { ensureWorkspace, readMemoryTopic, workspaceDir, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
 
 const BOT = { id: "upkeep-lifecycle", name: "Scout" };
-const NOTEBOOK = "- 2026-09-01 · Trip · until 2026-09-02\n";
-const memory = () => readFileSync(join(workspaceDir(BOT.id), "MEMORY.md"), "utf8");
+const conversations = (): DreamConversation[] => ["a", "b"].map((threadId) => ({ threadId, lines: [{ by: "person", text: "Keep project updates brief." }] }));
 
 describe("scheduled memory upkeep", () => {
   let loop: MemoryUpkeep;
@@ -20,10 +18,10 @@ describe("scheduled memory upkeep", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 8, 25, 10));
     rmSync(DATA_DIR, { recursive: true, force: true });
-    ensureWorkspace(BOT.id);
-    writeMemoryFile(BOT.id, NOTEBOOK);
+    mkdirSync(DATA_DIR, { recursive: true });
     loop = createMemoryUpkeep({
       bots: () => [BOT], bot: () => BOT, engine: () => null, busy: () => false,
+      updates: { scope: botScope, conversations: () => [], localMidnightMs: () => 0 },
       tidyHour: () => 3,
     });
   });
@@ -35,18 +33,15 @@ describe("scheduled memory upkeep", () => {
     vi.useRealTimers();
   });
 
-  it("keeps a moved desktop's memory unchanged when frozen before the first tick", async () => {
+  it("does no upkeep on a moved desktop frozen before the first tick", async () => {
     const freeze = createMoveFreeze({ dataDir: DATA_DIR });
     freeze.hold(() => loop.start(), () => loop.stop());
     freeze.freeze("https://fixture.example");
     await vi.advanceTimersByTimeAsync(TIDY_CHECK_MS);
-    expect(memory()).toBe(NOTEBOOK);
-    expect(readMemoryTopic(BOT.id, "archive.md")).toBeNull();
-    expect(loop.status(BOT.id).lastTidy).toBeUndefined();
+    expect(loop.status(BOT.id).lastUpdates).toBeUndefined();
     freeze.unfreeze();
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(memory()).not.toContain("Trip");
-    expect(loop.status(BOT.id).lastTidy?.expired).toBe(1);
+    expect(loop.status(BOT.id).lastUpdates).toBeDefined();
   });
 
   it("waits a full startup delay again after restarting", async () => {
@@ -55,9 +50,9 @@ describe("scheduled memory upkeep", () => {
     loop.stop();
     loop.start();
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(memory()).toBe(NOTEBOOK);
+    expect(loop.status(BOT.id).lastUpdates).toBeUndefined();
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(memory()).not.toContain("Trip");
+    expect(loop.status(BOT.id).lastUpdates).toBeDefined();
   });
 
   it.each(["startup", "interval"] as const)("ignores an already queued %s callback from a stopped generation", async (kind) => {
@@ -69,8 +64,7 @@ describe("scheduled memory upkeep", () => {
     loop.start();
     callback();
     await loop.idle();
-    expect(memory()).toBe(NOTEBOOK);
-    expect(loop.status(BOT.id).lastTidy).toBeUndefined();
+    expect(loop.status(BOT.id).lastUpdates).toBeUndefined();
   });
 
   it("starts a fresh dream after restart while the old response is pending and keeps it single-flight", async () => {
@@ -83,7 +77,7 @@ describe("scheduled memory upkeep", () => {
       bots: () => [BOT], bot: () => BOT, engine: () => ({ generateText }), busy: () => false,
       tidyHour: () => 3,
       dreamer: () => BOT.id,
-      conversations: () => ["a", "b"].map((threadId) => ({ threadId, lines: [{ by: "person", text: "Keep project updates brief." }] })),
+      conversations,
     });
     try {
       loop.start();
@@ -114,59 +108,33 @@ describe("scheduled memory upkeep", () => {
     }
   });
 
-  describe.each(["freeze", "restart"] as const)("%s during a scheduled model call", (action) => {
-    it.each(["notebook", "topic", "dream"] as const)("discards the active %s continuation and the rest of its tick", async (step) => {
-      const other = { id: "next-bot", name: "Pixel" };
-      ensureWorkspace(other.id);
-      writeMemoryFile(other.id, NOTEBOOK);
-      const core = ["Is vegetarian", "Is allergic to peanuts", "Has asthma", "Uses a wheelchair", "Takes medication"]
-        .map((text) => `- 2026-09-03 · ${text}\n`).join("");
-      writeMemoryFile(BOT.id, step === "notebook" ? NOTEBOOK + core : NOTEBOOK);
-      if (step === "topic") writeMemoryTopic(BOT.id, "project.md", NOTEBOOK + core);
-      const marker = step === "dream" ? DREAM_MARKER : TIDY_MARKER;
-      let release!: (answer: string) => void;
-      const held = new Promise<string>((resolve) => { release = resolve; });
-      const generateText = vi.fn((prompt: string) => prompt.startsWith(marker) ? held : Promise.resolve("{}"));
-      loop = createMemoryUpkeep({
-        bots: () => [BOT, other], bot: (id) => id === BOT.id ? BOT : other,
-        engine: () => ({ generateText }), busy: () => false,
-        tidyHour: () => 3,
-        dreamer: () => BOT.id,
-        conversations: () => ["a", "b"].map((threadId) => ({ threadId, lines: [{ by: "person", text: "Keep project updates brief." }] })),
-      });
-      const freeze = createMoveFreeze({ dataDir: DATA_DIR });
-      freeze.hold(() => loop.start(), () => loop.stop());
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(generateText).toHaveBeenCalledTimes(1);
-      expect(generateText.mock.calls[0]![0]).toContain(marker);
-      const stateFile = join(DATA_DIR, "memory-upkeep.json");
-      // State writes are coalesced per tick, so a tidy that finished before the held dream is saved
-      // when the loop stops; the held step's own report is what must never appear.
-      const savedState = () => {
-        if (!existsSync(stateFile)) return {};
-        const saved = JSON.parse(readFileSync(stateFile, "utf8")) as { bots?: Record<string, Record<string, unknown>> };
-        const bot = { ...saved.bots?.[BOT.id] };
-        if (step === "dream") delete bot.lastTidy;
-        return bot;
-      };
-      const snapshot = () => ({
-        notebook: memory(), topic: readMemoryTopic(BOT.id, "project.md"), archive: readMemoryTopic(BOT.id, "archive.md"),
-        state: savedState(),
-      });
-      const before = snapshot();
-      if (action === "freeze") freeze.freeze("https://fixture.example");
-      else { loop.stop(); loop.start(); }
-      release(step === "dream" ? '{"ideas":[{"text":"Send brief project updates on a schedule","from":[1,2]}]}' : '{"pairs":[]}');
-      await vi.advanceTimersByTimeAsync(0);
-      await loop.idle();
-      expect(snapshot()).toEqual(before);
-      expect(readFileSync(join(workspaceDir(other.id), "MEMORY.md"), "utf8")).toBe(NOTEBOOK);
-      expect(generateText).toHaveBeenCalledTimes(1);
-      if (action === "freeze") freeze.unfreeze();
-      await vi.advanceTimersByTimeAsync(60_000);
-      await loop.idle();
-      expect(loop.status(BOT.id).lastTidy).toBeDefined();
-      expect(readFileSync(join(workspaceDir(other.id), "MEMORY.md"), "utf8")).not.toContain("Trip");
+  it.each(["freeze", "restart"] as const)("discards a dream answered after a %s during its model call", async (action) => {
+    let release!: (answer: string) => void;
+    const held = new Promise<string>((resolve) => { release = resolve; });
+    const generateText = vi.fn(() => held);
+    loop = createMemoryUpkeep({
+      bots: () => [BOT], bot: () => BOT, engine: () => ({ generateText }), busy: () => false,
+      tidyHour: () => 3,
+      dreamer: () => BOT.id,
+      conversations,
     });
+    const freeze = createMoveFreeze({ dataDir: DATA_DIR });
+    freeze.hold(() => loop.start(), () => loop.stop());
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(generateText).toHaveBeenCalledTimes(1);
+    const stateFile = join(DATA_DIR, "memory-upkeep.json");
+    const saved = () => existsSync(stateFile) ? readFileSync(stateFile, "utf8") : null;
+    const before = saved();
+    if (action === "freeze") freeze.freeze("https://fixture.example");
+    else { loop.stop(); loop.start(); }
+    release('{"ideas":[{"text":"Send brief project updates on a schedule","from":[1,2]}]}');
+    await vi.advanceTimersByTimeAsync(0);
+    await loop.idle();
+    expect(saved()).toBe(before);
+    expect(loop.status(BOT.id).lastDream).toBeUndefined();
+    if (action === "freeze") freeze.unfreeze();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await loop.idle();
+    expect(loop.status(BOT.id).lastDream?.ideas).toEqual(["Send brief project updates on a schedule"]);
   });
 });
