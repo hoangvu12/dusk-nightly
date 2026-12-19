@@ -57,7 +57,6 @@ export function pixelReaction(kind: string): PixelReaction | null {
   return Object.hasOwn(REACTION, kind) ? REACTION[kind]! : null;
 }
 
-/** The state each older expression index holds, in its order. */
 export const EXPRESSION_STATES: MarkState[] = ["idle", "happy", "surprised", "sad", "sleeping", "confused", "happy", "listening", "confused"];
 
 const f2 = (v: number) => Math.round(v * 100) / 100;

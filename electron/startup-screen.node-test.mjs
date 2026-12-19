@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { TAKO_BODY, paintTako } from "./tako-still.mjs";
 import { ARRIVE_AT, CREW, PACE, STEPS, crewArrivals, expectedLoadMs, progressAt, rememberLoad, startupDark, startupScreenHtml } from "./startup-screen.mjs";
 
 test("the splash is the crew on their line, one empty spot per step, in the theme it was asked for", () => {
@@ -81,4 +82,13 @@ test("the card script parses and carries the plan it was given", () => {
   assert.match(script, /EXPECTED = 9000/);
   assert.match(script, /Waking your bots/);
   assert.doesNotMatch(script, /\u2014/);
+});
+
+test("the tako painter the card's page carries runs on its own, from its source alone", () => {
+  const calls = [];
+  const g = new Proxy({}, { get: (_, name) => (...args) => calls.push(name), set: () => true });
+  const standalone = new Function("Path2D", `return ${paintTako.toString()}`)(class {});
+  for (const pose of [null, "idle", "working", "happy", "thinking"]) standalone(g, TAKO_BODY, "#000", "#fff", pose);
+  assert.equal(calls.filter((name) => name === "fill").length, 3 + 5 + 5 + 3 + 5);
+  assert.equal(calls.filter((name) => name === "stroke").length, 2);
 });

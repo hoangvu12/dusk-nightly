@@ -1,5 +1,3 @@
-// the Takodachi logo: a white tako on a plum tile, big, tilted and looking up; and the tako alone in one colour for trays
-
 export const PLUM = "#604878";
 export const INK = "#ffffff";
 
@@ -12,8 +10,8 @@ const MARK_EYES = [{ cx: -11.5, cy: -6, w: 8, h: 17 }, { cx: 11.5, cy: -6, w: 8,
 
 const n = (v) => String(+v.toFixed(3));
 
-/** One path for the whole tako, placed by a similarity (`scale` then `rotate` degrees, then moved to x, y): body and ears
- * wind clockwise and the eyes counter-clockwise, so a non-zero fill leaves the eyes as holes where the ears overlap the body. */
+// Body and ears wind clockwise and the eyes counter-clockwise: under SVG's non-zero fill rule the eyes become holes
+// while the ears' overlap with the body stays filled.
 function takoPath(eyes, { x = 0, y = 0, scale = 1, rotate = 0 } = {}) {
   const cos = Math.cos((rotate * Math.PI) / 180), sin = Math.sin((rotate * Math.PI) / 180);
   const p = (px, py) => `${n(x + scale * (px * cos - py * sin))} ${n(y + scale * (px * sin + py * cos))}`;
@@ -32,23 +30,21 @@ function takoPath(eyes, { x = 0, y = 0, scale = 1, rotate = 0 } = {}) {
 }
 
 const TILE = { x: 66, y: 88, scale: 2.05, rotate: -9 };
-// the tile's tako at 0.8 about (64, 64), moved down 6, so the ears stay inside a circle
-const ROUND = { x: 65.6, y: 89.2, scale: 1.64, rotate: -9 };
+const shrunkAboutCentre = (place, factor, drop) => ({
+  x: 64 + (place.x - 64) * factor, y: 64 + (place.y - 64) * factor + drop, scale: place.scale * factor, rotate: place.rotate,
+});
+const ROUND = shrunkAboutCentre(TILE, 0.8, 6);
 
-/** the tako of the logo as one path in a 128 unit tile, eyes cut out; `round` is the smaller one for circle masks */
 export function logoTako({ round = false, unit = 1 } = {}) {
   const place = round ? ROUND : TILE;
   return takoPath(LOGO_EYES, { x: place.x * unit, y: place.y * unit, scale: place.scale * unit, rotate: place.rotate });
 }
 
-/** the logo's art in a 128 unit tile, unclipped: the tako runs past the tile's edges */
 export function logoArt({ round = false } = {}) {
-  // the smaller tako leaves the tile's bottom edge, so its body is carried on below it
   const below = round ? `<rect x="-20" y="114.8" width="168" height="64" fill="${INK}"/>` : "";
   return `<rect width="128" height="128" fill="${PLUM}"/><path fill="${INK}" d="${logoTako({ round })}"/>${below}`;
 }
 
-/** the logo filling a box of `size` at (x, y), clipped to it with its corners rounded by `radius` */
 export function logoTile({ size = 1024, x = 0, y = 0, radius = 0, round = false, id = "logo-tile" } = {}) {
   return `<clipPath id="${id}"><rect x="${x}" y="${y}" width="${size}" height="${size}" rx="${radius}"/></clipPath>`
     + `<g clip-path="url(#${id})"><g transform="translate(${x} ${y}) scale(${n(size / 128)})">${logoArt({ round })}</g></g>`;
@@ -56,7 +52,6 @@ export function logoTile({ size = 1024, x = 0, y = 0, radius = 0, round = false,
 
 const MARK_LEFT = -37.31, MARK_TOP = -35.16, MARK_BOTTOM = 28;
 
-/** the whole tako upright as one path, `width` wide and centred on (cx, cy), eyes cut out: trays and Android's one-colour icons */
 export function markPath({ cx, cy, width }) {
   const scale = width / (-2 * MARK_LEFT);
   return takoPath(MARK_EYES, { x: cx, y: cy - scale * ((MARK_TOP + MARK_BOTTOM) / 2), scale });

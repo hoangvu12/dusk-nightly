@@ -1,7 +1,5 @@
 import { pacedMs } from "./motion-speed";
 
-/** How the chat's working line comes and goes. "shipped" keeps TurnPresence's own entry and the opacity pulse; the
- * others style the line by `data-working-line`. */
 export const WORKING_LINE_PICKS = ["restore", "drift", "ponder", "rock", "ellipsis"] as const;
 export type WorkingLineVariant = (typeof WORKING_LINE_PICKS)[number];
 export type WorkingLinePick = "shipped" | WorkingLineVariant | "glance";

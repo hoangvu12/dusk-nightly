@@ -41,7 +41,6 @@ export const STEPS = Object.freeze([
   ["loaded", "Almost there"],
 ]);
 
-/** One tako turns up per step, in this order; kit is drawn in ink so it follows the theme. */
 export const CREW = Object.freeze(["goo", "kit", "pip", "mochi", "boxo"]);
 const CREW_COLORS = { goo: "#f75e51", pip: "#286ef9", mochi: "#f12b93", boxo: "#fb7c01" };
 

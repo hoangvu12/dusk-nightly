@@ -11,7 +11,6 @@ const LAST_COLOUR = "dusk.loading.colour";
 // white eyes on a yellow body read too faintly at loading size
 const PALE = new Set<MausColor>(["yellow"]);
 
-/** A colour and mood for this launch; never the colour the last launch wore. */
 export function pickLoadingLook(last: string | null, random: () => number = Math.random): { color: MausColor; mood: LoadingMood } {
   const colours = PICKER_COLORS.filter((color) => color !== last && !PALE.has(color));
   return {

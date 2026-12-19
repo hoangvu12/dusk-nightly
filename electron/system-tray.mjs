@@ -1,5 +1,4 @@
-/** The tray icon in `resourcesDir`: on macOS a template image (Electron loads its @2x beside it), elsewhere the tako in
- * white for a dark system and in black for a light one. */
+// Electron loads trayTemplate@2x.png beside trayTemplate.png on its own.
 export function trayIcon(nativeImage, resourcesDir, platform = process.platform, dark = false) {
   if (platform !== "darwin") return nativeImage.createFromPath(`${resourcesDir}/tray-${dark ? "white" : "black"}.png`).resize({ width: 20, height: 20 });
   const image = nativeImage.createFromPath(`${resourcesDir}/trayTemplate.png`);

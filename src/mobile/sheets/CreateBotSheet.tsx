@@ -40,7 +40,7 @@ export function CreateBotSheet({ open, onClose, onOpenChat }: SheetPageProps<"cr
     setError(false);
     dispatch({
       type: "newBot",
-      look: { name: name.trim(), color, look },
+      choices: { name: name.trim(), color, look },
       preserveSelection: true,
       onCreated: (bot) => { haptic("success"); onClose(); onOpenChat(bot.id); },
       onError: () => { setError(true); haptic("error"); },

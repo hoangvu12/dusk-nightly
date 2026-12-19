@@ -46,7 +46,6 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () => 
   const { state, dispatch } = useStore();
   const [name, setName] = useState("");
 
-  // the dialog opens on a look and colour of its own choosing, a new one each time
   const [lookId, setLookId] = useState<TakoLookId>(() => pick(TAKO_LOOK_IDS));
   const [color, setColor] = useState<MausColor>(() => pick(PICKER_COLORS));
   const [device, setDevice] = useState<string>();
@@ -54,7 +53,6 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () => 
   const played = useDialogMotion();
   const mascot = useRef<MausAvatarHandle>(null);
   const preview = useRef<HTMLSpanElement>(null);
-  // the preview watches whichever look or colour the pointer or focus is on
   const [gaze, setGaze] = useState<{ x: number; y: number }>(FACING);
   const titleId = useId();
   const pending = state.botCreationPending === true;
@@ -97,7 +95,7 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () => 
     started.current = false;
     setError(null);
     setCreating(true);
-    dispatch({ type: "newBot", section, device, look: { name: name.trim(), color, look: lookId },
+    dispatch({ type: "newBot", section, device, choices: { name: name.trim(), color, look: lookId },
       // the new chat's box takes the keyboard from this closing dialog, however long the bot took to make
       onCreated: () => { if (dialog.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); onClose(); focusComposerWhenShown(); }, onError: (message) => { setCreating(false); setError(message); } });
   };

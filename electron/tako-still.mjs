@@ -8,8 +8,6 @@ export function takoStillSvg({ ink, eyes = "#fff", size, className = "", eyesCla
     + `<g fill="${ink}"><path d="${TAKO_BODY}"/>${EARS}</g><g${eyesClass ? ` class="${eyesClass}"` : ""} fill="${eyes}">${EYES}</g></svg>`;
 }
 
-/** Paints the tako into a 2D canvas already scaled to tako units with (0, 0) at the face. Stringified into pages that
- * run apart from the app, so it uses nothing from outside its own body. `pose` null paints the silhouette alone. */
 export function paintTako(g, body, ink, eyes, pose) {
   g.fillStyle = ink;
   g.fill(new Path2D(body));

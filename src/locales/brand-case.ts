@@ -61,7 +61,6 @@ function caseRun(text: string): string {
     .replace(WORD, caseWord);
 }
 
-/** Our own words are lowercase except the name Takodachi; other companies' names keep the case they write them in. */
 export function brandCase(text: string): string {
   let out = "";
   let last = 0;
@@ -138,8 +137,6 @@ export function sentenceCase(text: string): string {
 export const QUOTED_BUTTONS: readonly string[] = ["Take over", "Take control", "Hand control back", "I'm done", "Skip", "Open", "Try again", "Manage subscription"];
 const QUOTED_BUTTON = new RegExp(`(?<![\\w'’])(?:${[...QUOTED_BUTTONS].sort((a, b) => b.length - a.length).map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w'’])`, "g");
 
-/** the policy for one English entry: sentence case everywhere (labels, buttons, titles, messages), other companies' names keep
- * their own case, Takodachi keeps its capital, "dusk bot" and "dusk cloud" stay lowercase, and the fragments filled into another line stay lowercase */
 export function entryCase(key: string, value: string): string {
   if (EXEMPT_KEYS.some((pattern) => pattern.test(key))) return value;
   if (isFragment(key)) return brandCase(value);

@@ -63,7 +63,6 @@ export const MAUS_COLOR_LABEL: Record<MausColor, LocaleKey> = {
   grey: "mascotColor.grey",
 };
 
-/** The bot colours a picker offers. Older greys and brown still draw. */
 export const PICKER_COLORS: MausColor[] = ["blue", "cyan", "teal", "green", "yellow", "orange", "coral", "red", "pink", "purple", "plum", "lavender", "indigo", "lime", "grey"];
 
 /** Bodies in picker rows of five. */

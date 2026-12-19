@@ -34,7 +34,6 @@ private extension Color {
     }
 }
 
-/// The bot's tako at rest, in its colour with white eyes, drawn in the app's 80 unit box.
 struct MascotView: View {
     let color: String
     let size: CGFloat

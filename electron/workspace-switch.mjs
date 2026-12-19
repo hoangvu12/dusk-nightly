@@ -8,8 +8,6 @@ export const HANDED_LOOK_MS = 20_000;
 const WORD = /^[a-z]{1,16}$/;
 const PAINT = /^(#[0-9a-f]{3,8}|rgba?\([\d.,\s%/]{1,40}\))$/i;
 
-/** A mascot as a page hands it on: its colour and mood, how long it has been on screen, and the ink it is
- * drawn in and the ground under it, so the next page can paint it before its own code has loaded. */
 export function handedLook(value) {
   if (!value || typeof value !== "object") return null;
   const { color, mood, elapsed, ink, ground } = value;

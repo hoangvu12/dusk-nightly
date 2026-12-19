@@ -19,7 +19,6 @@ export function AvatarEditorCard({ bot, onPatch, onClose }: {
   const { crop, busy, error } = image;
   const showsImage = crop !== "mascot" && Boolean(bot.avatarUrl);
   const cardRef = useRef<HTMLDivElement>(null);
-  // The card is a dialog: focus moves into it, onto the chosen look, so Escape and Tab work from the start.
   useEffect(() => {
     const card = cardRef.current;
     if (!card || typeof card.querySelector !== "function") return;

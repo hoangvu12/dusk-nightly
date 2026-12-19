@@ -15,15 +15,11 @@ const COMPOSER_GAZE = { x: 0.15, y: 0.75 };
 const POKE_REACTION: Record<MarkPoke, MarkReaction> = { spin: "spin", bounce: "hop", nod: "nod" };
 
 export interface DuskMarkProps {
-  /** Any look id a bot was saved with; unknown ids draw the plain tako. */
   look?: string | null;
-  /** CSS paint for the body and its look. */
   colour: string;
-  /** CSS paint for the eyes and a hat's brim line. */
   eyes?: string;
   state?: string;
   size?: number;
-  /** False draws the state's still frame once and never moves. */
   animated?: boolean;
   /** A resting mark looks up, surprised, while the pointer is on it. */
   emphasized?: boolean;
@@ -32,9 +28,7 @@ export interface DuskMarkProps {
   /** Index into the older expression list, held until it changes. */
   expression?: number;
   label?: string | null;
-  /** False: no motion of its own between turns. */
   life?: boolean;
-  /** False shows the tako pondering where a thinking state would play the three dots. */
   thinkingDots?: boolean;
   /** The bot whose app moments (a message typed, a chat opened) this mark answers. */
   cueKey?: string;

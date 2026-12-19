@@ -10,7 +10,6 @@ export const rotationColor = (index: number): MausColor => ROTATION[index % ROTA
 
 const pick = <T>(pool: readonly T[], random: () => number): T => pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))]!;
 
-/** A new bot's first look: always the mascot's own shape wearing a random look, in a random colour no bot here wears yet when one is left. */
 export function freshLook(
   bots: ReadonlyArray<{ color: MausColor }>,
   random: () => number = Math.random,

@@ -27,12 +27,6 @@ export function loaderRecentlyShown(now = performance.now()): boolean {
   return mounted > 0 || now - lastGoneAt < SAME_WAIT_MS;
 }
 
-/**
- * The one whole-screen wait: the tako in this launch's colour, alive while it waits (it hops in,
- * blinks, looks about, hops, naps if it runs long), a short line that changes now and then, and a cheer and a hop away
- * once `leaving`, after which `onGone` runs. A wait shorter than a moment never shows it. `waking`: the computer is
- * still starting, so the mascot naps first and wakes up. `naps` false keeps it awake however long the wait runs.
- */
 export function MascotLoader({ leaving = false, onExit, onGone, waking = false, naps = true, resumed = false, size = 80, first, say, className, lineClassName }: {
   leaving?: boolean;
   /** the hop away starts: what comes next can arrive under it */
@@ -42,7 +36,6 @@ export function MascotLoader({ leaving = false, onExit, onGone, waking = false, 
   naps?: boolean;
   /** another loader was just on screen (see `loaderRecentlyShown`): this one is there at once, without arriving */
   resumed?: boolean;
-  /** the mascot's box in CSS pixels */
   size?: number;
   /** a line said before any of the playful ones, while it is still true */
   first?: string;

@@ -72,8 +72,6 @@ writeFileSync(join(ios, "Splash.imageset/Contents.json"), `${JSON.stringify({
   info: { version: 1, author: "xcode" },
 }, null, 2)}\n`);
 
-/** android: the legacy square and round icons, and the adaptive layers: the tako in front, inside the 66% safe zone, and
- * plum behind */
 const android = join(root, "apps/mobile/android/app/src/main/res");
 const legacy = svg(1024, 1024, logoTile({ radius: 180 }));
 const round = svg(1024, 1024, logoTile({ radius: 512 }));
@@ -85,7 +83,7 @@ const launch = (width, height) => {
   return svg(width, height, `<rect width="${width}" height="${height}" fill="${LIGHT}"/>${logoTile({ size: side, x: (width - side) / 2, y: (height - side) / 2, radius: side * 0.225 })}`);
 };
 write(join(android, "drawable/splash.png"), png(launch(480, 320), 480));
-// Android masks notification small icons by alpha alone: the white tako with cutout eyes, centred in a 24dp viewport.
+// Android masks notification small icons by alpha alone.
 const notificationIcon = [
   `<vector xmlns:android="http://schemas.android.com/apk/res/android"`,
   `    android:width="24dp"`,
@@ -108,7 +106,7 @@ for (const [density, size, short, long] of [["mdpi", 48, 320, 480], ["hdpi", 72,
   write(join(android, `drawable-port-${density}/splash.png`), png(launch(short, long), short));
   write(join(android, `drawable-land-${density}/splash.png`), png(launch(long, short), long));
 }
-// Android 13+ Material You themed launcher icon layer: 108dp adaptive canvas with the tako inside the 66dp safe zone.
+// Android 13+ Material You themed launcher icon layer: a 108dp adaptive canvas whose safe zone is the central 66dp.
 const monochromeLauncher = [
   `<vector xmlns:android="http://schemas.android.com/apk/res/android"`,
   `    android:width="108dp"`,

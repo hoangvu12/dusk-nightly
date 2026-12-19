@@ -755,8 +755,7 @@ export type Action =
   | { type: "regenerateTaskTitle"; botId: string; threadId: string; onSettled?: (ok: boolean) => void }
   | { type: "deleteTask"; botId: string; threadId: string }
   | { type: "newBot"; section?: string; device?: string; preserveSelection?: boolean; onCreated?: (bot: Bot) => void; onError?: (message: string) => void;
-      /** Create New Bot's choices: the name, the colour and the tako's look, over the New bot defaults. */
-      look?: { name: string; color: MausColor; look: TakoLookId } }
+      choices?: { name: string; color: MausColor; look: TakoLookId } }
   | { type: "botCreationPending"; on: boolean }
   | { type: "updateTask"; botId: string; threadId: string; patch: TaskUpdatePatch }
   | { type: "refreshTaskPermissions"; botId: string; threadId: string; acknowledgeLocalAuto?: boolean }
@@ -2633,7 +2632,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         case "newBot": { if (stoppedAtBotLimit(stateRef.current)) break;
           // A plain New Bot is Grok Bot's Create New Bot dialog; it comes back here with the person's name, shape and colour.
-          if (!action.look && !action.onCreated && !action.onError && !action.preserveSelection) { openCreateBot(action.section); break; }
+          if (!action.choices && !action.onCreated && !action.onError && !action.preserveSelection) { openCreateBot(action.section); break; }
           // A double click lands before React paints the pending state.
           if (creatingBot || stateRef.current.botCreationPending) break;
           creatingBot = true;

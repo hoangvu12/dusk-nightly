@@ -1,4 +1,3 @@
-/** The looks a bot can wear: one accessory in the body's own colour. Stored beside the body id, which older versions still read. */
 export const TAKO_LOOK_IDS = [
   "plain", "halo", "top-hat", "bowler", "cowboy", "party-hat", "wizard", "santa",
   "beanie", "chef", "crown", "tiara", "grad-cap", "beret", "propeller", "straw-hat",
@@ -10,7 +9,6 @@ export const TAKO_LOOK_IDS = [
 ] as const;
 export type TakoLookId = (typeof TAKO_LOOK_IDS)[number];
 
-/** What an unknown or missing look draws as. */
 export const DEFAULT_TAKO_LOOK: TakoLookId = "plain";
 
 /** Runtime-safe read of an untrusted persisted or streamed look id. */
