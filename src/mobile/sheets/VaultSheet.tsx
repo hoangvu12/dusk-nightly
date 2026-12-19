@@ -9,6 +9,8 @@ import type { SavedSecretSummary } from "../../../shared/saved-secrets";
 import { Sheet } from "../Sheet";
 import { SheetPush } from "../SheetPush";
 import { EmptyState } from "../Illustration";
+import { contactCounts, useVaultContacts } from "@/components/VaultContacts";
+import { SettingsRow, SettingsSection } from "./SettingsRow";
 import { haptic } from "../haptics";
 import type { SheetPageProps } from "./registry";
 
@@ -24,6 +26,28 @@ export function vaultView(input: { loaded: boolean; loading: boolean; error: boo
 
 function VaultTile() {
   return <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-full bg-ink/[0.06] text-ink-secondary"><KeyRound size={20} /></span>;
+}
+
+function VaultContactsSection({ active }: { active: boolean }) {
+  const { contacts, state, load, edit, dialog } = useVaultContacts(active);
+  if (state === "absent" || state === "loading") return null;
+  return (
+    <div data-vault-contacts="" className="px-1 pt-6">
+      <SettingsSection title={t("settings.vault.contacts.title")} hint={t("settings.vault.contacts.footnote")}>
+        {state === "failed" ? <>
+          <p role="alert" className="px-4 py-3 text-[15px] leading-5 text-ink-secondary">{t("settings.vault.contacts.loadError")}</p>
+          <SettingsRow label={t("common.tryAgain")} chevron={false} onClick={() => void load()} />
+        </> : <>
+          {contacts.map((contact) => (
+            <SettingsRow key={contact.id} label={contact.name} detail={contact.relation || undefined} value={contactCounts(contact) || undefined} onClick={() => edit(contact)} />
+          ))}
+          {!contacts.length && <p className="px-4 py-3 text-[15px] leading-5 text-ink-secondary">{t("settings.vault.contacts.empty")}</p>}
+          <SettingsRow label={t("settings.vault.contacts.add")} chevron={false} onClick={() => edit("new")} />
+        </>}
+      </SettingsSection>
+      {dialog}
+    </div>
+  );
 }
 
 export function VaultSheet({ open, onClose }: SheetPageProps<"vault">) {
@@ -102,6 +126,7 @@ export function VaultSheet({ open, onClose }: SheetPageProps<"vault">) {
           : <EmptyState tone="error" art="key" title={t("mobile.vault.loadErrorTitle")} body={t("mobile.vault.loadErrorBody")} action={{ label: t("mobile.vault.retry"), onClick: () => void load() }} className="pt-16" />}
         {error && !selected && view === "list" && <p role="alert" className="px-3 py-4 text-[15px] text-danger">{error}</p>}
       </div>
+      <VaultContactsSection active={open} />
       <SheetPush open={Boolean(selected)} onClose={back} title={shown ? title(shown) : undefined}>
         {shown && (
           <div className="px-3 pt-2">

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence } from "motion/react";
 
 import { cn } from "@/lib/cn";
@@ -130,12 +130,20 @@ function ContactDialog({ contact, onSaved, onClose }: { contact: VaultContact | 
   );
 }
 
-export function VaultContacts() {
-  const [contacts, setContacts] = useState<VaultContact[] | null>(null);
-  const [state, setState] = useState<"loading" | "ready" | "absent" | "failed">("loading");
+type ContactsState = "loading" | "ready" | "absent" | "failed";
+
+export function useVaultContacts(active = true): {
+  contacts: VaultContact[];
+  state: ContactsState;
+  load: () => Promise<void>;
+  edit: (contact: VaultContact | "new") => void;
+  dialog: ReactNode;
+} {
+  const [contacts, setContacts] = useState<VaultContact[]>([]);
+  const [state, setState] = useState<ContactsState>("loading");
   const [open, setOpen] = useState<VaultContact | "new" | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     try {
       const answer = await api<{ contacts: VaultContact[] }>(CONTACTS);
       setContacts(answer.contacts);
@@ -143,29 +151,43 @@ export function VaultContacts() {
     } catch (cause) {
       setState(cause instanceof ApiError && cause.status === 404 ? "absent" : "failed");
     }
+  }, []);
+  useEffect(() => { if (active) void load(); }, [active, load]);
+
+  return {
+    contacts,
+    state,
+    load,
+    edit: setOpen,
+    dialog: (
+      <AnimatePresence>
+        {open && <ContactDialog key={open === "new" ? "new" : open.id} contact={open === "new" ? null : open} onSaved={load} onClose={() => setOpen(null)} />}
+      </AnimatePresence>
+    ),
   };
-  useEffect(() => { void load(); }, []);
+}
+
+export function VaultContacts() {
+  const { contacts, state, load, edit, dialog } = useVaultContacts();
 
   if (state === "absent" || state === "loading") return null;
   return (
     <>
       <Card data-settings-block="vault-contacts" label={t("settings.vault.contacts.title")}
         action={state === "ready"
-          ? <LabelAction data-panel-action="add-contact" onClick={() => setOpen("new")}>{t("settings.vault.contacts.add")}</LabelAction>
+          ? <LabelAction data-panel-action="add-contact" onClick={() => edit("new")}>{t("settings.vault.contacts.add")}</LabelAction>
           : <LabelAction data-panel-action="retry-contacts" onClick={() => void load()}>{t("common.tryAgain")}</LabelAction>}
         footnote={t("settings.vault.contacts.footnote")}>
         {state === "failed" ? (
           <NoteRow tone="warn">{t("settings.vault.contacts.loadError")}</NoteRow>
-        ) : contacts?.length ? contacts.map((contact) => (
+        ) : contacts.length ? contacts.map((contact) => (
           <NavRow key={contact.id} data-settings-open={`contact:${contact.id}`} title={contact.name} hint={contact.relation || undefined}
-            value={contactCounts(contact) || undefined} onClick={() => setOpen(contact)} />
+            value={contactCounts(contact) || undefined} onClick={() => edit(contact)} />
         )) : (
           <NoteRow>{t("settings.vault.contacts.empty")}</NoteRow>
         )}
       </Card>
-      <AnimatePresence>
-        {open && <ContactDialog key={open === "new" ? "new" : open.id} contact={open === "new" ? null : open} onSaved={load} onClose={() => setOpen(null)} />}
-      </AnimatePresence>
+      {dialog}
     </>
   );
 }
