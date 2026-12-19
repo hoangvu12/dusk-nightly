@@ -86,12 +86,14 @@ export function peerStatusWords(status: PeerStatus): string {
   return PEER_STATUS_WORDS[status];
 }
 
-/** Only the sender's list counts: reading the target's would let a bot refuse work from its own Chief. */
+/** Only the sender's list counts: reading the target's would let a bot refuse work from its own Chief.
+ * Security invariant: a Team Bot never reaches a personal bot, so nothing personal comes back into a group room. */
 export const peerAllowed = (
-  from: { peers?: string[]; visibility?: unknown },
-  target: string | { id: string; visibility?: unknown },
+  from: { peers?: string[]; visibility?: unknown; teamBot?: true },
+  target: string | { id: string; visibility?: unknown; teamBot?: true },
 ): boolean => {
   const targetId = typeof target === "string" ? target : target.id;
+  if (from.teamBot && (typeof target === "string" || !target.teamBot)) return false;
   if (Array.isArray(from.peers) && !from.peers.includes(targetId)) return false;
   // Same audience too: a teammate others can see would carry this bot's words to people who cannot see it.
   return typeof target === "string" || sameAudience(from.visibility, target.visibility);
@@ -109,6 +111,9 @@ export type LookedAfterBy = (bot: RosterMember) => string | null;
 /** Why `from` cannot reach `target`, in words for the bot: null when it can. */
 export function reachRefusal(from: RosterMember, target: RosterMember, lookedAfterBy?: LookedAfterBy): string | null {
   if (canReach(from, target)) return null;
+  if (from.teamBot && !target.teamBot) {
+    return `${peerName(target.name)} is someone's personal bot, and a group room's bots never reach personal bots, so nothing was sent. Tell the person to ask ${peerName(target.name)} in their own chat.`;
+  }
   if (Array.isArray(from.peers) && !from.peers.includes(target.id)) {
     return `${peerName(target.name)} is not one of the bots ${peerName(from.name)} is set to talk to, so nothing was sent. ${peerAccessHelp(from)}`;
   }
@@ -170,6 +175,8 @@ export function resolveTeammate<T extends RosterMember>(
   }
   const near = reachable.filter(bot => loose(bot.name) === loose(wanted));
   if (near.length === 1) return { id: near[0]!.id, byName: true };
+  const personal = from.teamBot ? bots.find(bot => !bot.teamBot && !bot.hidden && (fold(bot.name) === name || loose(bot.name) === loose(wanted))) : undefined;
+  if (personal) return { error: reachRefusal(from, personal)! };
   const offList = Array.isArray(from.peers) ? bots.find(bot => bot.id !== from.id && !bot.hidden && !from.peers!.includes(bot.id) &&
     sameAudience(from.visibility, bot.visibility) && (fold(bot.name) === name || loose(bot.name) === loose(wanted))) : undefined;
   if (offList) return { error: reachRefusal(from, offList)! };

@@ -379,6 +379,25 @@ describe("peer comms from a room turn", () => {
   }, 40_000);
 });
 
+describe("a room turn and personal bots", () => {
+  it("never hands work to a personal bot, by id or by name, and queues nothing for it", async () => {
+    const member = await makeBot("Seated", "Room reach");
+    const peer = await makeBot("Seated Peer", "Room reach");
+    const personal = await makeBot("Personal Aide", "Room reach");
+    const room = await makeRoom("Reach room", [member, peer], "Room reach");
+    const before = await messagesOf(personal.threadId);
+    for (const target of [personal.id, "Personal Aide"]) {
+      const asked = await internal("POST", "/api/internal/coordinate-bots", { fromBotId: member.id, fromThreadId: room.threadId, botIds: [target], message: "what is on my calendar?", consult: true });
+      const said = JSON.stringify(asked.body);
+      expect(said, target).toContain("never reach personal bots");
+      expect(readHandoffs(join(home, ".duskbot")).some((node) => node.botId === personal.id), target).toBe(false);
+    }
+    const listed = await internal("GET", `/api/internal/room-targets?fromBotId=${member.id}&fromThreadId=${room.threadId}`);
+    expect(JSON.stringify(listed.body)).not.toContain(personal.id);
+    expect(await messagesOf(personal.threadId)).toEqual(before);
+  }, 40_000);
+});
+
 describe("a room turn and the teammates outside the room", () => {
   it("routes room work through target discovery, keeps mentions local, and shows a mention that missed", async () => {
     const speaker = await makeBot("Room Speaker", "Reach", "mentioner");

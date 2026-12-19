@@ -14308,6 +14308,10 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         }
         const rooms: Array<{ id: string; name: string; members: string[] }> = [];
         const unpostable: Array<{ name: string; reason: string }> = [];
+        const memberNames = (group: GroupRecord) => group.memberIds.map((id) => store.bot(id)).filter((member): member is BotRecord => Boolean(member)).map((member) => member.name);
+        const copyIds = from.chiefOfStaff ? new Set(store.bots.filter((bot) => bot.teamCopyOf === from.id).map((bot) => bot.id)) : new Set<string>();
+        const seatedByCopy = store.groups.filter((group) => !group.dm && group.memberIds.some((id) => copyIds.has(id)))
+          .map((group) => ({ id: group.id, name: group.name, members: memberNames(group) }));
         for (const group of store.groups) {
           if (group.dm || !group.memberIds.includes(from.id)) continue;
           const eligibility = roomPostEligibility(from, group, fromThreadId);
@@ -14315,16 +14319,9 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
             unpostable.push({ name: group.name, reason: eligibility.error });
             continue;
           }
-          rooms.push({
-            id: group.id,
-            name: group.name,
-            members: group.memberIds
-              .map((id) => store.bot(id))
-              .filter((member): member is BotRecord => Boolean(member))
-              .map((member) => member.name),
-          });
+          rooms.push({ id: group.id, name: group.name, members: memberNames(group) });
         }
-        return json(res, 200, { rooms: rooms.slice(0, 50), unpostable: unpostable.slice(0, 50) });
+        return json(res, 200, { rooms: rooms.slice(0, 50), unpostable: unpostable.slice(0, 50), seatedByCopy: seatedByCopy.slice(0, 50) });
       }
       const triggerContext = { from: internalSender, threadId: internalCapability.threadId, ownsThread: (botId: string, threadId: string) => Boolean(connectorThread(botId, threadId)), guestDriven: cloudGuestDriven(internalCapability.threadId), outsideDriven: () => outsideDrivenThread(internalCapability.threadId), canCommit: () => internalCapabilityIsActive(internalCapability), triggerTarget: (forBotId: unknown) => triggerFor(internalSender, internalCapability.threadId, forBotId), everywhere: () => automationsAcross.everywhere(internalSender, crossBotReach(internalSender.id, internalCapability.threadId)) };
       if (await dispatchRoutes([appTriggers.internalRoutes(triggerContext)], { req, res, url, path, method, auth, json, readBody })) return;

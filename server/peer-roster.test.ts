@@ -294,3 +294,17 @@ describe("a Team Bot and the personal bot it was copied from", () => {
     expect(resolveTeammate([personal, copy, asker, { id: "eng-2", name: "Engineer", section: "Work", teamBot: true as const }], asker, "Engineer")).toHaveProperty("error");
   });
 });
+
+describe("a Team Bot and personal bots", () => {
+  it("reaches only Team Bots, by id or by name, and is told why a personal bot is out of reach", () => {
+    const personal = { id: "chief", name: "Clive", section: "Work", chiefOfStaff: true };
+    const peer = { id: "peer-team", name: "Quill", section: "Work", teamBot: true as const };
+    const member = { id: "ada-team", name: "Ada", section: "Work", teamBot: true as const };
+    expect(canReach(member, peer)).toBe(true);
+    expect(canReach(member, personal)).toBe(false);
+    expect(canReach(personal, member)).toBe(true);
+    expect(reachablePeers([personal, peer, member], member).map((bot) => bot.id)).toEqual(["peer-team"]);
+    expect(resolveTeammate([personal, peer, member], member, "Clive")).toEqual({ error: reachRefusal(member, personal) });
+    expect(reachRefusal(member, personal)).toBe("Clive is someone's personal bot, and a group room's bots never reach personal bots, so nothing was sent. Tell the person to ask Clive in their own chat.");
+  });
+});
