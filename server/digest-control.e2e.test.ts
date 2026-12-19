@@ -48,7 +48,7 @@ it("records independent turns and room speakers through the shared control fixtu
     }
     // The fake reuses tool ids across turns: each must have its own receipt
     // and spill file rather than inheriting evidence from its predecessor.
-    expect(readdirSync(join(fixture.info.dataDir, "tool-results", first.activeTaskId))).toHaveLength(2);
+    expect(readdirSync(join(fixture.info.dataDir, "task-workspaces", first.id, first.activeTaskId, "agent-tools"))).toHaveLength(2);
     expect(JSON.stringify(direct)).not.toContain(fixture.info.dataDir);
     const channel = (await control(["new-channel", "--name", "Receipt room", "--members", `${first.id},${second.id}`])).channel;
     await control(["send-channel", "--channel", channel.id, "--text", "Each reply once"]);
