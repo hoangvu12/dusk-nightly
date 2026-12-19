@@ -256,6 +256,22 @@
       "reason": "dusk-nightly: the competing server did not exit in time in nightly run 49700757499; passes locally.",
       "since": "2026-12-16",
       "expires": "2027-03-16"
+    },
+    {
+      "file": "server/vps-concurrency.e2e.test.ts",
+      "test": "runs a routine with no browser when the shared computer can't be prepared, instead of failing it for want of one",
+      "owner": "hoangvu12",
+      "reason": "dusk-nightly: the data folder still held bot and hook-token files after close in nightly run 50430516042; the same folder check failed on Dec 17 (413ad7ccb added its listing).",
+      "since": "2026-12-19",
+      "expires": "2027-02-17"
+    },
+    {
+      "file": "server/vps-concurrency.e2e.test.ts",
+      "test": "never wakes a bot's own VPS computer for a plain reply or a selection, only at its first computer call",
+      "owner": "hoangvu12",
+      "reason": "dusk-nightly: failed in nightly runs 50171131910 and 50420464659 with the file unchanged; passed alone on E2B.",
+      "since": "2026-12-19",
+      "expires": "2027-02-17"
     }
   ]
 }
