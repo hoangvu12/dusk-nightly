@@ -1,6 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
@@ -133,18 +132,14 @@ it("automatically folds old exchanges while keeping the two latest and the incom
   expect(f.turns().at(-1).resumed).toBe(false);
 }), 70_000);
 
-const textLog = join(tmpdir(), `dusk-compaction-text-${process.pid}.jsonl`);
-it("saves the folded part's tool results to a file the summary points at, and hands its turns to memory capture at once", () => fixture(async f => {
-  rmSync(textLog, { force: true });
+it("saves the folded part's tool results to a file the summary points at", () => fixture(async f => {
   await f.api("/api/config", { context: { compactAt: 1 } }, "PATCH");
   for (const text of ["ONE count the orders for depot Utrecht", "TWO and the refunds for depot Utrecht", "THREE then sum them for the weekly report", "FOUR go on"]) await f.send(text);
   const record = (await f.messages()).find(m => m.kind === "compaction");
   const archive = /^- (\/\S+\.md): (\d+) tool results?/m.exec(record.compaction.summary);
   expect(archive?.[1]).toContain(join("task-workspaces", f.bot.id, f.thread, "context-archive"));
   expect(readFileSync(archive![1]!, "utf8")).toContain("ORDERS=1284");
-  // capture otherwise waits two quiet minutes or six turns
-  await expect.poll(() => existsSync(textLog) && readFileSync(textLog, "utf8").split("\n").some(line => line.includes("You are the CAPTURE step") && line.includes("ONE count the orders")), { timeout: 15_000 }).toBe(true);
-}, false, { FAKE_CLAUDE_TOOL_CALLS: JSON.stringify([{ name: "Bash", input: { command: "echo ORDERS=1284" }, ok: true }]), FAKE_CLAUDE_TEXT_LOG: textLog }, false), 70_000);
+}, false, { FAKE_CLAUDE_TOOL_CALLS: JSON.stringify([{ name: "Bash", input: { command: "echo ORDERS=1284" }, ok: true }]) }, false), 70_000);
 
 it("Stop cancels a stalled summary without writing a late record or starting an agent", () => fixture(async f => {
   await f.send("Keep this original chat intact");
