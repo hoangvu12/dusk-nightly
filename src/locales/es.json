@@ -867,6 +867,8 @@
   "toolDetail.noOutput": "No se registró ninguna salida para esta llamada.",
   "toolDetail.loadingFull": "Cargando el resultado completo…",
   "toolDetail.partial": "Solo se muestra el principio del resultado: no se pudo cargar el resto.",
+  "toolDetail.saved": "El bot puede volver a leerlo entero: {bytes} bytes, {lines} líneas.",
+  "toolDetail.savedCut": "El bot solo puede leer los primeros {bytes} bytes ({lines} líneas): el resto era demasiado grande para guardarlo.",
   "toolDetail.previewHint": "Vista previa abreviada, con datos sensibles ocultos automáticamente. Revísala antes de compartirla.",
   "toolDetail.tool": "Herramienta",
   "toolStep.runCommand": "Ejecutar un comando",

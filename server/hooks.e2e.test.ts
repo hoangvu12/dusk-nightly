@@ -18,7 +18,7 @@ interface Msg {
   role: string;
   kind: string;
   text?: string;
-  tool?: { name: string; itemId?: string; fullResult?: boolean; outputFile?: string; output?: string };
+  tool?: { name: string; itemId?: string; fullResult?: boolean; savedOutput?: { file: string; bytes: number; lines: number; cut: boolean }; output?: string };
   digest?: { hookCoverage: string; tools: Array<{ name: string; count: number }> };
 }
 
@@ -121,7 +121,7 @@ posixOnly("engine hooks e2e (fake Claude honouring the settings hooks)", () => {
     const threads = readdirSync(root);
     expect(threads).toHaveLength(1);
     const dir = join(root, threads[0]!, "agent-tools");
-    expect(readdirSync(dir).sort()).toEqual(tools.map((row) => row.tool!.outputFile).sort());
+    expect(readdirSync(dir).sort()).toEqual(tools.map((row) => row.tool!.savedOutput!.file).sort());
     const files = readdirSync(dir).map((name) => join(dir, name));
     expect(files).toHaveLength(2);
     for (const file of files) expect(statSync(file).mode & 0o777).toBe(0o600);

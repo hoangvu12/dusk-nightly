@@ -86,7 +86,7 @@ export function archiveFoldedTools(input: {
     const calls: ArchivedCall[] = messages.slice(start, end + 1).flatMap((m) => {
       const tool = m.kind === "activity" ? m.tool : undefined;
       if (!tool?.itemId) return [];
-      return [{ name: tool.name, ok: tool.ok, input: tool.input, result: tool.output, ...(tool.outputFile ? { savedFile: join(taskDir, AGENT_TOOLS_DIR, tool.outputFile) } : {}) }];
+      return [{ name: tool.name, ok: tool.ok, input: tool.input, result: tool.output, ...(tool.savedOutput ? { savedFile: join(taskDir, AGENT_TOOLS_DIR, tool.savedOutput.file) } : {}) }];
     });
     if (input.boxed && input.cwd && !under(resolve(input.cwd), resolve(taskDir))) return undefined;
     const written = writeToolArchive(taskDir, `through-${input.throughId.replace(/[^\w.-]/g, "_").slice(0, 80)}`, calls);

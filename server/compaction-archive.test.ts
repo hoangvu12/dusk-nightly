@@ -50,7 +50,7 @@ it("archives only the calls between the last fold and this one, naming the file 
     row("x1", { kind: "activity", turnId: "turn1", tool: { name: "Bash", itemId: "call-a", ok: true, output: "already archived" } }),
     row("m2", { text: "reply" }),
     row("m3", { role: "user", text: "second" }),
-    row("x2", { kind: "activity", turnId: "turn2", tool: { name: "Read", itemId: "call-b", ok: true, output: "preview of b", fullResult: true, outputFile: "0b6ae6a0-55e3-4a4c-9d0b-5f1b8f0b1c2d.txt" } }),
+    row("x2", { kind: "activity", turnId: "turn2", tool: { name: "Read", itemId: "call-b", ok: true, output: "preview of b", fullResult: true, savedOutput: { file: "0b6ae6a0-55e3-4a4c-9d0b-5f1b8f0b1c2d.txt", bytes: 30_000, lines: 1, cut: false } } }),
     row("x3", { kind: "activity", turnId: "turn2", tool: { name: "context compaction started", ok: true } }),
     row("m4", { text: "reply two" }),
     row("x4", { kind: "activity", turnId: "turn3", tool: { name: "Bash", itemId: "call-c", ok: true, output: "after the fold" } }),

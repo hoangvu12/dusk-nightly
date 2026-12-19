@@ -5538,7 +5538,7 @@ function ingestEngineHook(capability: InternalCapability, body: unknown): { ok: 
   const key = `${threadId}:${turnId}:${toolUseId}`;
   if (!commandReceipt("hook.ingest", key)) {
     const { saved } = saveToolOutput(capability, text, { pathOnly: true, redact: redactSecretsInText });
-    store.patchMessage(threadId, row.id, { tool: { ...row.tool, fullResult: saved ? !saved.truncated : false, ...(saved ? { outputFile: basename(saved.path) } : {}) } }, { kind: "hook.ingest", key });
+    store.patchMessage(threadId, row.id, { tool: { ...row.tool, fullResult: saved ? !saved.truncated : false, ...(saved ? { savedOutput: { file: basename(saved.path), bytes: saved.bytes, lines: saved.lines, cut: saved.truncated } } : {}) } }, { kind: "hook.ingest", key });
   }
   return { ok: true };
 }
