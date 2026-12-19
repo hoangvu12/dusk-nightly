@@ -283,3 +283,14 @@ describe("bot visibility between teammates", () => {
     expect(peerAllowed(self, "hr")).toBe(true);
   });
 });
+
+describe("a Team Bot and the personal bot it was copied from", () => {
+  it("each names the bot of its own kind; a third with the name is still ambiguous", () => {
+    const personal = { id: "eng", name: "Engineer", section: "Work" };
+    const copy = { id: "eng-team", name: "Engineer", section: "Work", teamBot: true as const };
+    const asker = { id: "pm-team", name: "PM", section: "Work", teamBot: true as const };
+    expect(resolveTeammate([personal, copy, asker], asker, "Engineer")).toEqual({ id: "eng-team", byName: true });
+    expect(resolveTeammate([personal, copy, asker], self, "Engineer")).toEqual({ id: "eng", byName: true });
+    expect(resolveTeammate([personal, copy, asker, { id: "eng-2", name: "Engineer", section: "Work", teamBot: true as const }], asker, "Engineer")).toHaveProperty("error");
+  });
+});

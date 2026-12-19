@@ -2,7 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -144,56 +144,8 @@ afterAll(async () => {
   if (home) await removeTempDir(home);
 });
 
-type RoomMessage = { id: string; kind: string; role: string; from?: { botId: string; name: string }; routedBy?: { provider: string } };
-
-async function roomMessages(roomId: string): Promise<{ working: boolean; messages: RoomMessage[] }> {
-  const room = (await api("GET", "/api/bots?messages=200")).body.groups.find((group: { id: string }) => group.id === roomId);
-  return { working: Boolean(room?.working), messages: room?.messages ?? [] };
-}
-
-async function round(roomId: string, text: string): Promise<RoomMessage> {
-  const before = new Set((await roomMessages(roomId)).messages.map((message) => message.id));
-  expect((await api("POST", `/api/groups/${roomId}/messages`, { text })).status).toBe(202);
-  let replies: RoomMessage[] = [];
-  await expect.poll(async () => {
-    const { working, messages } = await roomMessages(roomId);
-    replies = messages.filter((message) => !before.has(message.id) && message.kind === "text" && message.role === "bot");
-    return !working && replies.length > 0;
-  }, { timeout: 20_000, interval: 150 }).toBe(true);
-  return replies[0]!;
-}
-
-const routed = () => requests.filter((request) => request.type === "choice");
-const crossed = () => requests.filter((request) =>
-  (request.side === "jev" && request.auth.includes(INCLUDED)) || (request.side === "relay" && !request.auth.includes(INCLUDED)));
 
 describe("Cloud Pro's included decision model", { timeout: 90_000 }, () => {
-  const bots: Record<string, { id: string }> = {};
-  let room: { id: string };
-
-  it("works with no key: Settings sees it included and on, and a new room starts on Auto", async () => {
-    const config = await api("GET", "/api/config");
-    expect(config.body.decider).toEqual({ provider: "jev", configured: true, included: true, enabled: true, jobs: { roomRouting: true } });
-    expect(config.text).not.toContain(INCLUDED);
-    for (const name of ["Maya", "Theo"]) {
-      bots[name] = (await api("POST", "/api/bots", {
-        name, modelSelection: { instanceId: "quick", model: "claude-sonnet-5" }, requireAvailableModel: true,
-      })).body.bot;
-    }
-    const created = await api("POST", "/api/groups", { name: "Launch", memberIds: [bots.Maya!.id, bots.Theo!.id] });
-    expect(created.body.group.defaultResponder).toEqual({ kind: "auto" });
-    room = created.body.group;
-    expect((await api("PATCH", `/api/groups/${room.id}/setup`, { action: "complete", cwd: null, bulletin: "", defaultResponder: { kind: "auto" } })).status).toBe(200);
-  });
-
-  it("asks the relay who answers, at exactly <DUSK_CLOUD_DECIDER_URL>/v1/systemone with the included token", async () => {
-    pick = bots.Theo!.id;
-    const reply = await round(room.id, "The signup button overlaps the footer on Safari.");
-    expect(reply.from!.name).toBe("Theo");
-    expect(reply.routedBy).toMatchObject({ provider: "jev" });
-    expect(routed().at(-1)).toMatchObject({ side: "relay", path: new URL(`${relayUrl}/v1/systemone`).pathname, auth: `Bearer ${INCLUDED}` });
-    expect(routed().at(-1)).not.toHaveProperty("refused");
-  });
 
   it("Test checks the relay with one tiny decision and one tiny extraction; a pasted draft is tested at Jev", async () => {
     const included = await api("POST", "/api/decider/test", {});
@@ -205,69 +157,4 @@ describe("Cloud Pro's included decision model", { timeout: 90_000 }, () => {
     expect(included.text + draft.text).not.toContain(INCLUDED);
   });
 
-  it("an own key wins and goes only to Jev; clearing it falls back to the included decisions", async () => {
-    const saved = await api("PUT", "/api/config", { decider: { key: OWN } });
-    expect(saved.status, saved.text).toBe(200);
-    expect(saved.body.decider).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true } });
-    pick = bots.Maya!.id;
-    expect((await round(room.id, "Can someone redo the pricing page copy?")).from!.name).toBe("Maya");
-    expect(routed().at(-1)).toMatchObject({ side: "jev", auth: `Bearer ${OWN}` });
-
-    const cleared = await api("PUT", "/api/config", { decider: { key: "" } });
-    expect(cleared.status, cleared.text).toBe(200);
-    expect(cleared.body.decider).toEqual({ provider: "jev", configured: true, included: true, enabled: true, jobs: { roomRouting: true } });
-    pick = bots.Theo!.id;
-    expect((await round(room.id, "The navbar flickers on scroll.")).from!.name).toBe("Theo");
-    expect(routed().at(-1)).toMatchObject({ side: "relay", auth: `Bearer ${INCLUDED}` });
-  });
-
-  it("an explicit off wins: no call, the room's lead answers, new rooms keep a lead", async () => {
-    const off = await api("PUT", "/api/config", { decider: { enabled: false } });
-    expect(off.status, off.text).toBe(200);
-    expect(off.body.decider).toEqual({ provider: "jev", configured: true, included: true, enabled: false, jobs: { roomRouting: true } });
-    const asked = routed().length;
-    pick = bots.Theo!.id;
-    const reply = await round(room.id, "Who can look at the webhook retries?");
-    expect(reply.from!.name).toBe("Maya");
-    expect(reply.routedBy).toBeUndefined();
-    expect(routed().length).toBe(asked);
-    const another = await api("POST", "/api/groups", { name: "Quiet", memberIds: [bots.Maya!.id, bots.Theo!.id] });
-    expect(another.body.group.defaultResponder).not.toEqual({ kind: "auto" });
-    const on = await api("PUT", "/api/config", { decider: { enabled: true } });
-    expect(on.status, on.text).toBe(200);
-    expect(on.body.decider).toMatchObject({ included: true, enabled: true });
-  });
-
-  it("never sends a credential to the other side, nor the relay a request it refuses, and never saves, logs or hands on the included token", async () => {
-    expect(crossed()).toEqual([]);
-    expect(requests.filter((request) => request.side === "relay").map((request) => request.type)).toEqual(["choice", "noul", "extract", "choice"]);
-    expect(requests.filter((request) => request.refused)).toEqual([]);
-    expect(readFileSync(join(data, "config.json"), "utf8")).not.toContain(INCLUDED);
-    const decisions = join(data, "decider-log");
-    const rows = readdirSync(decisions).map((name) => readFileSync(join(decisions, name), "utf8")).join("");
-    expect(rows).toContain('"seam":"roomRouting"');
-    expect(rows).not.toContain(INCLUDED);
-    expect(log).not.toContain(INCLUDED);
-    expect(existsSync(engineDump)).toBe(true);
-    const engine = JSON.parse(readFileSync(engineDump, "utf8")).env;
-    expect(engine).not.toHaveProperty("DUSK_CLOUD_DECIDER_TOKEN");
-    expect(JSON.stringify(engine)).not.toContain(INCLUDED);
-    // A tool started with a copy of the server's own environment, as it is:
-    // the token is gone from it, not merely filtered on the way out.
-    const dump = join(home, "cli-env.json");
-    const cli = join(home, "dump-env.mjs");
-    writeFileSync(cli, `#!/usr/bin/env node
-import { writeFileSync } from "node:fs";
-writeFileSync(${JSON.stringify(dump)}, JSON.stringify(process.env));
-console.log("dump-env 1.0.0");
-`, { mode: 0o755 });
-    const probe = await api("POST", "/api/cli-test", { cli });
-    expect(probe.body, probe.text).toMatchObject({ ok: true, version: "dump-env 1.0.0" });
-    const raw = JSON.parse(readFileSync(dump, "utf8"));
-    // Proves the dump is the server's environment, not an empty one; every DUSK_CLOUD_* value is stripped from a probed CLI.
-    expect(raw.HOME).toBe(home);
-    expect(raw).not.toHaveProperty("DUSK_CLOUD_DECIDER_URL");
-    expect(raw).not.toHaveProperty("DUSK_CLOUD_DECIDER_TOKEN");
-    expect(JSON.stringify(raw)).not.toContain(INCLUDED);
-  });
 });

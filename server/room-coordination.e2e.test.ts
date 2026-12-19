@@ -421,7 +421,7 @@ it.each([
   }
 }), 45_000);
 
-it("resolves a unique teammate name in a bot_ids slot, and refuses an ambiguous one", () => withRooms(async f => {
+it("resolves a teammate name in a bot_ids slot to the room's own Team Bot, even when a personal bot shares it", () => withRooms(async f => {
   f.plan[f.sender.id].steps = [{ arguments: { group_id: f.destination.id, bot_ids: [f.target.name], message: "Please build CSV" } }];
   await f.start(); expect((await f.wait()).status).toBe("settled");
   const node = f.nodes().find((n: any) => n.parentId);
@@ -429,19 +429,13 @@ it("resolves a unique teammate name in a bot_ids slot, and refuses an ambiguous 
   expect(node.status).toBe("completed");
   expect((await f.messages(f.destination.activeTaskId)).some((m: any) => m.text?.includes("Please build CSV"))).toBe(true);
 
-  // a new bot under a taken name gets a number, so the twin takes the name by a rename, which allows it
   const twin = (await f.cli("new-bot", "--name", `${f.target.name} copy`, "--section", "A")).bot;
   await f.api(`/api/bots/${twin.id}`, { name: f.target.name }, "PATCH");
-  expect(twin.id).not.toBe(f.target.id);
-  f.plan[f.sender.id] = { steps: [{ expectError: true, arguments: { group_id: f.destination.id, bot_ids: [f.target.name], message: "Review CSV" } }], reply: "Refused" };
+  f.plan[f.sender.id] = { steps: [{ arguments: { group_id: f.destination.id, bot_ids: [f.target.name], message: "Review CSV" } }], reply: "Asked" };
   f.savePlan(); await f.cli("send-channel", "--channel", f.source.id, "--text", "@Director Ask again");
   expect((await f.wait()).status).toBe("settled");
-  const refused = f.provider().filter((turn: any) => turn.botId === f.sender.id).at(-1)
-    .evidence.find((entry: any) => entry.step).response.result.content[0].text;
-  expect(refused).toContain(`2 teammates you can reach are named "${f.target.name}", so nothing was sent:`);
-  expect(refused).toContain(`(id ${f.target.id})`);
-  expect(refused).toContain(`(id ${twin.id})`);
-  expect(refused).toContain("Send it again with the id of the one you mean.");
+  expect((await f.messages(f.destination.activeTaskId)).some((m: any) => m.text?.includes("Review CSV"))).toBe(true);
+  expect(f.nodes().filter((n: any) => n.parentId).map((n: any) => n.botId)).not.toContain(twin.id);
 }), 60_000);
 
 it("keeps genuinely different room briefs separate", () => withRooms(async f => {

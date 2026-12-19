@@ -11,6 +11,7 @@ export interface RosterMember extends Pick<DefaultBotFields, "defaultBot"> {
   hidden?: boolean;
   section?: string;
   chiefOfStaff?: boolean;
+  teamBot?: true;
   createdBy?: string;
   reportsTo?: string;
   /** Unset: every visible bot; a list narrows to those ids; [] cuts the bot off from peers. */
@@ -160,7 +161,9 @@ export function resolveTeammate<T extends RosterMember>(
   const shown = peerName(wanted) || wanted;
   if (!name) return { error: `No bot with id "${shown}": call list_bots and copy the exact id from the result` };
   const reachable = reachablePeers(bots, from);
-  const matches = reachable.filter(bot => fold(bot.name) === name);
+  const named = reachable.filter(bot => fold(bot.name) === name);
+  const ownKind = named.filter(bot => Boolean(bot.teamBot) === Boolean(from.teamBot));
+  const matches = ownKind.length === 1 ? ownKind : named;
   if (matches.length === 1) return { id: matches[0]!.id, byName: true };
   if (matches.length > 1) {
     return { error: `${matches.length} teammates you can reach are named "${shown}", so nothing was sent: ${sharedNameChoices(matches)}. Send it again with the id of the one you mean.` };
