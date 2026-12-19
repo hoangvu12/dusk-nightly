@@ -747,7 +747,7 @@ export function GroupView({ group: room }: { group: Group }) {
     const request = ids.length > 0 && at >= 0 ? roomRetryRequest(group.messages, at) : null;
     if (!request) return undefined;
     return () => dispatch({
-      type: "sendGroup", groupId: group.id, threadId: group.threadId, mode: request.mode,
+      type: "sendGroup", groupId: group.id, threadId: group.threadId,
       text: roomRetryText(request.text, members, ids), ...(request.replyToId ? { replyToId: request.replyToId } : {}),
     });
   }, [trailing, group.messages, group.id, group.threadId, members, dispatch]);

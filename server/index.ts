@@ -303,7 +303,7 @@ import { createRoomJobs, parallelRoomJobsEnabled, type RoomRoundLine } from "./h
 import { createDelegatedLevel } from "./host/delegated-level.ts";
 import { createLiveApprovalMode } from "./host/live-approval.ts";
 import { escapeNotes, labelledLine, OUTSIDE, peerLineText, peerProvenanceNote, reportNote, requestWorkOrigin, type WorkOrigin } from "./peer-provenance.ts"; import { lineNote, PROVENANCE_PROMPT } from "./provenance-label.ts"; import { openRoomThread } from "./host/room-new-thread.ts"; import { createLineLabels } from "./host/line-labels.ts";
-import { decideRoomPost, emptyRoomPostBudget, roomPostsPerTurn, type RoomPostAttempt, type RoomPostBudget } from "./room-post-budget.ts";
+import { decideRoomPost, emptyRoomPostLog, type RoomPostLog } from "./room-post-loop.ts";
 import { messagePages, pageMessage, pageSize, slimMessage } from "./host/message-pages.ts";
 import { createPersonBehind } from "./host/person-behind.ts"; import { createDuskOwnChat } from "./host/dusk-own-chat.ts"; import { moveMemoryLayer } from "./memory-move.ts";
 import { createQueuedReason } from "./host/queued-reason.ts";
@@ -1512,7 +1512,6 @@ type InternalCapability = {
   /** attach_file may also deliver files saved outside the conversation's folders. never on a Cloud home. */
   deliversSavedFiles?: boolean;
   turnStartedAt?: number;
-  roomPosts?: number;
   delegatedThisTurn?: Set<string>;
   externalRuntime?: ExternalRuntimeGrant;
   /** A Team Cloud member's own connected-apps bridge: their person key. */
@@ -10397,7 +10396,7 @@ function teammateReportContext(requestId: string, readerBotId?: string): string 
 const roomTranscript = createRoomTranscript({ store, teammateReportContext });
 const groupTools = createGroupTools({ room: (threadId) => store.groupByThread(threadId), bot: (id) => store.bot(id), window: (threadId, reader) => roomTranscript.window(threadId, userNameFor(threadId), undefined, reader) });
 
-const roomPostBudgets = new Map<string, RoomPostBudget>();
+const roomPostLogs = new Map<string, RoomPostLog>();
 const ROOM_POST_MAX_CHARS = 4_000;
 
 // no autoApply: "Ask before contacting other bots" holds at Full access too (server/peer-approval.ts)
@@ -11747,16 +11746,6 @@ function directChatOf(botId: string, threadId: string): boolean { const source =
 function waitTurnChecks(capability: InternalCapability, sender: BotRecord): Pick<WaitRouteContext, "sourceRefusal" | "hostRefusal" | "guest" | "peer" | "elsewhere" | "followUpHere"> { const { threadId } = capability, place = () => { const turn = turnPlaces.get(threadId); return turn?.botId === sender.id ? turn.place : null; };
   return { sourceRefusal: () => { const source = connectorThread(sender.id, threadId); return waitSourceRefusal({ owned: source !== null, room: Boolean(source?.group), depth: capability.depth, handedOff: Boolean(capability.roomHandoffId), routineRun: Boolean(activeRoutineRunForThread(threadId)), outsideDriven: outsideDrivenThread(threadId), personStarted: turnOrigin(capability).kind === "user", guest: cloudGuestDriven(threadId) }); }, hostRefusal: () => hostWaitRefusal({ cloudHome: Boolean(CLOUD_HOME), guest: cloudGuestDriven(threadId), place: place() }), guest: () => cloudGuestDriven(threadId), peer: (name) => findWaitPeer(reachablePeers(store.bots, sender), sender.id, name), elsewhere: placesElsewhere.explain, followUpHere: () => automationDestinations.runChat({ target: "bot", botId: sender.id, routineId: "wait", triggerSource: "webhook", eventSource: "wait", resultsThreadId: threadId }) === threadId }; } function jobTurn(capability: InternalCapability, sender: BotRecord): JobTurn { const { threadId } = capability, source = connectorThread(sender.id, threadId); return { owned: source !== null, room: Boolean(source?.group), guest: cloudGuestDriven(threadId), depth: capability.depth, handedOff: Boolean(capability.roomHandoffId), routineRun: Boolean(activeRoutineRunForThread(threadId)), outsideDriven: outsideDrivenThread(threadId), personStarted: turnOrigin(capability).kind === "user", asksFirst: sourceApprovalMode(sender.id, threadId) === "ask" }; }
 
-/** Read fresh every time; a line stamped via the HTTP API does not count, so a bot cannot re-arm the ceiling it just spent. */
-function lastHumanRoomMessageAt(group: GroupRecord): number | undefined {
-  const messages = store.messagesFor(group.threadId);
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const message = messages[i];
-    if (message.role === "user" && message.kind === "text" && !message.via) return message.at;
-  }
-  return undefined;
-}
-
 /** Membership comes from the record, never a tool argument. */
 function roomPostEligibility(
   bot: BotRecord,
@@ -12390,7 +12379,7 @@ function configStatus() {
     ...(winuseRunsThisComputer({ cloudHome: Boolean(CLOUD_HOME), driverGranted: desktopComputer.driverWorkingOrStarting() }) ? { thisComputerWinuse: { installed: Boolean(winuseExe()) } } : {}),
     ...(CLOUD_HOME ? { cloudHome: true } : {}), ...(CLOUD_TEAM ? { team: { id: CLOUD_TEAM.id, name: CLOUD_TEAM.name, ...(CLOUD_HOME ? { cloudPage: `${CLOUD_HOME.adminOrigin}/cloud` } : {}) } } : {}),
     language: appLanguage() ?? "", computerName: cfg.computerName ?? "", talkingStyle: talkingStyleOf(cfg.talkingStyle), spokenProgress: spokenProgressOf(cfg.spokenProgress), voiceInput: cfg.voiceInput ?? null,
-    rooms: { turnTimeoutMinutes: roomTurnTimeoutMinutes(cfg), postsPerTurn: roomPostsPerTurn(cfg) },
+    rooms: { turnTimeoutMinutes: roomTurnTimeoutMinutes(cfg) },
     mcp: { callTimeoutMinutes: mcpCallTimeoutMinutes(cfg) },
     automaticRecovery: cfg.automaticRecovery ?? { enabled: false },
     cacheKeepWarm: cacheKeepWarmSettings(cfg),
@@ -14759,10 +14748,6 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         if (!groupId || !message) {
           return json(res, 400, { error: "post_to_room needs group_id (from list_rooms) and message" });
         }
-        const postsPerTurn = roomPostsPerTurn(cfg);
-        if ((internalCapability.roomPosts ?? 0) >= postsPerTurn) {
-          return json(res, 429, { error: `You have already posted ${postsPerTurn} times this turn, which is the limit. Do not retry: finish your turn and say anything further to the user directly.` });
-        }
         if (message.length > ROOM_POST_MAX_CHARS) {
           return json(res, 400, {
             error: `a room post is at most ${ROOM_POST_MAX_CHARS} characters: post the short version and keep the detail in your own reply`,
@@ -14777,23 +14762,13 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         const eligibility = roomPostEligibility(from, room, fromThreadId);
         if (!eligibility.ok) return json(res, eligibility.status, { error: eligibility.error });
         const sameName = roomPostRefusal(body.mentionIds, message, room, (id) => store.bot(id)); if (sameName) return json(res, sameName.status, { error: sameName.error });
-        // The budget is read BEFORE any approval card and CHARGED only on the path that actually appends.
-        const askBudget = (bot: BotRecord, group: GroupRecord) => {
-          const attempt: RoomPostAttempt = {
-            botId: bot.id,
-            botName: bot.name,
-            text: message,
-            now: Date.now(),
-          };
-          const askedAt = owner.group ? undefined : personAskAt.get(fromThreadId);
-          const spokeAt = Math.max(lastHumanRoomMessageAt(group) ?? -Infinity, askedAt ?? -Infinity);
-          if (Number.isFinite(spokeAt)) attempt.lastHumanAt = spokeAt;
-          return decideRoomPost(roomPostBudgets.get(group.id) ?? emptyRoomPostBudget(), attempt);
-        };
+        // Checked before any approval card and recorded only on the path that actually appends.
+        const askLoop = (bot: BotRecord, group: GroupRecord) =>
+          decideRoomPost(roomPostLogs.get(group.id) ?? emptyRoomPostLog(), { botId: bot.id, botName: bot.name, text: message, now: Date.now() });
         // A refusal is stored, an allowance is not: losing a refusal would let a ring re-form one call later.
-        const preflight = askBudget(from, room);
+        const preflight = askLoop(from, room);
         if (!preflight.allowed) {
-          roomPostBudgets.set(room.id, preflight.budget);
+          roomPostLogs.set(room.id, preflight.log);
           return json(res, 429, { error: preflight.message });
         }
         let poster = from;
@@ -14818,8 +14793,8 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
           poster = freshFrom;
           room = freshRoom;
         }
-        const decision = askBudget(poster, room);
-        roomPostBudgets.set(room.id, decision.budget);
+        const decision = askLoop(poster, room);
+        roomPostLogs.set(room.id, decision.log);
         if (!decision.allowed) return json(res, 429, { error: decision.message });
         // Reading the mark keeps its window alive through a turn that only posts; an aged-out mark would hand the next hop to auto-approve.
         const unattended = isUnattended(poster.id, internalCapability.threadId);
@@ -14855,7 +14830,6 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
           peerPost: unattended ? { unattended: true } : {},
           ...(attachedVoiceNote ? { attachments: stagedAttachments } : {}),
         });
-        internalCapability.roomPosts = (internalCapability.roomPosts ?? 0) + 1;
         detachParkedAudio?.();
         store.patchGroup(room.id, { unread: true });
         const chip: Omit<Message, "id" | "at"> = {

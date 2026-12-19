@@ -25,6 +25,6 @@ describe("roomRetryRequest", () => {
       { id: "u1", role: "user" as const, kind: "text" as const, text: "@Echo hi" },
       { id: "b1", role: "bot" as const, kind: "activity" as const },
     ];
-    expect(roomRetryRequest(transcript, 1)).toEqual({ messageId: "u1", text: "@Echo hi", mode: "chat" });
+    expect(roomRetryRequest(transcript, 1)).toEqual({ messageId: "u1", text: "@Echo hi" });
   });
 });

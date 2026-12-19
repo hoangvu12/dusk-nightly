@@ -3823,7 +3823,6 @@
   "routines.inline.error.past": "まだ過ぎていない時刻を選んでください。",
   "routines.inline.error.what": "何をするか書いてください。",
   "routines.inline.worksOn": "実行場所",
-  "routines.inline.resultsTo": "結果の送り先",
   "routines.inline.uses": "使うもの",
   "routines.inline.files": "ファイル",
   "routines.inline.check.calendar": "カレンダー",

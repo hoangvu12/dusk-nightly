@@ -5664,7 +5664,6 @@
   "routines.inline.error.past": "Pick a time that hasn't passed yet.",
   "routines.inline.error.what": "Say what it should do.",
   "routines.inline.worksOn": "Works on",
-  "routines.inline.resultsTo": "Results go to",
   "routines.inline.uses": "Uses",
   "routines.inline.ai": "AI",
   "routines.inline.files": "Files",

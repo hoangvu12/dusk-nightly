@@ -120,7 +120,7 @@ it("says in words that a turn nobody stopped was cut off, and retries the room r
     expect(room.some((message) => message.kind === "text" && message.text === CANCELLED)).toBe(false);
     const sent = room.find((message) => message.role === "user" && message.text?.includes("Read the brief."));
     const retry = roomRetryRequest(room, stoppedIndex);
-    expect(retry).toMatchObject({ messageId: sent.id, mode: "chat" });
+    expect(retry).toMatchObject({ messageId: sent.id });
     expect(retry!.text).toContain("Read the brief.");
     expect(retry!.text).toContain(`path="${brief}"`);
     expect(retry!.text).not.toContain("Say hello first.");

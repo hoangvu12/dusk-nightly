@@ -423,34 +423,6 @@ it("R6 does not rerun a member's cut turn that already pushed: the root ends wit
   }
 }, hostTimeout(90_000));
 
-it("R7 does not rerun a cut goal step after a restart: its run ended with the restart, the step ends with that reason, silently", () => scenario(async (f) => {
-  const mira = await f.bot("Mira", "Engineering");
-  const room = await f.room("Engineering", [f.clive, mira]);
-  f.script(f.clive.id, { key: "C-STEP", match: ["R7-GOAL"], readyFile: f.ready("step"), gateFile: f.gate("step"), reply: "never" });
-  await f.post(room, "R7-GOAL: get the export verified.", { mode: "goal" });
-  await expect.poll(() => existsSync(f.ready("step")), { timeout: 30_000 }).toBe(true);
-  const card = (await f.messages(room.threadId)).find((message: any) => message.kind === "goal.run");
-  expect(card?.goalRun?.runId).toBeDefined();
-  await expect.poll(() => f.roomRoots(room.threadId)[0]?.status, { timeout: 15_000 }).toBe("running");
-  const step = f.roomRoots(room.threadId)[0];
-  expect(step).toMatchObject({ goalRunId: card.goalRun.runId, executions: 1, assignee: { botId: f.clive.id, destination: { kind: "room_thread", threadId: room.threadId } } });
-  await f.restart("SIGTERM");
-  f.open("step");
-  await expect.poll(() => f.roomRoots(room.threadId)[0]?.status, { timeout: 30_000 }).toBe("failed");
-  const after = f.roomRoots(room.threadId)[0];
-  expect(after).toMatchObject({ id: step.id, status: "failed", restarts: 1, result: GOAL_RUN_ENDED });
-  expect(f.eventsOf(step.id)).toContain("restart_reconciled");
-  expect((await f.messages(room.threadId)).find((message: any) => message.id === card.id).goalRun.status).not.toBe("working");
-  await f.settle(1_500);
-  expect(f.turns(f.clive.id).filter((record: any) => record.planKey !== "C-STEP")).toEqual([]);
-  expect(f.roomRoots(room.threadId)).toHaveLength(1);
-  expect(await f.chips(room.threadId, RERUN_CHIP)).toHaveLength(0);
-  expect(await f.chips(room.threadId, GOAL_RUN_ENDED)).toHaveLength(0);
-  expect(await f.chips(room.threadId, INTERRUPTED_LINE)).toHaveLength(0);
-  expect((await f.roomView(room.id))).toMatchObject({ working: false, busyBotId: null });
-  expect(nothingLive(f)).toEqual([]);
-}), hostTimeout(90_000));
-
 it("R8 runs a chained @mention as a root of its own, with the hop recorded", () => scenario(async (f) => {
   const mira = await f.bot("Mira", "Engineering");
   const room = await f.room("Engineering", [f.clive, mira]);

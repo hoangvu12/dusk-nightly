@@ -363,9 +363,10 @@ one line saying a change was not made, and the reason goes to the log
 section by name (any case) or General. It never creates a section; that stays
 `propose_team_setup`'s.
 
-One bot turn may call `post_to_room` 8 times by default; `rooms.postsPerTurn`
-in `config.json` (or `PATCH /api/config`) sets 1 to 30. The per-room limits
-(10 posts a minute per sender, rings, two unanswered posts) are unchanged.
+`post_to_room` has no per-turn or per-minute count. A room refuses a post only
+when the same bot repeats the same text within a minute, or when three bots
+pass posts round a ring back to the first, which also pauses bot posts in that
+room for five minutes.
 
 ```sh
 pnpm exec vitest run server/room-change-queue.test.ts server/room-section-tool.test.ts server/room-busy.test.ts
@@ -399,7 +400,7 @@ check with the fake engine, not a UI or live-model check.
 
 ```sh
 pnpm exec vitest run server/runtime-coordinator.test.ts server/room-coordination.e2e.test.ts src/components/GroupView.test.ts src/lib/room-activity.test.ts --maxWorkers=2
-pnpm exec vitest run server/group-goal-run.e2e.test.ts server/group-goal-wait-cap.e2e.test.ts server/drivers/agents-proxy.test.ts --maxWorkers=2
+pnpm exec vitest run server/room-chat-wait-cap.e2e.test.ts server/drivers/agents-proxy.test.ts --maxWorkers=2
 pnpm exec vitest run server/room-recovery.e2e.test.ts server/testing/room-handoff-agent.test.ts
 pnpm exec vitest run server/direct-coordination.e2e.test.ts server/direct-coordination-follow-up.e2e.test.ts --maxWorkers=1
 pnpm exec vitest run server/turn-dispatch-guard.test.ts

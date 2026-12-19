@@ -87,7 +87,6 @@ const field = (body: Record<string, unknown>, ...path: string[]): unknown => {
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 
-/** Sends a browser origin: a bare loopback POST is stamped as API ingress, which the posting budget does not re-arm on. */
 const personSays = async (roomId: string, text: string): Promise<number> => {
   const res = await fetch(`${BASE}/api/groups/${roomId}/messages`, {
     method: "POST",
@@ -622,64 +621,20 @@ describe("post_to_room", () => {
     expect(str(intoOwnRoom.body.error)).toContain("already speaking");
   }, 40_000);
 
-  it("stops the room at its third bot post and sends the model to the user", async () => {
-    const one = await makeBot("Budget One", "Budget");
-    const two = await makeBot("Budget Two", "Budget");
-    const three = await makeBot("Budget Three", "Budget");
-    const room = await makeRoom("Busy room", [one, two, three], "Budget");
+  it("lets two bots keep posting into a room nobody has answered", async () => {
+    const one = await makeBot("Talker One", "Talkers");
+    const two = await makeBot("Talker Two", "Talkers");
+    const room = await makeRoom("Talking room", [one, two], "Talkers");
 
-    expect((await post(one.id, one.threadId, room.id, "first")).status).toBe(201);
-    expect((await post(two.id, two.threadId, room.id, "second")).status).toBe(201);
-    const third = await post(three.id, three.threadId, room.id, "third");
-    expect(third.status).toBe(429);
-    expect(str(third.body.error)).toMatch(/ask the user/i);
-    expect(str(third.body.error)).toMatch(/do not retry/i);
-    expect(await messagesOf(room.threadId)).toHaveLength(2);
+    for (let at = 1; at <= 6; at += 1) {
+      const sender = at % 2 ? one : two;
+      const posted = await post(sender.id, sender.threadId, room.id, `post ${at}`);
+      expect(posted.status, JSON.stringify(posted.body)).toBe(201);
+    }
+    expect((await messagesOf(room.threadId)).filter((message) => message.role === "bot")).toHaveLength(6);
   }, 40_000);
 
-  it("re-arms the room's ceiling once the person writes in it", async () => {
-    const one = await makeBot("Answered One", "Answered");
-    const two = await makeBot("Answered Two", "Answered");
-    const room = await makeRoom("Answered room", [one, two], "Answered");
-
-    expect((await post(one.id, one.threadId, room.id, "first")).status).toBe(201);
-    expect((await post(two.id, two.threadId, room.id, "second")).status).toBe(201);
-    const shut = await post(one.id, one.threadId, room.id, "third");
-    expect(shut.status).toBe(429);
-
-    expect(await personSays(room.id, "thanks both")).toBe(202);
-    const reopened = await post(one.id, one.threadId, room.id, "third");
-    expect(reopened.status, JSON.stringify(reopened.body)).toBe(201);
-    expect((await messagesOf(room.threadId)).filter((message) => message.role === "bot")).toHaveLength(3);
-  }, 40_000);
-
-  it("counts the person who asked for the post, in the bot's own conversation, as present", async () => {
-    const asked = await makeBot("Asked One", "Asked");
-    const other = await makeBot("Asked Two", "Asked");
-    const room = await makeRoom("Asked room", [asked, other], "Asked");
-
-    expect((await post(asked.id, asked.threadId, room.id, "first")).status).toBe(201);
-    expect((await post(other.id, other.threadId, room.id, "second")).status).toBe(201);
-    expect((await post(asked.id, asked.threadId, room.id, "third")).status).toBe(429);
-
-    expect((await api("POST", `/api/bots/${asked.id}/messages`, { text: "also tell them the demo is at 3" })).status).toBe(202);
-    await expect.poll(async () => {
-      const bots = field((await api("GET", "/api/bots?messages=0")).body, "bots");
-      const mine = Array.isArray(bots)
-        ? bots.find((bot) => str(field(bot as Record<string, unknown>, "id")) === asked.id)
-        : undefined;
-      return field(mine as Record<string, unknown>, "busy");
-    }, { timeout: 10_000 }).toBeFalsy();
-
-    const reopened = await post(asked.id, asked.threadId, room.id, "third");
-    expect(reopened.status, JSON.stringify(reopened.body)).toBe(201);
-    const stillShut = await post(other.id, other.threadId, room.id, "fourth");
-    expect(stillShut.status).toBe(429);
-    expect(str(stillShut.body.error)).toMatch(/re-opens it/i);
-    expect((await messagesOf(room.threadId)).filter((message) => message.role === "bot")).toHaveLength(3);
-  }, 40_000);
-
-  it("shuts the room on a three-bot ring, which no per-sender limit would see", async () => {
+  it("shuts the room on a three-bot ring", async () => {
     const a = await makeBot("Ring A", "Ring");
     const b = await makeBot("Ring B", "Ring");
     const c = await makeBot("Ring C", "Ring");
@@ -701,7 +656,7 @@ describe("post_to_room", () => {
     expect((await messagesOf(room.threadId)).filter((message) => message.role === "bot")).toHaveLength(3);
   }, 40_000);
 
-  it("refuses an identical repost without spending the room's budget", async () => {
+  it("refuses an identical repost", async () => {
     const bot = await makeBot("Repeater", "Repeats");
     const mate = await makeBot("Repeat Mate", "Repeats");
     const room = await makeRoom("Echo room", [bot, mate], "Repeats");
@@ -734,7 +689,7 @@ describe("post_to_room", () => {
     expect(await messagesOf(room.threadId)).toHaveLength(1);
   }, 40_000);
 
-  it("posts nothing when the human denies the card, and charges the room for nothing", async () => {
+  it("posts nothing when the human denies the card, and counts nothing as delivered", async () => {
     const gated = await makeBot("Denied Poster", "Denied");
     const mate = await makeBot("Deny Mate", "Denied");
     const room = await makeRoom("Denied room", [gated, mate], "Denied");
@@ -838,48 +793,6 @@ describe("provenance on a peer-authored room message", () => {
 });
 
 describe("limits counted per turn on a bearer that outlives the turn", () => {
-  it("stops a turn at its eighth room post by default, takes the configured cap, and the next turn may post again", async () => {
-    const poster = await makeBot("Turn Poster", "Turn posts", "quiet");
-    const mate = await makeBot("Turn Mate", "Turn posts", "quiet");
-    const room = await makeRoom("Turn room", [poster, mate], "Turn posts");
-    // a second room, so the per-minute ceiling one room keeps per sender never fires before the per-turn one
-    const spare = await makeRoom("Turn room two", [poster, mate], "Turn posts");
-    const post = (token: string, message: string, into = room) => asTurn(token, "POST", "/api/internal/post-to-room", {
-      fromBotId: poster.id, fromThreadId: poster.threadId, groupId: into.id, message,
-    });
-    const postAnswered = async (token: string, count: number, label: string, into = room) => {
-      for (let at = 1; at <= count; at += 1) {
-        const posted = await post(token, `${label} post ${at}`, into);
-        expect(posted.status, JSON.stringify(posted.body)).toBe(201);
-        // the person answers each post, so the room's own ceiling never fires
-        expect(await personSays(into.id, `noted ${label} ${at}`)).toBe(202);
-        await roomIdle(into.id);
-      }
-    };
-    const token = await startTurn(poster.id, poster.threadId);
-    expect((await api("GET", "/api/config")).body.rooms).toMatchObject({ postsPerTurn: 8 });
-    await postAnswered(token, 8, "default");
-    const ninth = await post(token, "default post 9");
-    expect(ninth.status).toBe(429);
-    expect(str(ninth.body.error)).toContain("already posted 8 times this turn");
-
-    expect((await api("PATCH", "/api/config", { rooms: { postsPerTurn: 2 } })).status).toBe(200);
-    try {
-      expect(await startTurn(poster.id, poster.threadId)).toBe(token);
-      await postAnswered(token, 2, "configured", spare);
-      const third = await post(token, "configured post 3", spare);
-      expect(third.status).toBe(429);
-      expect(str(third.body.error)).toContain("already posted 2 times this turn");
-      expect((await api("PATCH", "/api/config", { rooms: { postsPerTurn: 31 } })).status).toBe(400);
-    } finally {
-      expect((await api("PATCH", "/api/config", { rooms: { postsPerTurn: 8 } })).status).toBe(200);
-    }
-
-    expect(await startTurn(poster.id, poster.threadId)).toBe(token);
-    const next = await post(token, "after the cap", spare);
-    expect(next.status, JSON.stringify(next.body)).toBe(201);
-  }, 120_000);
-
   it("reads an assignment's status in the turn that handed it out, and in the next", async () => {
     const from = await makeBot("Turn Delegator", "Turn delegations");
     const to = await makeBot("Turn Delegate", "Turn delegations");

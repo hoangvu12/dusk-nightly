@@ -4409,7 +4409,6 @@
   "routines.inline.error.past": "请选择尚未过去的时间。",
   "routines.inline.error.what": "请说明它要做什么。",
   "routines.inline.worksOn": "运行位置",
-  "routines.inline.resultsTo": "结果发送到",
   "routines.inline.uses": "使用",
   "routines.inline.files": "文件",
   "routines.inline.check.calendar": "你的日历",

@@ -314,14 +314,14 @@ it("puts a teammate's message, even one asking for a new thread, in the recipien
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.tool?.name === "Engineering lead replied" && message.tool.output === "NEW_THREAD_RESULT verified")).toBe(true);
 }), 45_000);
 
-it("does not treat self-opened work or an abandoned human branch as new human authority", () => fixture(async f => {
+it("finishes a self-opened job after its human branch is abandoned, and posts to the room when a person asks", () => fixture(async f => {
   await f.api("/api/config", { threads: { maxConcurrentPerBot: 1 } }, "PUT");
   const room = (await f.cli("new-channel", "--name", "Updates", "--members", f.chief.id, "--section", "Leadership")).channel;
   const desk = (await f.cli("new-channel", "--name", "Desk", "--members", f.chief.id, "--section", "Leadership")).channel;
-  const post = (message: string, expectError = false) => ({ tool: "post_to_room", arguments: { group_id: room.id, message }, expectError });
+  const post = (message: string) => ({ tool: "post_to_room", arguments: { group_id: room.id, message } });
   f.plan[f.chief.id] = { script: [
     { key: "open", match: ["Post two updates"], steps: [post("First update"), post("Second update"), { tool: "start_thread", arguments: { title: "Independent job", message: "Continue the separate check." } }], reply: "Opened the independent job" },
-    { key: "job", match: ["Continue the separate check."], steps: [post("A self-opened job is not another human answer", true), { tool: "request_credential", arguments: { credential_id: "ttsKey", reason: "Fixture continuation" } }], reply: "Waiting for the fixture credential decision" },
+    { key: "job", match: ["Continue the separate check."], steps: [{ tool: "request_credential", arguments: { credential_id: "ttsKey", reason: "Fixture continuation" } }], reply: "Waiting for the fixture credential decision" },
     { key: "branch", match: ["An alternative human request."], reply: "This alternative human branch will be abandoned" },
     { key: "declined", match: ["declined to provide"], reply: "Continuing only the original self-opened job" },
     { key: "asked", match: ["Now I want you to post one new update."], steps: [post("A real user explicitly asked for this update")], reply: "Posted the requested update" },
@@ -346,9 +346,6 @@ it("does not treat self-opened work or an abandoned human branch as new human au
   };
   await providerFinished("job");
   expect((await childWait()).status).toBe("needs-user");
-  const attempt = turnOf("job").evidence.find((entry: any) => entry.step?.tool === "post_to_room");
-  expect(attempt.response.result.isError).toBe(true);
-  expect(attempt.response.result.content[0].text).toContain("nobody has answered");
   expect((await f.messages(room.activeTaskId)).filter((message: any) => message.peerPost)).toHaveLength(2);
   const secret = (await f.messages(child.threadId)).find((message: any) => message.kind === "secret");
   expect(secret).toBeDefined();

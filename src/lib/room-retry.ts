@@ -4,12 +4,11 @@ import type { WireMessage } from "../../shared/wire.ts";
 import { escapeAttribute } from "./composer-attachments.ts";
 import { peerLine } from "./peer-message.ts";
 
-type RetryMessage = Pick<WireMessage, "id" | "role" | "kind" | "text" | "attachments" | "channelMode" | "replyToId" | "peerAsk">;
+type RetryMessage = Pick<WireMessage, "id" | "role" | "kind" | "text" | "attachments" | "replyToId" | "peerAsk">;
 
 export interface RoomRetryRequest {
   messageId: string;
   text: string;
-  mode: "chat" | "goal";
   replyToId?: string;
 }
 
@@ -35,7 +34,6 @@ export function roomRetryRequest(transcript: readonly RetryMessage[], stoppedInd
     return {
       messageId: message.id,
       text,
-      mode: message.channelMode ?? "chat",
       ...(message.replyToId ? { replyToId: message.replyToId } : {}),
     };
   }

@@ -698,7 +698,7 @@ export const Composer = memo(function Composer({
     if (chatTarget && !attachments.length && !replyTo && !quote && runChatCommand({ text, target: chatTarget, threadId, busy, dispatch, clear: clearField, restore: editText })) return;
     if (
       attachments.some((attachment) => attachment.kind === "image") &&
-      !imageTargetsSupport(effectiveText, effectiveChannelMode)
+      !imageTargetsSupport(effectiveText)
     ) {
       dispatch({ type: "error", message: t("composer.error.noImages") });
       return;

@@ -52,7 +52,7 @@ export interface ConfigStatus {
     sharingAllowed?: boolean;
     workspaceShared?: boolean;
   };
-  rooms: { turnTimeoutMinutes: number; postsPerTurn?: number };
+  rooms: { turnTimeoutMinutes: number };
   /** Per-call ceiling (minutes) for a bot's MCP tools. Absent from servers
    * older than the setting; read it with mcpCallTimeoutMinutes(). */
   mcp?: { callTimeoutMinutes: number };

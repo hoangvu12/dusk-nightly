@@ -2728,7 +2728,6 @@
   "routines.inline.error.past": "Choisissez une heure qui n’est pas encore passée.",
   "routines.inline.error.what": "Dites ce qu’il doit faire.",
   "routines.inline.worksOn": "S’exécute sur",
-  "routines.inline.resultsTo": "Les résultats vont dans",
   "routines.inline.uses": "Utilise",
   "routines.inline.files": "Fichiers",
   "routines.inline.check.calendar": "Votre agenda",
