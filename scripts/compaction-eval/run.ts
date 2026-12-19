@@ -64,7 +64,7 @@ interface Record { id: string; firstKeptId: string; foldedThroughId: string; sum
 
 /** What compactConversation does at the start of the turn that sends `upTo`: fold all but the two latest exchanges. */
 async function fold(context: Entry[], record: Record | undefined, recordAt: number, archiveDir: string): Promise<{ record: Record; context: Entry[]; model: boolean; ms: number }> {
-  const selected = rebuild.selectReplay(context, { budgetBytes: 10_000_000, maxMessages: Number.MAX_SAFE_INTEGER, compaction: record && { ...record, id: record.id } });
+  const selected = rebuild.selectReplay(context, { compaction: record && { ...record, id: record.id } });
   const history: Entry[] = selected.transcript.filter((entry: Entry) => entry.id);
   const point = summaryModule.foldPoint(history);
   if (!point) throw new Error("nothing to fold");
@@ -144,7 +144,7 @@ async function rep(n: number, full: boolean) {
       const second = await fold(context, first.record, turns.length, archiveDir);
       folds.push({ model: second.model, ms: second.ms, bytes: Buffer.byteLength(second.record.summary) });
       summary = second.record.summary;
-      const selection = rebuild.selectReplay(second.context, { budgetBytes: rebuild.DEFAULT_REBUILD_BYTES, compaction: second.record });
+      const selection = rebuild.selectReplay(second.context, { compaction: second.record });
       transcript = selection.transcript.map(({ role, text }: Entry) => ({ id: "", role, text }));
     }
     const recall = await pool(PROBES, 4, async (probe) => {

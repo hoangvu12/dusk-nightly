@@ -1,26 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { selectReplay } from "./context-rebuild.ts";
 import { replaySettings, replayToolHistoryEnabled } from "./replay-settings.ts";
 
 describe("replaySettings", () => {
   // as server/config.ts takes them: added to the `context` group
   const context = z.object({ compactAt: z.number().optional() }).extend(replaySettings);
 
-  it("is the replay's two settings, each optional, beside whatever else the group holds", () => {
-    expect(Object.keys(replaySettings).sort()).toEqual(["rebuildBytes", "replayToolHistory"]);
+  it("is the replay's one setting, each optional, beside whatever else the group holds", () => {
+    expect(Object.keys(replaySettings).sort()).toEqual(["replayToolHistory"]);
     expect(context.parse({})).toEqual({});
-    expect(context.parse({ compactAt: 0.7, rebuildBytes: 32_000, replayToolHistory: true }))
-      .toEqual({ compactAt: 0.7, rebuildBytes: 32_000, replayToolHistory: true });
-  });
-
-  it("bounds rebuildBytes, with the floor selectReplay itself refuses to go under", () => {
-    for (const value of [1_024, 24_000, 1_000_000]) expect(context.parse({ rebuildBytes: value })).toEqual({ rebuildBytes: value });
-    for (const value of [512, 1_023, 1_024.1, 1_000_001, "24000", null]) expect(() => context.parse({ rebuildBytes: value })).toThrow();
-    // a budget this lets through never makes the replay throw, and the first one it refuses would
-    expect(() => selectReplay([], { budgetBytes: 1_024 })).not.toThrow();
-    expect(() => selectReplay([], { budgetBytes: 1_023 })).toThrow("invalid context");
+    expect(context.parse({ compactAt: 0.7, replayToolHistory: true }))
+      .toEqual({ compactAt: 0.7, replayToolHistory: true });
   });
 
   it("takes replayToolHistory as a boolean only", () => {
