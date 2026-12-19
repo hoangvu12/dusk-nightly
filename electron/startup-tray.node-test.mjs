@@ -39,7 +39,8 @@ function fixture(options = {}) {
   }
   let active;
   const tray = createSystemTray({ Tray, Menu: { buildFromTemplate: value => value },
-    nativeImage: { createFromPath: () => ({ resize: () => ({}) }) }, resourcesDir: "resources", platform: "win32",
+    nativeImage: { createFromPath: () => ({ resize: () => ({}) }) }, nativeTheme: { shouldUseDarkColors: false, on() {}, off() {} },
+    resourcesDir: "resources", platform: "win32",
     getWindow: () => active, onQuit: () => calls.push("quit") });
   const splash = createStartupScreen({ BrowserWindow: Window, iconPath, platform: "win32",
     isQuitting: () => false, onQuit: () => calls.push("quit"), onHide: win => tray.hide(win),
@@ -266,13 +267,14 @@ test("startup marks move the card forward, never back, and a reload shows the st
   assert.deepEqual(loads, [7_200], "the load time is kept so the next launch paces itself");
 });
 
-test("the macOS tray icon is a template image, elsewhere the logo", () => {
+test("the macOS tray icon is a template image, elsewhere the tako in the colour that reads on the system's theme", () => {
   const loaded = [];
   const nativeImage = { createFromPath: (file) => { const image = { file, setTemplateImage: (on) => { image.template = on; }, resize: () => image }; loaded.push(image); return image; } };
   const mac = trayIcon(nativeImage, "res", "darwin");
   assert.equal(mac.file, "res/trayTemplate.png");
   assert.equal(mac.template, true);
-  assert.equal(trayIcon(nativeImage, "res", "win32").file, "res/tray-icon.png");
+  assert.equal(trayIcon(nativeImage, "res", "win32", true).file, "res/tray-white.png");
+  assert.equal(trayIcon(nativeImage, "res", "linux", false).file, "res/tray-black.png");
 });
 
 test("hold pauses the stuck timer across reloads and keeps update waits out of the load-time median", async () => {

@@ -76,7 +76,9 @@ write("build/icon.ico", ico([16, 24, 32, 48, 64, 128, 256].map((size) => ({ size
 const TRAY = svg(16, 16, `<path fill="#000" d="${markPath({ cx: 8, cy: 8, width: 15 })}"/>`);
 write("electron/resources/trayTemplate.png", png(TRAY, 16));
 write("electron/resources/trayTemplate@2x.png", png(TRAY, 32));
-write("electron/resources/tray-icon.png", png(svg(32, 32, logoTile({ size: 32, radius: 4 })), 32));
+for (const [name, fill] of [["white", "#fff"], ["black", "#000"]]) {
+  write(`electron/resources/tray-${name}.png`, png(svg(16, 16, `<path fill="${fill}" d="${markPath({ cx: 8, cy: 8, width: 15 })}"/>`), 32));
+}
 
 write("public/app-icon.svg", `${FAVICON}\n`);
 write("apps/dashboard/favicon.svg", `${FAVICON}\n`);

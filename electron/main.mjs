@@ -3363,7 +3363,7 @@ app.whenReady().then(async () => {
   if (hasSystemTray()) {
     try {
       desktopTray = createSystemTray({
-        Tray, Menu, nativeImage, resourcesDir: path.join(__dirname, "resources"),
+        Tray, Menu, nativeImage, nativeTheme, resourcesDir: path.join(__dirname, "resources"),
         getWindow: () => startupScreen?.window ?? mainWindow ?? (openWindowForLink?.(), mainWindow),
         onQuit: () => app.quit(),
       });
