@@ -1,4 +1,4 @@
-// A move's memory: each bot's notes, topics and daily logs with its memory journal, what bots learned about the person,
+// A move's memory: each bot's library facts, notes, topics and daily logs with its memory journal, the shared profile and what bots learned about the person,
 // merged into My Cloud's own so nothing is lost and nothing is doubled. This
 // computer answers GET /api/cloud-send/memory (with `bot`: that bot's); My Cloud merges POST /api/cloud-send/memory
 // over its owner's session. Admin scope.
@@ -7,6 +7,8 @@ import { z } from "zod";
 
 import type { CloudOwner } from "./cloud-owner-lines.ts";
 import { factIdentity, parseMemoryEntries } from "./memory-entries.ts";
+import { botScope, factsIn, restoreFact, type Scope } from "./memory-library.ts";
+import { carriedFactSchema, type CarriedFact } from "../shared/memory-library.ts";
 import { adoptMemoryJournal, journalMemoryWrite, readMemoryJournal, type MemoryJournalEntry } from "./memory-journal.ts";
 import { MEMORY_INDEX, memoryOverview, parseMemoryPath, readMemoryDoc } from "./memory-store.ts";
 import { adoptLearned, learnedState, type LearnedFact } from "./profile-learned.ts";
@@ -24,6 +26,7 @@ export interface MoveMemoryDeps {
   aboutMe(): string;
   saveAboutMe(text: string): void;
   owner(auth: RequestAuth): CloudOwner | null;
+  profileScope(): Scope | null;
 }
 
 /** One piece of a memory file as a merge compares it: a dated entry with the lines it runs over, or any other line. */
@@ -80,6 +83,14 @@ export function memoryFiles(botId: string): Array<{ path: string; text: string }
   return files;
 }
 
+export function libraryRows(scope: Scope): CarriedFact[] {
+  return factsIn([scope], ["live", "history", "quarantine"]).map(({ id: _id, path: _path, scope: _scope, ...fact }) => fact);
+}
+
+export function adoptLibrary(scope: Scope, rows: readonly CarriedFact[]): number {
+  return rows.reduce((added, row) => added + Number(restoreFact({ ...row, id: "", path: "", scope }).status === "saved"), 0);
+}
+
 export function journalIds(botId: string): string[] {
   return readMemoryJournal(botId, JOURNAL_ROWS).map((entry) => entry.id);
 }
@@ -91,6 +102,8 @@ const mergeSchema = z.object({
   bot: z.string().regex(/^[\w-]{1,128}$/u).optional(),
   files: z.array(fileSchema).max(2_000).optional(),
   journal: z.array(z.record(z.string(), z.unknown())).max(JOURNAL_ROWS).optional(),
+  library: z.array(carriedFactSchema).max(20_000).optional(),
+  profile: z.array(carriedFactSchema).max(5_000).optional(),
   about: z.object({ learned: z.array(learnedSchema).max(500), removed: z.array(z.string().max(400)).max(1_000) }).optional(),
   // older computers still send department notes; they are accepted and dropped
   teams: z.array(z.unknown()).max(200).optional(),
@@ -99,7 +112,7 @@ const mergeSchema = z.object({
 /** Merges what arrived into My Cloud's memory; how many files, journal rows and About me lines changed,
  * and the files it could not keep. */
 async function merge(deps: MoveMemoryDeps, body: z.infer<typeof mergeSchema>) {
-  const out = { files: 0, journal: 0, about: 0, teams: 0, failed: [] as string[] };
+  const out = { files: 0, journal: 0, about: 0, library: 0, teams: 0, failed: [] as string[] };
   if (body.bot) {
     for (const file of body.files ?? []) {
       try {
@@ -112,7 +125,10 @@ async function merge(deps: MoveMemoryDeps, body: z.infer<typeof mergeSchema>) {
       } catch { out.failed.push(file.path); }
     }
     out.journal = await adoptMemoryJournal(body.bot, (body.journal ?? []) as unknown as MemoryJournalEntry[]);
+    out.library = adoptLibrary(botScope(body.bot), body.library ?? []);
   }
+  const profile = deps.profileScope();
+  if (profile && body.profile) out.about += adoptLibrary(profile, body.profile);
   if (body.about) {
     const adopted = adoptLearned(body.about.learned as LearnedFact[], body.about.removed, deps.aboutMe());
     if (!adopted) out.failed.push("about-me");
@@ -127,15 +143,16 @@ export async function moveMemoryRoute(deps: MoveMemoryDeps, { req, res, path, me
   res.setHeader("cache-control", "no-store");
   if (method === "GET") {
     const botId = url.searchParams.get("bot");
-    if (botId === null) json(res, 200, { v: 1, about: learnedState(), teams: [] });
+    const profile = deps.profileScope();
+    if (botId === null) json(res, 200, { v: 1, about: learnedState(), profile: profile ? libraryRows(profile) : [], teams: [] });
     else if (!/^[\w-]{1,128}$/u.test(botId) || !deps.bot(botId)) json(res, 404, { error: "no such bot" });
-    else json(res, 200, { v: 1, files: memoryFiles(botId), journal: readMemoryJournal(botId, JOURNAL_ROWS).map(({ before: _before, ...entry }) => entry) });
+    else json(res, 200, { v: 1, files: memoryFiles(botId), journal: readMemoryJournal(botId, JOURNAL_ROWS).map(({ before: _before, ...entry }) => entry), library: libraryRows(botScope(botId)) });
     return true;
   }
   if (method !== "POST") { json(res, 405, { error: "method not allowed" }); return true; }
   if (!deps.owner(auth)) { json(res, 403, { error: "Only My Cloud's owner can move memory into it." }); return true; }
   const body = mergeSchema.safeParse(await readBody(req, MEMORY_BODY_MAX));
-  if (!body.success) { json(res, 400, { error: "send { v: 1, bot, files, journal } or { v: 1, about }" }); return true; }
+  if (!body.success) { json(res, 400, { error: "send { v: 1, bot, files, journal, library } or { v: 1, about, profile }" }); return true; }
   if (body.data.bot && !deps.bot(body.data.bot)) { json(res, 409, { error: "This bot is not on My Cloud yet." }); return true; }
   json(res, 200, { v: 1, ...(await merge(deps, body.data)) });
   return true;

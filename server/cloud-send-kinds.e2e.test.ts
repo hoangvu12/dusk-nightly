@@ -47,8 +47,7 @@ async function turn(side: Side, bot: { id: string }, threadId: string, text: str
   await expect.poll(async () => await idle(side) && (await rows(side, threadId)).length >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
 }
 const botOn = async (side: Side, id: string) => ((await side("GET", "/api/bots")).body.bots as Array<Record<string, any>>).find((bot) => bot.id === id)!;
-const memoryText = async (side: Side, botId: string, path: string) => (await side("GET", `/api/bots/${botId}/memory/file?path=${encodeURIComponent(path)}`)).body.text as string;
-const entries = (text: string) => text.split("\n").filter((line) => line.startsWith("- "));
+const factsOf = async (side: Side, botId: string) => ((await side("GET", `/api/bots/${botId}/library`)).body.facts as Array<{ text: string }>).map((fact) => fact.text);
 async function saveReplyFromBeforeSendCap(threadId: string, text: string) {
   const leaf = (await rows(fx.local, threadId)).at(-1)!;
   const saved = { id: randomUUID(), parentId: leaf.id, role: "bot", kind: "text", text, at: Date.now() };
@@ -79,14 +78,10 @@ it("a move carries the automations, files, memory, fields and skills, and its ch
   // Nova reached My Cloud once before, with an older app's Send: from then on each side keeps its own memory.
   expect((await fx.olderSend({ keys: [itemKey.bot(nova.id)] })).result.bots).toEqual(["Nova"]);
 
-  // Memory on both sides: one fact both have (dated and marked differently), one only each side has.
-  const put = (side: Side, path: string, text: string) => side("PUT", `/api/bots/${nova.id}/memory/file`, { path, text });
-  expect((await put(local, "MEMORY.md", "- 2026-10-01 · from chat · Acme pays on the 5th.\n- 2026-10-02 · from chat · Ship on Fridays.\n")).status).toBe(200);
-  expect((await put(local, "memory/clients.md", "---\ntitle: Clients\n---\n- 2026-10-02 · from chat · Acme's contact is Dana.\n")).status).toBe(200);
-  expect((await put(local, "memory/log/2026-10-20.md", "- 09:10 · from chat · Sent the invoice.\n")).status).toBe(200);
-  expect((await put(onCloud, "MEMORY.md", "- 2026-10-05 · from chat · Acme pays on the 5th. · updated 2026-10-06\n- 2026-10-04 · from chat · Prefers email.\n")).status).toBe(200);
-  const journalHere = (await local("GET", `/api/bots/${nova.id}/memory/journal?limit=50`)).body.entries as Array<{ id: string }>;
-  expect(journalHere.length).toBeGreaterThanOrEqual(3);
+  // Memory on both sides: one fact both have, one only each side has.
+  const save = (side: Side, fact: string) => side("POST", `/api/bots/${nova.id}/library/facts`, { type: "workstream", fact, meta: { name: "Acme" } });
+  for (const fact of ["Acme pays on the 5th.", "Acme ships on Fridays."]) expect((await save(local, fact)).status).toBe(200);
+  for (const fact of ["Acme pays on the 5th.", "Acme prefers email."]) expect((await save(onCloud, fact)).status).toBe(200);
 
   // What Nova learned about the person, on both sides.
   const fact = { id: randomUUID(), text: "Lives in Pune", line: "- 2026-10-03 · learned by Nova · Lives in Pune", botId: nova.id, botName: "Nova", at: Date.now() };
@@ -192,14 +187,7 @@ it("a move carries the automations, files, memory, fields and skills, and its ch
   expect(((await local("GET", "/api/app-triggers")).body.triggers as Array<{ id: string }>).map((entry) => entry.id), "this computer no longer collects it").not.toContain(appEventId);
 
   // Memory merged: every fact once.
-  const merged = entries(await memoryText(onCloud, nova.id, "MEMORY.md"));
-  expect(merged.filter((line) => line.includes("Acme pays on the 5th"))).toHaveLength(1);
-  expect(merged.some((line) => line.includes("Ship on Fridays")) && merged.some((line) => line.includes("Prefers email"))).toBe(true);
-  expect(merged).toHaveLength(3);
-  expect(await memoryText(onCloud, nova.id, "memory/log/2026-10-20.md")).toBe("- 09:10 · from chat · Sent the invoice.\n");
-  expect(await memoryText(onCloud, nova.id, "memory/clients.md")).toContain("title: Clients");
-  const journalThere = new Set(((await onCloud("GET", `/api/bots/${nova.id}/memory/journal?limit=200`)).body.entries as Array<{ id: string }>).map((entry) => entry.id));
-  for (const entry of journalHere) expect(journalThere.has(entry.id)).toBe(true);
+  expect((await factsOf(onCloud, nova.id)).sort()).toEqual(["Acme pays on the 5th.", "Acme prefers email.", "Acme ships on Fridays."]);
   const aboutThere = (await onCloud("GET", "/api/config")).body.profile.aboutMe as string;
   expect(aboutThere.split("\n").filter((line) => line.includes("Lives in Pune"))).toHaveLength(1);
 

@@ -69,8 +69,6 @@ function sides({ here = [], bots = {}, there = [], connections = [], secrets = {
       if (route === "/api/cloud-send/chats?attachments=1") return json({ v: 1, dataDir: "/desk/.duskbot", conversations, attachments: [] });
       if (route === "/api/bots?messages=0") return json({ bots: Object.entries(bots).map(([id, fields]) => ({ id, threadId: `t-${id}`, name: id, ...fields })) });
       if (/^\/api\/bots\/[\w-]+\/skills$/u.test(route)) return json({ skills: [] });
-      if (/^\/api\/bots\/[\w-]+\/memory$/u.test(route)) return json({ topics: [] });
-      if (route.includes("/memory/file")) return json({ exists: false, text: "" });
       if (route === "/api/cloud-connections") return json({ computer: { environmentId: "env-desk", label: "Amit's Mac" }, connections, engines: [], commands: [] });
       if (route === "/api/cloud-send/chats") return json({ v: 1, dataDir: "/desk/.duskbot", conversations });
       const listed = /^\/api\/cloud-send\/chats\/ids\?thread=([\w-]+)&from=(\d+)$/u.exec(route);

@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAgentCard } from "./chat-widgets.ts";
@@ -10,7 +10,8 @@ import { parseTeamBackup } from "../shared/team-backup.ts";
 import { approvalModeFor } from "../shared/approval-mode.ts";
 import { WIDGET_SAMPLES } from "../shared/widget-samples.ts";
 import { soulFile, soulHash } from "./bot-folder.ts";
-import { readMemoryFile, readMemoryLog, readMemoryTopic, workspaceDir, writeMemoryFile, writeMemoryLog, writeMemoryTopic } from "./workspace.ts";
+import { botScope, factsIn, insertFact } from "./memory-library.ts";
+import { writeMemoryTopic } from "./workspace.ts";
 
 const selection = () => ({ instanceId: "fixture", model: "fixture-model" });
 
@@ -120,42 +121,23 @@ describe("additive portable team backups", () => {
     expect(backup.bots.find((bot) => bot.key === scout.id)).toHaveProperty("helperModel", false);
   });
 
-  it("carries each bot's memory, topic notes and daily logs, scrubbed on the way out and private on the way in", () => {
+  it("carries each bot's library and older notes, scrubbed on the way out, into the restored bot's library", () => {
     const { store, routines, chief, scout } = fixture();
-    writeMemoryFile(chief.id, '- 2026-09-10 · from chat "Setup" · The user\'s name is Ada\n');
-    writeMemoryTopic(chief.id, "deploys.md", "railway up from main\n");
-    writeMemoryLog(chief.id, "2026-09-10.md", '- 12:00 · from chat "Deploy" · shipped 0.1.70\n');
     const key = `sk-ant-api03-${"k".repeat(40)}`;
-    writeFileSync(join(workspaceDir(chief.id), "memory", "keys.md"), `anthropic: ${key}\n`);
+    insertFact(botScope(chief.id), { type: "workstream", meta: { name: "Acme" }, text: "Acme pays on the 5th", writer: null });
+    insertFact(botScope(chief.id), { type: "workstream", meta: { name: "Keys" }, text: `The old key was ${key}`, writer: null });
+    writeMemoryTopic(chief.id, "deploys.md", "- 2026-09-10 · Deploys run railway up from main\n");
 
     const backup = createTeamBackup(store, routines.listRoutines(), "With memory");
-    const exported = backup.bots.find((bot) => bot.key === chief.id)!.memory!;
-    expect(exported.file).toBe('- 2026-09-10 · from chat "Setup" · The user\'s name is Ada\n');
-    expect(exported.topics.map((topic) => topic.name)).toEqual(["deploys.md", "keys.md"]);
-    expect(exported.topics[1].text).not.toContain(key);
-    expect(exported.topics[1].text).toContain("anthropic: «redacted");
-    expect(exported.logs).toEqual([{ name: "2026-09-10.md", text: '- 12:00 · from chat "Deploy" · shipped 0.1.70\n' }]);
     expect(backup.bots.find((bot) => bot.key === scout.id)!.memory).toBeUndefined();
     expect(JSON.stringify(backup)).not.toContain(key);
 
-    const result = importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
-    const imported = result.bots.find((bot) => bot.name === "Mira 2")!;
-    expect(readMemoryFile(imported.id).text).toBe(exported.file);
-    expect(readMemoryTopic(imported.id, "deploys.md")).toBe("railway up from main\n");
-    expect(readMemoryTopic(imported.id, "keys.md")).toBe(exported.topics[1].text);
-    expect(readMemoryLog(imported.id, "2026-09-10.md")).toBe(exported.logs[0].text);
-    expect(readFileSync(soulFile(imported.id), "utf8")).toBe(chief.soul);
-    if (process.platform !== "win32") {
-      const dir = workspaceDir(imported.id);
-      expect(statSync(join(dir, "memory")).mode & 0o777).toBe(0o700);
-      expect(statSync(join(dir, "memory", "log")).mode & 0o777).toBe(0o700);
-      for (const file of ["MEMORY.md", "memory/deploys.md", "memory/keys.md", "memory/log/2026-09-10.md"]) {
-        expect(statSync(join(dir, file)).mode & 0o777, file).toBe(0o600);
-      }
-    }
-    expect(readMemoryFile(chief.id).text).toBe(exported.file);
-    const noMemory = result.bots.find((bot) => bot.name === "Scout 2")!;
-    expect(readMemoryFile(noMemory.id).text).toBe("");
+    const result = importTeamBackup(store, routines, parseTeamBackup(JSON.parse(JSON.stringify(backup))), selection());
+    const restored = (name: string) => factsIn([botScope(result.bots.find((bot) => bot.name === name)!.id)], ["live", "history", "quarantine"]).map((fact) => fact.text);
+    expect(restored("Mira 2")).toEqual(expect.arrayContaining(["Acme pays on the 5th", "Deploys run railway up from main"]));
+    expect(restored("Mira 2").join("\n")).not.toContain(key);
+    expect(restored("Scout 2")).toEqual([]);
+    expect(factsIn([botScope(chief.id)]).map((fact) => fact.text)).toContain("Acme pays on the 5th");
   });
 
   it("round-trips all bots, sections, Chiefs, rooms, tasks and branches without changing originals", () => {

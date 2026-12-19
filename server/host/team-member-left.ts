@@ -16,6 +16,7 @@ import { forgetDefaultBot } from "../default-bot.ts";
 import { audienceHome } from "../engine-homes/layout.ts";
 import { forgetBotMemoryJournal, journalFile, rotatedJournalFile } from "../memory-journal.ts";
 import { deleteBotMemoryFiles } from "../message-db.ts";
+import { botScope, forgetLibrary } from "../memory-library.ts";
 import { personKey } from "../person-key.ts";
 import { memberUploads } from "./member-uploads.ts";
 
@@ -107,6 +108,7 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
       rmSync(journalFile(layer), { force: true });
       rmSync(rotatedJournalFile(layer), { force: true });
       deleteBotMemoryFiles(layer);
+      forgetLibrary(botScope(layer));
       forgetBotMemoryJournal(layer);
       layers++;
     }

@@ -6,10 +6,12 @@ import { MAX_TEAM_BACKUP_BYTES, parseTeamBackup, type BackupTask, type TeamBacku
 import { helperModelAllowed, type BotVisibility } from "../shared/wire.ts";
 import type { BotRecord, GroupRecord, Message, Store, TaskRecord } from "./store.ts";
 import type { Routine, RoutineManager } from "./routines.ts";
+import { adoptLibrary, libraryRows } from "./cloud-send-memory.ts";
+import { botScope, dayOf } from "./memory-library.ts";
+import { importMemoryText } from "./memory-library-import.ts";
 import { redactSecretsInText } from "./redact.ts";
 import {
   listMemoryLogs, listMemoryTopics, readMemoryFile, readMemoryLog, readMemoryTopic,
-  writeMemoryFile, writeMemoryLog, writeMemoryTopic,
 } from "./workspace.ts";
 
 /** Scrubbed on the way out: files the bot's own tools wrote never passed the server's scrub. */
@@ -23,14 +25,17 @@ function memoryFor(botId: string): TeamBackup["bots"][number]["memory"] {
     const text = readMemoryLog(botId, name);
     return text === null ? [] : [{ name, text: redactSecretsInText(text) }];
   });
-  if (!file && !topics.length && !logs.length) return undefined;
-  return { file, topics, logs };
+  const library = libraryRows(botScope(botId)).map((fact) => ({ ...fact, text: redactSecretsInText(fact.text), messageId: null }));
+  if (!file && !topics.length && !logs.length && !library.length) return undefined;
+  return { file, topics, logs, library };
 }
 
 function restoreMemory(botId: string, memory: NonNullable<TeamBackup["bots"][number]["memory"]>): void {
-  if (memory.file) writeMemoryFile(botId, memory.file);
-  for (const topic of memory.topics) writeMemoryTopic(botId, topic.name, topic.text);
-  for (const log of memory.logs) writeMemoryLog(botId, log.name, log.text);
+  const today = dayOf(Date.now());
+  if (memory.file) importMemoryText(botId, "MEMORY.md", memory.file, today);
+  for (const topic of memory.topics) importMemoryText(botId, `memory/${topic.name}`, topic.text, today);
+  for (const log of memory.logs) importMemoryText(botId, `memory/log/${log.name}`, log.text, today);
+  adoptLibrary(botScope(botId), memory.library ?? []);
 }
 
 /** Readable history only: no executable cards, queue entries, approval requests, local paths or session handles. */

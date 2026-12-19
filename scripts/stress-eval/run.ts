@@ -335,7 +335,8 @@ async function converse(srv: StressServer, frames: Frame[], job: { key: string; 
   const compactions = threadLogs.flatMap((t) => t.messages).filter((m) => m.kind === "compaction").length;
   const webhooks = ((await api.call("GET", "/api/webhooks").catch(() => ({ webhooks: [] }))).webhooks as Array<Record<string, unknown>>)
     .filter((one) => one.botId === bot.id).map((one) => ({ name: one.name, enabled: one.enabled, instructions: String(one.instructions ?? one.prompt ?? "").slice(0, 200) }));
-  const memory = await api.call("GET", `/api/bots/${bot.id}/memory`).then((m) => String(m.text ?? "")).catch(() => "");
+  const memory = await api.call("GET", `/api/bots/${bot.id}/library`)
+    .then((view) => (view.facts as Array<{ path: string; text: string }>).map((fact) => `${fact.path}: ${fact.text}`).join("\n")).catch(() => "");
   const aboutMe = await api.aboutMe().catch(() => "");
   const checked: Checked = await hardChecks(srv.url, threadLogs, timings, states, runtimeErrors);
   const verdict: Verdict = await judge(gatewayFromEnv(values.judge!), scenario, threadLogs, { tools, routines, waits, jobs: jobFacts, webhooks, compactions, ...(liveCheck ? { liveCheck } : {}), shell: engine !== "openai-compat", ...(scenario.site ? { site: site.log(siteId) } : {}), memory: memory.slice(-1500), aboutMe: aboutMe.slice(-800), checked });

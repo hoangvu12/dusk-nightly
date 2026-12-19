@@ -172,7 +172,7 @@ it("a move carries everything, apps and keys first, and its check finds every ro
   await turn(local, pip, "Plan the trip.");
   ember = await newBot("Ember");
   await local("PATCH", `/api/bots/${ember.id}`, { soul: "You are Ember." });
-  expect((await local("PUT", `/api/bots/${ember.id}/memory/file`, { path: "memory/clients.md", text: "Acme pays on the 5th.\n" })).status).toBe(200);
+  expect((await local("POST", `/api/bots/${ember.id}/library/facts`, { type: "workstream", fact: "Acme pays on the 5th.", meta: { name: "Acme" } })).status).toBe(200);
   expect((await local("POST", "/api/logins", { site: "accounts.example.test", username: "alice", password: PASSWORD, totp: "JBSWY3DPEHPK3PXP", bots: [ember.id] })).status).toBe(201);
   expect((await local("POST", "/api/logins/1password", { token: TOKEN })).status).toBe(200);
 
@@ -217,6 +217,7 @@ it("a move carries everything, apps and keys first, and its check finds every ro
 
   const report = await fx.check();
   expect(everythingArrived(report)).toBe(true);
+  expect(((await onCloud("GET", `/api/bots/${ember.id}/library`)).body.facts as Array<{ text: string }>).map((fact) => fact.text)).toContain("Acme pays on the 5th.");
   const path = Object.fromEntries(report.chats.map((entry) => [entry.threadId, entry]));
   expect(path[archie.threadId]).toEqual({ threadId: archie.threadId, missing: 0, unstamped: 0, path: "equal" });
   expect(path[room.threadId]).toEqual({ threadId: room.threadId, missing: 0, unstamped: 0, path: "equal" });

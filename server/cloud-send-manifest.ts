@@ -5,9 +5,10 @@ import { attachmentNames, type ChatStore } from "./cloud-chat-merge.ts";
 import { listBotFiles, type BotFile } from "./cloud-send-files.ts";
 import { chatHeads, conversationSettings } from "./cloud-send-chats.ts";
 import { automationSwitches, routineRunIds, type MoveKindsDeps } from "./cloud-send-kinds.ts";
-import { journalIds, memoryFiles, memoryLines } from "./cloud-send-memory.ts";
+import { journalIds, libraryRows, memoryFiles, memoryLines } from "./cloud-send-memory.ts";
 import type { CloudSendSummary } from "./cloud-send.ts";
 import { factIdentity } from "./memory-entries.ts";
+import { botScope, factsIn, type Scope } from "./memory-library.ts";
 import { hashMemoryText } from "./memory-store.ts";
 import { learnedState } from "./profile-learned.ts";
 import type { BotRecord } from "./store.ts";
@@ -50,10 +51,16 @@ export interface ManifestSources {
   kinds?: MoveKindsDeps;
   /** A move of this one bot into a team: what it carries only (its summary is already kept to it). */
   bot?: string;
+  profile?: Scope | null;
 }
 
 function memoryOf(botId: string): CloudSendManifest["memory"] {
-  return memoryFiles(botId).map((file) => ({ bot: botId, path: file.path, hash: hashMemoryText(file.text), lines: memoryLines(file.text) }));
+  const files = memoryFiles(botId).map((file) => ({ bot: botId, path: file.path, hash: hashMemoryText(file.text), lines: memoryLines(file.text) }));
+  const library = new Map<string, string[]>();
+  for (const fact of factsIn([botScope(botId)], ["live", "history", "quarantine"])) {
+    library.set(fact.path, [...library.get(fact.path) ?? [], `${fact.state}:${factIdentity(fact.text)}`]);
+  }
+  return [...files, ...[...library].map(([path, lines]) => ({ bot: botId, path: `library:${path}`, hash: hashMemoryText(lines.join("\n")), lines }))];
 }
 
 export async function cloudSendManifest(sources: ManifestSources): Promise<CloudSendManifest> {
@@ -80,7 +87,7 @@ export async function cloudSendManifest(sources: ManifestSources): Promise<Cloud
     items: summary.items,
     memory: sent.flatMap(memoryOf),
     journal: sent.map((bot) => ({ bot, ids: journalIds(bot) })).filter((entry) => entry.ids.length),
-    learned: [...new Set(learnedState().learned.map((fact) => factIdentity(fact.text)).filter(Boolean))].sort(),
+    learned: [...new Set([...learnedState().learned, ...(sources.profile ? libraryRows(sources.profile) : [])].map((fact) => factIdentity(fact.text)).filter(Boolean))].sort(),
     forgotten: [...new Set(learnedState().removed)].sort(),
     teams: [],
     rooms: rooms.map((room) => ({ id: room.id, name: room.name, members: [...room.memberIds].sort(),

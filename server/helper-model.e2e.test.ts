@@ -145,7 +145,6 @@ posixOnly("the helper model, through the real server", () => {
   it("writes a Pi bot's summary with the helper, while its memory upkeep stays on Pi's own background call", async () => {
     const { api, waitFor, newBot, turn, ledger } = server;
     const bot = await newBot("pi");
-    expect((await api("GET", `/api/bots/${bot.id}/memory/upkeep`)).body).toMatchObject({ enabled: true, modelSteps: true });
     await turn(bot, "Just so you know, I'm vegetarian.");
     // the turns themselves stay the Pi engine's, booked to whoever asked
     // the ledger is appended after the turn settles, so it is read once the row lands
@@ -166,9 +165,6 @@ posixOnly("the helper model, through the real server", () => {
   it("accepts a bot's never-use-the-helper switch, saves it, refuses a wrong type, and then never has the helper write for that bot", async () => {
     const { api, getBot, newBot, turn, ledger, dataDir } = server;
     const bot = await newBot("pi");
-    const upkeep = async () => (await api("GET", `/api/bots/${bot.id}/memory/upkeep`)).body;
-    expect(await upkeep()).toMatchObject({ modelSteps: true });
-
     for (const wrong of ["no", 0, null, { off: true }]) {
       const refused = await api("PATCH", `/api/bots/${bot.id}`, { helperModel: wrong });
       expect(refused.status, JSON.stringify(wrong)).toBe(400);
@@ -183,8 +179,6 @@ posixOnly("the helper model, through the real server", () => {
     const onDisk = () => (JSON.parse(readFileSync(join(dataDir, "bots.json"), "utf8")) as Array<{ id: string; helperModel?: boolean }>).find((record) => record.id === bot.id);
     expect(onDisk()).toMatchObject({ helperModel: false });
 
-    // memory upkeep stays on Pi's own model, which the switch does not touch
-    expect(await upkeep()).toMatchObject({ modelSteps: true });
     await turn(bot, "Just so you know, I'm vegetarian.");
     // the compaction summary: excerpts, not the helper's text
     const summary = await compacted(bot);
@@ -216,7 +210,6 @@ posixOnly("the helper model, through the real server", () => {
   it("writes a Codex bot's summary with the helper, while its memory upkeep stays on Codex's own background call", async () => {
     const { api, waitFor, newBot, turn, ledger } = server;
     const bot = await newBot("codex");
-    expect((await api("GET", `/api/bots/${bot.id}/memory/upkeep`)).body).toMatchObject({ enabled: true, modelSteps: true });
     await turn(bot, "Just so you know, I'm vegetarian.");
     expect(await compacted(bot)).toContain(`Checkpoint written by a helper model (may be incomplete):\n${SUMMARY}`);
     await waitFor(() => ledger(bot.id).some((row) => row.trigger.job === "compaction"), "the summary call to be booked");
@@ -233,7 +226,6 @@ posixOnly("without a helper model, through the real server", () => {
   it("keeps a Pi bot's fallbacks: upkeep on its own model, and an excerpt summary", async () => {
     const { api, waitFor, getBot, newBot, turn, ledger } = server;
     const bot = await newBot("pi");
-    expect((await api("GET", `/api/bots/${bot.id}/memory/upkeep`)).body).toMatchObject({ enabled: true, modelSteps: true });
     await turn(bot, "Just so you know, I'm vegetarian.");
     expect((await api("POST", `/api/bots/${bot.id}/compact`, { threadId: bot.threadId })).status).toBe(202);
     await waitFor(async () => {

@@ -61,7 +61,6 @@ it("after /new the bot finds and reads a detail only the old chat has", async ()
   try {
     const { bot } = await f.api("/api/bots", "POST", { name: "Atlas" }, 201);
     const { bot: other } = await f.api("/api/bots", "POST", { name: "Vault" }, 201);
-    expect(await f.api(`/api/bots/${bot.id}/memory/upkeep`)).toMatchObject({ enabled: true });
 
     const chat1 = bot.threadId as string;
     await f.turn(bot.id, chat1, "Let's plan the launch. We decided the launch date is March 3 and the vendor is Nordlane.", { reply: "Got it: March 3, with Nordlane." });

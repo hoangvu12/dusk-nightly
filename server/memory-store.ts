@@ -1,21 +1,10 @@
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { redactSecretsInText } from "./redact.ts";
-import {
-  MEMORY_FILE_MAX_BYTES,
-  MEMORY_MAX_BYTES,
-  MEMORY_MAX_LINES,
-  coreForPrompt,
-  ensureWorkspace,
-  isMemorySeed,
-  isMemoryTopicName,
-  memoryDate,
-  workspaceDir,
-} from "./workspace.ts";
+import { MEMORY_FILE_MAX_BYTES, ensureWorkspace, isMemoryTopicName, workspaceDir } from "./workspace.ts";
 
 export const MEMORY_INDEX = "MEMORY.md";
 
@@ -27,22 +16,16 @@ export interface MemoryDocRef {
   name: string;
 }
 
-export type MemoryStoreErrorCode = "path" | "conflict" | "too-large" | "forbidden";
+export type MemoryStoreErrorCode = "path" | "too-large";
 
 export class MemoryStoreError extends Error {
   readonly status: number;
   readonly code: MemoryStoreErrorCode;
-  readonly currentHash?: string;
-  readonly current?: string;
-  constructor(code: MemoryStoreErrorCode, status: number, message: string, conflict?: { currentHash: string; current: string }) {
+  constructor(code: MemoryStoreErrorCode, status: number, message: string) {
     super(message);
     this.name = "MemoryStoreError";
     this.code = code;
     this.status = status;
-    if (conflict) {
-      this.currentHash = conflict.currentHash;
-      this.current = conflict.current;
-    }
   }
 }
 
@@ -108,17 +91,6 @@ export function hashMemoryText(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-export interface MemoryCapacity {
-  lines: number;
-  bytes: number;
-  maxLines: number;
-  maxBytes: number;
-  loadedLines: number;
-  loadedBytes: number;
-  truncated: boolean;
-  hash: string;
-}
-
 export interface MemoryFileInfo {
   path: string;
   name: string;
@@ -127,26 +99,8 @@ export interface MemoryFileInfo {
 }
 
 export interface MemoryOverview {
-  botId: string;
-  workspacePath: string;
-  index: MemoryCapacity;
   topics: MemoryFileInfo[];
   logs: MemoryFileInfo[];
-}
-
-export function memoryCapacity(raw: string, today = memoryDate()): MemoryCapacity {
-  const lines = raw === "" ? 0 : raw.split("\n").length;
-  const loaded = raw.trim() && !isMemorySeed(raw) ? coreForPrompt(raw, today).text : raw;
-  return {
-    lines,
-    bytes: Buffer.byteLength(raw, "utf8"),
-    maxLines: MEMORY_MAX_LINES,
-    maxBytes: MEMORY_MAX_BYTES,
-    loadedLines: loaded === "" ? 0 : loaded.split("\n").length,
-    loadedBytes: Buffer.byteLength(loaded, "utf8"),
-    truncated: loaded !== raw,
-    hash: hashMemoryText(raw),
-  };
 }
 
 function listMarkdown(dir: string, prefix: string): MemoryFileInfo[] {
@@ -173,17 +127,7 @@ function listMarkdown(dir: string, prefix: string): MemoryFileInfo[] {
 export function memoryOverview(botId: string): MemoryOverview {
   assertBotId(botId);
   const root = workspaceDir(botId);
-  let raw = "";
-  try {
-    raw = readFileSync(resolveMemoryPath(botId, MEMORY_INDEX), "utf8");
-  } catch (error) {
-    if (error instanceof MemoryStoreError) throw error;
-    raw = "";
-  }
   return {
-    botId,
-    workspacePath: root,
-    index: memoryCapacity(raw),
     topics: listMarkdown(join(root, "memory"), "memory"),
     logs: listMarkdown(join(root, "memory", "log"), "memory/log"),
   };
@@ -214,13 +158,8 @@ export interface MemoryWriteResult {
   hash: string;
 }
 
-/** Atomic, 0600 and redacted; `expectedHash` refuses (409) a save over a write the caller has not seen. */
-export function writeMemoryDoc(
-  botId: string,
-  path: string,
-  text: string,
-  opts: { expectedHash?: string } = {},
-): MemoryWriteResult {
+/** Atomic, 0600 and redacted. */
+export function writeMemoryDoc(botId: string, path: string, text: string): MemoryWriteResult {
   const ref = parseMemoryPath(path);
   ensureWorkspace(botId);
   if (ref.kind === "log") mkdirSync(join(workspaceDir(botId), "memory", "log"), { recursive: true, mode: 0o700 });
@@ -235,90 +174,6 @@ export function writeMemoryDoc(
     );
   }
   const current = readMemoryDoc(botId, path);
-  if (opts.expectedHash !== undefined && opts.expectedHash !== current.hash) {
-    throw new MemoryStoreError(
-      "conflict",
-      409,
-      "this file changed since you opened it: reload to see the new version, or save again to overwrite it",
-      { currentHash: current.hash, current: current.text },
-    );
-  }
   writeFileAtomic(absolute, after, { mode: 0o600 });
   return { path, before: current.exists ? current.text : null, after, hash: hashMemoryText(after) };
-}
-
-export function deleteMemoryDoc(botId: string, path: string): { path: string; before: string | null } {
-  const ref = parseMemoryPath(path);
-  if (ref.kind === "index") {
-    throw new MemoryStoreError("forbidden", 400, "MEMORY.md cannot be deleted: clear its text instead");
-  }
-  const absolute = resolveMemoryPath(botId, path);
-  const current = readMemoryDoc(botId, path);
-  if (current.exists) unlinkSync(absolute);
-  return { path, before: current.exists ? current.text : null };
-}
-
-export type MemoryOpenTarget = "obsidian" | "folder";
-
-export function obsidianUrlFor(workspacePath: string): string {
-  return `obsidian://open?path=${encodeURIComponent(workspacePath)}`;
-}
-
-export type OpenerRunner = (command: string, args: string[]) => Promise<number | null>;
-
-/** No shell, fixed argv, nothing from the request. */
-const spawnOpener: OpenerRunner = (command, args) =>
-  new Promise((done) => {
-    let child: ReturnType<typeof spawn>;
-    try {
-      child = spawn(command, args, { stdio: "ignore", windowsHide: true, detached: true });
-    } catch {
-      return done(null);
-    }
-    const timer = setTimeout(() => {
-      child.kill();
-      done(null);
-    }, 3000);
-    child.once("error", () => {
-      clearTimeout(timer);
-      done(null);
-    });
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      done(code);
-    });
-    child.unref();
-  });
-
-/** Electron's openExternal is http(s)-only, so the obsidian:// opener lives here; the route allows loopback callers only. */
-export async function openMemoryLocation(
-  botId: string,
-  target: MemoryOpenTarget,
-  platform: NodeJS.Platform = process.platform,
-  run: OpenerRunner = spawnOpener,
-): Promise<{ ok: true; workspacePath: string } | { ok: false; error: string; workspacePath: string }> {
-  assertBotId(botId);
-  const workspacePath = ensureWorkspace(botId);
-  const location = target === "obsidian" ? obsidianUrlFor(workspacePath) : workspacePath;
-  let command: string;
-  let args: string[];
-  if (platform === "darwin") {
-    command = "open";
-    args = [location];
-  } else if (platform === "win32") {
-    command = target === "obsidian" ? "rundll32.exe" : "explorer.exe";
-    args = target === "obsidian" ? ["url.dll,FileProtocolHandler", location] : [location];
-  } else {
-    command = "xdg-open";
-    args = [location];
-  }
-  const code = await run(command, args);
-  // explorer.exe exits 1 even when it opened the window.
-  const ok = code === 0 || (platform === "win32" && target === "folder" && code !== null);
-  if (ok) return { ok: true, workspacePath };
-  const error =
-    target === "obsidian"
-      ? `Obsidian did not open. Is it installed? The folder is ${workspacePath}`
-      : `The file manager did not open. The folder is ${workspacePath}`;
-  return { ok: false, error, workspacePath };
 }

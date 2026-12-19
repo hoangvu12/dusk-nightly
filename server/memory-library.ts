@@ -30,6 +30,7 @@ export interface LibraryFact {
   learnedAt: number;
   writer: string | null;
   writerName: string | null;
+  messageId: string | null;
   state: FactState;
   scope: Scope;
 }
@@ -240,6 +241,15 @@ export function personForgets(scopes: readonly Scope[], id: string): LibraryFact
   return fact;
 }
 
+/** Puts a fact the person removed back as it was: same file, words, date, writer and source message. */
+export function restoreFact(fact: LibraryFact): WriteOutcome {
+  return insertFact(fact.scope, {
+    type: fact.type, meta: { ...(fact.kind ? { kind: fact.kind as FactMeta["kind"] } : {}), ...(fact.name ? { name: fact.name } : {}) }, text: fact.text,
+    writer: fact.writer || fact.writerName ? { id: fact.writer ?? "", name: fact.writerName ?? "" } : null, learnedAt: fact.learnedAt, state: fact.state,
+    ...(fact.messageId ? { messageId: fact.messageId } : {}),
+  });
+}
+
 export function deleteScope(scope: Scope): void {
   inLibraryTransaction(() => {
     const handle = db();
@@ -250,13 +260,29 @@ export function deleteScope(scope: Scope): void {
   });
 }
 
+export function forgetLibrary(scope: Scope): void {
+  inLibraryTransaction(() => {
+    deleteScope(scope);
+    db().prepare("DELETE FROM library_digests WHERE scope = ?").run(scope);
+  });
+}
+
+export function moveLibrary(from: Scope, to: Scope): number {
+  return inLibraryTransaction(() => {
+    const facts = factsIn([from], ["live", "history", "quarantine"]);
+    for (const fact of facts) restoreFact({ ...fact, scope: to });
+    forgetLibrary(from);
+    return facts.length;
+  });
+}
+
 export function factsIn(scopes: readonly Scope[], states: readonly FactState[] = ["live"]): LibraryFact[] {
   if (!scopes.length || !states.length) return [];
   const rows = db().prepare(
-    `SELECT f.id, f.text, f.learned_at, f.writer, f.writer_name, f.state, l.path, l.type, l.kind, l.name, l.scope FROM library_facts f JOIN library_files l ON l.id = f.file_id ` +
+    `SELECT f.id, f.text, f.learned_at, f.writer, f.writer_name, f.message_id, f.state, l.path, l.type, l.kind, l.name, l.scope FROM library_facts f JOIN library_files l ON l.id = f.file_id ` +
     `WHERE l.scope IN (${scopes.map(() => "?").join(", ")}) AND f.state IN (${states.map(() => "?").join(", ")}) ORDER BY l.path, f.learned_at, f.id`,
-  ).all(...scopes, ...states) as Array<{ id: string; text: string; learned_at: number; writer: string | null; writer_name: string | null; state: FactState; path: string; type: LibraryType; kind: string | null; name: string | null; scope: Scope }>;
-  return rows.map((row) => ({ id: row.id, path: row.path, type: row.type, kind: row.kind, name: row.name, text: row.text, learnedAt: row.learned_at, writer: row.writer, writerName: row.writer_name, state: row.state, scope: row.scope }));
+  ).all(...scopes, ...states) as Array<{ id: string; text: string; learned_at: number; writer: string | null; writer_name: string | null; message_id: string | null; state: FactState; path: string; type: LibraryType; kind: string | null; name: string | null; scope: Scope }>;
+  return rows.map((row) => ({ id: row.id, path: row.path, type: row.type, kind: row.kind, name: row.name, text: row.text, learnedAt: row.learned_at, writer: row.writer, writerName: row.writer_name, messageId: row.message_id, state: row.state, scope: row.scope }));
 }
 
 const STOP_WORDS = new Set(("a an and are as at be been but by did do does for from had has have he her his i if in into is it its me my no not of on or our she so than that the their them then there these they this to too was we were what when where which who whom why will with you your " +

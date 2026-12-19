@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 /** One saved fact as the memory panel shows it. */
 export interface LibraryFactView {
   id: string;
@@ -46,3 +48,17 @@ export interface DigestView {
   spans: Array<{ text: string; threadId?: string; messageId?: string }>;
   writtenAt: number;
 }
+
+/** One fact as a move or a team backup carries it, without its id, file or scope on the side it came from. */
+export const carriedFactSchema = z.object({
+  type: z.enum(["world", "user_profile", "behavior", "workstream", "profile", "journal"]),
+  kind: z.enum(["person", "place", "organization"]).nullable(),
+  name: z.string().max(300).nullable(),
+  text: z.string().min(1).max(4_000),
+  learnedAt: z.number().finite(),
+  writer: z.string().max(200).nullable(),
+  writerName: z.string().max(200).nullable(),
+  messageId: z.string().max(200).nullable(),
+  state: z.enum(["live", "history", "quarantine"]),
+});
+export type CarriedFact = z.infer<typeof carriedFactSchema>;

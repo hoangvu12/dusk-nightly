@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { isLayerId, layerAudience } from "./audience.ts";
+import { aboutOwner } from "./memory-facts.ts";
 import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
 import { dropMessageSearchIndex } from "./message-text-index.ts";
 
@@ -153,6 +154,15 @@ export function stripTeamPrivate(snapshot: { messages: string; runtime: string }
     for (const table of ["messages", "thread_state", "chat_followups", "notification_log"]) deleteWhereIn(db, table, "thread_id", threads);
     // A tool's saved answer, kept only so a retried call repeats it: nothing says whose chat it came from.
     if (hasTable(db, "command_receipts")) db.exec("DELETE FROM command_receipts");
+    if (hasTable(db, "library_scopes")) {
+      const scopes = db.prepare("SELECT scope FROM library_scopes UNION SELECT scope FROM library_files UNION SELECT scope FROM library_digests").all().map((row) => String(row.scope));
+      const layers = [...scopes.filter((scope) => scope.startsWith("bot:")).map((scope) => scope.slice("bot:".length)), ...privacy.bots,
+        ...(hasTable(db, "memory_files") ? db.prepare("SELECT DISTINCT bot_id AS id FROM memory_files").all().map((row) => String(row.id)) : [])]
+        .filter((layer) => memberLayer(layer) || privacy.bots.has(layer));
+      const own = [...new Set(layers.flatMap((layer) => [`bot:${layer}`, `user:${aboutOwner(layer)}`]))];
+      deleteWhereIn(db, "library_facts", "file_id", selectWhereIn(db, "library_files", "id", "scope", own));
+      for (const table of ["library_files", "library_ledger", "library_scopes", "library_digests"]) deleteWhereIn(db, table, "scope", own);
+    }
     if (!hasTable(db, "memory_files")) return;
     const indexed = db.prepare("SELECT DISTINCT bot_id AS id FROM memory_files").all().map((row) => String(row.id));
     deleteWhereIn(db, "memory_files", "bot_id", indexed.filter((id) => memberLayer(id) || privacy.bots.has(id)));

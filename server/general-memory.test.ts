@@ -1,15 +1,8 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { DATA_DIR } from "./config.ts";
-import { generalForPrompt, listGeneralHistory, parseGeneral, restoreGeneralHistory } from "./general-memory.ts";
+import { generalForPrompt, parseGeneral } from "./general-memory.ts";
 
 const learned = (date: string, by: string, fact: string) => `- ${date} · learned by ${by} · ${fact}`;
-
-beforeEach(() => {
-  rmSync(DATA_DIR, { recursive: true, force: true });
-});
 
 describe("what loads each turn", () => {
   it("is the same text when everything fits, so the cached prompt stays the same", () => {
@@ -37,21 +30,5 @@ describe("what loads each turn", () => {
       { fact: "Lives in Lisbon", byBot: false, date: null, by: null },
       { fact: "Is vegetarian", byBot: true, date: "2026-11-01", by: "Scout" },
     ]);
-  });
-});
-
-describe("the About me history", () => {
-  it("puts a line back as it was, once, and keeps no copy of it after", () => {
-    const line = learned("2026-11-01", "Scout", "Priya lives in Lisbon");
-    mkdirSync(DATA_DIR, { recursive: true });
-    writeFileSync(join(DATA_DIR, "general-memory-history.json"), JSON.stringify({
-      entries: [{ id: "h1", line, fact: "Priya lives in Lisbon", reason: "replaced", by: "Priya lives in Porto", at: 1 }],
-    }));
-    const text = ["Lives in Lisbon", learned("2026-11-14", "Scout", "Priya lives in Porto")].join("\n");
-    expect(listGeneralHistory()).toMatchObject([{ id: "h1", reason: "replaced" }]);
-    const restored = restoreGeneralHistory("h1", text)!;
-    expect(restored.aboutMe).toBe(`${text}\n${line}`);
-    expect(listGeneralHistory()).toEqual([]);
-    expect(restoreGeneralHistory("h1", text)).toBeNull();
   });
 });

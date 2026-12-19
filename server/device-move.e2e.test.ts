@@ -42,15 +42,15 @@ const botOn = async (server: LinkedServer, id: string, headers?: Record<string, 
 const lines = async (server: LinkedServer, threadId: string) => ((await api(server, "GET", `/api/threads/${threadId}/messages`)).body?.messages ?? []) as any[];
 const routinesOn = async (server: LinkedServer) => (await api(server, "GET", "/api/routines")).body as { routines: any[]; runs: any[] };
 const move = async (botId: string) => (await api(laptopC, "GET", `/api/device-moves/${botId}`)).body.move;
-const memory = async (server: LinkedServer, botId: string, path: string) => (await api(server, "GET", `/api/bots/${botId}/memory/file?path=${encodeURIComponent(path)}`)).body?.text as string | undefined;
+const memory = async (server: LinkedServer, botId: string) => JSON.stringify((await api(server, "GET", `/api/bots/${botId}/library`)).body?.facts ?? []);
 
 async function busyBot(name: string, fileBytes: number, routineAt: number) {
   const bot = (await api(laptopC, "POST", "/api/bots", { name })).body.bot as { id: string; threadId: string };
   expect((await api(laptopC, "PATCH", `/api/bots/${bot.id}`, { section: "Research", pinned: true })).status).toBe(200);
   expect((await api(laptopC, "POST", `/api/bots/${bot.id}/messages`, { text: `${name}-plan-marker` })).status).toBe(202);
   await until(30_000, () => botOn(laptopC, bot.id), (held) => !held.busy && held.lastMessage !== undefined);
-  expect((await api(laptopC, "PUT", `/api/bots/${bot.id}/memory/file`, { path: "MEMORY.md", text: "- 2026-12-16: The owner drinks green tea.\n" })).status).toBe(200);
-  expect((await api(laptopC, "PUT", `/api/bots/${bot.id}/memory/file`, { path: "memory/projects.md", text: "- 2026-12-16: The garden plan is due in March.\n" })).status).toBe(200);
+  expect((await api(laptopC, "POST", `/api/bots/${bot.id}/library/facts`, { type: "world", fact: "Sam, the owner, drinks green tea.", meta: { kind: "person", name: "Sam" } })).status).toBe(200);
+  expect((await api(laptopC, "POST", `/api/bots/${bot.id}/library/facts`, { type: "workstream", fact: "The garden plan is due in March.", meta: { name: "Garden plan" } })).status).toBe(200);
   const folder = join(laptopC.dataDir, "workspaces", bot.id, "notes");
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, "plan.txt"), "dig, plant, water\n");
@@ -87,8 +87,8 @@ describe("moving a bot to another device", () => {
     expect(there).toMatchObject({ name: "Scout", section: "Research", pinned: true, threadId: bot.threadId });
     expect(there.movedTo).toBeUndefined();
     expect((await lines(desktopF, bot.threadId)).map((line) => line.text)).toEqual(bot.said.map((line) => line.text));
-    expect(await memory(desktopF, bot.id, "MEMORY.md")).toContain("green tea");
-    expect(await memory(desktopF, bot.id, "memory/projects.md")).toContain("garden plan");
+    expect(await memory(desktopF, bot.id)).toContain("green tea");
+    expect(await memory(desktopF, bot.id)).toContain("garden plan");
     expect(readFileSync(join(desktopF.dataDir, "workspaces", bot.id, "notes", "plan.txt"), "utf8")).toBe("dig, plant, water\n");
     expect(readFileSync(join(desktopF.dataDir, "workspaces", bot.id, "notes", "photos.bin")).equals(bot.photos)).toBe(true);
     expect((await routinesOn(desktopF)).routines.find((routine) => routine.id === bot.routine.id)).toMatchObject({ enabled: true, nextRunAt: at, botId: bot.id });
@@ -172,7 +172,7 @@ describe("moving a bot to another device", () => {
     expect(here.movedTo).toBeUndefined();
     expect(here).toMatchObject({ name: "Wren", section: "Research", pinned: true });
     expect((await lines(laptopC, bot.threadId)).slice(0, bot.said.length).map((line) => line.text)).toEqual(bot.said.map((line) => line.text));
-    expect(await memory(laptopC, bot.id, "MEMORY.md")).toContain("green tea");
+    expect(await memory(laptopC, bot.id)).toContain("green tea");
     expect(readFileSync(join(laptopC.dataDir, "workspaces", bot.id, "notes", "plan.txt"), "utf8")).toBe("dig, plant, water\n");
     expect((await routinesOn(laptopC)).routines.find((routine) => routine.id === bot.routine.id)).toMatchObject({ enabled: true, nextRunAt: bot.routine.nextRunAt });
     await until(30_000, () => botOn(laptopC, bot.id), (held) => !held.busy);

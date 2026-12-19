@@ -19,6 +19,7 @@ import * as mdb from "./message-db.ts";
 import { pruneScreenFrames } from "./screen-frames.ts";
 import { truncateLeaf } from "./truncate-branch.ts";
 import { forgetBotMemoryJournal, journalFile, rotatedJournalFile } from "./memory-journal.ts";
+import { botScope, forgetLibrary } from "./memory-library.ts";
 import { runCommand, type Command } from "./commands.ts";
 import { workspaceDir } from "./workspace.ts";
 import type { Destination } from "./surface.ts";
@@ -1519,6 +1520,7 @@ export class Store {
       rmSync(rotatedJournalFile(id), { force: true });
     } catch {}
     mdb.deleteBotMemoryFiles(id);
+    forgetLibrary(botScope(id));
     forgetBotMemoryJournal(id);
     try {
       rmSync(join(DATA_DIR, "skill-state", id), { recursive: true, force: true });

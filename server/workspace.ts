@@ -3,11 +3,10 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdi
 import { join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
-import { alwaysCore, isExpired, parseMemoryEntries, untilMark, withoutExpired, withoutSuperseded, type MemoryEntryLine } from "./memory-entries.ts";
+import { untilMark, withoutExpired, withoutSuperseded } from "./memory-entries.ts";
 import { ARCHIVE_TOPIC, isArchiveTopic } from "../shared/memory-topics.ts";
 import { indexMemoryFile, indexedMemoryFiles, removeMemoryFile } from "./message-db.ts";
 import { redactSecretsInText } from "./redact.ts";
-import { BLOCKED_LINE, looksLikeInstruction } from "./memory-trust.ts";
 
 import { DATA_DIR } from "./config.ts";
 
@@ -136,70 +135,6 @@ export function memoryLineCount(text: string): number {
 
 export function memoryOverBudget(text: string): boolean {
   return memoryLineCount(text) > MEMORY_MAX_LINES || Buffer.byteLength(text, "utf8") > MEMORY_MAX_BYTES;
-}
-
-export const CORE_LOAD_CHARS = 5_000;
-/** Health and safety entries always load, up to this much of the budget, newest first. */
-export const CORE_PINNED_CHARS = 1_500;
-
-export interface CoreSelection {
-  text: string;
-  /** Live entries left out for the budget; recall brings them back when a message needs one. */
-  omitted: number;
-  /** Struck-through and expired entries, which never load: they answer only questions about the past. */
-  hidden: number;
-  /** The person's own lines alone passed the budget and were cut at a line end. */
-  clipped: boolean;
-}
-
-/** What of MEMORY.md loads: the person's own undated lines, then pinned health and safety entries, then the newest
- * live entries, within `budget` characters, in file order. The same bytes when nothing changed, so caches hold. */
-export function coreForPrompt(raw: string, today: string, budget = CORE_LOAD_CHARS): CoreSelection {
-  const entries = parseMemoryEntries(raw);
-  const all = raw.split("\n");
-  const drop = new Set<number>();
-  let hidden = 0;
-  for (const entry of entries) {
-    if (!entry.struck && !isExpired(entry, today)) continue;
-    hidden += 1;
-    for (let line = entry.line; line < entry.end; line++) drop.add(line);
-  }
-  const live = entries.filter((entry) => !entry.struck && !isExpired(entry, today));
-  const inEntry = new Set<number>();
-  for (const entry of entries) for (let line = entry.line; line < entry.end; line++) inEntry.add(line);
-  let used = all.reduce((sum, line, index) => (inEntry.has(index) ? sum : sum + line.length + 1), 0);
-  const size = (entry: MemoryEntryLine) => all.slice(entry.line, entry.end).join("\n").length + 1;
-  const keep = new Set<MemoryEntryLine>();
-  let pinned = 0;
-  for (const entry of live.filter((e) => alwaysCore(e.body)).sort((a, b) => b.date.localeCompare(a.date) || b.line - a.line)) {
-    if (pinned + size(entry) > CORE_PINNED_CHARS) continue;
-    keep.add(entry);
-    pinned += size(entry);
-    used += size(entry);
-  }
-  for (const entry of [...live].sort((a, b) => b.date.localeCompare(a.date) || b.line - a.line)) {
-    if (keep.has(entry) || used + size(entry) > budget) continue;
-    keep.add(entry);
-    used += size(entry);
-  }
-  let omitted = 0;
-  for (const entry of live) {
-    if (keep.has(entry)) continue;
-    omitted += 1;
-    for (let line = entry.line; line < entry.end; line++) drop.add(line);
-  }
-  const blocked = new Map<number, number>();
-  for (const entry of keep) if (looksLikeInstruction(entry.body)) blocked.set(entry.line, entry.end);
-  for (const [line, end] of blocked) for (let index = line + 1; index < end; index++) drop.add(index);
-  const shown = blocked.size ? all.map((line, index) => (blocked.has(index) ? `- ${BLOCKED_LINE}` : line)) : all;
-  let text = drop.size || blocked.size ? shown.filter((_, index) => !drop.has(index)).join("\n") : raw;
-  // the person's own undated lines alone can pass the budget; they are cut at a line end, and recalled like the rest
-  const clipped = text.length > budget + CORE_PINNED_CHARS;
-  if (clipped) {
-    const cut = text.slice(0, budget + CORE_PINNED_CHARS);
-    text = cut.includes("\n") ? cut.slice(0, cut.lastIndexOf("\n")) : cut;
-  }
-  return { text, omitted, hidden, clipped };
 }
 
 export const MEMORY_FILE_MAX_BYTES = 256 * 1024;

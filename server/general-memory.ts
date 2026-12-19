@@ -1,16 +1,10 @@
-import { mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-
-import { writeFileAtomic } from "./atomic.ts";
-import { DATA_DIR } from "./config.ts";
-import { alwaysCore, factIdentity } from "./memory-entries.ts";
+import { alwaysCore } from "./memory-entries.ts";
 import { BLOCKED_LINE, looksLikeInstruction } from "./memory-trust.ts";
 
 /** Learned lines loaded into every turn beyond the person's own lines; the rest reach a turn through recall. */
 export const GENERAL_LOAD_CHARS = 2_000;
 /** Health and safety lines always load, up to this much, newest first. */
 export const GENERAL_PINNED_CHARS = 1_000;
-const HISTORY_MAX = 300;
 
 const LEARNED = /^\s*-\s*(\d{4}-\d{2}-\d{2}) · learned by ([^·\n]*?) · (.*)$/;
 const BULLET = /^\s*(?:[-*•]|\d+[.)])\s+/;
@@ -70,36 +64,4 @@ export interface HistoryEntry {
   reason: HistoryReason;
   by?: string;
   at: number;
-}
-
-function historyPath(): string {
-  return join(DATA_DIR, "general-memory-history.json");
-}
-
-export function listGeneralHistory(): HistoryEntry[] {
-  try {
-    const parsed = JSON.parse(readFileSync(historyPath(), "utf8")) as { entries?: unknown };
-    return (Array.isArray(parsed.entries) ? parsed.entries : []).filter((entry): entry is HistoryEntry =>
-      Boolean(entry) && typeof entry.id === "string" && typeof entry.line === "string" && typeof entry.fact === "string" && typeof entry.at === "number"
-      && ["duplicate", "replaced", "trimmed"].includes(entry.reason));
-  } catch {
-    return [];
-  }
-}
-
-function saveHistory(entries: readonly HistoryEntry[]): void {
-  mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-  writeFileAtomic(historyPath(), `${JSON.stringify({ entries: entries.slice(-HISTORY_MAX) }, null, 2)}\n`, { mode: 0o600 });
-}
-
-/** Puts a line back into About me, as it was; the history keeps no copy of it after. */
-export function restoreGeneralHistory(id: string, aboutMe: string): { aboutMe: string; entry: HistoryEntry } | null {
-  const entries = listGeneralHistory();
-  const entry = entries.find((item) => item.id === id);
-  if (!entry) return null;
-  const present = parseGeneral(aboutMe).some((line) => factIdentity(line.fact) === factIdentity(entry.fact));
-  const base = aboutMe.replace(/\s+$/, "");
-  const next = present ? aboutMe : base ? `${base}\n${entry.line}` : entry.line;
-  saveHistory(entries.filter((item) => item.id !== id));
-  return { aboutMe: next, entry };
 }

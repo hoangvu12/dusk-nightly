@@ -8,7 +8,8 @@ import { CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
 import { openRuntimeStore } from "./runtime/store.ts";
 import type { Assignment } from "./runtime/types.ts";
 import { createWorkspaceBackupSnapshot, stagedWorkspaceData, stageWorkspaceBackup } from "./workspace-backup.ts";
-import { ensureMemoryIndex } from "./message-db-memory-index.ts";
+import { aboutOwner } from "./memory-facts.ts";
+import { ensureLibraryStore, ensureMemoryIndex } from "./message-db-memory-index.ts";
 import { searchMessagesInDatabase } from "./message-search-query.ts";
 import { ensureMessageSearchIndex } from "./message-text-index.ts";
 import { omittedAsTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
@@ -58,6 +59,14 @@ function teamData(root: string): void {
   db.prepare("INSERT INTO command_receipts VALUES ('memory', 'k', 1, ?)").run("Bob's receipted secret");
   for (const [bot, text] of [["bot", "team notes"], [`bot--member-${BOB}`, "Bob's noted secret"], ["bobs-own", "Bob's own noted secret"]]) {
     db.prepare("INSERT INTO memory_files(bot_id, path, text, mtime_ms, bytes) VALUES (?, 'MEMORY.md', ?, 1, 1)").run(bot!, text!);
+  }
+  ensureLibraryStore(db);
+  for (const [scope, text] of [["bot:bot", "team fact"], [`bot:bot--member-${BOB}`, "Bob's library secret"], ["bot:bobs-own", "Bob's own library secret"],
+    [`user:${aboutOwner(`bot--member-${BOB}`)}`, "Bob's profile secret"], [`user:${aboutOwner("bot")}`, "team profile fact"]]) {
+    db.prepare("INSERT INTO library_files(id, scope, type, path, created_at) VALUES (?, ?, 'workstream', '/bot/workstream/x', 1)").run(`${scope}-file`, scope!);
+    db.prepare("INSERT INTO library_facts(id, file_id, text, ident, learned_at, state) VALUES (?, ?, ?, ?, 1, 'live')").run(`${scope}-fact`, `${scope}-file`, text!, text!);
+    db.prepare("INSERT INTO library_scopes(scope, generation) VALUES (?, 'library')").run(scope!);
+    db.prepare("INSERT INTO library_ledger(scope, at, op, fact) VALUES (?, 1, 'write', ?)").run(scope!, JSON.stringify({ text }));
   }
   for (const [thread, text] of [["main", "team question"], ["bob-chat", "Bob's secret"], ["bobs-inbox", "Bob's inbox secret"], ["room-thread", "room talk"], ["outside-thread", "webhook event"]]) {
     const attached = thread === "bob-chat" ? ["attachments/bobs.png", "attachments/both.png"] : thread === "main" ? ["attachments/both.png"] : [];
@@ -122,6 +131,8 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(table(runtime, "SELECT id FROM assignments").map((row) => row.id)).toEqual(["as-team"]);
     expect(table(runtime, "SELECT assignment_id AS id FROM assignment_events").map((row) => row.id)).toEqual(["as-team"]);
     expect(table(messages, "SELECT bot_id AS id FROM memory_files").map((row) => row.id)).toEqual(["bot"]);
+    expect(table(messages, "SELECT text AS id FROM library_facts").map((row) => row.id).sort()).toEqual(["team fact", "team profile fact"]);
+    expect(table(messages, "SELECT scope AS id FROM library_scopes").map((row) => row.id).sort()).toEqual(["bot:bot", `user:${aboutOwner("bot")}`]);
     expect(textOf(messages).toLowerCase()).not.toContain("secret");
     expect(textOf(messages)).toContain("team question");
     expect(table(messages, "SELECT name AS id FROM sqlite_master WHERE name LIKE 'messages_search%'")).toEqual([]);

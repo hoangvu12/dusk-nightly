@@ -46,7 +46,7 @@ describe("straight from the VPS", () => {
     scout = (await fx.vps("POST", "/api/bots", { name: "Scout", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot;
     expect((await fx.vps("PATCH", `/api/bots/${scout.id}`, { soul: "You are Scout." })).status).toBe(200);
     await turn(fx.vps, scout, "Plan the week.");
-    expect((await fx.vps("PUT", `/api/bots/${scout.id}/memory/file`, { path: "MEMORY.md", text: "# Memory\n\n- Likes short answers.\n" })).status).toBeLessThan(300);
+    expect((await fx.vps("POST", `/api/bots/${scout.id}/library/facts`, { type: "world", fact: "Sam likes short answers.", meta: { kind: "person", name: "Sam" } })).status).toBe(200);
     const made = (await fx.vps("POST", "/api/routines", { name: "Morning report", prompt: "Report.", botId: scout.id, schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3, 4, 5] }, durationMinutes: 15 })).body;
     morning = (made.routine ?? made).id;
     // saved on the VPS itself, as its own page there saves one (a remote sign-in must seal it first)
@@ -100,7 +100,7 @@ describe("straight from the VPS", () => {
     const chat = await rows(fx.cloud, scout.threadId);
     expect(chat.some((row) => row.role === "user" && row.text === "Plan the week.")).toBe(true);
     expect(chat.some((row) => row.role === "user" && row.text === "Still here?"), "what was said after the failure came too").toBe(true);
-    expect((await fx.cloud("GET", `/api/bots/${scout.id}/memory/file?path=MEMORY.md`)).body?.text).toContain("Likes short answers.");
+    expect(((await fx.cloud("GET", `/api/bots/${scout.id}/library`)).body?.facts as Array<{ text: string }> | undefined)?.map((fact) => fact.text)).toContain("Sam likes short answers.");
     const routines = (await fx.cloud("GET", "/api/routines")).body as { routines: Array<{ id: string; enabled: boolean }> };
     expect(routines.routines.find((routine) => routine.id === morning)?.enabled).toBe(true);
 

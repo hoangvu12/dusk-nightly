@@ -1,23 +1,14 @@
 // Kept outside the workspace on purpose: an audit trail the audited bot can rewrite is not an audit trail.
 // A journal write must never fail the change it records.
 import { randomUUID } from "node:crypto";
-import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { gzipSync } from "node:zlib";
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { markBotWritten } from "./memory-facts.ts";
-import {
-  MEMORY_INDEX,
-  MemoryStoreError,
-  type MemoryDoc,
-  deleteMemoryDoc,
-  hashMemoryText,
-  readMemoryDoc,
-  writeMemoryDoc,
-} from "./memory-store.ts";
+import { type MemoryDoc, hashMemoryText, writeMemoryDoc } from "./memory-store.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { memoryFilesOnDisk, readMemoryText, workspaceDir } from "./workspace.ts";
 
@@ -55,10 +46,6 @@ const MAX_JOURNAL_READ_BYTES = 8 * 1024 * 1024;
 const MAX_ROWS = 500;
 const LCS_CELL_CAP = 4_000_000;
 const CONTEXT = 2;
-
-/** Past this a bot's journal rotates: the newest half stays (and stays undoable within the newest rows), the rest is
- * appended, without the earlier file copies, to a gzip file beside it. */
-export const JOURNAL_MAX_BYTES = 4 * 1024 * 1024;
 
 /** Rotated journal rows: concatenated gzip members of ndjson, readable with any gunzip. */
 export function rotatedJournalFile(botId: string): string {
@@ -210,32 +197,6 @@ export async function flushMemoryJournal(botId: string): Promise<void> {
   await writeQueues.get(botId);
 }
 
-/** How many rows moved out of the live journal. */
-export async function rotateMemoryJournal(botId: string, maxBytes = JOURNAL_MAX_BYTES): Promise<number> {
-  await flushMemoryJournal(botId);
-  let size = 0;
-  try {
-    size = statSync(journalFile(botId)).size;
-  } catch {
-    return 0;
-  }
-  if (size <= maxBytes) return 0;
-  const rows = readFileSync(journalFile(botId), "utf8").split("\n").filter(Boolean);
-  let kept = 0;
-  let cut = rows.length;
-  while (cut > 0 && kept + Buffer.byteLength(rows[cut - 1]!, "utf8") + 1 <= maxBytes / 2) kept += Buffer.byteLength(rows[--cut]!, "utf8") + 1;
-  const old = rows.slice(0, cut).flatMap((line) => {
-    try {
-      return [JSON.stringify({ ...JSON.parse(line), before: null, canRevert: false, revertUnavailableReason: "This change is too old to revert." })];
-    } catch {
-      return [];
-    }
-  });
-  if (old.length) appendFileSync(rotatedJournalFile(botId), gzipSync(`${old.join("\n")}\n`), { mode: 0o600 });
-  writeFileAtomic(journalFile(botId), rows.slice(cut).length ? `${rows.slice(cut).join("\n")}\n` : "", { mode: 0o600 });
-  return cut;
-}
-
 export async function flushAllMemoryJournals(): Promise<void> {
   await Promise.allSettled(writeQueues.values());
 }
@@ -341,7 +302,7 @@ export function recordMemoryChange(botId: string, change: MemoryChangeInput): Me
   let keptBefore: string | null = null;
   let canRevert = true;
   let revertUnavailableReason: string | undefined;
-  // an append keeps no copy of the earlier text (a revert reads it back from the note), so nothing of it is redacted
+  // an append keeps no copy of the earlier text, so nothing of it is redacted
   if (!appended && before !== null) {
     if (Buffer.byteLength(before, "utf8") > BEFORE_CAP) {
       canRevert = false;
@@ -381,7 +342,6 @@ export interface JournaledWriteOptions {
   actor: MemoryActor;
   via: string;
   threadId?: string;
-  expectedHash?: string;
 }
 
 export function journalMemoryWrite(
@@ -390,7 +350,7 @@ export function journalMemoryWrite(
   text: string,
   opts: JournaledWriteOptions,
 ): { doc: MemoryDoc; entry: MemoryJournalEntry | null } {
-  const result = writeMemoryDoc(botId, path, text, { expectedHash: opts.expectedHash });
+  const result = writeMemoryDoc(botId, path, text);
   const entry = recordMemoryChange(botId, {
     path,
     actor: opts.actor,
@@ -400,42 +360,6 @@ export function journalMemoryWrite(
     after: result.after,
   });
   return { doc: { path, text: result.after, hash: result.hash, exists: true }, entry };
-}
-
-export function journalMemoryDelete(botId: string, path: string, opts: Omit<JournaledWriteOptions, "expectedHash">): MemoryJournalEntry | null {
-  const result = deleteMemoryDoc(botId, path);
-  return recordMemoryChange(botId, { path, actor: opts.actor, via: opts.via, threadId: opts.threadId, before: result.before, after: null });
-}
-
-export type RevertResult =
-  | { ok: true; entry: MemoryJournalEntry | null; doc: MemoryDoc }
-  | { ok: false; status: number; error: string };
-
-export function revertMemoryChange(botId: string, entryId: string, opts: { threadId?: string } = {}): RevertResult {
-  const entry = readMemoryJournal(botId, MAX_ROWS).find((row) => row.id === entryId);
-  if (!entry) return { ok: false, status: 404, error: "no such memory change" };
-  if (!entry.canRevert) return { ok: false, status: 400, error: entry.revertUnavailableReason ?? "this change cannot be reverted" };
-  try {
-    if (entry.kind === "created") {
-      if (entry.path === MEMORY_INDEX) {
-        const written = journalMemoryWrite(botId, entry.path, "", { actor: "person", via: "revert", threadId: opts.threadId });
-        return { ok: true, entry: written.entry, doc: written.doc };
-      }
-      const removed = journalMemoryDelete(botId, entry.path, { actor: "person", via: "revert", threadId: opts.threadId });
-      return { ok: true, entry: removed, doc: { path: entry.path, text: "", hash: hashMemoryText(""), exists: false } };
-    }
-    let before = entry.before ?? "";
-    if (entry.beforeLength !== undefined) {
-      const prefix = readMemoryDoc(botId, entry.path).text.slice(0, entry.beforeLength);
-      if (hashMemoryText(prefix) !== entry.beforeHash) return { ok: false, status: 409, error: "This note changed above what was added since, so the addition cannot be reverted." };
-      before = prefix;
-    }
-    const written = journalMemoryWrite(botId, entry.path, before, { actor: "person", via: "revert", threadId: opts.threadId });
-    return { ok: true, entry: written.entry, doc: written.doc };
-  } catch (error) {
-    if (error instanceof MemoryStoreError) return { ok: false, status: error.status, error: error.message };
-    throw error;
-  }
 }
 
 

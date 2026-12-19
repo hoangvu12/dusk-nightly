@@ -46,10 +46,6 @@ function save(file: LearnedFile): void {
   writeFileAtomic(filePath(), `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
 }
 
-export function listLearnedFacts(): LearnedFact[] {
-  return [...load().learned].reverse();
-}
-
 export const LEARNED_LINE = /^\s*-\s*\d{4}-\d{2}-\d{2} · learned by [^·\n]* · /;
 
 function lineIdentity(line: string): string {
@@ -61,22 +57,6 @@ function appendAboutMe(aboutMe: string, lines: readonly string[], maxChars = 24_
   const base = aboutMe.replace(/\s+$/, "");
   const next = base ? `${base}\n${lines.join("\n")}` : lines.join("\n");
   return next.length > maxChars ? null : next;
-}
-
-/** Save About me before committing removal, so a failed profile save leaves the fact retryable. */
-export function removeLearned(id: string, aboutMe: string, saveAboutMe?: (text: string) => void): { fact: LearnedFact; aboutMe: string } | null {
-  const file = load();
-  const fact = file.learned.find((f) => f.id === id);
-  if (!fact) return null;
-  const lines = aboutMe.split("\n");
-  const at = lines.indexOf(fact.line);
-  if (at !== -1) lines.splice(at, 1);
-  const next = lines.join("\n");
-  if (next !== aboutMe) saveAboutMe?.(next);
-  file.learned = file.learned.filter((f) => f.id !== id);
-  file.removed = [...file.removed, factIdentity(fact.text)].slice(-MAX_REMOVED);
-  save(file);
-  return { fact, aboutMe: next };
 }
 
 /** What this server learned about the person, and what the person removed, as another server takes them. */

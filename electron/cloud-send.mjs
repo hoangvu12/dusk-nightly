@@ -31,7 +31,6 @@ const ATTACHMENT_NAMES = 2000;
 /** My Cloud takes at most this many row ids, of at most this many conversations, a request. */
 const ROW_IDS = 10_000;
 const ROW_ID_CONVERSATIONS = 200;
-const MEMORY_FILES = 100;
 const PICTURE_TYPES = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 const VAULT_ID = /^[\w-]{1,128}$/u;
 /** Whole sends, which carry the chats too; a send of some items (Use this computer's, one login) never does. */
@@ -816,16 +815,12 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     ctx.result.skills++;
   }
 
-  /** A new bot's memory notes go with it once; after that each side's bot keeps its own memory. */
+  /** A new bot's memory goes with it once; after that each side's bot keeps its own memory. */
   async function sendMemory(ctx, botId) {
-    const overview = await localJson(`/api/bots/${botId}/memory`);
-    const files = ["MEMORY.md", ...(Array.isArray(overview?.topics) ? overview.topics.map((topic) => topic?.path).filter((path) => typeof path === "string") : [])];
-    for (const path of files.slice(0, MEMORY_FILES)) {
-      const doc = await localJson(`/api/bots/${botId}/memory/file?path=${encodeURIComponent(path)}`);
-      if (!doc?.exists || typeof doc.text !== "string" || !doc.text.trim()) continue;
-      const put = await ctx.session.call("PUT", `/api/bots/${botId}/memory/file`, { path, text: doc.text });
-      if (!put.ok) throw new CloudSendError("refused", refusal(put, "My Cloud could not save a memory note."));
-    }
+    const memory = await localJson(`/api/cloud-send/memory?bot=${encodeURIComponent(botId)}`);
+    if (!Array.isArray(memory?.library) || !memory.library.length) return;
+    const sent = await ctx.session.call("POST", "/api/cloud-send/memory", { v: 1, bot: botId, library: memory.library });
+    if (!sent.ok) throw new CloudSendError("refused", refusal(sent, "My Cloud could not save this bot's memory."));
   }
 
   async function sendSetting(ctx, row) {

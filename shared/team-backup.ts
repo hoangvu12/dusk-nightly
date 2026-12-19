@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { mascotFaceColorSchema } from "./bot-avatar.ts";
+import { carriedFactSchema } from "./memory-library.ts";
 import { MAX_CATCH_UP_MINUTES } from "./routines.ts";
 import { CONNECTOR_SLUG_PATTERN, CONNECTOR_TOOL_NAME_PATTERN, MAUS_COLOR_NAMES } from "./wire.ts";
 import { parseToolScope, type ToolScope } from "./tool-scope.ts";
 import { withCurrentFormat } from "../electron/legacy-names.mjs";
 
 export const MAX_TEAM_BACKUP_BYTES = 50 * 1024 * 1024;
-export const TEAM_BACKUP_CONTENTS = "Bot profiles, instructions, sections, rooms, playbooks, routines, each bot's memory (MEMORY.md, topic notes and daily logs) and conversation text (all tasks and branches).";
+export const TEAM_BACKUP_CONTENTS = "Bot profiles, instructions, sections, rooms, playbooks, routines, each bot's memory (its library facts and any older MEMORY.md, topic notes and daily logs) and conversation text (all tasks and branches).";
 const key = z.string().min(1).max(200);
 const name = z.string().trim().min(1).max(200);
 const timestamp = z.number().finite().nonnegative();
@@ -67,6 +68,7 @@ const memory = z.object({
   file: memoryText,
   topics: z.array(z.object({ name: z.string().regex(/^[\w][\w .-]{0,199}\.md$/), text: memoryText })).max(1_000),
   logs: z.array(z.object({ name: z.string().regex(/^\d{4}-\d{2}-\d{2}\.md$/), text: memoryText })).max(10_000),
+  library: z.array(carriedFactSchema).max(20_000).optional(),
 });
 
 /** The private backup is the one portable format grants travel in, so the

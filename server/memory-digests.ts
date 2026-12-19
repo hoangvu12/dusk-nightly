@@ -62,10 +62,6 @@ export function dropDigestsCiting(threadId: string): number {
   return rows.length;
 }
 
-export function dropDigests(scope: Scope): void {
-  db().prepare("DELETE FROM library_digests WHERE scope = ?").run(scope);
-}
-
 export function dayConversations(source: DreamSource, botId: string, start: number, end: number, allow: (threadId: string) => boolean, isOwner: IsOwner): DayConversation[] {
   return source.tasks(botId).filter((task) => !apartThread(task) && allow(task.threadId)).flatMap((task) => {
     const lines = ownersPath(source, task.threadId, isOwner)

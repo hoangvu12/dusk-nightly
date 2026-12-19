@@ -31,7 +31,7 @@ it("applies independent creation templates through the real isolated HTTP routes
     expect(first.name.length).toBeGreaterThan(0);
     for (const bot of [first, second]) {
       expect(bot).toMatchObject({ title: "Template", soul: "Standing instructions", notifications: false, computer: "off" });
-      const memory = await api("GET", `/api/bots/${bot.id}/memory/file?path=MEMORY.md`);
+      const memory = await api("GET", `/api/bots/${bot.id}/library`);
       expect(JSON.stringify(memory)).toContain("Synthetic default memory");
       expect((await api("GET", `/api/bots/${bot.id}/skills`)).skills).toHaveLength(1);
     }

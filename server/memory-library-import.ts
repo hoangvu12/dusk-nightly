@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } f
 import { dirname, join, relative } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
+import { baseBotId, isLayerId } from "./audience.ts";
 import { decryptBrowserState, encryptBrowserState } from "./browser-sites.ts";
 import { parseGeneral } from "./general-memory.ts";
 import { factIdentity, isExpired, parseMemoryEntries, RULE_PREFIX, standingRule } from "./memory-entries.ts";
@@ -195,13 +196,13 @@ export function planProfileImport(owner: string, aboutMe: string, writerByName: 
   return { scope, items, kept: aboutMe.split("\n").filter((_, index) => !learnedLines.has(index)).join("\n") };
 }
 
-function insertItems(scope: Scope, items: readonly ImportItem[]): ImportReport {
+function insertItems(scope: Scope, items: readonly ImportItem[], ledger = false): ImportReport {
   const report: ImportReport = { inputs: items.length, mapped: 0, history: 0, quarantined: 0, skipped: 0, duplicates: 0 };
   for (const item of items) {
     const outcome = insertFact(scope, {
       type: item.type, meta: item.name ? { name: item.name } : {}, text: item.text, state: item.state, learnedAt: item.learnedAt, importKey: item.key,
       writer: item.writerName ? { id: item.writerId ?? "", name: item.writerName } : null, source: "import", ...(item.messageId ? { messageId: item.messageId } : {}),
-    }, { ledger: false });
+    }, { ledger });
     if (outcome.status === "known") report.duplicates++;
     else if (item.state === "history") report.history++;
     else if (item.state === "quarantine") report.quarantined++;
@@ -346,7 +347,7 @@ export function restoreLegacy(scope: Scope, deps: { dataDir: string; sealer: Sea
   return { ok: true, replayed: changes.length };
 }
 
-const rolledBack = (scope: Scope) => (scopeReport(scope) as { rolledBack?: boolean } | null)?.rolledBack === true;
+export const rolledBack = (scope: Scope) => (scopeReport(scope) as { rolledBack?: boolean } | null)?.rolledBack === true;
 
 export function importLegacyMemory(deps: { dataDir: string; layers: readonly string[]; today: string; profile: { owner: string; aboutMe: { read(): string; write(text: string): void }; writerByName(name: string): string | undefined } | null }):
   { layers: number; facts: number; failed: string[] } {
@@ -377,6 +378,14 @@ export function importLegacyMemory(deps: { dataDir: string; layers: readonly str
   return out;
 }
 
-export function importMemoryText(layer: string, path: string, text: string, today: string): void {
-  insertItems(botScope(layer), itemsOf(layer, { [path]: text }, today, Date.now()).items);
+export function memoryLayersOf(bots: readonly string[]): string[] {
+  const known = new Set(bots);
+  let names: string[] = [];
+  try { names = readdirSync(WORKSPACES_DIR); } catch {}
+  return [...bots, ...names.filter((name) => isLayerId(name) && known.has(baseBotId(name)))];
+}
+
+export function importMemoryText(layer: string, path: string, text: string, today: string): number {
+  const report = insertItems(botScope(layer), itemsOf(layer, { [path]: text }, today, Date.now()).items, true);
+  return report.mapped + report.history + report.quarantined;
 }

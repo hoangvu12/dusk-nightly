@@ -68,7 +68,7 @@ it("Make Garage server my home: bots, chats, memory and routines arrive, this co
   await turn(local, scout, "Plan the week.");
   ember = (await local("POST", "/api/bots", { name: "Ember", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot;
   await turn(local, ember, "Hello Ember.");
-  expect((await local("PUT", `/api/bots/${ember.id}/memory/file`, { path: "MEMORY.md", text: "# Memory\n\n- The person likes short answers.\n" })).status).toBeLessThan(300);
+  expect((await local("POST", `/api/bots/${ember.id}/library/facts`, { type: "world", fact: "Sam likes short answers.", meta: { kind: "person", name: "Sam" } })).status).toBe(200);
   const add = async (body: Record<string, unknown>) => { const made = (await local("POST", "/api/routines", body)).body; return (made.routine ?? made).id as string; };
   morning = await add({ name: "Morning report", prompt: "Report.", botId: scout.id, schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3, 4, 5] }, durationMinutes: 15 });
   paused = await add({ name: "Paused one", prompt: "Wait.", botId: scout.id, schedule: { type: "daily", time: "10:00", weekdays: [1] }, durationMinutes: 15 });
@@ -102,8 +102,8 @@ it("Make Garage server my home: bots, chats, memory and routines arrive, this co
   expect(there.find((bot) => bot.id === ember.id)?.name).toBe("Ember");
   const chat = await rows(garage.as, scout.threadId);
   expect(chat.some((row) => row.role === "user" && row.text === "Plan the week.")).toBe(true);
-  const memory = (await garage.as("GET", `/api/bots/${ember.id}/memory/file?path=MEMORY.md`)).body;
-  expect(memory?.text).toContain("The person likes short answers.");
+  const memory = (await garage.as("GET", `/api/bots/${ember.id}/library`)).body as { facts?: Array<{ text: string }> };
+  expect(memory.facts?.map((fact) => fact.text)).toContain("Sam likes short answers.");
   const told = (await rows(garage.as, scout.threadId)).filter((row) => row.role === "bot" && row.text === webhookMovedLine("Orders", "Garage server"));
   expect(told, "the webhook's bot says once where it lives now").toHaveLength(1);
 

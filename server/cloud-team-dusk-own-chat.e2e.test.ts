@@ -31,7 +31,7 @@ const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : 
 /** Everything a person can fetch about a bot and its main chat, in one string. */
 async function everything(token: string, bot: Bot): Promise<string> {
   const paths = ["/api/bots", "/api/bots?messages=1", `/api/bots/${bot.id}`, `/api/threads/${bot.threadId}/messages?limit=200`,
-    `/api/bots/${bot.id}/memory`, `/api/bots/${bot.id}/memory/file`, `/api/bots/${bot.id}/memory/journal`, `/api/bots/${bot.id}/memory/mine`,
+    `/api/bots/${bot.id}/library`, `/api/bots/${bot.id}/library/search?query=Heron77`, `/api/bots/${bot.id}/library/search?query=Kestrel19`,
     "/api/search?q=Kestrel19", "/api/search?q=Heron77", `/api/bots/${bot.id}/tasks`, "/api/notifications", "/api/inbox"];
   const answers = await Promise.all(paths.map(async (path) => JSON.stringify((await team.as(token, "GET", path)).body)));
   return answers.join("\n");

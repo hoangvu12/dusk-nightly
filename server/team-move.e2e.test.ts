@@ -63,7 +63,7 @@ async function botWithEverything(name: string) {
   expect(task.status, JSON.stringify(task.body)).toBe(201);
   const budget = task.body.task.threadId as string;
   await say(bot, budget, `${name}: keep it under 900.`);
-  expect((await fx.onCloud("PUT", `/api/bots/${bot.id}/memory/file`, { path: "MEMORY.md", text: `# Notes\n\n- ${NOTE}\n` })).status).toBe(200);
+  expect((await fx.onCloud("POST", `/api/bots/${bot.id}/library/facts`, { type: "world", fact: NOTE, meta: { kind: "person", name: "Ada" } })).status).toBe(200);
   const routine = await fx.onCloud("POST", "/api/routines", { name: `${name} brief`, prompt: "Say good morning.", botId: bot.id, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 6 * 60 * 60_000 } });
   expect(routine.status, JSON.stringify(routine.body)).toBe(201);
   expect(routine.body.routine.enabled).toBe(true);
@@ -164,7 +164,8 @@ it("moves Scout with its two chats, its routine and its files; its notes about A
   expect(readFileSync(teamHome("workspaces", scout.bot.id, "plans", "day-one.txt"), "utf8")).toBe("Belem, then Alfama.\n");
 
   // Its notes about Ada stayed on My Cloud, and nothing in Acme reads them.
-  expect((await fx.onCloud("GET", `/api/bots/${scout.bot.id}/memory/file?path=MEMORY.md`)).body.text).toContain(NOTE);
+  expect(((await fx.onCloud("GET", `/api/bots/${scout.bot.id}/library`)).body.facts as Array<{ text: string }>).map((fact) => fact.text)).toContain(NOTE);
+  expect(JSON.stringify((await onTeam("olive")("GET", `/api/bots/${scout.bot.id}/library`)).body)).not.toContain("oolong");
   const teamNotes = teamHome("workspaces", scout.bot.id, "MEMORY.md");
   expect(existsSync(teamNotes) ? readFileSync(teamNotes, "utf8") : "").not.toContain("oolong");
   expect((await onTeam("ada")("GET", "/api/me")).body?.aboutMe ?? "").not.toContain("Fernando");

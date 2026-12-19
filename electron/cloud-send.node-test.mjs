@@ -82,14 +82,15 @@ test("a bot's fields reach My Cloud without Custom approval and without naming b
       chats: {}, created: { "bot:x": true }, creating: { "bot:z": true }, release: [{ id: "mcp:a", digest: "d" }], files: {}, on: {} } } }, "nothing is kept of the switch that once sent by itself");
 });
 
-function fakeSides({ cloudItems = [], localItems = [], refuse = {} } = {}) {
-  const calls = [];
+function fakeSides({ cloudItems = [], localItems = [], refuse = {}, library = [] } = {}) {
+  const calls = [], bodies = {};
   const reply = (status, body) => ({ status, ok: status < 400, body });
   const session = {
-    call: async (method, route) => {
+    call: async (method, route, body) => {
       const sealKey = sealKeyAnswer(method, route);
       if (sealKey) return sealKey;
       calls.push(`${method} ${route}`);
+      bodies[`${method} ${route}`] = body;
       if (route === "/api/cloud-send" || route === "/api/cloud-send?move=1") return reply(200, summary(cloudItems));
       if (refuse[route]) return reply(refuse[route].status, { error: refuse[route].error });
       return reply(200, {});
@@ -100,13 +101,13 @@ function fakeSides({ cloudItems = [], localItems = [], refuse = {} } = {}) {
   const localJson = (value) => new Response(JSON.stringify(value), { status: 200 });
   return {
     calls,
+    bodies,
     deps: {
       local: async (route) => {
         if (route === "/api/cloud-send" || route === "/api/cloud-send?move=1") return localJson(summary(localItems));
         if (route === "/api/bots?messages=0") return localJson({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", soul: "Be brief." }] });
         if (route === "/api/bots/ember/skills") return localJson({ skills: [] });
-        if (route === "/api/bots/ember/memory") return localJson({ topics: [] });
-        if (route.startsWith("/api/bots/ember/memory/file")) return localJson({ exists: false, text: "" });
+        if (route === "/api/cloud-send/memory?bot=ember") return localJson({ v: 1, files: [], journal: [], library });
         if (route === "/api/config") return localJson({ profile: { name: "Amit" } });
         return new Response("{}", { status: 404 });
       },
@@ -134,6 +135,13 @@ test("a send adds a bot with its own id over one session, says what My Cloud ref
   const outdated = fakeSides({ localItems: [bot("ember", { soul: "s" })] });
   outdated.deps.cloud.read = async () => new Response("", { status: 404 });
   assert.equal((await createCloudSend(outdated.deps).compare()).cloud, "outdated");
+});
+
+test("a bot sent for the first time takes its library facts, with their writer, date and review state", async () => {
+  const fact = { type: "workstream", kind: null, name: "Acme", text: "Acme pays on the 5th.", learnedAt: 1, writer: null, writerName: null, messageId: null, state: "quarantine" };
+  const sides = fakeSides({ localItems: [bot("ember", { soul: "s" })], library: [fact] });
+  await createCloudSend(sides.deps).send();
+  assert.deepEqual(sides.bodies["POST /api/cloud-send/memory"], { v: 1, bot: "ember", library: [fact] });
 });
 
 test("My Cloud's page is told names of bots and counts, with an opaque signature, and never a login's site", async () => {

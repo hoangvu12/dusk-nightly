@@ -4,6 +4,7 @@ import { beforeEach, expect, it } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
 import { keepImported } from "./import-distill.ts";
+import { memoryProjection, memoryUpdate } from "./memory-library-tools.ts";
 import { recordStandingRule, verifiedRules } from "./standing-rule-store.ts";
 import { applyLibraryImport, applyProfileImport, backupSealer, planLibraryImport, planProfileImport, restoreLegacy } from "./memory-library-import.ts";
 import { botScope, factsIn, forgetExact, insertFact, libraryGeneration, recallFacts, userScope } from "./memory-library.ts";
@@ -110,4 +111,14 @@ it("holds notes brought over from another assistant for review instead of loadin
   keepImported("scout", "ChatGPT", ["- Runs a bakery in Porto"]);
   expect(factsIn([botScope("scout")])).toEqual([]);
   expect(factsIn([botScope("scout")], ["quarantine"]).map((fact) => fact.text).sort()).toEqual([expect.stringContaining("Has two cats"), expect.stringContaining("Runs a bakery in Porto")]);
+});
+
+it("keeps a rolled-back bot reading its old notes, and refuses changes until they come back into the library", () => {
+  seed("scout");
+  applyLibraryImport(planLibraryImport("scout", "2026-12-19"), deps());
+  restoreLegacy(botScope("scout"), deps());
+  const turn = { scope: botScope("scout"), shared: userScope("owner"), writer: { id: "scout", name: "Scout" }, trust: { from: "person" as const }, personMessageId: "m1", profileWrites: true };
+  expect(memoryProjection(turn, { tools: true })).toContain("Lives in Porto");
+  expect(memoryUpdate(turn, { action: "write", type: "workstream", fact: "Atlas ships in March", meta: { name: "Atlas" } })).toMatchObject({ ok: false });
+  expect(factsIn([botScope("scout")])).toEqual([]);
 });

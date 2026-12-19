@@ -13,7 +13,8 @@ import { arrivedRoute, automationsOffRoute, homeRoute } from "../cloud-send-arri
 import { moveFilesRoute } from "../cloud-send-files.ts";
 import { automatedBot, moveBotParts, moveItems, moveKindsRoute, type MoveKindsDeps } from "../cloud-send-kinds.ts";
 import { cloudSendManifest } from "../cloud-send-manifest.ts";
-import { memoryFiles, moveMemoryRoute, type MoveMemoryDeps } from "../cloud-send-memory.ts";
+import { libraryRows, memoryFiles, moveMemoryRoute, type MoveMemoryDeps } from "../cloud-send-memory.ts";
+import { botScope } from "../memory-library.ts";
 import { cloudSendSummary, partHash, type CloudSendSources } from "../cloud-send.ts";
 import { cloudSendChatsRoute, type CloudSendChatsDeps } from "../cloud-send-chats.ts";
 import { loginFingerprints, VERIFY_NONCE } from "../cloud-send-verify.ts";
@@ -65,7 +66,7 @@ export function createCloudSendRoutes(deps: CloudSendRouteDeps): RouteHandler {
     },
     inRoom: (botId) => (deps.chats?.store.groups ?? []).some((group) => !group.dm && group.memberIds.includes(botId)),
     automated: (botId) => Boolean(deps.move && automatedBot(deps.move, botId)),
-    remembers: (botId) => memoryFiles(botId).length > 0,
+    remembers: (botId) => memoryFiles(botId).length > 0 || libraryRows(botScope(botId)).length > 0,
     talked: (bot) => threadsWithPersonMessage([...new Set([bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId)])]).size > 0,
     skills: deps.skills,
     picture: (avatarUrl) => botAvatarUrlSchema.safeParse(avatarUrl).success ? readAttachment(avatarUrl.slice("/api/attachments/".length))?.bytes ?? null : null,
@@ -99,7 +100,7 @@ export function createCloudSendRoutes(deps: CloudSendRouteDeps): RouteHandler {
       if (!deps.chats) return json(res, 404, { error: "not found" });
       res.setHeader("cache-control", "no-store");
       return json(res, 200, await cloudSendManifest({ summary: () => cloudSendSummary(sources, { move: true, ...(bot ? { bot } : {}) }), store: deps.chats.store, dataDir: deps.chats.dataDir,
-        connections: deps.connections ?? (async () => []), heads: threadHeads, ...(move ? { kinds: move } : {}), ...(bot ? { bot } : {}) }));
+        connections: deps.connections ?? (async () => []), heads: threadHeads, ...(move ? { kinds: move, profile: move.profileScope() } : {}), ...(bot ? { bot } : {}) }));
     }
     if (path === "/api/cloud-send/verify-secrets") {
       if (!home || !deps.connectionFingerprints) return json(res, 404, { error: "not found" });

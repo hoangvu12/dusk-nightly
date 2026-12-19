@@ -522,7 +522,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     const foreign = await tool("create_bot", { name: "Foreign memory owner" });
     expect((await internal(tokenA, "POST", "/api/internal/memory", { botId: foreign.bot.id, action: "write", type: "workstream", fact: "Apollo foreign write", meta: { name: "Apollo" } })).status).toBe(403);
     expect((await internal(tokenA, "POST", "/api/internal/memory", { botId, threadId: taskB, action: "write", type: "workstream", fact: "Apollo wrong conversation", meta: { name: "Apollo" } })).status).toBe(403);
-    expect((await api("GET", `/api/bots/${foreign.bot.id}/memory`)).body.text).toBe("");
+    expect((await api("GET", `/api/bots/${foreign.bot.id}/library`)).body.facts).toEqual([]);
 
     await tool("switch_task", { target_type: "bot", target_id: botId, task_id: taskA });
     await tool("switch_task", { target_type: "bot", target_id: botId, task_id: taskB });

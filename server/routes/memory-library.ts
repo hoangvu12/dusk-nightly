@@ -1,8 +1,12 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+
 import {
-  botScope, factsIn, personForgets, keepQuarantined, libraryGeneration, recallFacts, scopeReport, userScope,
+  botScope, factsIn, personForgets, keepQuarantined, libraryGeneration, recallFacts, restoreFact, scopeReport, userScope,
   type LibraryFact, type Scope,
 } from "../memory-library.ts";
-import { applyLibraryImport, backupSealer, planLibraryImport, restoreLegacy } from "../memory-library-import.ts";
+import { importDistillBody, keepImported } from "../import-distill.ts";
+import { applyLibraryImport, backupSealer, importMemoryText, planLibraryImport, restoreLegacy } from "../memory-library-import.ts";
 import { memoryUpdate } from "../memory-library-tools.ts";
 import type { LibraryDigest } from "../memory-digests.ts";
 import type { ImportReport } from "../memory-library-import.ts";
@@ -19,6 +23,9 @@ export interface MemoryLibraryRouteDeps {
   changed(botId: string): void;
 }
 
+const UNDO_FOR_MS = 10 * 60_000;
+const noteBody = z.object({ path: z.string().regex(/^(?:MEMORY\.md|memory\/[\w.-]{1,80}\.md)$/), text: z.string().max(200_000) }).strict();
+
 const view = (fact: LibraryFact): LibraryFactView => ({
   id: fact.id, path: fact.path, type: fact.type, kind: fact.kind, name: fact.name, text: fact.text, learnedAt: fact.learnedAt,
   writerName: fact.writerName, state: fact.state,
@@ -31,8 +38,9 @@ function report(scope: Scope): { imported: ImportReport | null; rolledBack: bool
 
 export function createMemoryLibraryRoutes(deps: MemoryLibraryRouteDeps): RouteHandler {
   const sealer = backupSealer(deps.dataDir);
+  const removed = new Map<string, { botId: string; fact: LibraryFact; until: number }>();
   return async ({ res, url, path, method, json, readBody, req }) => {
-    const m = /^\/api\/bots\/([\w-]+)\/library(?:\/(facts|search|rollback|import|digests)(?:\/([\w-]+)(?:\/(keep))?)?)?$/.exec(path);
+    const m = /^\/api\/bots\/([\w-]+)\/library(?:\/(facts|search|rollback|import|digests|undo|notes|held)(?:\/([\w-]+)(?:\/(keep))?)?)?$/.exec(path);
     if (!m) {
       if (path === "/api/profile/library/rollback" && method === "POST") {
         const owner = deps.owner();
@@ -81,8 +89,35 @@ export function createMemoryLibraryRoutes(deps: MemoryLibraryRouteDeps): RouteHa
     }
     if (section === "facts" && id && !keep && method === "DELETE") {
       const gone = personForgets(scopes, id);
-      if (gone) deps.changed(bot.id);
-      return gone ? json(res, 200, { fact: view(gone) }) : json(res, 404, { error: "That fact was already removed." });
+      if (!gone) return json(res, 404, { error: "That fact was already removed." });
+      deps.changed(bot.id);
+      const now = Date.now();
+      for (const [key, held] of removed) if (held.until < now) removed.delete(key);
+      const undo = randomUUID();
+      removed.set(undo, { botId: bot.id, fact: gone, until: now + UNDO_FOR_MS });
+      return json(res, 200, { fact: view(gone), undo });
+    }
+    if (section === "undo" && id && method === "POST") {
+      const held = removed.get(id);
+      if (!held || held.botId !== bot.id || held.until < Date.now()) return json(res, 404, { error: "It is too late to undo that." });
+      removed.delete(id);
+      const back = restoreFact(held.fact);
+      deps.changed(bot.id);
+      return json(res, 200, { fact: { ...view(held.fact), id: back.id || held.fact.id } });
+    }
+    if (section === "notes" && !id && method === "POST") {
+      const parsed = noteBody.safeParse(await readBody(req, 256 * 1024));
+      if (!parsed.success) return json(res, 400, { error: "body is { path: MEMORY.md or memory/<name>.md, text }" });
+      const added = importMemoryText(bot.id, parsed.data.path, parsed.data.text, deps.today());
+      if (added) deps.changed(bot.id);
+      return json(res, 200, { added });
+    }
+    if (section === "held" && !id && method === "POST") {
+      const parsed = importDistillBody.safeParse(await readBody(req, 64 * 1024));
+      if (!parsed.success) return json(res, 400, { error: "body is { from, chunks }" });
+      const added = keepImported(bot.id, parsed.data.from, parsed.data.chunks);
+      if (added) deps.changed(bot.id);
+      return json(res, 200, { added });
     }
     if (section === "digests" && method === "GET") {
       const period = url.searchParams.get("period") ?? "day";

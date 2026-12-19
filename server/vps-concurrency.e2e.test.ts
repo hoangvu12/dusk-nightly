@@ -144,7 +144,7 @@ it.skipIf(process.platform === "win32")("keeps sends, cancellation and stale cap
       frame.bot.tasks?.some((task: any) => task.threadId === second && task.busy === true));
     pendingBody.end('"}');
     expect((await answered).status).toBe(401);
-    expect((await h.api("GET", `/api/bots/${bot.id}/memory`)).body.text).not.toContain("STALE_MEMORY_MUST_NOT_LAND");
+    expect(JSON.stringify((await h.api("GET", `/api/bots/${bot.id}/library`)).body)).not.toContain("STALE_MEMORY_MUST_NOT_LAND");
     expect((await h.tasks(bot.id)).find(task => task.threadId === second)?.busy).toBe(true);
     expect((await h.api("GET", "/api/internal/agents", undefined, token)).status).toBe(401);
     h.release(other.pid);
