@@ -77,7 +77,7 @@ describe("smallerResend", () => {
     const requestAt = resend.messages.indexOf(request);
     const earlier = resend.messages.slice(1, requestAt);
     const dropped = 10 - (earlier.length - 1);
-    expect(earlier[0]).toEqual({ role: "assistant", content: `[${dropped} earlier messages omitted to fit the provider's size limit; full history remains in the app.]` });
+    expect(earlier[0]).toEqual({ role: "assistant", content: `[The ${dropped} messages before this point are left out of this request to fit the provider's size limit. They are still saved word for word: when you need one, look it up with session_search (it searches this conversation too) instead of guessing.]` });
     expect(earlier.slice(1)).toEqual(messages.slice(1 + dropped, 11));
     expect(dropped).toBeGreaterThan(0);
     expect(dropped).toBeLessThan(10);
@@ -179,7 +179,7 @@ describe("an OpenAI-compatible provider that refuses large requests", () => {
     const kept = resent!.messages.slice(2, -1);
     expect(kept.length).toBeGreaterThan(0);
     expect(kept).toEqual(refused!.messages.slice(-1 - kept.length, -1));
-    expect(resent!.messages[1]).toMatchObject({ role: "assistant", content: expect.stringContaining("omitted to fit the provider's size limit") });
+    expect(resent!.messages[1]).toMatchObject({ role: "assistant", content: expect.stringContaining("left out of this request to fit the provider's size limit") });
     expect(f.retries()).toEqual([expect.objectContaining({ attempt: 1, delayMs: 0, reason: "request_too_large" })]);
     expect(f.errors()).toEqual([]);
     const logged = warn.mock.calls.map((call) => String(call[0])).filter((line) => line.includes("too large"));

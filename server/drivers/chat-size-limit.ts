@@ -22,7 +22,7 @@ export class RequestTooLargeError extends Error {
 export const IMAGE_OMITTED = "[image omitted to fit the provider's size limit]";
 export const TOOL_OUTPUT_SHORTENED = "\n[tool output shortened to fit the provider's size limit]";
 const omittedHistory = (count: number) =>
-  `[${count} earlier message${count === 1 ? "" : "s"} omitted to fit the provider's size limit; full history remains in the app.]`;
+  `[The ${count} message${count === 1 ? "" : "s"} before this point ${count === 1 ? "is" : "are"} left out of this request to fit the provider's size limit. They are still saved word for word: when you need one, look it up with session_search (it searches this conversation too) instead of guessing.]`;
 const LONG_TOOL_OUTPUT_BYTES = 4_000;
 const SHORT_TOOL_OUTPUT_BYTES = 1_000;
 
