@@ -1,0 +1,22 @@
+From bdc6dbb1395d50e84f793a90aa67b8b65097010b Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 02:38:08 +0000
+Subject: [PATCH] The OpenAI tools test waits for a bot's resumed turn to end,
+ not only to start, before the next scenario changes its MCP servers
+
+---
+ server/openai-tools.e2e.test.ts | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/server/openai-tools.e2e.test.ts b/server/openai-tools.e2e.test.ts
+index bbcf5fda53637e54e289e531c3163bd5d447e7bc..a9e9618762e2eadc38f3adc3d32cf90eca4c869e 100644
+--- a/server/openai-tools.e2e.test.ts
++++ b/server/openai-tools.e2e.test.ts
+@@ -170,6 +170,7 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
+       const keptPrivate = async (shown: { messages: any[] }, said: string) => {
+         expect(shown.messages.some((message: any) => message.text?.includes(said))).toBe(false);
+         await expect.poll(() => resumes.slice(resumedBefore).some((resume) => resume.messages[0]?.content?.startsWith(`You are API tool ${mode},`)), { timeout: 15_000 }).toBe(true);
++        await expect.poll(async () => (await api("GET", "/api/bots")).bots.find((item: any) => item.id === bot.id).busy, { timeout: 15_000 }).toBe(false);
+       };
+       expect((await control(["send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "Write the verification artifact if a structured tool is requested."])).success).toBe(true);
+       const wait = () => control(["wait", "--bot", bot.id, "--task", bot.activeTaskId, "--timeout", "20"]);

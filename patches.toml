@@ -1615,3 +1615,15 @@ file = "patches/0400-the-move-test-s-row-over-1-mb-is-an-older-reply-saved-strai
 [[patch]]
 name = "the-auto-e2b-move-test-waits-for-the-old-device-to-pause-the"
 file = "patches/0401-the-auto-e2b-move-test-waits-for-the-old-device-to-pause-the.patch"
+
+[[patch]]
+name = "both-vps-concurrency-tests-that-failed-in-nightly-runs-with"
+file = "patches/0402-both-vps-concurrency-tests-that-failed-in-nightly-runs-with.patch"
+
+[[patch]]
+name = "the-openai-tools-test-waits-for-a-bot-s-resumed-turn-to-end"
+file = "patches/0403-the-openai-tools-test-waits-for-a-bot-s-resumed-turn-to-end.patch"
+
+[[patch]]
+name = "the-teammate-work-status-test-waits-for-the-planner-s-wake-f"
+file = "patches/0404-the-teammate-work-status-test-waits-for-the-planner-s-wake-f.patch"
