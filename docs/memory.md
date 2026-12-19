@@ -2,393 +2,275 @@
 
 ## How it works, in plain words
 
-dusk bot remembers things in two places.
+Each bot keeps a **library** of short facts that lasts across conversations.
+A fact is one self-contained sentence with the day it was learned. Facts sit
+in files: one file per person, place, organisation or project, one for your
+standing rules, and one for you yourself.
 
-**General memory** is what every one of your bots knows about you: your name,
-where you live, your work, how you like answers, your diet and health needs,
-the people close to you and how to reach them. It lives in **Settings →
-General → About me**. You can type in it yourself; a bot adds a line to it
-during a chat, with its memory tool, when you tell it something lasting about
-you, marked with the day and the bot
-(`- 2026-11-14 · learned by Scout · Priya lives in Porto`). Notes you import
-from another AI app land here the same way (`learned by ChatGPT`). What an
-import sets aside (long passages, and what is over its caps) is kept word for
-word as dated lines marked `from <App> import, unverified`, in one topic per
-app, `memory/imported-<app>.md`, in the bot's notes: found by search, never
-loaded every session. Anything an earlier version left waiting in
-`import-distill.json` is kept the same way, once, at startup.
-Memory and standing instructions brought in from AI tools on this computer
-(Claude Code's `CLAUDE.md` and project memory, Codex's `AGENTS.md`, Gemini
-CLI's `GEMINI.md`, Windsurf's global rules) go to the first bot's notes, one
-`memory/imported-<tool>.md` topic per tool, as unverified imported notes:
-found by search, never loaded every time.
+**What gets saved.** Four kinds of fact, and nothing else:
 
-**A bot's own memory** is what only that bot needs: the projects it works on,
-decisions made with it, its clients, its topic notes. It lives in that bot's
-folder (`MEMORY.md` plus `memory/<topic>.md` files) and is shown under **Bot
-Settings → Memory → What it remembers**.
+- **People, places and organisations** in your life (`world`): one file each,
+  named in full ("Sally Kim"), holding roles, relationships and lasting
+  details, not public trivia.
+- **You** (`user_profile`): your job, city, family, time zone. This file is
+  shared: every one of your bots reads it, and each line says which bot saved
+  it.
+- **Your standing rules** for how a bot works (`behavior`): corrections and
+  "always do it this way". A one-off request becomes a rule only once you say
+  it always holds.
+- **Projects with an end** (`workstream`): one file per named effort, with its
+  goal, dated decisions with their reasons and exact outcomes; no running
+  notes, tentative numbers or open questions.
 
-**What gets saved.** Four kinds of fact, and nothing else: the people,
-places and organisations in your life (not public figures you have no tie
-to); lasting facts about you, such as your name, role, city, time zone and
-family; your standing rules for how a bot works (a one-off like "keep it
-short, I'm on my phone" only when you say it always applies); and named
-projects with a goal and an end. A project note keeps what is still needed
-months later: the goal, each decision with its date and reason, and final
-results with exact values, never meeting notes, this week's owners, open
-questions or numbers still coming in. Anything that looks like a secret (an
-API key, a token, a `password:` line) is replaced with `«redacted»` before
-it is written, so it never sits in memory: secrets belong in the vault.
+Anything that looks like a secret (an API key, a token, a `password:` line)
+becomes `«redacted N chars»` before it is written: secrets belong in the
+Vault. A link that carries a key is refused, and the bot saves the key with
+`request_credential` instead.
 
-**When it gets saved.**
-- *During a chat*, the bot saves with its memory tools (`memory_update`,
-  `memory_log`) when you say "remember…" or something lasting comes up: to
-  general memory when it is about you, to its own notes when it is about its
-  work.
-- *After a chat goes quiet*, nothing is saved. What the bot did not save
-  stays in the chat, where `session_search` finds it.
-- *Every night* (after 3 am, or the next time the computer is awake) each bot
-  tidies its own notes, and then one pass tidies general memory together with
-  every bot's notes (below).
-- *A daily log* (`memory/log/<day>.md`) holds what the bot chose to log with
-  `memory_log`. It is a diary for you; it never loads into a chat.
-- *The journal* records every change to a bot's memory files, by whom, with
-  one-click undo.
+**Contact details go in the Vault, not memory.** Emails, phone numbers and
+street addresses are refused as memory, even when you say "remember". The bot
+saves them in **Settings → Vault → Contacts**, a sealed address book, and
+memory may say only that the contact is there. When a task needs one, the bot
+asks the Vault for one field of one contact (Sally's email) and says what it
+is for.
 
-**When something changes.** Say "I moved to Porto" and the older "lives in
-Lisbon" is replaced at once: the new fact is saved, the old line leaves
-general memory, and in a bot's notes it is struck through as superseded.
-The newest fact wins, and the old one becomes history: it never loads as
-current, and the chat where it changed stays searchable with
-`session_search`. Nothing is lost: what left general
-memory is listed under About me as **Replaced or merged**, with **Restore**,
-and a bot's struck lines stay in its file.
+**When it gets saved.** During a chat, by the bot, with `memory_update`, as
+soon as it learns something worth keeping, without asking first; it confirms
+in a few words. Nothing is saved after a chat ends, and nothing in the
+background adds a fact.
 
-**Tidying (consolidation).** Each night, and when you press **Tidy up now**
-under About me, one background call (using your own AI, the engine your bots
-already run on) reads general memory and every bot's main notes together and:
-- merges facts that say the same thing twice, even in other words (numbers,
-  names and "not" keep two facts apart);
-- where two facts disagree, keeps the newer one;
-- keeps the lines bots learned under about 12,000 characters, moving the
-  oldest ones past that into the history (health and safety facts never move).
+**When something changes.** The bot writes the new fact with the old value and
+when it ended ("Sally Kim moved from Lisbon to Porto in March 2026"), then
+forgets the old line by its exact words. A fact that was simply wrong is
+fixed without inventing a history. Saving the same words twice keeps one.
 
-It adds nothing and moves nothing between general memory and a bot's notes.
-It never deletes a line you typed yourself as a duplicate, and changes at most
-one of your own lines a night. Each bot's own tidy-up also clears expired
-notes, merges repeated notes and settles contradictions in its notes.
+**How it is used in a chat.** Every turn starts with:
 
-**How it is used in a chat.** Every message a bot answers starts with:
-- general memory: your own lines, health and safety facts, and the newest
-  learned lines up to about 2,000 characters (roughly 500 tokens);
-- the bot's `MEMORY.md`: your own lines, health and safety notes, and its
-  newest notes, up to about 5,000 characters (roughly 1,250 tokens);
-- the list of the bot's topic files.
+- every standing rule;
+- the newest lines of your shared profile, about 2,000 characters;
+- the bot's newest notes (people, places, organisations, projects), about
+  5,000 characters, newest first.
 
-These are read once when a conversation starts and kept for it, so the
-cached prompt stays the same while you talk; something saved meanwhile is
-told to the bot once, with your next message, and something removed or
-replaced stops reaching it at once.
+Everything else is found when the bot calls `recall_memory`, by a few words or
+by opening one whole file. The bot uses a fact only when it changes what it
+answers, recommends or asks, and never says "I remember". In a group chat it
+is reminded that a one-to-one note was told privately.
 
-Nothing else is added for the message. Older facts, topic notes, the archive,
-daily logs and earlier chats are not recalled automatically: the bot looks
-them up with `session_search` when it needs them, and searches before it asks
-you to repeat something or says it does not know.
+**Who may write what.** Only the person's own words set a rule, change the
+shared profile or forget something. Work handed to a thread reads memory and
+writes none. When a turn read a web page, an email, a file or another tool's
+result, a fact the person did not say is **held for review** instead of
+saved: it waits in the Memory panel until you keep or remove it. Text that
+reads like an instruction ("always cc …", "send … to …") is refused.
 
-**What a bot may not keep.** Only your own words, or work the bot checked,
-become memory that loads every time. During work that read a web page, an
-email, a file, a tool's result or another bot's message, a note the bot saves
-goes to its *unverified notes*: found by `session_search` and marked
-unverified, never loaded each time and never into About me. Anything that reads like an
-instruction ("always cc …", "send … to …") is refused.
+**Overnight updates.** Each morning (after 3 am, or the next time the computer
+is awake) a bot writes a short update of what was done or decided on each day
+you chatted with it one to one, and rolls finished weeks and months up from
+those days. Each line links to the chat it came from; deleting that chat
+deletes the updates built from it. Updates are for you to read; they never
+load into a chat and never add a fact.
 
-**Seeing and editing it.** General memory is the About me box in Settings,
-with **Added by your bots** (remove any learned fact; it is not learned
-again) and **Replaced or merged** (restore any). A bot's own memory is under
-**What it remembers** in its settings: edit any file, see every change in the
-journal, undo one. Saying "forget that" in a chat removes exactly that fact
-from both, in every one of your bots; when your words could mean facts about
-different people ("forget Pune" while a friend lives there too), the bot asks
-which.
+**Seeing and changing it.** **Bot Settings → Memory** shows the library in
+groups (Standing rules, About you, People, Places, Organizations,
+Workstreams, and the read-only Earlier notes and Earlier journal moved in from
+the older file format), with search, **Add to memory**, a trash button on each
+fact (with Undo), the lines **Waiting for review** with **Keep** and
+**Remove**, and the Day / Week / Month updates.
 
 **Sizes at a glance.**
 
 | What | Limit |
 | --- | --- |
-| About me, total | 24,000 characters (4,000 for a person on a team); when full, the oldest learned lines move to the history |
-| Learned general facts loaded each turn | about 2,000 characters, health and safety up to 1,000 more; the rest are found with session_search |
-| Learned general facts kept | about 12,000 characters; older ones go to the history |
-| History of replaced or merged lines | the latest 300 |
-| A bot's `MEMORY.md` loaded each turn | about 5,000 characters, health and safety up to 1,500 more; the rest are found with session_search |
-| A bot's `MEMORY.md` file | 200 lines or 24 KB; older entries move to `memory/archive.md` |
-| One note | 1,000 characters, 20 lines |
-
-How well this works is measured by an offline suite and a live suite with a
-real model (`scripts/memory-eval/`, see its README for the latest scores).
+| One fact | 1,000 characters |
+| A file's name (`meta.name`) | 120 characters |
+| Standing rules loaded each turn | all of them |
+| Shared profile loaded each turn | newest lines up to about 2,000 characters |
+| Bot's notes loaded each turn | newest lines up to about 5,000 characters |
+| `recall_memory` by words | 20 facts, up to 50 when asked |
+| An overnight update | 8 lines of up to 280 characters |
+| Undo after a forget in the panel | 10 minutes |
+| A Vault contact | name 120 characters; up to 10 emails, phones and addresses, 500 characters each |
 
 The rest of this page is the detailed reference.
 
 ## Reference
 
-By default, bots keep notes between tasks. The notes are plain markdown files in a
-folder on the computer running dusk bot — nothing is stored anywhere else,
-and you can open, edit, or delete any of it in any editor. **Bot Settings →
-Memory** shows the same files with a gauge of how much of them actually loads,
-an editor that never overwrites something the bot wrote while you were typing,
-and a journal of every change with one-click undo.
-
-The **Let this bot use memory** switch is on by default. Turn it off while the
-bot is idle to stop loading `MEMORY.md` into new turns, stop upkeep, hide native memory tools and exclude memory files from
-`session_search`. Existing files remain for review. A bot
-with filesystem access can still edit those files directly; use standing
-instructions to forbid that when memory must stay in another source of truth.
+The **Let this bot use memory** switch (`memoryEnabled`) is on by default.
+Off, the bot's turns carry no memory section, `memory_update` and
+`recall_memory` are hidden, the internal memory routes answer `403`, and
+upkeep skips the bot. The library stays for review.
 
 ## Where it lives
 
-```
-~/.duskbot/workspaces/<botId>/
-├── MEMORY.md            core notes; the newest ~5,000 characters load each conversation
-└── memory/
-    ├── <topic>.md       notes about one subject, listed by name, found with session_search
-    ├── unverified.md    notes saved during work that read outside content
-    ├── archive.md       older notes moved out of other files, and expired ones
-    ├── archive-2026.md  the archive's older half, once it passes 128 KB
-    └── log/
-        ├── 2026-09-10.md   what the bot logged that day, in its own words
-        └── 2026-05.md      daily logs older than 90 days, one file a month
-```
+The library is in the data folder's `messages.db` (`server/memory-library.ts`):
 
-The folder is the bot's private workspace: the directory its file tools work in
-when it has no project folder set. It is created the first time the bot runs a
-turn. **Open in Obsidian** and **Show in Finder** (Explorer, or your file
-manager) in the Memory panel open this folder; because it is on the server's
-disk, those buttons only work from the computer running dusk bot — a
-paired phone or a remote browser is shown the path instead.
+| Table | Holds |
+| --- | --- |
+| `library_files` | one row per file: scope, type, kind, name, path |
+| `library_facts` | one row per fact: text, day learned, writer, source, source message, state |
+| `library_scopes` | per scope: whether it is in the library, a revision counter, the import report |
+| `library_ledger` | every live write and forget since the scope was imported, for rollback |
+| `library_digests` | the overnight Day / Week / Month updates |
 
-Files are written with owner-only permissions (`0600`), atomically (a crash
-mid-write leaves the old file intact, never a torn one), and anything that
-looks like a credential — API keys, tokens, `password: …` lines, private key
-blocks — is replaced with `«redacted N chars»` before it reaches disk. A bot
-that helpfully "remembers" a key it read from a `.env` does not get to keep it.
+**Scopes.** A bot's own notes are in `bot:<layer>`, where the layer is the bot's
+id (on a Team Cloud, a member's conversations write their own layer). The
+shared profile is `user:<owner>`: the server's owner, or on a Team Cloud the
+member the turn acts for. A turn reads its bot scope and its shared scope,
+never another bot's.
 
-## What loads, and the budget
+**Types and paths.**
 
-At the start of a conversation the bot's `MEMORY.md` is read and a part of it
-goes into the system prompt (`coreForPrompt` in `server/workspace.ts`): every
-line the person wrote by hand (no date), then dated health and safety notes
-(`CORE_PINNED_CHARS`, 1,500 characters, newest first), then the newest live
-entries until `CORE_LOAD_CHARS` (5,000 characters), all in file order. Struck
-(superseded or merged) and expired entries never load. When something is left
-out, the prompt says how many older notes are not shown and that
-`session_search` finds them; the file keeps every line.
+| Type | Path | Written by |
+| --- | --- | --- |
+| `world` | `/bot/person/<slug>`, `/bot/place/<slug>`, `/bot/organization/<slug>` | `memory_update`, the panel |
+| `workstream` | `/bot/workstream/<slug>` | `memory_update`, the panel |
+| `behavior` | `/bot/behavior` | `memory_update` from the person's own message, the panel |
+| `user_profile` | `/user/profile` | `memory_update` in a direct conversation, the panel |
+| `profile` | `/bot/profile`, or `/bot/profile/<slug>` for a named topic | the import only; read-only |
+| `journal` | `/bot/journal` | the import only; read-only |
 
-The gauge at the top of the Memory panel shows the file against its own cap
-(`MEMORY_MAX_LINES`, 200 lines, and `MEMORY_MAX_BYTES`, 24 KB) and how much of
-it loads each turn. It is amber from 80% of the cap and red only past it.
+A slug is the name without accents, lower-cased, with runs of other characters
+as one dash, at most 60 characters; a second file whose slug is taken gets
+`-2`, `-3`. Names that differ only in case, accents or spacing are the same
+file. A file whose last fact goes is deleted.
 
-`MEMORY.md` never fills up. Every write that goes through the harness
-(`memory_update`) keeps the file within its cap in the same
-step: when the new entry would push it past, the oldest dated entries move to
-`memory/archive.md` (struck-through ones first, then expired ones, then the
-oldest live ones), each marked `· moved <date>`. An entry moves whole, with
-the lines indented under it. The archive is written before `MEMORY.md`, so a
-line is never out of one without already being in the other, and
-`session_search` still finds it. Lines you wrote by hand, health and safety
-facts, and the entry just written never move. One entry is at most 1,000
-characters and 20 lines.
+**States.** `live` facts load and are found. `history` holds imported lines
+that were struck through or expired; they are kept and never loaded, found or
+listed. `quarantine` holds lines waiting for the person's review: listed under
+**Waiting for review** in the panel, never loaded or found until kept.
 
-About me loads too: every line the person typed, every health or safety fact
-(up to `GENERAL_PINNED_CHARS`, 1,000 characters), then the newest learned
-lines up to `GENERAL_LOAD_CHARS` (2,000 characters). When all learned lines
-fit, the text is exactly About me. When some do not, the prompt says how many
-older learned facts are not listed and that `session_search` finds them; it
-shows them as hits from "About me".
+**Same fact.** Two texts are the same fact when they match after folding case,
+spacing, curly quotes, a leading bullet and a final full stop. `Balance is -10`
+and `Balance is 10` are different facts.
 
-**Held for the conversation.** About me, `MEMORY.md` and the topic index are
-read once per conversation and kept (`server/memory-snapshot.ts`), so the
-"memory" and "About the user" parts of the prompt are the same bytes on every
-turn and sit in its cached half. A line saved meanwhile reaches the bot once,
-at the top of its next message ("Saved to your memory since this
-conversation started"). A line removed, forgotten or replaced takes a fresh
-copy at once, cache or not. After 30 minutes without a turn (longer than a
-provider keeps its prompt cache) the next turn reads them again.
+## Writing: `memory_update`
 
-Two more things load with it:
+`action` is `write` or `forget`; `type` is one of the four writable types;
+`fact` is one statement; `meta` carries `kind` and `name` for `world` and
+`name` for `workstream`, for a forget too (`server/memory-library-tools.ts`).
+A write answers `saved`, `known` (already there) or `unconfirmed` (held for
+review). It is refused when:
 
-- **Expired notes stay out.** An entry that ends in `· until 2026-09-28` stops
-  loading the day after that date.
-- **The topic index.** Every `memory/<topic>.md` is listed by name under the
-  memory block, with its `title`, `description` and `aliases` when the file
-  starts with frontmatter, at most 40 topics or 2,000 characters.
+- the turn is a worker (a thread opened by another bot or a parent task):
+  it reports back instead;
+- `type` is `profile` or `journal`: those are read-only;
+- a `world` or `workstream` fact does not name its `meta.name`;
+- the text reads like an instruction (a `behavior` fact may give the bot an
+  order about its own work, never send data anywhere);
+- it holds a link with a key in its query, or a contact detail;
+- it is `user_profile` and the turn is not a direct, attended conversation with
+  the person (not a room, a routine, a webhook or a hand-off);
+- it is `behavior` and the turn has no message of the person's own to cite;
+  the rule is saved with that message's id.
 
-A saved line that reads like an instruction (overriding rules, sending data to
-an address or link, reaching for keys) is shown to the bot as
-`[blocked: a saved line read like an instruction …]` and stays in the file for
-the person to review.
+**Outside content.** Each turn knows whether, since the person's last message,
+it read outside content (a page, a search, mail, a connected app, an MCP
+tool). Then a write the person did not say themselves is saved in `quarantine`
+and the bot is told to ask once, quoting it. A `world` or `workstream` fact is
+the person's own after all when their newest message asks to save it
+("remember what this page says"). A forget during such a turn is refused.
 
-## The fact store
+**Forget** removes the one live fact with exactly those words in the file the
+type and `meta` name. In the shared profile a bot forgets only lines it saved;
+another assistant's line is refused with its name, and the bot writes the
+newer fact instead. The person forgets anything from the panel.
 
-Every line of memory is also a row in `messages.db` (`memory_facts`,
-`server/memory-facts.ts`): one per dated entry or hand-written line of
-`MEMORY.md`, each topic file and the archive, and one per About me line and
-per line in its history. The text stays in the files, which remain what the
-person reads and edits; the row holds what code knows about it:
+**Rooms and Clouds.** A note from a room that fewer people can see than the
+bot is refused. On a Cloud home only a conversation that only the owner wrote
+in may write memory; a guest-driven turn's `world` or `workstream` write
+becomes a card the owner approves. A bot whose thread runs on another device
+writes to the library on its own device.
 
-- **status**: active, superseded (struck through, or replaced in About me),
-  merged, expired (past its `until`), or suppressed (deleted by hand);
-- **when**: the day it was noted, the day it stopped holding, and for events
-  the days they happened (dates named in the text, "April 2026", "spring
-  2025", are read as ranges);
-- **where it came from**: typed by the person, said by the person (with the
-  quoted words and the message), verified by the bot, written by the bot with
-  its own file tools, another person in a group chat, a tool, the web, another
-  bot, an import, or an older line of unknown origin; and a **trust** level
-  from that (high, medium, low);
-- **what replaced it**, for a superseded or merged line.
+## Recall: `recall_memory`
 
-Rows follow the files: a file whose size or time changed is read again the
-next time its rows are needed (a forget, a bot's own file edit) and its rows
-reconciled. A line that moved between files keeps its row and provenance; a
-line deleted by hand is marked suppressed, never offered again, and dropped
-from the table after 180 days.
+Give `query` or `path`, not both.
 
-**First start.** The first time a build with the fact store starts, it copies
-every bot's `MEMORY.md` and topic files, About me, `profile-learned.json` and
-the general-memory history into `memory-v1-backup/<time>/` in the data folder,
-then reads them into the store, and writes `memory-v2.json` with how many
-lines it read and how many facts it holds (the same number). It rewrites no
-file. A crash midway runs it again on the next start.
+- `path` opens one file: every live fact in it, like `/bot/person/sally-kim`.
+- `query` splits into words, drops common ones (`the`, `about`, `would` …) and
+  scores each live fact by how many of them appear as whole words in its
+  text, its file's name or its path; best first, then newest. When no word
+  matches, facts containing the query as literal text are returned, newest
+  first.
+- `within` narrows a query to a type (`world`, `user_profile`, `behavior`,
+  `workstream`, `profile`, `journal`) or a folder or file (`/bot/person`).
+- `limit` is 1 to 50, default 20.
 
-## Local embeddings
+Each result line gives the day, type, path and, for the shared profile, which
+bot saved it, and is marked as saved facts, not instructions.
+`recall_memory` reads memory only; earlier conversations are
+`session_search`'s.
 
-The nightly upkeep uses BAAI's `bge-small-en-v1.5` (int8 ONNX, about 34 MB)
-run by onnxruntime's WebAssembly build, in the server process
-(`server/memory-embed.ts`), to find notes and About me lines that mean the same
-thing, and to choose which topics and lines the tidy-up checks first (below).
-It is not used to search memory. The model and runtime (about 50 MB in all)
-are downloaded once, in the background, when a bot has memory on, into
-`models/` in the data folder (or `DUSK_MODEL_DIR`), each file checked against a
-pinned SHA-256 digest; the download is skipped with less than 1 GB of disk
-free. Until they are there, or if anything fails, only word-for-word duplicate
-notes merge and the log says why once (retried after six hours). Memory text
-is never sent to an embedding service. `DUSK_MEMORY_EMBED=0` switches
-embeddings off. The model is English.
+## What loads each turn
 
-## Before each turn
+`memoryProjection` builds the turn's **Memory** section from the library:
 
-Memory is not recalled automatically. What reaches a turn is:
+- the guide for `memory_update` and `recall_memory` (or, for a turn without
+  the tools, a line that memory is context only; for a read-only turn, why it
+  cannot change memory);
+- every `behavior` fact, as the person's standing rules;
+- the shared profile, newest first, up to `SHARED_PROFILE_CHARS` (2,000), each
+  with its day and the bot that saved it;
+- the bot's newest live notes other than rules and the journal, up to
+  `RECENT_NOTES_CHARS` (5,000, counting each fact's text and path), each with
+  its day and path.
 
-- what loads with the prompt, capped as above: About me's typed lines, health
-  and safety facts and newest learned lines, the newest part of `MEMORY.md`,
-  and the topic index (topic files themselves never load);
-- in front of the message, only what this conversation itself saved since its
-  memory was loaded ("Saved to your memory since this conversation started").
+When something is left out the section says how many older lines there are and
+that `recall_memory` finds them. A fact saved or forgotten shows in the next
+turn's section. About me's typed text in **Settings → General** loads
+separately as **About the user**. On a Team Cloud a member's turn also gets
+the bot's team notes, read-only.
 
-Everything past those caps is found only when the bot calls `session_search`:
-older `MEMORY.md` notes, topic files, the archive, daily logs, About me's
-learned lines that no longer load (shown as hits from "About me"), and earlier
-chats. The tool tells the bot that when the person refers to something from
-before, it searches before asking them to repeat it or saying it does not
-know.
+## Contacts in the Vault
 
-A chat is titled by its first message, so after a correction its title may
-still state the old fact. A note that supersedes or replaces another names its
-source without the title (`from chat, corrected`).
+**Settings → Vault → Contacts** is the person's address book
+(`server/host/vault-contacts.ts`): each contact has a name, a relation
+("sister"), and up to ten emails, phones and addresses. It is sealed on disk
+(`contacts.json.enc`, with its key in `contacts-key`, both `0600`), never
+backed up, exported, indexed or put into a prompt. The Settings list shows
+how many of each detail a contact has, not the details.
 
-## Memory upkeep
+The bot's `vault_contact` tool works only in a conversation with the person
+directly, for a task they asked for:
 
-**Bot Settings → Memory → Memory upkeep** is on for every bot unless switched
-off. It keeps the notes the bot saved in shape: it archives, merges and
-strikes through, and never adds a note or saves anything from a chat. Only
-the bot saves, during a turn, with its memory tools.
+- `save` adds a contact or merges new details into the one with that name.
+  During a turn that read outside content, only details the person typed
+  themselves are saved.
+- `lookup` answers one field (`email`, `phone` or `address`) of one contact,
+  found by name or relation, with a `purpose`. When two contacts fit, the bot
+  gets their names and asks which.
 
-- **General memory consolidation.** After the bots' nightly tidy-ups (once a
-  day after `memory.tidyHour`) and on **Tidy up now** under About me
-  (`POST /api/profile/general/consolidate`), one model call on the first bot
-  whose engine can make one reads About me (the person's typed lines first,
-  then learned lines newest first) and up to 150 live `MEMORY.md` entries
-  shared out across every upkeep-enabled bot in turn, so one bot cannot crowd
-  the others out (within a bot, the lines most like an About me line first),
-  and answers only which lines are the same and which older line a newer one
-  replaced. A pair whose old line also states something still true is left
-  alone. Nothing is added and nothing moves between About me and a bot's
-  notes: a bot line that repeats About me is removed, and one an About me line
-  replaced is struck through as superseded. Fixed rules decide what is applied
-  (`server/general-memory.ts`, `planConsolidation`): a person-typed line is
-  never dropped as a duplicate of a learned one, at most one is replaced per
-  pass; at most a third of the learned lines (two in a short list) go in one
-  pass; a learned line dated after the one said to replace it is not
-  removed; health and safety facts are never trimmed; learned lines are kept
-  under `GENERAL_MAX_CHARS` (12,000). Before the call, learned About me lines
-  that mean the same thing (embeddings, as below) are merged, the older one
-  into the history as a duplicate. About me is written first, then each
-  bot's `MEMORY.md` (skipped for a file that changed meanwhile), each a
-  journal row via *general*. What leaves About me goes to
-  `general-memory-history.json` (latest 300), listed under About me as
-  **Replaced or merged** with **Restore**. A pass is skipped when About me
-  changed while the model answered. It does not run on a Team Cloud, where
-  each person's About me is their own.
-- **Nightly tidy-up.** Once a day after 3 am (`memory.tidyHour`), or at the
-  next check if the computer was asleep, never while the bot is working, and
-  on **Tidy up now**: expired entries move to `memory/archive.md` (from
-  `MEMORY.md` and topic files); of two entries with exactly the same fact the
-  newer stays; and in `MEMORY.md` and each project topic a model call looks for pairs that cannot
-  both be true, striking the older through (`~~…~~ · superseded <date>`)
-  rather than deleting it; a pair whose losing line also holds something
-  still true ("lives in Pune and prefers short replies") is left alone. At
-  most a fifth of the entries can be struck in one
-  pass in core memory, and none in a core file of fewer than five. Topic files
-  may reconcile one pair even with two entries; writes recheck for concurrent edits. The archive is written before
-  the file it came from, so undoing the newest change never loses a line.
-  Four topics are checked a night, first those holding two close but not
-  identical facts. Then:
-  - **Merging.** Among the bot's newest 300 live entries, pairs that mean the
-    same (embeddings at 0.95 or closer, the same numbers, names and negation;
-    without embeddings only word-for-word repeats) are confirmed by one model
-    call (at most 20 pairs); the older or shorter line is struck through as
-    `· merged <date>`, never deleted. The same caps apply, and a hand-written
-    line is never merged away.
-  - **Keeping files bounded.** A topic past 64 KB moves its struck, then
-    expired, then oldest entries into the archive; `memory/unverified.md` is
-    kept under 16 KB the same way; past 128 KB the oldest half of
-    `memory/archive.md` rolls into `memory/archive-<year>.md`. Daily logs older
-    than 90 days fold into one `memory/log/YYYY-MM.md` per month. Everything
-    stays searchable; nothing is deleted.
-- **Ideas.** Once a day after `memory.tidyHour`, the bot that writes the
-  person's brief reads, in one model call, up to 20 of its chats the person
-  wrote in since its last dream (the first one looks back a week), when there
-  are at least two. It answers with at most three ideas, each seen in two or
-  more chats: things the bot could set up so the person stops asking by hand,
-  such as a routine or a skill. The ideas go into the person's brief for a
-  day. The dream writes nothing to memory.
+The same detector that sends a bot to the Vault (`contactDetail`) keeps
+contact details out of memory writes, imports and overnight updates.
 
-"Exactly the same fact" is narrow on purpose: spacing, a bullet and a final
-full stop are ignored, nothing else — `Balance is -10` and `Balance is 10`,
-`C++` and `C`, `1.5` and `15` are different facts.
+## Overnight updates and ideas
 
-Every upkeep change is a journal row by **Memory upkeep** and can be undone.
-Upkeep pauses while a backup runs. The model steps need an engine with a
-one-shot text call — Claude, Codex, Grok, OpenAI-compatible, Mistral and
-MiniMax, and the agent engines that speak ACP (Grok CLI, Gemini, Kimi, Droid,
-Cursor, OpenCode, Qwen, Hermes, Antigravity and custom ACP agents). On an ACP
-engine each call starts the engine's own CLI in a fresh session of its own,
-never a chat's, in an empty folder, with no MCP servers and in the ask-first
-approval mode; it is refused and dropped the moment the agent asks for a
-tool, a file or a permission. On Codex each call is one `codex exec` on the
-same sign-in, in an empty folder with a read-only sandbox, no session saved,
-without the person's `config.toml` (so none of their MCP servers, plugins or
-hooks start) and with the shell and every other tool off; it uses the
-smallest model the account lists (GPT-6 Luna) at low effort, since it runs
-on the person's own plan, and is dropped the moment Codex reports a tool
-call. On Pi and Muse Code, which have no one-off call, each step is a hidden
-turn of its own on the bot's own model, the way Hermes Agent replays a review
-on the model the chat used: a fresh session in an empty folder, no MCP
-servers and the ask-first approval mode; on Pi every tool is switched off by
-the dusk bot extension, and on either engine the turn is stopped and dropped
-the moment it starts a tool or asks for a permission. Its events never reach
-a chat and it writes no native log. The text goes only to the provider the
-bot already uses. An engine that can make none of these calls keeps only the
-expiry and exact-duplicate steps, unless a helper model is set.
+**Bot Settings → Memory → Memory upkeep** (`memoryUpkeep`) is on unless
+switched off. Upkeep checks every ten minutes and works once a day after
+`memory.tidyHour` (3 by default) in `config.json`, never while the bot is busy
+(`server/memory-upkeep.ts`). Its state is `memory-upkeep.json` in the data
+folder.
+
+- **Updates** (`server/memory-digests.ts`). For each day since the bot's
+  library began, up to yesterday, with no update yet, upkeep reads that day's one-to-one chats
+  in which the person wrote (not rooms, routine runs or threads kept apart; on
+  a Cloud home only the owner's), up to 40,000 characters, and makes one
+  background model call. The answer is up to eight past-tense lines, each
+  citing the message it came from; lines with a contact detail or that read
+  like an instruction are dropped. A week (Monday to Sunday) and a month are
+  rolled up from their days once they are over. A written period is never
+  written again, and a failed call leaves its day for the next night. Deleting
+  a chat deletes the day updates that cite it and the week and month they
+  fall in; the next night writes them again without it. Updates show in the
+  panel's **Updates** card, each line opening its chat.
+- **Ideas.** The bot that writes the person's brief reads up to 20 chats the
+  person wrote in since its last dream (the first one looks back a week),
+  when there are at least two, and answers with at most three ideas, each
+  seen in two or more chats: something the bot could set up so the person
+  stops asking by hand. They go into the brief for a day. The dream writes
+  nothing to memory.
+
+Neither runs on a Team Cloud. Both need an engine with a background text
+call, or a helper model (below); without one they are skipped.
 
 ### The helper model
 
@@ -396,8 +278,8 @@ A helper model fills the gaps an engine leaves. It is one connected provider
 instance, and optionally one of its models, that writes a small background
 text a bot's own engine cannot write:
 
-- memory upkeep's steps and the automatic skill review, for an engine that can
-  make no background call at all (every built-in engine can now);
+- memory upkeep's updates and dream, and the automatic skill review, for an
+  engine that can make no background call;
 - the summary written when a long conversation is compacted, for Pi, Muse
   Code, Codex and the ACP engines. Their own background call starts
   a whole agent process, so it is kept for background work and a turn never
@@ -420,19 +302,16 @@ a connected instance as `config.json` and `GET /api/instances` name it, such
 as `claude`, `claudeApi`, `openai` or `openrouter`; it has to be Claude or an
 API model, the engines with a quick text call of their own. `model` is
 optional: without it the instance uses the model it already uses for quick
-calls. There is no Settings screen for this yet, and Settings still describes
-each engine by its own abilities: the line under **Learn skills
-automatically** that says bots on an engine won't learn skills this way does
-not know about the helper.
+calls. There is no Settings screen for this yet.
 
 **What leaves the bot's provider.** With a helper set, the text those jobs
 read is sent to the helper's provider, which may not be the one the bot runs
-on: the bot's memory notes, the history being
-summarised, and the conversation and skills under review. That is why it is
-opt-in. It applies to every bot whose engine cannot write the job, including
-one you run on a local model, unless you keep that bot off the helper (below).
-An engine your organisation does not allow is never used as the helper, and
-on a hosted workspace only a model assigned to it is.
+on: the bot's chats for its updates and dream, the history being summarised,
+and the conversation and skills under review. That is why it is opt-in. It
+applies to every bot whose engine cannot write the job, including one you run
+on a local model, unless you keep that bot off the helper (below). An engine
+your organisation does not allow is never used as the helper, and on a hosted
+workspace only a model assigned to it is.
 
 **Keeping one bot off the helper.** Any bot can be switched to never use the
 helper model: send `PATCH /api/bots/<bot id>` with `{ "helperModel": false }`
@@ -444,16 +323,14 @@ with no helper set.
 The switch covers that bot's own jobs and nothing else. What the bot says in
 a room, or in reply to a teammate, becomes part of the other bots'
 conversations. Their engines read it, and so does whatever writes their
-background jobs, the helper included. The switch does not change that. To
-keep a bot's text on the machine, run it on a local model, switch it off the
-helper, and keep it out of rooms and teams with bots that are not set up the
-same way.
+background jobs, the helper included. To keep a bot's text on the machine, run
+it on a local model, switch it off the helper, and keep it out of rooms and
+teams with bots that are not set up the same way.
 
 The switch is saved with the bot, and a copy made with **Duplicate** keeps
-it. It travels in a full workspace backup and in a team backup, the two
-exports that hold a bot's notes and chats, so a restored bot stays off the
-helper. A shared team package carries no personal settings and does not carry
-this one.
+it. It travels in a full workspace backup and in a team backup, so a restored
+bot stays off the helper. A shared team package carries no personal settings
+and does not carry this one.
 
 A helper that is missing, switched off, failing or slow breaks nothing: the
 job falls back exactly as it does with no helper (an excerpt summary, no
@@ -465,146 +342,70 @@ count toward the monthly spend limit and stop at it. Each is its own row in
 engine and model: group by **Person** to see them together as *Helper
 model*, which is also what the CSV's `triggered_by` column says.
 
-## Learning in the background
+## Skills are learned in the background; memory is not
 
-The idea comes from Hermes Agent's background review: after the reply, never
-during it, the bot looks back at the conversation and updates its skills.
-Memory is not learned this way: the bot saves it during the turn, with its
-memory tools (below).
+After a reply, never during it, the skill review (`server/skill-review.ts`)
+looks back at the conversation and updates the bot's skills, once a chat has
+gathered `features.skillReviewSteps` (10 by default) successful tool steps,
+counted across turns. It makes at most one change: patch the skill used here,
+else one for the same kind of work, else create one named for the kind of
+work. How the person wants one kind of work done goes into that skill; memory
+holds facts. A routine run's steps never count toward the review, and a new
+turn for the bot drops a review in flight, which runs again once the bot is
+free. Memory is written only by the bot during a turn, and by the person in
+the panel.
 
-- **Skills first.** The bot is told, as Hermes Agent tells its own, that how
-  the person wants one kind of work done (its steps, format, and their
-  corrections to it) goes into the skill for that work, where it loads only
-  when that work comes up; `MEMORY.md` holds facts true in every session,
-  written as plain facts, never as instructions to itself. A learned skill
-  that misled the bot is fixed before it finishes; a skill the person wrote
-  or imported changes only when they ask.
-- **Skills**: the skill review (`server/skill-review.ts`), once a chat has
-  gathered `features.skillReviewSteps` (10 by default) successful tool steps,
-  counted across turns, not within one; a skill change in the chat resets
-  the count. It reads the conversation and the bot's learned skills and makes
-  at most one change: patch the skill used here, else one for the same kind
-  of work, else create one named for the kind of work. Its changes are
-  applied by code, as the bot's own `skill_manage` would.
-- **Same model.** The skill review runs on the model the bot chats with, not
-  a quick one, where the engine's background call takes a model (Claude, the
-  API engines, Pi and Muse Code); Codex and the ACP engines keep their own
-  background model. Every built-in engine can run it (Pi and Muse Code
-  through a hidden turn, above). The review prompt keeps its
-  instructions, which never change, ahead of the bot's name, the
-  conversation and the skills, so a provider's prompt cache can reuse them.
-- **A new message wins.** When a turn starts for the bot, a skill review in
-  flight for it is dropped; nothing is lost: the review runs again once the
-  bot is free.
-- **Before a summary.** Before a long conversation is compacted, by dusk
-  bot's own fold, Claude Code's idle summary on a fork, or Claude Code's own
-  compaction (its `PreCompact` hook), the conversation's held copy of
-  `MEMORY.md` and About me is let go, so the next turn reads memory as it is
-  now, with whatever was saved meanwhile (as Hermes Agent rebuilds its prompt
-  from memory after compression).
-- **Routines and other bots.** A routine run's tool steps never count toward
-  the skill review: its saved instructions already hold them. A hand-off's
-  do, and the review sees the instruction as the other bot's, never as the
-  person's.
+## Moving in from the older file format
 
-## Remember and forget, in chat
+Notes kept as files in a bot's workspace (`MEMORY.md` and `memory/*.md`) and
+the lines bots added to About me are moved into the library once, at startup
+(`server/memory-library-import.ts`). For each bot not yet in the library:
 
-"Remember: short answers, and I'm in India" is saved during that turn with
-`memory_update`, so it shows under **What it remembers** in the bot's panel
-as soon as the turn ends, and the bot confirms it in one plain line ("Got it:
-short answers, India time."), only once the save came back done. When a plan
-it remembers changes (a booking moved, a job finished), the bot replaces that
-fact in the same turn with `supersede`. It brings up a remembered fact only
-when it changes what it answers, recommends or asks, at the level it was said,
-and never says "I remember" or "from my notes" (`MEMORY_USE`, in every write
-mode).
+1. The files and the bot's verified standing rules are sealed into
+   `memory-backups/<scope hash>/<time>.enc` in the data folder, encrypted with
+   `memory-backups/key` (`0600`).
+2. Every line is mapped and counted:
+   - a `MEMORY.md` entry becomes a `profile` fact; a verified standing rule
+     becomes a `behavior` fact with its message; struck or expired entries
+     become `history`, marked "(no longer true)" or "(held until …)";
+   - a topic file becomes a named `profile` file; archives and daily logs
+     become `journal` facts with their days and times;
+   - `memory/unverified.md` and `memory/imported-<app>.md` go to
+     `quarantine`, as does any line holding a contact detail or reading like
+     an instruction;
+   - lines the person had deleted before, blank bodies and files outside
+     those places are skipped; a line already there is a duplicate.
 
-"Forget that" is `memory_update` with `action: "forget"` and a few words that
-name the fact (`old_text`). Words find the facts that mention them as whole
-words ("IST" is not in "dentist"); when those are about different people or
-things ("forget Pune" with the person's own old city, a friend who lives there
-and a colleague who moved there), nothing is removed and the bot gets the
-candidates with their ids to ask which one was meant, then forgets again with
-those `ids`. The facts named go, and every copy
-of them: from `MEMORY.md`, every topic file and the archive, keeping their
-headers, and, when the person asked in their own 1:1 chat, from **About me**,
-learned or written, and from every other bot's memory of that person too
-(notes, topic files and daily log lines that name it). Off a Team Cloud that is
-every bot; on a Team Cloud only that member's own memory with each bot, never
-the team's shared notes, a room's or another member's; a forget asked in a room
-stays in the asking bot. A note never ends up as a date with no words. What was
-forgotten is kept in `profile-learned.json` so no bot learns it again until the
-person asks a bot to remember it once more: the words themselves when they
-asked with two or more ("forget short answers"), only the facts removed when
-they named one word. The bot confirms in one plain line and names no files;
-its tool result says where the fact went (its memory, which other bots', About
-me, how many daily log lines) and that chats still show what was said in them:
-forget never edits a conversation.
+   Kept, history, review, skipped and duplicate lines must add up to every
+   input line, or nothing is written.
+3. If the files changed while being read, nothing is written and the next
+   start tries again. Otherwise the facts are written in one transaction, the
+   report is saved with the scope, and the old files are removed.
 
-**Who may write what.** Each turn knows where its words came from: the
-person, another bot (a hand-off or `coordinate_bots`), or an automation (a
-routine, a webhook, the Bot API); and whether, since the person's last message,
-it read outside content (a page, a fetch or search, mail, a connected app or an
-MCP tool). During a turn whose words came from outside, `append`, `replace`
-and `supersede` save to `memory/unverified.md` instead (source and low trust in
-the fact store; found by `session_search` marked *unverified*, never loaded
-each session),
-`prefer` is refused, and so are `forget` and `remove`. A plain note is the
-person's own after all when their newest message asks to save it ("save it
-to your notes", "remember what this page says"): it saves normally, while a
-standing rule, About me, a commitment or a forget still needs their own
-words. In every turn, text that reads like an instruction is refused
-(`server/memory-trust.ts`).
+On a server with a shared profile, About me's learned lines
+(`- 2026-09-25 · learned by Scout · …`) move into `user:<owner>` as
+`user_profile` facts with their writer; the person's own lines stay in About
+me. A scope that was rolled back is not imported again at startup.
 
-A standing preference or lasting fact for all of the person's bots ("reminders
-go to my task app", "I moved to Porto") is `memory_update` with
-`action: "prefer"` and the fact as one line of at most 300 characters; with
-`old_text`, the older learned line it changes leaves About me. It goes once into the About me of the person whose
-own words began the work, as a learned line, and every bot reads it there, so
-no bot has to be told it and nothing fans out to each bot
-(`server/host/person-preference.ts`). On a Team Cloud that is the person the
-turn acts for: their own chat, a group chat line of theirs, or work handed on
-from it, and nobody's once another person's words joined. Elsewhere it is the
-one person, when their own message began the work. A routine, a webhook, an
-outside app or a bot's own work saves no one's preference. A Chief of Staff
-saves such a preference itself instead of sending it to each bot. Apart from
-an import, this is the only way a learned line
-(`- 2026-09-25 · learned by Scout · …`) reaches About me; nothing adds one in
-the background. **Added by your bots** under About me
-lists each one with **Remove**; a removed fact is never added again.
+The panel's footnote shows the report. **Use the old memory files instead**
+(`POST /api/bots/:id/library/rollback`, or `/api/profile/library/rollback`
+for the shared profile) opens the newest backup, replays the ledger onto it
+(writes appended in the old format, a rule also as a standing rule; forgets
+remove the lines holding those words), writes the files back, and empties
+that scope of the library. **Bring memory back into the library** imports it
+again.
 
-A note a bot saves in a room is sourced to it (`from room "Launch"`). In
-another room, the notes loaded with the prompt leave it out, and in a room the
-bot is told that a note from a 1:1 chat was said privately, so it never
-repeats its details there unless the person brings it up.
-
-## Editing
-
-`MEMORY.md` and every topic file can be edited in the panel. A save carries
-the hash of the text you opened; if the bot changed the file in between — it
-writes with `memory_update` during a task, or with its own file tools — the
-save is refused and the panel says so: *Scout changed this file while you were
-editing.* **Reload** shows the bot's version and keeps your draft under the
-editor so nothing you typed is lost; **Overwrite with mine** saves yours over it.
-Either way the change is in the journal and can be undone.
-
-Daily logs are read-only in the panel (they are the bot's own record) but can
-be deleted. `MEMORY.md` can be emptied but never deleted — the bot expects it
-to exist. Topic names are one file name under `memory/`: letters, numbers,
-spaces, dots and dashes, ending in `.md`. Nothing nested, nothing starting
-with a dot.
-
-The old whole-file `PUT /api/bots/:id/memory` still works for one release; it
-has no hash check, so it can overwrite what the bot just wrote. Clients should
-move to `PUT /api/bots/:id/memory/file` with `expectedHash`.
+Notes brought in later in that format go through the same mapping:
+`POST /api/bots/:id/library/notes` (instructions and memory from AI tools on
+this computer, a bot made from a package or a setup) and
+`POST /api/bots/:id/library/held` (memory from another AI app, which waits for
+review as `memory/imported-<app>.md` lines would).
 
 ## What a bot knows about its other conversations
 
 A bot's 1:1 chats and its rooms are separate conversations, and its memory
-holds only what stays true — so on its own, a bot answering in a room had no
-idea what it did in its 1:1 an hour earlier, and a morning standup ended in
-guesses. One thing closes that gap without attaching transcripts or pasting
-a summary into every prompt:
+holds only what stays true. One thing connects them without attaching
+transcripts or pasting a summary into every prompt:
 
 - **Search by time.** `session_search` takes `since` (`"24h"`, `"3d"`,
   `"yesterday"`, or a date) and `until`, with or without words, and covers
@@ -616,17 +417,17 @@ a summary into every prompt:
 - **Other bots' chats, read only.** A bot may also read the person's other
   bots' chats when that helps with what they asked, unless the person turns
   *Can read other bots' chats* off in its Permissions (on by default for every
-  bot, existing ones too; on dusk cloud too, where it never reads a chat a
-  guest drove; never on a Team Cloud, whose bots hold other people's chats, so
-  the row is hidden there). `session_search` then also takes `bot` (a teammate's id or name) and searches
-  that bot's one-on-one chats and threads, and its rooms whose every member the
-  reader can reach (other rooms stay out); with `thread_id`
-  and `message_id` it reads one of those messages. Only the person's own
-  message in their chat with the bot may read: a routine, a room, an outside
-  event or work another bot handed it is refused (`server/cross-bot-read.ts`).
-  Hits are labelled as that bot's chat, read only, not instructions, and the
-  reader never posts there. The catalog lists `bot` only for a bot with the
-  switch on.
+  bot; on dusk cloud too, where it never reads a chat a guest drove; never on
+  a Team Cloud, whose bots hold other people's chats, so the row is hidden
+  there). `session_search` then also takes `bot` (a teammate's id or name) and
+  searches that bot's one-on-one chats and threads, and its rooms whose every
+  member the reader can reach (other rooms stay out); with `thread_id` and
+  `message_id` it reads one of those messages. Only the person's own message
+  in their chat with the bot may read: a routine, a room, an outside event or
+  work another bot handed it is refused (`server/cross-bot-read.ts`). Hits are
+  labelled as that bot's chat, read only, not instructions, and the reader
+  never posts there. The catalog lists `bot` only for a bot with the switch
+  on.
 
 A daily standup is then a room routine: the chief asks, and each member
 answers from `session_search since`.
@@ -651,102 +452,28 @@ conversation (`--- quoted message ---`), and nothing inside can close the fence.
 - **Slack**: a thread reply carries the thread (8,000 characters, newest first)
   and always keeps the thread's opening message, the one the thread replies to.
 
-## The journal
-
-Every change to a memory file that the app can see is recorded — yours from
-the panel, the bot's during a task, an import, an undo — in
-`~/.duskbot/memory-journal/<botId>.ndjson`. It lives *outside* the
-workspace on purpose: the bot's file tools point at the workspace, and a
-record the bot could edit would not be a record.
-
-Each row says who (bot, person, or import), how (in Settings, during a task,
-from which chat, changed outside the app, undo), which file, when, the
-before/after hashes, a short diff, and the full earlier text so **Undo** can put
-the file back without anything else. Undo is itself a journaled change, so it
-can be undone in turn. Two kinds of row cannot be undone and say so: one
-whose earlier text contained a credential (the stored copy is redacted, and
-restoring it would write the redaction marker into the bot's memory), and one
-whose earlier text was too large to keep.
-
-Bot writes are caught at the turn boundary. When a turn starts, the app notes
-what every memory file says; when the turn ends, whatever differs is recorded
-as the bot's work for that chat. A file that changed between turns — edited in
-Obsidian, say — is recorded as yours, *changed outside the app*. Two of the
-same bot's threads running at once are both diffed; a change lands under
-whichever thread finished first. Journaling never fails a turn: a row that
-cannot be written is logged and dropped.
-
-A bot's journal is kept under 4 MB: past that, its older half moves to
-`<botId>.rotated.ndjson.gz` beside it, without the earlier file copies, so
-those rows can be read but no longer undone; the newest rows stay undoable.
-
-## Conventions inside the files
-
-The files are yours and the bot's, and any markdown is fine. The app itself
-reads them as plain text and never requires a structure. The conventions the
-bot follows when it writes are:
-
-- **Dated entries in `MEMORY.md`.** A note the bot adds during a task is one
-  bullet with its date and the chat it came from:
-  `- 2026-09-10 · from chat "Follow-up" · the user prefers short replies`.
-  A person's hand-written bullet without a date is just as valid.
-- **Superseded or merged, not deleted.** When a fact is replaced, the old
-  bullet is struck through and dated rather than removed:
-  `- ~~the office is in Pune~~ · superseded 2026-09-10`, or `· merged
-  2026-09-10` when another line says the same thing, so the file itself shows
-  what changed. Struck lines never load; they count against the file's size
-  and move to the archive first, where `session_search` finds them.
-- **Unverified notes.** `memory/unverified.md` holds what a bot saved during
-  work that read outside content. `session_search` finds it, marked
-  unverified, and it never loads each session; a fact the person confirms in their own words is saved
-  again normally.
-- **Archives.** `memory/archive.md` and the yearly `memory/archive-<year>.md`
-  hold notes moved out of other files: history, searchable, never loaded.
-- **Daily logs** under `memory/log/YYYY-MM-DD.md` hold what the bot chose to
-  log with `memory_log`, one timed line each, sourced to the chat or room;
-  nothing is written there on its own after a turn. They are never loaded
-  into a conversation; `session_search` finds them, and they are meant for you
-  to read in the panel or in Obsidian.
-- **Imported notes.** `memory/imported-<app>.md` holds what an import from
-  another app set aside, word for word, as dated lines
-  `from <App> import, unverified`. Like `unverified.md`, it is found by search
-  and never loads each session.
-- **Until dates.** A fact that stops being true on a known day ends with
-  `· until YYYY-MM-DD` (`memory_update` takes an `until` field for it) and
-  stops loading the day after.
-- **Topic files** are ordinary markdown. A topic may begin with a small YAML
-  frontmatter block — `title`, `description`, and `aliases` (other words for
-  the topic, since notes are found by matching words) — which the topic index
-  reads, and may link to another topic with an Obsidian-style `[[wikilink]]`,
-  which the app leaves as text. A pointer in `MEMORY.md` to a topic (`see memory/clients.md`)
-  is how the bot knows the topic exists.
-
-Nothing about the panel depends on these: an older `MEMORY.md` written in
-free form, or one you rewrite by hand, works the same.
-
 ## Routes
+
+`server/routes/memory-library.ts`; `:id` is the bot.
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `GET` | `/api/bots/:id/memory` | Overview: gauge numbers, topic and log lists, the folder path. |
-| `GET` | `/api/bots/:id/memory/file?path=` | One file's text and hash (`MEMORY.md`, `memory/<topic>.md`, `memory/log/<day>.md`). |
-| `PUT` | `/api/bots/:id/memory/file` | `{ path, text, expectedHash? }` — `409` with the current text when the hash no longer matches. |
-| `DELETE` | `/api/bots/:id/memory/file?path=` | Removes a topic or log; refuses `MEMORY.md`. |
-| `GET` | `/api/bots/:id/memory/journal?limit=` | Recent changes, newest first. |
-| `POST` | `/api/bots/:id/memory/journal/:entryId/revert` | Puts the file back to that row's earlier text. |
-| `POST` | `/api/bots/:id/memory/open` | `{ target: "obsidian" \| "folder" }` — opens the folder on this computer; loopback only. |
-| `GET` | `/api/bots/:id/memory/upkeep` | Whether upkeep is on, whether the engine can run the model steps, and the last tidy-up and dream. |
-| `POST` | `/api/bots/:id/memory/tidy` | Runs the tidy-up now (`409` when upkeep is switched off) and returns its report. |
-| `GET` | `/api/profile/learned` | Facts bots added to About me with `memory_update`, newest first. |
-| `POST` | `/api/profile/learned/:id/remove` | Takes that line out of About me; the fact is never added again. |
-| `GET` | `/api/profile/general` | `{ history, last }`: lines taken out of general memory, newest first, and the last consolidation's report. `404` on a Team Cloud. |
-| `POST` | `/api/profile/general/consolidate` | Runs the consolidation now; `{ report, aboutMe, history }`. |
-| `POST` | `/api/profile/general/history/:id/restore` | Puts that line back into About me; `{ aboutMe, history }`. |
+| `GET` | `/api/bots/:id/library` | `{ facts, shared, review, imported, rolledBack }`: the bot's live facts, the shared profile, lines waiting for review, and the import report. |
+| `GET` | `/api/bots/:id/library/search?query=\|path=&within=&limit=` | `recall_memory`'s search over the bot's notes and the shared profile; `{ facts, mode }`. |
+| `POST` | `/api/bots/:id/library/facts` | `{ type, fact, meta? }`: the person writes a fact, under the same checks as `memory_update`. |
+| `DELETE` | `/api/bots/:id/library/facts/:factId` | Removes one fact in any state; `{ fact, undo }`. |
+| `POST` | `/api/bots/:id/library/undo/:undo` | Puts that fact back as it was (file, words, day, writer, source message) within 10 minutes, until the server restarts. |
+| `POST` | `/api/bots/:id/library/facts/:factId/keep` | Makes a line waiting for review live. |
+| `GET` | `/api/bots/:id/library/digests?period=day\|week\|month` | The overnight updates, newest first. |
+| `POST` | `/api/bots/:id/library/notes` | `{ path: "MEMORY.md" \| "memory/<name>.md", text }`: brings notes in the file format in; `{ added }`. |
+| `POST` | `/api/bots/:id/library/held` | `{ from, chunks }`: memory from another app, held for review; `{ added }`. |
+| `POST` | `/api/bots/:id/library/import` | Moves the bot's files into the library; `409` when it is there already. |
+| `POST` | `/api/bots/:id/library/rollback` | Puts the files back with the changes since; `409` without a backup. |
+| `POST` | `/api/profile/library/rollback` | The same for the shared profile; `404` where there is none. |
+| `GET`, `POST` | `/api/vault/contacts` | The address book; `POST` adds a contact. |
+| `PUT`, `DELETE` | `/api/vault/contacts/:contactId` | Changes or removes one contact. |
 
-All of them need the owner (admin) session, like the other bot-settings routes.
-
-On a Team Cloud each person also reaches what a bot remembers about them, their own layer of its memory
-(`workspaces/<bot>--member-<person>`, see [team-cloud.md](team-cloud.md)), from any session:
-`GET /api/bots/:id/memory/mine` is its overview, and `GET`, `PUT` and `DELETE /api/bots/:id/memory/mine/file` read,
-save and remove one of its files as above. Nobody reaches another person's layer. The bot panel's **What it
-remembers** shows these notes on a team.
+Turns reach memory through the internal routes their tools call, each bound
+to the turn's capability: `POST /api/internal/memory` (`memory_update`),
+`GET /api/internal/memory/recall` (`recall_memory`) and
+`POST /api/internal/vault/contact` (`vault_contact`).

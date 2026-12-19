@@ -113,7 +113,7 @@ Use only mapped, tested commands:
 - [Usage ledger](usage-ledger.md)
 - [Bounded built-in tool results](tool-results.md)
 - [PDF extraction and assigned library files](pdf-extraction.md)
-- [Memory: recall, upkeep and the tidy-up](memory-layer.md)
+- [Memory: the library, recall, overnight updates and Vault contacts](memory-layer.md)
 
 `control-dusk ui` ([Chat UI, driven headlessly](chat-ui.md)) drives the real
 renderer in a headless Chrome by accessible name, so composer sends, transcript
