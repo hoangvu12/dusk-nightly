@@ -1,0 +1,24 @@
+From 12e609b820e7f3ba8e1af2702558f1bc518c28e8 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 03:41:45 +0000
+Subject: [PATCH] The pinned Local VM turn in the harness test gets the same 10
+ s to start as the VPS turn after it, since it checks the VM before the engine
+ starts
+
+---
+ server/index.test.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/server/index.test.ts b/server/index.test.ts
+index 2570c85e4242a1ee0ee920aa29bd9f4a19570a7b..0c01e76cdfe0d90f2aa4e6fdd714e82b63e1a106 100644
+--- a/server/index.test.ts
++++ b/server/index.test.ts
+@@ -6324,7 +6324,7 @@ describe("harness HTTP API", () => {
+       await api("PATCH", `/api/bots/${bot.id}/tasks/${bot.threadId}`, { surface: "vm" });
+       rmSync(fakeClaudeDump, { force: true });
+       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Open Chrome on the Local VM" })).status).toBe(202);
+-      expect((await readJsonFileWhenReady<Dump>(fakeClaudeDump)).mcpConfig.mcpServers.computer).toBeUndefined();
++      expect((await readJsonFileWhenReady<Dump>(fakeClaudeDump, 10_000)).mcpConfig.mcpServers.computer).toBeUndefined();
+       await api("POST", `/api/bots/${bot.id}/interrupt`, {}); await idle();
+       const saved = (await api("GET", "/api/bots?messages=0")).body.bots.find((b: { id: string }) => b.id === bot.id);
+       expect(saved.tasks.find((task: { threadId: string }) => task.threadId === bot.threadId).surface).toBe("vm");

@@ -1635,3 +1635,15 @@ file = "patches/0405-an-api-bot-that-runs-out-of-steps-posts-its-closing-answer-
 [[patch]]
 name = "the-goal-run-tests-wait-as-long-for-a-bot-to-turn-busy-as-fo"
 file = "patches/0406-the-goal-run-tests-wait-as-long-for-a-bot-to-turn-busy-as-fo.patch"
+
+[[patch]]
+name = "a-thread-a-bot-opened-on-itself-reports-its-result-once-afte"
+file = "patches/0407-a-thread-a-bot-opened-on-itself-reports-its-result-once-afte.patch"
+
+[[patch]]
+name = "the-stop-thread-all-test-scripts-the-mail-sweep-thread-s-tur"
+file = "patches/0408-the-stop-thread-all-test-scripts-the-mail-sweep-thread-s-tur.patch"
+
+[[patch]]
+name = "the-pinned-local-vm-turn-in-the-harness-test-gets-the-same-1"
+file = "patches/0409-the-pinned-local-vm-turn-in-the-harness-test-gets-the-same-1.patch"

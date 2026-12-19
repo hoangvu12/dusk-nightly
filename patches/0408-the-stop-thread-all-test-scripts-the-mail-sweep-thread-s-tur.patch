@@ -1,0 +1,29 @@
+From 3499e70c2d9c3001e1394cf2690ed402e70677d3 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 03:41:09 +0000
+Subject: [PATCH] The stop_thread all test scripts the Mail sweep thread's turn
+ ahead of its parent's, since the thread's opening line quotes the parent's
+ S1-JOB title and could replay the parent's hand-offs before the parent's turn
+ was recorded
+
+---
+ server/stop-thread-all.e2e.test.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/server/stop-thread-all.e2e.test.ts b/server/stop-thread-all.e2e.test.ts
+index ad8fc14c17e7b9251ea2b7589dcf6c7114f3aade..a8808f20670965e9f604c649be69798126aa3988 100644
+--- a/server/stop-thread-all.e2e.test.ts
++++ b/server/stop-thread-all.e2e.test.ts
+@@ -18,11 +18,11 @@ it("stops a running thread and a teammate's hand-off with one stop_thread all ca
+     const asked = join(session.info.dataDir, "research-started");
+     writeFileSync(planPath, JSON.stringify({
+       [post.id]: { script: [
++        { key: "S1-SWEEP", match: ["S1-SWEEP"], readyFile: sweeping, gateFile: never, reply: "S1-SWEEP late: swept." },
+         { key: "S1", match: ["S1-JOB"], steps: [
+           { tool: "start_thread", arguments: { title: "Mail sweep", message: "S1-SWEEP: go through the inbox" } },
+           { tool: "coordinate_bots", arguments: { bot_ids: [research.id], message: "S1-ASK: find the mailbox host" } },
+         ], reply: "S1: on it." },
+-        { key: "S1-SWEEP", match: ["S1-SWEEP"], readyFile: sweeping, gateFile: never, reply: "S1-SWEEP late: swept." },
+         { key: "S2", match: ["S2-DROP"], steps: [
+           { tool: "stop_thread", arguments: { all: true } },
+           { tool: "coordinate_bots", arguments: { bot_ids: [research.id], message: "S2-ASK: check my calendar instead" } },

@@ -1,0 +1,53 @@
+From ac89b84503a3508c71710b2543362bca042081c3 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 03:38:40 +0000
+Subject: [PATCH] A thread a bot opened on itself reports its result once,
+ after the turn that reads its teammates' replies: a hand-off that ended while
+ the turn ran no longer sends that turn's own reply as a result first
+
+---
+ server/delta-context.e2e.test.ts | 12 +++++++++---
+ server/index.ts                  |  2 +-
+ 2 files changed, 10 insertions(+), 4 deletions(-)
+
+diff --git a/server/delta-context.e2e.test.ts b/server/delta-context.e2e.test.ts
+index fe27bfb6525ab02b0df8c7b1421c875f56b6b4a4..b5c03b53cfbfc0748589a6c01b37ba35c152e4ad 100644
+--- a/server/delta-context.e2e.test.ts
++++ b/server/delta-context.e2e.test.ts
+@@ -210,14 +210,20 @@ it("keeps a room's framing on work a thread the bot opened on itself hands on, q
+   const room = (await f.cli("new-channel", "--name", "Exports", "--members", f.chief.id)).channel;
+   const round = async (ask: string, job: string) => {
+     f.plan[f.chief.id] = {
+-      steps: [{ tool: "start_thread", arguments: { title: job, message: `${job} review the export` } }], reply: "Opened",
+-      byPrompt: [{ promptIncludes: `#${job} finished`, plan: { reply: "Read the result." } }, { promptIncludes: `${job} review the export`, plan: f.delegate(job.toLowerCase(), [f.lead], `${job}_BRIEF check the export`) }],
++      steps: [{ tool: "start_thread", arguments: { title: job, message: `${job} review the export` } }], reply: "Opened", resumeReply: "Done",
++      byPrompt: [{ promptIncludes: `#${job} finished`, plan: { reply: "Read the result." } },
++        { promptIncludes: `${job} review the export`, plan: f.delegate(job.toLowerCase(), [f.lead], `${job}_BRIEF check the export`, { gateFile: f.gate(job) }) }],
+     };
+     f.save();
+     await f.cli("send-channel", "--channel", room.id, "--text", ask);
+-    expect((await f.cli("wait", "--channel", room.id, "--timeout", "40")).status).toBe("settled");
+     const handed = () => f.turns(f.lead.id).filter((turn: any) => f.prompt(turn).includes(`${job}_BRIEF`));
+     await expect.poll(() => handed().length, { timeout: 30_000 }).toBe(1);
++    f.open(f.gate(job));
++    const results = async () => (await f.messages(room.activeTaskId)).filter((m: any) => m.text?.startsWith(`#${job} finished`)).map((m: any) => m.text.split("\n\n").at(-1));
++    await expect.poll(results, { timeout: 30_000 }).toContain("Done");
++    expect(await results()).toEqual(["Done"]);
++    expect((await f.cli("wait", "--channel", room.id, "--timeout", "40")).status).toBe("settled");
++    expect(handed()).toHaveLength(1);
+     return f.prompt(handed()[0]);
+   };
+   const behindRoom = await round("PERSON_ROOM please get the export reviewed", "JOB_ROOM");
+diff --git a/server/index.ts b/server/index.ts
+index 83c4e064c9c5d9e2ae7deeccd205cd3104887b44..0364adb32693a8648a5586d610a8951d4a79f375 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -13050,7 +13050,7 @@ function openedThread(threadId: string): boolean { const owner = store.botByThre
+ const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED, onTailnetAddress: (address) => webhookIngress?.tailnet.follow(address) }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, movedOut, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR, autoChoice: (id) => computers.autoChoice(id), keepAutoChoice: (id, choice) => computers.keepAutoChoice(id, choice) }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const runsHere = botRunsHere(store, deviceLink.id); const botsHere = () => store.bots.filter((bot) => runsHere(bot.id)); const deviceBots = startDeviceBots({ link: deviceLink, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: runsHere, store, chosenHome: () => home?.home() ?? null,
+   hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), threads: () => remoteThreads.hostedBots().flatMap((bot) => (wireBot(bot).tasks ?? []).filter((task) => remoteThreads.hostedFor(task.threadId)).map((task) => ({ botId: bot.id, task }))) }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; }, movedOut: (id) => movedOut.get(id) }); ROUTES.unshift(deviceBots.routes); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, movedOut, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadDepth: (threadId) => threadDepthHere(threadId), engines: deviceEngines, engineContext: selectionContext, threadBusy, workUnder: threadWorkUnder, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends, workers: { ...workerThreadHost.workers, openedOn: (botId, threadId) => handedAway(botId).find(({ node }) => node.threadId === threadId)?.away.owner }, results: resultWakes }); ROUTES.push(remoteThreads.routes, deviceEngineRoutes({ engines: deviceEngines, context: selectionContext }));
+ const threadDepthHere = (threadId: string) => threadDepth(threadId, (id) => { const owner = store.botByThread(id); const task = owner && store.taskByThread(owner.id, id); return task?.parent?.threadId ?? task?.openedBy?.threadId; }, remoteThreads.hostedDepth);
+-const threadResults = createThreadResults({ store, busy: threadBusy, workUnder: threadWorkUnder, awaitsAnswerOrHandOff: (threadId) => coordinator.awaitingAnswer(threadId) || coordinator.outstandingDirect(threadId).length > 0, deliver: (bot, task, parentThreadId, { ok, result }, origin) => {
++const threadResults = createThreadResults({ store, busy: threadBusy, workUnder: threadWorkUnder, awaitsAnswerOrHandOff: (threadId) => coordinator.awaitingAnswer(threadId) || coordinator.awaitingTeammateThreads().has(threadId), deliver: (bot, task, parentThreadId, { ok, result }, origin) => {
+   const text = `#${task.title} ${ok ? "finished" : "failed"} [thread id: ${task.threadId}]:\n\n${clippedReport(result)}`;
+   const room = store.groupByThread(parentThreadId);
+   if (room) return void startGroupTurn(room.id, text, undefined, undefined, "chat", undefined, { threadId: parentThreadId, remoteParent: bot.id });
