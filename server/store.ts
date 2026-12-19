@@ -40,6 +40,7 @@ import type {
   WireMessage, WireTask, BotProject as BotProjectRecord,
 } from "../shared/wire.ts";
 import { apartThread, movesThreadToTop, nextOpenThread, type BotMovedTo } from "../shared/wire.ts";
+import { swapRoomMembers, teamBotProfile } from "./team-bots.ts";
 import { parseConnectorTools } from "./connector-tools.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
 import { initialGreetingMessage } from "./initial-greeting.ts"; import { createDefaultBot, defaultBotRefusal } from "./default-bot.ts";
@@ -531,6 +532,7 @@ export class Store {
     if (fillAskedAts) this.fillTaskAskedAts();
     // After the roster loads, so identity resolution sees which opener ids are live.
     this.repairDuplicatePairConversations();
+    if (botsLoaded) this.moveRoomsToTeamBots();
     this.registeringInitialSections = false;
   }
 
@@ -795,6 +797,7 @@ export class Store {
     },
   ): GroupRecord {
     this.rememberSections([section]);
+    if (!dm) memberIds = this.teamMemberIds(memberIds);
     const threadId = setup?.threadId ?? newId();
     const createdAt = Date.now();
     const group: GroupRecord = {
@@ -837,6 +840,15 @@ export class Store {
       this.rememberSections([patch.section]);
     }
     const { busyBotId, ...stored } = patch;
+    if (stored.memberIds && !group.dm) {
+      const swap = new Map(stored.memberIds.flatMap((id) => {
+        const team = this.teamBotFor(id);
+        return team && team.id !== id ? [[id, team.id] as const] : [];
+      }));
+      const next = { memberIds: stored.memberIds, defaultResponder: stored.defaultResponder ?? group.defaultResponder, holds: stored.holds ?? group.holds, heldMessages: stored.heldMessages ?? group.heldMessages };
+      swapRoomMembers(next, swap);
+      Object.assign(stored, next);
+    }
     if (Object.prototype.hasOwnProperty.call(patch, "busyBotId")) {
       if (busyBotId && busyBotId !== group.busyBotId) group.turnStartedAt = Date.now();
       else if (!busyBotId) delete group.turnStartedAt;
@@ -1336,6 +1348,7 @@ export class Store {
       Pick<
         BotRecord,
         "name" | "title" | "description" | "soul" | "color" | "mascotExpression" | "mascotBody" | "mascotFaceColor" | "modelSelection" | "section" | "cwd" | "visibility" | "toolScope" | "createdBy" | "reportsTo"
+        | "teamBot" | "teamCopyOf" | "composio" | "readsOtherChats"
       >
     > = {},
     opts: {
@@ -1371,6 +1384,7 @@ export class Store {
     if (profile.createdBy?.trim()) bot.createdBy = ownerEmail(profile.createdBy);
     if (profile.reportsTo?.trim()) bot.reportsTo = ownerEmail(profile.reportsTo);
     if (profile.cwd) bot.cwd = profile.cwd;
+    if (profile.teamBot) Object.assign(bot, { teamBot: true, teamCopyOf: profile.teamCopyOf, composio: profile.composio, readsOtherChats: profile.readsOtherChats });
     bot.tasks = [{
       threadId: bot.threadId,
       title: UNTITLED_THREAD,
@@ -1395,6 +1409,33 @@ export class Store {
       this.appendMessage(bot.threadId, initialGreetingMessage(name, this.initialLanguage, !bot.soul?.trim() && !bot.description.trim(), this.personName()));
     }
     return bot;
+  }
+
+  /** The bot that joins a room for `id`: itself when it is a Team Bot, otherwise its clean Team Bot copy, made once. */
+  teamBotFor(id: string): BotRecord | null {
+    const bot = this.bot(id);
+    if (!bot || bot.teamBot) return bot;
+    return this.bots.find((candidate) => candidate.teamCopyOf === bot.id && !candidate.hidden)
+      ?? this.createBot(teamBotProfile(bot), { seedMessages: false });
+  }
+
+  private teamMemberIds(memberIds: readonly string[]): string[] {
+    return [...new Set(memberIds.map((id) => this.teamBotFor(id)?.id ?? id))];
+  }
+
+  private moveRoomsToTeamBots(): void {
+    let moved = false;
+    for (const group of this.groups) {
+      if (group.dm) continue;
+      const swap = new Map(group.memberIds.flatMap((id) => {
+        const team = this.bot(id)?.teamBot ? undefined : this.teamBotFor(id);
+        return team ? [[id, team.id] as const] : [];
+      }));
+      if (!swap.size) continue;
+      swapRoomMembers(group, swap);
+      moved = true;
+    }
+    if (moved) this.saveGroups();
   }
 
   applyTeamSetup(request: TeamSetupRequest): TeamSetupResult {

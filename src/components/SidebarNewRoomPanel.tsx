@@ -12,12 +12,18 @@ export function defaultGroupName(names: string[]): string {
   return new Intl.ListFormat(activeLocale(), { style: "long", type: "conjunction" }).format(shown);
 }
 
+/** A personal bot whose Team Bot copy exists is offered as that copy. */
+export function roomPickable<T extends { id: string; hidden?: boolean; teamCopyOf?: string }>(bots: readonly T[]): T[] {
+  const copied = new Set(bots.filter((bot) => !bot.hidden && bot.teamCopyOf).map((bot) => bot.teamCopyOf));
+  return bots.filter((bot) => !bot.hidden && !copied.has(bot.id));
+}
+
 /** Sidebar → New channel: name it, optionally file it under a context, pick its bots. */
 export function NewRoomPanel({ onClose }: { onClose: () => void }) {
   const { state, dispatch } = useStore();
   const [name, setName] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const bots = state.bots.filter((b) => !b.hidden);
+  const bots = roomPickable(state.bots);
   const toggle = (id: string) =>
     setPicked((prev) => {
       const next = new Set(prev);
@@ -63,6 +69,7 @@ export function NewRoomPanel({ onClose }: { onClose: () => void }) {
             <BotPickerList bots={bots} picked={picked} onToggle={toggle} emptyHint={t("sidebar.newChannel.emptyHint")} />
           </div>
           {needsMore && <p id={hintId} className={`px-1 ${rowHintCls}`}>{t("sidebar.newChannel.pickTwo")}</p>}
+          <p className={`px-1 ${rowHintCls}`}>{t("sidebar.newChannel.teamNote")}</p>
         </div>
       </div>
     </GrokDialog>

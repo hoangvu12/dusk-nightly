@@ -6,6 +6,7 @@ import { Card } from "./ListRows";
 import { dialogPrimaryCls, footnoteCls, GrokDialog, mdPrimaryCls, mdSecondaryCls } from "./ui/GrokDialog";
 import { useStore, type Group } from "@/state/store";
 import { BotPickerList } from "./BotPickerList";
+import { roomPickable } from "./SidebarNewRoomPanel";
 import { nextMemberIds } from "@/lib/room-members";
 
 function useManageMembers(group: Group, onClose: () => void) {
@@ -15,7 +16,7 @@ function useManageMembers(group: Group, onClose: () => void) {
   const openedMemberIds = useRef([...group.memberIds]);
 
   const bots = useMemo(
-    () => state.bots.filter((b) => !b.hidden || group.memberIds.includes(b.id)),
+    () => [...roomPickable(state.bots), ...state.bots.filter((b) => b.hidden && group.memberIds.includes(b.id))],
     [state.bots, group.memberIds],
   );
 

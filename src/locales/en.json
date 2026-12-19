@@ -1959,6 +1959,7 @@
   "sidebar.newChannel.createOne": "Create group chat · 1 bot",
   "sidebar.newChannel.createMany": "Create group chat · {count} bots",
   "sidebar.newChannel.pickTwo": "Pick at least two bots.",
+  "sidebar.newChannel.teamNote": "Bots join as Team Bots: clean copies with none of your personal memory, chats or accounts. Every bot reads every message.",
   "sidebar.newChannel.more": "{count} more",
   "sidebar.bot.pin": "Pin",
   "sidebar.bot.unpin": "Unpin",

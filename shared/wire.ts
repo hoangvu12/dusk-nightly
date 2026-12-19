@@ -379,6 +379,11 @@ export interface WireBot extends DefaultBotFields, BotAccessFields, SessionSetti
   pinnedMessageId?: string;
   /** The person's one Chief of Staff, who oversees and coordinates all their bots. */
   chiefOfStaff?: boolean;
+  /** A Team Bot: the only kind of bot a group room holds. It has its own memory and workspace and none of the owner's
+   * personal memory or accounts. */
+  teamBot?: true;
+  /** The personal bot this Team Bot was copied from, with none of that bot's memory, chats or accounts. */
+  teamCopyOf?: string;
   /** Team Cloud only: the lowercased email of the member who created the bot (or moved it in). */
   createdBy?: string;
   /** Team Cloud only: the lowercased email of the member the bot reports to, whose inbox its questions, approvals,
