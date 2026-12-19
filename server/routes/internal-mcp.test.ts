@@ -1051,7 +1051,7 @@ describe("a card answered after dusk bot restarts", () => {
     await respond("allow");
     expect(stored("notes")).toMatchObject({ args: ["-y", "notes-mcp"], env: { NOTES_TOKEN: "saved-token" } });
     expect(probe).not.toHaveBeenCalled();
-    expect(card()).toMatchObject({ expired: true, held: "dusk bot restarted, so this request expired.", mcpRequest: { result: { state: "expired" } } });
+    expect(card()).toMatchObject({ expired: true, held: "Takodachi restarted, so this request expired.", mcpRequest: { result: { state: "expired" } } });
     expect(answers[0]).toContain("dusk bot restarted, so this request expired. Ask again if you still need it.");
     for (const sent of [fresh, "sk-live-9", "fresh-token", "saved-token"]) expect(JSON.stringify(chat), sent).not.toContain(sent);
   });

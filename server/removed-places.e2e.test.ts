@@ -37,8 +37,8 @@ it("moves bots and conversations saved on a Private desktop or the browser to Au
     expect(after(local).tasks.find((task) => task.threadId === local.threadId)).not.toHaveProperty("surface");
     const notes = async (bot: Bot) => ((await send(server.url, "GET", `/api/threads/${bot.threadId}/messages`)).body.messages as Line[])
       .filter((line) => line.kind === "activity" && line.tool?.name.startsWith("This bot worked ")).map((line) => line.tool!.name);
-    expect(await notes(desktop)).toEqual(["This bot worked on the private desktop, which this version of dusk bot doesn't include, so it's now set to auto."]);
-    expect(await notes(browser)).toEqual(["This bot worked in the built-in browser, which this version of dusk bot doesn't include, so it's now set to auto."]);
+    expect(await notes(desktop)).toEqual(["This bot worked on the private desktop, which this version of Takodachi doesn't include, so it's now set to auto."]);
+    expect(await notes(browser)).toEqual(["This bot worked in the built-in browser, which this version of Takodachi doesn't include, so it's now set to auto."]);
     expect(await notes(local)).toEqual([]);
 
     await server.stop();

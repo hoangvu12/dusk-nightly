@@ -162,7 +162,7 @@ describe("a sign-in the Keychain kept through a delete and reinstall", () => {
       await mount(onboarding());
       await settle();
       expect(heading()).toBe("Link your computer");
-      expect(host.textContent).toContain("No computer is linked to this account yet. In dusk bot on your computer, go to Settings › Phone.");
+      expect(host.textContent).toContain("No computer is linked to this account yet. In Takodachi on your computer, go to Settings › Phone.");
       expect(host.textContent).not.toMatch(/Nothing/);
     } finally {
       delete document.documentElement.dataset.mobileApp;

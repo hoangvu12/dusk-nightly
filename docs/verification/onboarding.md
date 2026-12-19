@@ -1,7 +1,7 @@
 # Welcome flow
 
 The first run is two calm screens with back and a progress bar: the hello
-("Meet dusk bot", one Get started button; the free model warms up meanwhile)
+("Wah! Meet Takodachi", one Get started button; the free model warms up meanwhile)
 and one AI choice. The AI choice offers the AI already signed in on this
 computer in one tap ("Use the Claude you're already signed into"), free
 models, and "Use my plan": a grid of the AIs this server knows from ChatGPT,

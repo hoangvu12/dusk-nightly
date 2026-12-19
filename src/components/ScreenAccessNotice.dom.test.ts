@@ -62,7 +62,7 @@ describe("screen access for a bot on this Mac", () => {
   it("says it plainly with one Allow access that opens the permissions modal, and a close", async () => {
     await render(createElement(ScreenAccessNotice, { bot: { ...onMac, threadId: "modal" } }));
     await ask("modal");
-    expect(document.body.textContent).toContain("dusk bot needs screen access to use this Mac");
+    expect(document.body.textContent).toContain("Takodachi needs screen access to use this Mac");
     expect(document.body.textContent).not.toMatch(/CuaDriver|Open screen/);
     expect(actions()).toEqual(["Allow access"]);
     expect(document.querySelector("[data-chat-error] button[aria-label]")).not.toBeNull();
@@ -99,7 +99,7 @@ describe("screen access for a bot on this Mac", () => {
       place: { state: "place-failed", source: "works-on", params: { bot: "dusk bot", cause: "dusk bot can't use this computer yet: Screen Recording required. Turn on CuaDriver in System Settings > Privacy & Security > Screen Recording; dusk bot notices by itself, no restart needed." } },
     } } as Message;
     await render(createElement(FailedReplyCard, { rows: trailingRows([ask, failed]), botId: "dusk", threadId: "main" }));
-    expect(document.body.textContent).toContain("dusk bot needs screen access to use this Mac");
+    expect(document.body.textContent).toContain("Takodachi needs screen access to use this Mac");
     expect(actions()).toEqual(["Allow access"]);
   });
 });

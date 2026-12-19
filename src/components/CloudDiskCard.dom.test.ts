@@ -46,7 +46,7 @@ const click = async (label: string) => { await act(async () => { button(label)!.
 describe("the disk card in the sidebar", () => {
   it("comes first when the cloud is almost full, and Free up space says what it freed", async () => {
     await show();
-    expect(card()?.textContent).toBe("Your cloud is almost full38 GB of 40 GB used. dusk bot can clear 3 GB of caches and temporary files.Caches3 GBFree up spaceNot now");
+    expect(card()?.textContent).toBe("Your cloud is almost full38 GB of 40 GB used. Takodachi can clear 3 GB of caches and temporary files.Caches3 GBFree up spaceNot now");
     expect(document.querySelector("[data-room-stub]")).toBeNull();
     await click("Free up space");
     expect(calls).toContain("POST /api/storage/clean");

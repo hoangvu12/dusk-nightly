@@ -58,8 +58,8 @@ describe("the card a bot asks for a key or secret with", () => {
   it("asks in English where no language is known", async () => {
     const { cards, lines, bot } = fixture();
     await cards.requestCredential(bot, "ledger-main", { label: "Notion token", reason: "For Notion's MCP server.", delivery: "ref" });
-    expect(lines[0]!.text).toBe("Securely provide the Notion token from dusk bot on your phone or computer. It is never added to chat.");
-    expect(lines[0]!.secret!.description).toBe("For Notion's MCP server. Ledger gets a one-use reference for dusk bot's own tools and never sees it.");
+    expect(lines[0]!.text).toBe("Securely provide the Notion token from Takodachi on your phone or computer. It is never added to chat.");
+    expect(lines[0]!.secret!.description).toBe("For Notion's MCP server. Ledger gets a one-use reference for Takodachi's own tools and never sees it.");
   });
 });
 

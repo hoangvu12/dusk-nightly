@@ -17,7 +17,7 @@ sign-ins were cancelled. The desktop first run is now three screens before the c
 account, place, AI, bring, phone, permissions; for a while it was two, with the account asked later in the chat, which
 read as a missing step: "shouldnt it be sign in after the get started??", 2026-11-26):
 
-1. **Hello** ("Meet dusk bot", Get started). The free model downloads at the server's start (`DUSK_PREINSTALL_FREE_BACKUP`)
+1. **Hello** ("Wah! Meet Takodachi", Get started). The free model downloads at the server's start (`DUSK_PREINSTALL_FREE_BACKUP`)
    and, once ready, gets one test message while the hello shows (`free-warmup.ts`), so its first answer is warm.
 2. **Sign in** (`AccountStep.tsx`, "Sign in to dusk bot"): Google or Apple in the browser, or an emailed code, with the
    terms line under it (signing in is the consent; usage events wait for it, see below). Gone for someone already signed
@@ -76,7 +76,7 @@ show); `onboarding_ai` `{ action: connected | free | later }`; `onboarding_start
 | # | Screen | What the person sees and feels | Friction and drop-off risk |
 | --- | --- | --- | --- |
 | 0 | Account gate (packaged app, before the app) | "Sign in to dusk bot": Google, Apple, X or an emailed code | A wall before any value, the biggest drop-off risk in the whole run. The gate is gone (see "The account comes when something needs it"); the account step inside the funnel stays. |
-| 1 | Welcome | "Meet dusk bot", one line, "get started" | One click that decides nothing. Pleasant, but it costs a click and a screen of patience. |
+| 1 | Welcome | "Wah! Meet Takodachi", one line, "get started" | One click that decides nothing. Pleasant, but it costs a click and a screen of patience. |
 | 2 | Account (only when not signed in yet) | The same sign-in again, inside the funnel | Before the person has chosen anything, they're asked who they are. |
 | 3 | Where should your bots live | This Mac (free), dusk cloud ("from $20 a month", hard-coded), own server | The cloud price was a fixed string, not the offer, and the trial wasn't shown. |
 | 3a | This Mac's sheet | "dusk cloud runs your bots 24/7 / they stop when it sleeps" with the price | Good and kind. Kept as the owner wrote it. |
