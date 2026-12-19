@@ -1334,7 +1334,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (session.sessionId) recordCostState(session.sessionId, state);
       };
 
-      const subagents = new Map<string, { background: boolean; said?: string }>();
+      const subagents = new Map<string, { background?: true; said?: string }>();
+      const backgroundRunning = () => session.shells.running() || [...subagents.values()].some((subagent) => subagent.background);
+      const releaseHeldTurn = () => {
+        if (!backgroundRunning() && session.turn?.deferred) session.turn.armGrace?.();
+      };
       const handleLine = (line: string) => {
         if (session.closing) return;
         let o: any;
@@ -1364,7 +1368,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         const shellEnded = session.shells.frame(o);
         if (shellEnded) {
           emit({ ...base(threadId, currentTurnId()), type: "item.completed", itemType: "tool", itemId: shellEnded.toolUseId, ok: shellEnded.ok, output: shellEnded.summary });
-          if (!session.shells.running() && session.turn?.deferred) session.turn.armGrace?.();
+          releaseHeldTurn();
         }
         switch (o.type) {
           case "system":
@@ -1417,6 +1421,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               if (subagent.background) {
                 subagents.delete(o.tool_use_id);
                 emit({ ...base(threadId, currentTurnId()), type: "subagent.completed", subagentId: o.tool_use_id, ok: o.status === "completed" });
+                releaseHeldTurn();
               }
             }
             break;
@@ -1477,7 +1482,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             for (const b of Array.isArray(msg.content) ? msg.content : []) {
               if (b.type === "tool_use") {
                 if (!subagentFrame && SUBAGENT_TOOLS.has(b.name)) {
-                  subagents.set(b.id, { background: b.input?.run_in_background === true });
+                  subagents.set(b.id, {});
                   emit({ ...base(threadId, currentTurnId()), type: "subagent.started", subagentId: b.id, title: subagentTitle(b.input),
                     ...(typeof b.input?.prompt === "string" ? { prompt: b.input.prompt } : {}) });
                 }
@@ -1521,6 +1526,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             for (const b of Array.isArray(o.message?.content) ? o.message.content : []) {
               if (b.type === "tool_result" && !session.shells.inBackground(b.tool_use_id)) {
                 const started = subagentFrame ? undefined : subagents.get(b.tool_use_id);
+                if (started && o.tool_use_result?.status === "async_launched") started.background = true;
                 const subagentId = subagentFrame ? viewedSubagent : started ? b.tool_use_id : undefined;
                 emit({ ...base(threadId, currentTurnId()), ...(subagentId ? { subagentId } : {}), type: "item.completed", itemType: "tool", itemId: b.tool_use_id, ok: !b.is_error, output: toolDetailPreview(b.content) });
                 if (started && !started.background) {
@@ -1595,7 +1601,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             // follows", 2.1.282) misses a stdin steer not yet queued: it said 0 and the CLI ran the
             // message 58 ms later. So 0 decides nothing.
             const queuedTurns = typeof o.queued_turn_count === "number" ? o.queued_turn_count : 0;
-            if (t && !t.settled && (queuedTurns > 0 || t.pendingSteers.size > 0 || session.shells.running())) {
+            if (t && !t.settled && (queuedTurns > 0 || t.pendingSteers.size > 0 || backgroundRunning())) {
                 // Hold the result: a turn.completed now would revoke the turn's capabilities under
                 // the continuation (its internal tools would answer 401).
               if (!session.replaysUserMessages) t.pendingSteers.clear();
@@ -1610,8 +1616,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                 }, STEERED_CONTINUATION_GRACE_MS * steerGraceScale());
                 t.continuationGrace.unref?.();
               };
-              if (!session.shells.running()) t.armGrace();
-              appendNative(threadId, { dir: "out", source: "claude.session", msg: { hold: session.shells.running() ? "result: a command still runs in the background" : `result: a steered message is still queued (queued_turn_count ${o.queued_turn_count ?? "absent"})` } });
+              if (!backgroundRunning()) t.armGrace();
+              appendNative(threadId, { dir: "out", source: "claude.session", msg: { hold: backgroundRunning() ? "result: a command or subagent still runs in the background" : `result: a steered message is still queued (queued_turn_count ${o.queued_turn_count ?? "absent"})` } });
               break;
             }
             settleResult(sumNativeTurnResults(t?.deferred ?? null, native));

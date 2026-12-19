@@ -56,7 +56,10 @@
 //     {"text": "..."} is an assistant message of its own, {"tool": {name, input?, ok?, output?, ms?}} a tool_use answered by its
 //     tool_result (output default "ok") ms later, {"waitMs": n} a pause; e.g. an ack, set_status with a search, a plan, a wait, a result;
 //     {"ifSteered": "..."} reads the messages steered in so far and says its text, only when there were any;
-//     {"frame": {...}} prints that stream-json frame as is, e.g. a Task subagent's frames with their parent_tool_use_id
+//     {"frame": {...}} prints that stream-json frame as is, e.g. a Task subagent's frames with their parent_tool_use_id;
+//     {"endTurn": true} prints the turn's result there and plays on, as a background subagent runs past its turn;
+//     {"untilRelease": true} waits until FAKE_CLAUDE_RELEASE exists; {"notificationTurn": true} plays the turn 2.1.353
+//     starts for a task_notification that arrives after its turn
 //   FAKE_CLAUDE_STREAM_CADENCE  "chars:ms" (happy mode): stream each scripted reply as
 //     text_delta chunks of `chars` chars every `ms` ms before its assistant message, after FAKE_CLAUDE_TOOL_CALLS_FILE's calls
 //   FAKE_CLAUDE_USES_CLOUD_COMPUTER  1: claim the mounted computer's control gate before continuing
@@ -210,7 +213,8 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
   }
 };
 const scriptedToolCallsAtStart = parseToolCalls(process.env.FAKE_CLAUDE_TOOL_CALLS);
-type ScriptStep = { text: string } | { tool: ScriptedToolCall } | { waitMs: number } | { ifSteered: string } | { frame: Record<string, unknown> };
+type ScriptStep = { text: string } | { tool: ScriptedToolCall } | { waitMs: number } | { ifSteered: string } | { frame: Record<string, unknown> }
+  | { endTurn: true } | { untilRelease: true } | { notificationTurn: true };
 const turnScript = ((): ScriptStep[] | null => {
   const raw = process.env.FAKE_CLAUDE_SCRIPT;
   if (!raw) return null;
@@ -222,9 +226,12 @@ const turnScript = ((): ScriptStep[] | null => {
     if (step?.frame && typeof step.frame === "object" && !Array.isArray(step.frame)) return { frame: step.frame };
     if (typeof step?.ifSteered === "string") return { ifSteered: step.ifSteered };
     if (Number.isSafeInteger(step?.waitMs) && step.waitMs >= 0) return { waitMs: step.waitMs };
+    if (step?.endTurn === true) return { endTurn: true };
+    if (step?.untilRelease === true) return { untilRelease: true };
+    if (step?.notificationTurn === true) return { notificationTurn: true };
     const call = typeof step?.tool?.name === "string" ? parseToolCalls(JSON.stringify([step.tool]))?.[0] : undefined;
     if (call) return { tool: call };
-    throw new Error(`FAKE_CLAUDE_SCRIPT step ${index} is not {text}, {tool: {name}}, {frame} or {waitMs}`);
+    throw new Error(`FAKE_CLAUDE_SCRIPT step ${index} is not {text}, {tool: {name}}, {frame}, {waitMs}, {endTurn}, {untilRelease} or {notificationTurn}`);
   });
 })();
 const turnToolCalls = (prompt: JsonValue): ScriptedToolCall[] | null => {
@@ -1086,10 +1093,32 @@ const playSlowArtifact = (usage: object, done: () => void) => {
 };
 
 const playScript = (steps: ScriptStep[], usage: object, done: () => void) => {
+  let ended = false;
   const next = (index: number) => {
     const step = steps[index];
-    if (!step) return done();
+    if (!step) {
+      if (!ended) done();
+      return;
+    }
     if ("waitMs" in step) return void setTimeout(() => next(index + 1), step.waitMs);
+    if ("endTurn" in step) {
+      ended = true;
+      done();
+      return next(index + 1);
+    }
+    if ("untilRelease" in step) {
+      const poll = setInterval(() => {
+        const release = process.env.FAKE_CLAUDE_RELEASE;
+        if (!release || !existsSync(release)) return;
+        clearInterval(poll);
+        next(index + 1);
+      }, 100);
+      return;
+    }
+    if ("notificationTurn" in step) {
+      playTaskNotificationTurn(usage);
+      return next(index + 1);
+    }
     if ("frame" in step) {
       out(step.frame);
       return next(index + 1);
