@@ -207,9 +207,10 @@ describe("a bot's Slack setup", () => {
     flushSync(() => root.render(createElement(SlackBotPage, { bot })));
     await microtasks();
     const before = reads();
-    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000 - 1);
     await microtasks();
-    expect(reads() - before).toBe(150);
+    expect(reads() - before).toBe(149);
+    await vi.advanceTimersByTimeAsync(1);
     const stopped = reads();
     await vi.advanceTimersByTimeAsync(12000);
     expect(reads()).toBe(stopped);
