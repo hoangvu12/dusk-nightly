@@ -6,7 +6,7 @@ import { escapeNotes } from "../peer-provenance.ts";
 import type { Message } from "../store.ts";
 import { turnClockLine, withTurnClock } from "../turn-clock.ts";
 import {
-  ABANDONED_TURN_MS, KEPT_MS, createRoomSessions, renderRoomDelta,
+  createRoomSessions, renderRoomDelta,
   type RoomDispatch, type RoomDispatchInput, type RoomSessionEngine,
 } from "./room-sessions.ts";
 import { createRoomTranscript } from "./room-transcript.ts";
@@ -17,8 +17,8 @@ const CLOCK = turnClockLine(Date.UTC(2026, 9, 13, 9, 30), "UTC");
 const IDLE_MS = sessionIdlePolicy("CLAUDE").idleMs;
 const MIN = 60_000;
 const HOUR = 60 * MIN;
-const DAY = ABANDONED_TURN_MS;
-const WEEK = KEPT_MS;
+const DAY = 24 * HOUR;
+const WEEK = 7 * DAY;
 
 const engine = (instanceId: string, driverKind = "claudeAgent", strictResume = true): RoomSessionEngine =>
   ({ instanceId, driverKind, adapter: { capabilities: { strictResume } } });

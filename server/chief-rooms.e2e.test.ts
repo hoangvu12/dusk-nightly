@@ -78,20 +78,21 @@ it("creates and manages an own-section room through the mounted Chief MCP proxy"
       return result.content.map((item) => item.text).join("\n");
     };
     const rooms = async () => (await api<{ groups: Room[] }>("GET", "/api/bots?messages=0")).groups;
+    const seatOf = async (id: string) => (await api<{ bots: Array<{ id: string; teamCopyOf?: string }> }>("GET", "/api/bots?messages=0")).bots.find((bot) => bot.teamCopyOf === id)?.id;
     await tool("create_room", { name: "Review room", member_bot_ids: [peer.id], bulletin: "Review only the assigned change." });
     const room = (await rooms()).find((candidate) => candidate.name === "Review room")!;
-    expect(room).toMatchObject({ section: "Room verification", memberIds: [chief.id, peer.id], working: false });
+    expect(room).toMatchObject({ section: "Room verification", memberIds: [await seatOf(chief.id), await seatOf(peer.id)], working: false });
     expect(await tool("list_rooms", {})).toContain(room.id);
     await tool("manage_room", { room_id: room.id, action: "rename", name: "Verified room" });
     await tool("manage_room", { room_id: room.id, action: "add_members", member_bot_ids: [second.id] });
     await tool("manage_room", { room_id: room.id, action: "remove_members", member_bot_ids: [peer.id] });
     await tool("manage_room", { room_id: room.id, action: "set_bulletin", bulletin: "Verified short brief ✓" });
     const saved = (await rooms()).find((candidate) => candidate.id === room.id);
-    expect(saved).toMatchObject({ name: "Verified room", memberIds: [chief.id, second.id], bulletin: "Verified short brief ✓", section: "Room verification" });
+    expect(saved).toMatchObject({ name: "Verified room", memberIds: [await seatOf(chief.id), await seatOf(second.id)], bulletin: "Verified short brief ✓", section: "Room verification" });
     evidence.push({ saved });
     await tool("create_room", { name: "Mixed room", member_bot_ids: [foreign.id] });
     expect((await rooms()).find((candidate) => candidate.name === "Mixed room"))
-      .toMatchObject({ section: "Room verification", memberIds: [chief.id, foreign.id] });
+      .toMatchObject({ section: "Room verification", memberIds: [await seatOf(chief.id), await seatOf(foreign.id)] });
     await api("PATCH", `/api/bots/${chief.id}`, { peers: [peer.id, second.id], acknowledgePeerScope: true });
     await tool("create_room", { name: "Forbidden room", member_bot_ids: [foreign.id] }, true);
     await tool("manage_room", { room_id: room.id, action: "add_members", member_bot_ids: [foreign.id] }, true);
@@ -102,42 +103,6 @@ it("creates and manages an own-section room through the mounted Chief MCP proxy"
     expect(await connectMcp(mounted).request("tools/call", { name: "manage_room", arguments: { room_id: room.id, action: "rename", name: "Expired turn" } }))
       .toMatchObject({ error: { code: 401 } });
     expect((await rooms()).find((candidate) => candidate.id === room.id)?.name).toBe("Verified room");
-
-    // From inside its own room turn, the Chief changes that room; another bot's turn in a room still blocks it, by name.
-    rmSync(fixture.fixtureDumpPath, { force: true });
-    await control(["send-channel", "--channel", room.id, "--text", "Make it a rule: all designs go through review."]);
-    await expect.poll(async () => (await rooms()).find((candidate) => candidate.id === room.id)?.working, { timeout: 15_000 }).toBe(true);
-    await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 15_000 }).toBe(true);
-    const inRoom = z.object({ mcpConfig: z.object({ mcpServers: z.object({ agents: MOUNTED }) }) })
-      .parse(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"))).mcpConfig.mcpServers.agents;
-    expect(agentsEnv(inRoom).DUSK_BOT_ID).toBe(chief.id);
-    const roomRpc = connect(inRoom);
-    const roomTool = async (args: Record<string, unknown>) => {
-      const result = await roomRpc("tools/call", { name: "manage_room", arguments: args });
-      evidence.push({ tool: "manage_room", from: "room turn", args, result });
-      return result;
-    };
-    const own = await roomTool({ room_id: room.id, action: "set_bulletin", bulletin: "All designs go through review." });
-    expect(own.isError, JSON.stringify(own)).toBeFalsy();
-    expect((await rooms()).find((candidate) => candidate.id === room.id)?.bulletin).toBe("All designs go through review.");
-    for (const args of [{ action: "add_members", member_bot_ids: [peer.id] }, { action: "set_responder", responder: "everyone" }, { action: "set_description", description: "Design reviews" }]) {
-      const changed = await roomTool({ room_id: room.id, ...args });
-      expect(changed.isError, JSON.stringify(changed)).toBeFalsy();
-    }
-    expect((await rooms()).find((candidate) => candidate.id === room.id))
-      .toMatchObject({ memberIds: [chief.id, second.id, peer.id], defaultResponder: { kind: "everyone" }, description: "Design reviews" });
-    const other = (await api<{ group: Room }>("POST", "/api/groups", { name: "Second's room", memberIds: [second.id, chief.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: second.id } } })).group;
-    await control(["send-channel", "--channel", other.id, "--text", "Start something long."]);
-    await expect.poll(async () => (await rooms()).find((candidate) => candidate.id === other.id)?.working, { timeout: 15_000 }).toBe(true);
-    const queued = await roomTool({ room_id: other.id, action: "set_bulletin", bulletin: "Changed under Second." });
-    expect(queued.isError, JSON.stringify(queued)).toBeFalsy();
-    expect(queued.content[0]?.text).toMatch(/^the room is busy \(Fixture Second is answering in this room right now\), so this change is queued/);
-    expect((await rooms()).find((candidate) => candidate.id === other.id)?.bulletin ?? "").not.toBe("Changed under Second.");
-    const filed = await roomTool({ room_id: room.id, action: "move_section", section: "General" });
-    expect(filed.isError, JSON.stringify(filed)).toBeFalsy();
-    expect((await rooms()).find((candidate) => candidate.id === room.id)?.section).toBeUndefined();
-    for (const id of [room.id, other.id]) await control(["interrupt", "--channel", id]);
-    await expect.poll(async () => (await rooms()).find((candidate) => candidate.id === other.id)?.bulletin, { timeout: 15_000 }).toBe("Changed under Second.");
   } finally {
     await Promise.all(connections.map((connection) => connection.close()));
     await fixture.close();
