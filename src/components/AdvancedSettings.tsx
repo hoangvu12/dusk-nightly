@@ -14,10 +14,8 @@ const GROUPS: ReadonlyArray<{ id: AdvancedGroup; label: LocaleKey }> = [
   { id: "developer", label: "settings.advancedTab.group.developer" },
 ];
 
-const ROWS: Record<AdvancedFeatureKey, { icon: SettingGlyphName; title: LocaleKey; hint: LocaleKey }> = {
+const ROWS: Partial<Record<AdvancedFeatureKey, { icon: SettingGlyphName; title: LocaleKey; hint: LocaleKey }>> = {
   advancedSteps: { icon: "laptop", title: "settings.advancedTab.steps", hint: "settings.advancedTab.steps.hint" },
-  advancedContext: { icon: "chart", title: "settings.advancedTab.context", hint: "settings.advancedTab.context.hint" },
-  advancedCompactions: { icon: "stack", title: "settings.advancedTab.compactions", hint: "settings.advancedTab.compactions.hint" },
   advancedModelName: { icon: "sparkle", title: "settings.advancedTab.model", hint: "settings.advancedTab.model.hint" },
   advancedTurnUsage: { icon: "droplet", title: "settings.advancedTab.usage", hint: "settings.advancedTab.usage.hint" },
   advancedTurnTiming: { icon: "clock", title: "settings.advancedTab.timing", hint: "settings.advancedTab.timing.hint" },
@@ -48,14 +46,17 @@ export function useAdvancedSwitches() {
   const groups = GROUPS.map((group) => ({
     id: group.id,
     label: t(group.label),
-    rows: ADVANCED_FEATURES.filter((feature) => feature.group === group.id).map((feature) => {
+    rows: ADVANCED_FEATURES.filter((feature) => feature.group === group.id).flatMap((feature) => {
+      const row = ROWS[feature.key];
+      if (!row) return [];
       const on = advancedFeature(config, feature.key);
+      const needed = feature.needs && ROWS[feature.needs];
       // a piece that shows alongside another turns that one on with it
-      return {
-        key: feature.key, title: t(ROWS[feature.key].title), on,
-        hint: feature.needs ? `${t(ROWS[feature.key].hint)} ${t("settings.advancedTab.needs", { name: t(ROWS[feature.needs].title) })}` : t(ROWS[feature.key].hint),
+      return [{
+        key: feature.key, icon: row.icon, title: t(row.title), on,
+        hint: needed ? `${t(row.hint)} ${t("settings.advancedTab.needs", { name: t(needed.title) })}` : t(row.hint),
         toggle: () => void save(!on && feature.needs ? { [feature.key]: true, [feature.needs]: true } : { [feature.key]: !on }),
-      };
+      }];
     }),
   }));
   return { error, master, toggleMaster: () => void save(advancedModePatch(!master)), groups };
@@ -78,7 +79,7 @@ export function AdvancedSwitches() {
         <SettingsGroup key={group.id} label={group.label} block={`advanced-${group.id}`}>
           <SettingsRows>
             {group.rows.map((row) => (
-              <SettingRow key={row.key} icon={ROWS[row.key].icon} title={row.title} subtitle={row.hint}>
+              <SettingRow key={row.key} icon={row.icon} title={row.title} subtitle={row.hint}>
                 <Switch checked={row.on} aria-label={row.title} data-advanced-switch={row.key} onClick={row.toggle} />
               </SettingRow>
             ))}

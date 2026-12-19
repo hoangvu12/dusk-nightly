@@ -6,7 +6,7 @@
 export type AdvancedGroup = "see" | "controls" | "developer";
 
 export const ADVANCED_FEATURE_KEYS = [
-  "advancedSteps", "advancedContext", "advancedCompactions", "advancedModelName", "advancedTurnUsage", "advancedStopStep",
+  "advancedSteps", "advancedModelName", "advancedTurnUsage", "advancedStopStep",
   "advancedStopInComposer", "advancedTrace", "advancedTurnTiming",
 ] as const;
 
@@ -25,8 +25,6 @@ export interface AdvancedFeature {
 
 export const ADVANCED_FEATURES: readonly AdvancedFeature[] = [
   { key: "advancedSteps", group: "see", normal: false, inSet: true },
-  { key: "advancedContext", group: "see", normal: false, inSet: true, needs: "advancedSteps" },
-  { key: "advancedCompactions", group: "see", normal: false, inSet: true },
   { key: "advancedModelName", group: "see", normal: false, inSet: true },
   { key: "advancedTurnUsage", group: "see", normal: false, inSet: true },
   { key: "advancedStopStep", group: "controls", normal: false, inSet: true, needs: "advancedSteps" },

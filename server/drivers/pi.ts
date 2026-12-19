@@ -49,6 +49,7 @@ import { allowsTool, parseToolScope } from "../../shared/tool-scope.ts";
 import { buildMcpServers } from "./pi-mcp-servers.ts";
 
 import { decodePiFrame, PiRpcChunks, piLineReader, readPiPromptImages } from "./pi-rpc.ts";
+import { piCatalogFromFrame, piModelId } from "./pi-catalog.ts";
 import { PiRunUsage, type PiUsage, type TurnUsage } from "./pi-usage.ts";
 export { decodePiFrame, PiRpcChunks, piLineReader } from "./pi-rpc.ts";
 
@@ -86,51 +87,6 @@ function piNativeLogMessage(message: Record<string, unknown>): Record<string, un
 
 export function piThinkingLevel(effort: EffortLevel): (typeof EFFORT_LEVELS)[number] | "off" {
   return effort === "none" ? "off" : effort;
-}
-
-interface PiModelEntry {
-  provider: string;
-  id: string;
-  name?: string;
-}
-
-function piModelId(model: unknown): string | null {
-  const entry = model as Partial<PiModelEntry> | null | undefined;
-  return typeof entry?.provider === "string" && entry.provider && typeof entry.id === "string" && entry.id
-    ? `${entry.provider}/${entry.id}` : null;
-}
-interface PiModelsResponse {
-  type: "response";
-  command: "get_available_models";
-  success: boolean;
-  data?: { models?: PiModelEntry[] };
-}
-
-function piCatalogFromFrame(frame: unknown, fallbackDefault: string): ModelCatalog | null {
-  const res = frame as PiModelsResponse;
-  if (res?.type !== "response" || res.command !== "get_available_models" || !res.success) return null;
-  const options: Array<{ id: string; label: string; custom: true; provider: string }> = [];
-  for (const m of res.data?.models ?? []) {
-    if (!m?.provider || !m?.id) continue;
-    const id = `${m.provider}/${m.id}`;
-    options.push({ id, label: m.name ?? m.id, custom: true, provider: m.provider });
-  }
-  return { default: fallbackDefault || (options[0]?.id ?? ""), options };
-}
-
-export function parsePiCatalog(stdout: string, fallbackDefault = ""): ModelCatalog {
-  for (const line of stdout.split("\n")) {
-    if (!line.trim()) continue;
-    let msg: unknown;
-    try {
-      msg = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    const catalog = piCatalogFromFrame(msg, fallbackDefault);
-    if (catalog) return catalog;
-  }
-  return { default: fallbackDefault, options: [] };
 }
 
 export function splitPiModel(id: string): { provider: string; modelId: string } | null {
@@ -349,6 +305,8 @@ interface PiEvent {
   usage?: PiUsage;
   isTerminal?: boolean;
   willRetry?: boolean;
+  aborted?: boolean;
+  errorMessage?: string;
   id?: string;
   method?: string;
   options?: unknown[];
@@ -507,6 +465,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       })();
       let assistantText = "";
       let compactionObserved = false;
+      let nativeCompacted = false;
       const responseWaiters = new Map<string, { resolve: (data: unknown) => void; reject: (err: Error) => void; timer?: NodeJS.Timeout }>();
       // Steers correlate by a unique id, so concurrent steers never share or overwrite a waiter.
       let steerSeq = 0;
@@ -588,6 +547,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             ...base(threadId, turnId),
             type: "runtime.error",
             message: String(endErrorMessage ?? "pi turn failed").slice(0, 2_000),
+            ...(nativeCompacted ? { nativeCompacted: true as const } : {}),
           });
           settle(false, "failed", runUsage.usage);
           return;
@@ -743,6 +703,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
               compactionObserved = true;
               deletePromptSplitReceipt("pi", JSON.stringify([threadId, sessionFile]));
             }
+            if (evt.type.endsWith("_end") && !evt.aborted && !evt.errorMessage) nativeCompacted = true;
             return;
           }
           case "message_end":

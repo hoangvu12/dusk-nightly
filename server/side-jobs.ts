@@ -206,7 +206,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
       if (job === "skill-review" && own.adapter.capabilities.agentsMcp !== true) return null;
       const call = ownCall(job, own);
       if (call) {
-        if (job === "compaction") return { via: "engine", generateText: call };
+        if (job === "compaction") return { via: "engine", generateText: booked(job, bot, own, call, { kind: "upkeep", botId: bot.id, job }, () => ({})) };
         if (job === "skill-review") {
           const model = bot.modelSelection.instanceId === own.instanceId ? bot.modelSelection.model : undefined;
           const same = model && (!deps.modelAllowed || deps.modelAllowed({ instanceId: own.instanceId, model })) ? { model } : {};
@@ -220,10 +220,11 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
         }
         return { via: "engine", generateText: booked(job, bot, own, call, { kind: "upkeep", botId: bot.id, job }, () => ({ fallback: ownFallback(bot, own) })) };
       }
-      if (!helperModelAllowed(bot)) return null;
-      const helper = usableHelper();
-      if (!helper) return job === "side-reply" ? freeBackupText(bot) : null;
-      return { via: "helper", generateText: booked(job, bot, helper.instance, helper.call, { kind: "helper", botId: bot.id, job }, () => (helper.model ? { model: helper.model } : {})) };
+      const helper = helperModelAllowed(bot) ? usableHelper() : null;
+      if (helper) return { via: "helper", generateText: booked(job, bot, helper.instance, helper.call, { kind: "helper", botId: bot.id, job }, () => (helper.model ? { model: helper.model } : {})) };
+      const compactionOnOwnEngine = job === "compaction" ? own.generateMemoryText?.bind(own) : undefined;
+      if (compactionOnOwnEngine) return { via: "engine", generateText: booked(job, bot, own, compactionOnOwnEngine, { kind: "upkeep", botId: bot.id, job }, () => ({ fallback: ownFallback(bot, own) })) };
+      return job === "side-reply" && helperModelAllowed(bot) ? freeBackupText(bot) : null;
     },
   };
 }

@@ -3,6 +3,8 @@
 //   FAKE_PI_MODE  happy (default) | tooluse | priced | priced-stop | permission | interleave | question-select | question-input
 //     | turn-error | no-models | exit-early | compaction | compaction-recovery
 //     | compaction-recovery-upstream | prompt-reject | omp-chunk
+//     | compaction-overflow (an overflow, a successful compaction, and the retry overflows again)
+//     | compaction-failed-overflow (an overflow whose compaction fails, so the overflow stands)
 //     | command (its bash tool runs FAKE_PI_COMMAND_FILE's command, read again each turn)
 //     | session-slow (answers new_session after FAKE_PI_SESSION_DELAY_MS, default 800, and dumps {sessionReplied})
 //   FAKE_PI_MODELS  provider/model pairs (default "ollama-cloud/glm-5.2,openai/gpt-4o")
@@ -202,6 +204,23 @@ const streamCompactionRecoveryUpstreamTurn = () => {
     send({ type: "agent_end", willRetry: false });
     send({ type: "agent_settled" });
   }, 30);
+};
+
+const streamCompactionOverflowTurn = (compactionSucceeds: boolean) => {
+  const tooLong = { stopReason: "error", errorMessage: "prompt is too long: 210000 tokens > 200000 maximum", usage: { input: 0, output: 0 } };
+  send({ type: "agent_start" });
+  send({ type: "turn_start" });
+  send({ type: "turn_end", message: tooLong, usage: { input: 0, output: 0 } });
+  send({ type: "agent_end", willRetry: true });
+  send({ type: "compaction_start", reason: "overflow" });
+  send({ type: "compaction_end", reason: "overflow", aborted: false, willRetry: compactionSucceeds, ...(compactionSucceeds ? {} : { errorMessage: "Context overflow recovery failed: summarizer refused" }) });
+  if (compactionSucceeds) {
+    send({ type: "agent_start" });
+    send({ type: "turn_start" });
+    send({ type: "turn_end", message: tooLong, usage: { input: 0, output: 0 } });
+  }
+  send({ type: "agent_end", willRetry: false });
+  send({ type: "agent_settled" });
 };
 
 const streamCommandTurn = () => {
@@ -422,6 +441,7 @@ function handle(cmd: any) {
       else if (mode === "compaction") streamCompactionTurn();
       else if (mode === "compaction-recovery") streamCompactionRecoveryTurn();
       else if (mode === "compaction-recovery-upstream") streamCompactionRecoveryUpstreamTurn();
+      else if (mode === "compaction-overflow" || mode === "compaction-failed-overflow") streamCompactionOverflowTurn(mode === "compaction-overflow");
       else if (mode === "omp-chunk") streamChunkedTurn();
       else streamTurn();
       return;

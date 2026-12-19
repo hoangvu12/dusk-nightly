@@ -77,10 +77,9 @@
 //     which that turn's model calls report as their prompt; kept per session in FAKE_CLAUDE_CONTEXT_STATE (a folder) across
 //     processes; a compaction leaves FAKE_CLAUDE_COMPACTED_TOKENS (default 30000)
 //   FAKE_CLAUDE_AUTOCOMPACT_AT  tokens: a turn that starts at or above it compacts first, as Claude Code does at its threshold
-//     (PreCompact, FAKE_CLAUDE_COMPACT_MS of nothing, compact_boundary, then SessionStart "compact")
-//   FAKE_CLAUDE_COMPACT_MS  how long a compaction takes: that one, or a one-shot `/compact` on a fork
-//   FAKE_CLAUDE_COMPACT_DUMP  path: a one-shot `/compact` on a fork (`--resume S --fork-session`) writes its {argv, prompt,
-//     systemPrompt, mcpConfig, settings} here and answers with a new session; FAKE_CLAUDE_COMPACT_RESULT is its raw answer
+//     (PreCompact, FAKE_CLAUDE_COMPACT_MS of nothing, compact_boundary, then SessionStart "compact"); with
+//     DISABLE_AUTO_COMPACT=1 the API refuses it instead as "Prompt is too long" (HTTP 400), before anything runs
+//   FAKE_CLAUDE_COMPACT_MS  how long that compaction takes
 //   FAKE_CLAUDE_CONTEXT_TOKENS  latest-prompt size reported in a scripted room-plan reply
 //   FAKE_CLAUDE_AUTH  in (default) | out | unsupported | malformed | inherited-api-key: what `auth status` says
 //     | api-key: signed in on the CLI's own API key (authMethod "api_key")
@@ -99,8 +98,8 @@
 //   FAKE_CLAUDE_ROUTER_PING  1: POST $ANTHROPIC_BASE_URL/v1/messages with the CLI's auth headers before each reply
 //   FAKE_CLAUDE_RESUMED_API_ERROR  1: a --resume launch's first turn plays `api-error`
 //   FAKE_CLAUDE_EXIT_DELAY_MS  ms to keep running after SIGTERM, like a slow taskkill on Windows
-//   FAKE_CLAUDE_PROBE_LOG  path: each snapshot probe appends `<version|help|auth> <pid>`
-//   FAKE_CLAUDE_HOLD_VERSION / _HELP / _AUTH  path: that snapshot probe answers only once it exists
+//   FAKE_CLAUDE_PROBE_LOG  path: each snapshot probe appends `<version|auth> <pid>`
+//   FAKE_CLAUDE_HOLD_VERSION / _AUTH  path: that snapshot probe answers only once it exists
 //   FAKE_CLAUDE_MODE=slow-write: says it will build the page, then streams a Write of index.html as partial
 //     input_json_delta frames (2.1.306 with --include-partial-messages) before its tool_use, runs it and replies.
 //     FAKE_CLAUDE_WRITE_BYTES (default 16384) is the file's size, sent 512 bytes every FAKE_CLAUDE_WRITE_STEP_MS
@@ -376,7 +375,7 @@ const compactionPause = () => {
   if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
 
-const probe = argv[0] === "--version" ? "version" : argv[0] === "--help" ? "help" : argv[0] === "auth" && argv[1] === "status" ? "auth" : null;
+const probe = argv[0] === "--version" ? "version" : argv[0] === "auth" && argv[1] === "status" ? "auth" : null;
 if (probe) {
   if (process.env.FAKE_CLAUDE_PROBE_LOG) appendFileSync(process.env.FAKE_CLAUDE_PROBE_LOG, `${probe} ${process.pid}\n`);
   const hold = process.env[`FAKE_CLAUDE_HOLD_${probe.toUpperCase()}`];
@@ -386,16 +385,6 @@ if (probe) {
 if (argv[0] === "--version") {
   // FAKE_CLAUDE_VERSION stands in for an older CLI.
   process.stdout.write(`${process.env.FAKE_CLAUDE_VERSION ?? "2.1.232"} (Claude Code)\n`);
-  process.exit(0);
-}
-
-if (argv[0] === "--help") {
-  // FAKE_CLAUDE_AUTOCOMPACT=0, or a version below 2.1.122, leaves --autocompact out of --help.
-  const [maj = 0, min = 0, pat = 0] = (process.env.FAKE_CLAUDE_VERSION ?? "2.1.232").split(".").map(Number);
-  const has = process.env.FAKE_CLAUDE_AUTOCOMPACT !== "0" && (maj > 2 || (maj === 2 && (min > 1 || (min === 1 && pat >= 122))));
-  process.stdout.write(
-    `Usage: claude [options]\n\nOptions:\n  --model <model>  Model\n${has ? "  --autocompact <tokens>  Compaction window\n" : ""}  -h, --help  Display help\n`,
-  );
   process.exit(0);
 }
 
@@ -470,32 +459,6 @@ if (["text", "json"].includes(argAfter("--output-format") ?? "")) {
     process.stdin.on("data", (chunk) => { input += chunk; });
     process.stdin.on("end", () => resolve(input));
   });
-  if (argv.includes("--fork-session") && prompt.trimStart().startsWith("/compact")) {
-    const file = (flag: string) => {
-      const path = argAfter(flag);
-      if (!path) return null;
-      try { return readFileSync(path, "utf8"); } catch { return null; }
-    };
-    if (process.env.FAKE_CLAUDE_COMPACT_DUMP) {
-      writeDumpAtomic(process.env.FAKE_CLAUDE_COMPACT_DUMP, JSON.stringify({
-        pid: process.pid, argv, prompt, cwd: process.cwd(), mcpConfig: JSON.parse(file("--mcp-config") ?? "null"),
-        settings: JSON.parse(file("--settings") ?? "null"), systemPrompt: file("--append-system-prompt-file"),
-        hookEnv: Object.keys(process.env).filter((key) => key.startsWith("DUSK_HOOK_")),
-      }, null, 2));
-    }
-    compactionPause();
-    const parent = argAfter("--resume") ?? "fake-session";
-    const forked = argv.includes("--no-session-persistence") ? parent : `fork-${process.pid}-${Date.now()}`;
-    const read = readContext(parent);
-    writeContext(forked, compactedTokens());
-    const forkModel = argAfter("--model") ?? "claude-fake";
-    process.stdout.write(process.env.FAKE_CLAUDE_COMPACT_RESULT ?? JSON.stringify({
-      type: "result", subtype: "success", is_error: false, result: "", session_id: forked,
-      usage: { input_tokens: 4, cache_read_input_tokens: read, cache_creation_input_tokens: 40, output_tokens: 2400 },
-      total_cost_usd: 0.2, modelUsage: { [forkModel]: { inputTokens: 4, cacheReadInputTokens: read, cacheCreationInputTokens: 40, outputTokens: 2400, costUSD: 0.2 } },
-    }));
-    process.exit(0);
-  }
   if (argv.includes("--fork-session")) {
     const read = (flag: string) => {
       const path = argAfter(flag);
@@ -1396,6 +1359,14 @@ const playTurn = (prompt: JsonValue, late = false) => {
   }
   let sessionTokens = contextGrowth ? readContext(sessionId) : 0;
   const autocompactAt = Number(process.env.FAKE_CLAUDE_AUTOCOMPACT_AT);
+  if (contextGrowth && autocompactAt > 0 && sessionTokens >= autocompactAt && process.env.DISABLE_AUTO_COMPACT === "1") {
+    const text = "Prompt is too long";
+    out({ type: "assistant", message: { model: "<synthetic>", stop_reason: "stop_sequence", content: [{ type: "text", text }] }, error: "invalid_request", is_api_error_message: true });
+    out({ type: "result", subtype: "success", is_error: true, stop_reason: "stop_sequence", terminal_reason: "api_error", api_error_status: 400, result: text });
+    turnRunning = false;
+    finishIfDone();
+    return;
+  }
   if (contextGrowth && autocompactAt > 0 && sessionTokens >= autocompactAt) {
     runHooks("PreCompact", { trigger: "auto" });
     compactionPause();

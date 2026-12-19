@@ -64,6 +64,10 @@ export function trigramMatchQuery(needle: string): string | null {
 const holdsNeedle = (column: string) =>
   `(lower(${column}) LIKE ? ESCAPE '\\' OR (length(CAST(${column} AS BLOB)) <> length(${column}) AND instr(dusk_lower(${column}), ?) > 0))`;
 
+export const afterLatestReset = (alias: string) =>
+  `${alias}.at > COALESCE((SELECT MAX(reset.at) FROM messages reset WHERE reset.thread_id = ${alias}.thread_id AND reset.kind = 'compaction' ` +
+  "AND json_extract(reset.json, '$.compaction.cleared') = 1), -1)";
+
 export function searchMessagesInDatabase(database: DatabaseSync, query: string, limit = 40, threadId?: string): SearchHit[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
@@ -73,8 +77,8 @@ export function searchMessagesInDatabase(database: DatabaseSync, query: string, 
   const scope = threadId ? "thread_id = ? AND " : "";
   const candidates = trigrams ? "rowid IN (SELECT rowid FROM messages_search WHERE messages_search MATCH ?) AND " : "";
   const statement = database.prepare(
-    "SELECT thread_id, id, at, role, kind, text, json_extract(json, '$.tool.name') AS tool_name, json_extract(json, '$.from.name') AS from_name FROM messages " +
-      `WHERE ${scope}${candidates}((kind = 'text' AND text IS NOT NULL AND ${holdsNeedle("text")}) ` +
+    "SELECT thread_id, id, at, role, kind, text, json_extract(json, '$.tool.name') AS tool_name, json_extract(json, '$.from.name') AS from_name FROM messages m " +
+      `WHERE ${scope}${candidates}${afterLatestReset("m")} AND ((kind = 'text' AND text IS NOT NULL AND ${holdsNeedle("text")}) ` +
       `   OR (kind = 'activity' AND tool_name IS NOT NULL AND tool_name NOT LIKE 'recovery:%' AND ${holdsNeedle("tool_name")})) ` +
       "ORDER BY at DESC LIMIT ?",
   );

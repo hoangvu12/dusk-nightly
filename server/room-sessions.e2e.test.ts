@@ -185,7 +185,7 @@ it("leaves a room turn exactly as it was while the setting is off", () => fixtur
   expect(f.launches(editor.id)).toEqual([{ botId: editor.id, pid: first!.pid, resume: null, sessionId: expect.any(String), mode: "happy" }]);
 }), hostTimeout(60_000));
 
-it("sends a member's next turn only the new lines, in the same session, and starts fresh after Compact now", () => fixture(async (f) => {
+it("sends a member's next turn only the new lines, in the same session", () => fixture(async (f) => {
   const editor = await f.bot("Editor");
   const bay = await f.room("Edit bay", [editor]);
   await f.roomSessions(true);
@@ -204,32 +204,6 @@ it("sends a member's next turn only the new lines, in the same session, and star
   // The same native session: the process main keeps warm, one launch.
   expect(second!.pid).toBe(first!.pid);
   expect(f.launches(editor.id)).toHaveLength(1);
-  const original = f.sessionOf(f.launches(editor.id)[0]);
-
-  // Compact now: the next turn starts a fresh session with the room's recent
-  // messages, under the usual chip, exactly as with the setting off.
-  await expect.poll(async () => (await f.read(bay)).memberContext?.[editor.id]?.tokens, { timeout: 10_000 }).toBe(20_000);
-  expect((await f.api("POST", `/api/groups/${bay.id}/members/${editor.id}/compact`, {})).status).toBe(202);
-  f.replies(editor.id, "Outro tightened. FOXTROT_2");
-  await f.send(bay, "@Editor Tighten the outro. ECHO_2");
-  const third = f.turns(editor.id)[2];
-  expect(f.text(third)).not.toContain(NOTE);
-  for (const sentinel of ["ALPHA_2", "BRAVO_2", "CHARLIE_2", "DELTA_2", "ECHO_2"]) expect(count(f.text(third), sentinel), sentinel).toBe(1);
-  expect(third!.pid).not.toBe(second!.pid);
-  expect(f.launches(editor.id)).toHaveLength(2);
-  const fresh = f.launches(editor.id)[1]!;
-  expect(fresh.resume).toBeNull();
-  expect(f.sessionOf(fresh)).not.toBe(original);
-  const chips = (await f.messages(bay.activeTaskId)).filter((message) => message.kind === "activity" && /compacted/i.test(message.tool?.name ?? ""));
-  expect(chips.map((chip) => chip.tool!.name)).toEqual([expect.stringMatching(/^Compacted Editor's context \(\d+% full\): fresh session with the room's recent messages$/)]);
-
-  // And the turn after that is a delta against the fresh session.
-  f.replies(editor.id, "Exported. HOTEL_2");
-  await f.send(bay, "@Editor Export it. GOLF_2");
-  const fourth = f.turns(editor.id)[3];
-  expect(f.text(fourth)).toBe(delta("Editor", digest("Editor", "Outro tightened."), `${PERSON}: "@Editor Export it. GOLF_2"`));
-  expect(fourth!.pid).toBe(third!.pid);
-  expect(f.launches(editor.id)).toHaveLength(2);
 }), hostTimeout(90_000));
 
 it("sends the whole window to a member whose turn follows another member's on the same engine", () => fixture(async (f) => {
@@ -414,13 +388,8 @@ it("sends the whole window again after Claude Code compacted the member's sessio
 
   const [first, second, third] = f.consumed(editor.id);
   expect(f.text(first)).toBe(`${PERSON}: "@Editor Cut the intro. ALPHA_7"\n\n${tail("Editor")}`);
-  // The second turn resumed the session with a delta. While it ran, the CLI
-  // compacted that session and told the harness through its hooks, which
-  // carry the room's thread and the member: both lines land in the room.
   expect(f.text(second)).toContain(NOTE);
   expect(count(f.text(second), "ALPHA_7")).toBe(0);
-  const compactions = (await f.messages(bay.activeTaskId)).map((message) => message.tool?.name ?? "").filter((name) => name.startsWith("context compact"));
-  expect(compactions.slice(0, 2)).toEqual(["context compaction started (auto)", expect.stringMatching(/^context compacted: re-sent the last \d+ digests?$/)]);
   // The session holds the CLI's summary now, not the room's lines: the next
   // turn carries the whole window, as every turn does with the setting off.
   expect(f.text(third)).not.toContain(NOTE);

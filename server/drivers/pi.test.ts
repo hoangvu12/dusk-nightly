@@ -9,6 +9,8 @@ import { ensureDirs, NATIVE_DIR } from "../config.ts";
 import type { ProviderInstance, RuntimeEvent } from "../contracts.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
+import { overflowsInput } from "../context-overflow.ts";
+import { parsePiCatalog } from "./pi-catalog.ts";
 import { encodeInjectId, localHost } from "./local-inject.ts";
 import { buildMcpServers } from "./pi-mcp-servers.ts";
 import {
@@ -16,7 +18,6 @@ import {
   decodePiFrame,
   ensurePiInjectModel,
   fetchPiModels,
-  parsePiCatalog,
   PiDriver,
   PiRpcChunks,
   piLineReader,
@@ -767,6 +768,18 @@ describe("PiDriver turns (fake CLI)", () => {
       message: "Invalid schema for function 'computer_browser_prepare'",
     });
     expect(instance.adapter.hasSession("t-turn-error")).toBe(false);
+  });
+
+  it.each([
+    ["compaction-overflow", true],
+    ["compaction-failed-overflow", false],
+  ] as const)("marks an overflow after pi compacted the session itself (%s), so no second summary follows", async (mode, nativeCompacted) => {
+    await create(mode);
+    const { turnId } = await instance.adapter.sendTurn({ threadId: `t-${mode}-${randomUUID()}`, text: "go on" });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+    const error = recorder.events.find((e) => e.type === "runtime.error") as Extract<RuntimeEvent, { type: "runtime.error" }>;
+    expect(overflowsInput(error)).toBe(true);
+    expect(error.nativeCompacted === true).toBe(nativeCompacted);
   });
 
   it("advertises images and every harness effort level", async () => {

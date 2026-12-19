@@ -1,8 +1,7 @@
-import { t } from "./i18n";
+const UNMARKED_SUMMARY_LINE = "Summarized this conversation while it was idle; the latest messages carry on word for word";
 
-/** The warm summary's line ("Summarized this conversation while it was idle…"): an automatic compaction, so silent in
- * every mode. Rows written before the server marked them (`autoSummary`) are known by their words. */
+/** An idle summary's line in an older transcript: silent in every mode, whether the server marked it (`autoSummary`) or not. */
 export function isAutoSummaryRow(message: { kind: string; autoSummary?: true; tool?: { name?: string } }): boolean {
   if (message.autoSummary) return true;
-  return message.kind === "activity" && Boolean(message.tool?.name) && message.tool!.name === t("server.warmSummary.summarized");
+  return message.kind === "activity" && message.tool?.name === UNMARKED_SUMMARY_LINE;
 }

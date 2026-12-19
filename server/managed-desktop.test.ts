@@ -6,7 +6,8 @@ import { companyInstanceConfigs, companyInstanceId, legacyCompanyInstanceId, LIC
 import { ProviderRegistry } from "./harness/registry.ts";
 import { makeFakeDriver } from "./testing/fake-driver.ts";
 import { DATA_DIR, instanceConfigs, loadConfig, persistableInstanceConfigs, saveConfig } from "./config.ts";
-import { CodexDriver, managedCodexArgs } from "./drivers/codex.ts";
+import { CodexDriver } from "./drivers/codex.ts";
+import { managedCodexArgs } from "./drivers/codex-launch-args.ts";
 import { ClaudeDriver } from "./drivers/claude.ts";
 import { recordEvents } from "./testing/events.ts";
 import { redactSecretsInText } from "./redact.ts";

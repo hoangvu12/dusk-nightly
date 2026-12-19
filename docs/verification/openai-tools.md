@@ -228,23 +228,12 @@ reachability are outside these tests.
 
 ## Turn size and cache-friendly prefix
 
-An API engine resends the whole turn on every step, so three things keep each
-request small and its start unchanged for the provider's prefix cache:
-
-- **Tool results within a turn** (`server/drivers/chat-turn-budget.ts`): once
-  the results the model already followed pass 48KB, the oldest are cut to their
-  first 3KB plus a note, down to half the budget; the newest step's results stay
-  whole. The cut happens rarely, so the requests between cuts share a prefix.
-- **The replayed window** (`selectReplay`'s `step`, `REPLAY_WINDOW_STEP`): for
-  transcript-replay engines the window's first message moves 12 messages at a
-  time instead of one per turn, so consecutive turns resend the same bytes.
-- **Idle summary of what leaves the window** (`compactConversation`): a
-  transcript-replay engine sees only the replayed window, and its turns never
-  reach the token threshold that folds a Claude or Codex session. So once
-  messages would fall out of the window with no summary covering them, the
-  idle fold (a few minutes after the turn, never on the person's time) writes
-  them into the conversation's checkpoint summary, and later turns replay that
-  summary before the recent messages.
+An API engine resends the whole turn on every step. Within a turn, tool
+results are kept small (`server/drivers/chat-turn-budget.ts`): once the results
+the model already followed pass 48KB, the oldest are cut to their first 3KB
+plus a note, down to half the budget; the newest step's results stay whole.
+Across turns the whole conversation after the latest checkpoint is replayed
+(`selectReplay`); only a real context overflow writes a checkpoint.
 
 ```sh
 pnpm exec vitest run server/api-turn-budget.e2e.test.ts

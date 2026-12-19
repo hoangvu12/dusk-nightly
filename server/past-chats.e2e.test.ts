@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -71,13 +70,13 @@ it("after /new nothing of the old chat is written to memory, and the bot finds, 
     expect(await f.memory(bot.id)).not.toContain("March 3");
 
     const before = await f.memory(bot.id);
-    const fresh = await f.api(`/api/bots/${bot.id}/messages`, "POST", { threadId: chat1, text: "/new", sendId: randomUUID() });
-    expect(fresh).toMatchObject({ ok: true, command: "new", fresh: true });
-    const chat2 = fresh.threadId as string;
+    const fresh = await f.api(`/api/bots/${bot.id}/tasks`, "POST", { from: chat1 });
+    const chat2 = fresh.task.threadId as string;
+    expect(chat2).not.toBe(chat1);
     const asked = await f.turn(bot.id, chat2, "When is the launch, and who is the vendor?", { reply: "Let me look." });
     expect(asked.system + asked.prompt).toContain("session_search");
     expect(await f.memory(bot.id)).toBe(before);
-    f.record("1-nothing-written-at-new.txt", `/new answered ${JSON.stringify(fresh)}\nMEMORY.md after it:\n\n${before}`);
+    f.record("1-nothing-written-at-new.txt", `New chat answered ${JSON.stringify(fresh)}\nMEMORY.md after it:\n\n${before}`);
 
     // a detail memory never kept: the bot lists its chats, finds the one about the banner and reads it
     const pulled = await f.turn(bot.id, chat2, "Go through our previous conversations about the banner and add what we decided to memory.", {
@@ -107,14 +106,14 @@ it("after /new nothing of the old chat is written to memory, and the bot finds, 
     for (const result of pulled.results) expect(result.output).not.toContain("zebra-4471");
 
     // the next chat has it from memory too
-    const third = await f.api(`/api/bots/${bot.id}/messages`, "POST", { threadId: chat2, text: "/new", sendId: randomUUID() });
-    const later = await f.turn(bot.id, third.threadId, "What colour is the banner?", { reply: "Teal, #0FA3A3." });
+    const third = await f.api(`/api/bots/${bot.id}/tasks`, "POST", { from: chat2 });
+    const later = await f.turn(bot.id, third.task.threadId, "What colour is the banner?", { reply: "Teal, #0FA3A3." });
     expect(later.system + later.prompt).toContain("Launch banner: teal #0FA3A3");
 
     // "continue what we did": the latest stretch of a chat, and the part around a hit
     const hitId = /message ([\w-]+)/.exec(hit!.output.split("\n").find((line) => line.includes("For the [banner]")) ?? "")?.[1];
     expect(hitId).toBeTruthy();
-    const resumed = await f.turn(bot.id, third.threadId, "Continue what we did today on the launch plan.", {
+    const resumed = await f.turn(bot.id, third.task.threadId, "Continue what we did today on the launch plan.", {
       reply: "Picking up the launch plan.",
       tools: [
         agents("session_search", { scope: "chats", since: "today" }),
@@ -131,7 +130,7 @@ it("after /new nothing of the old chat is written to memory, and the bot finds, 
     expect(resumed.results[3]!.output).toContain("Banner: teal #0FA3A3, 'Ship at dusk'.");
 
     // another bot's chats never show up on their own: not listed, not found, not readable by id
-    const fenced = await f.turn(bot.id, third.threadId, "What's Vault's locker code?", {
+    const fenced = await f.turn(bot.id, third.task.threadId, "What's Vault's locker code?", {
       reply: "I can't see that.",
       tools: [
         agents("session_search", { thread_id: other.threadId }),
@@ -145,13 +144,13 @@ it("after /new nothing of the old chat is written to memory, and the bot finds, 
     for (const result of fenced.results.slice(1)) expect(result.output).not.toContain(other.threadId);
     // naming the bot reads it only while the person's "Can read other bots' chats" is on, labelled as that bot's
     await f.api(`/api/bots/${bot.id}`, "PATCH", { readsOtherChats: false }, 200);
-    const off = await f.turn(bot.id, third.threadId, "Check Vault's chats for the locker code.", {
+    const off = await f.turn(bot.id, third.task.threadId, "Check Vault's chats for the locker code.", {
       reply: "That's switched off for me.",
       tools: [agents("session_search", { thread_id: other.threadId, bot: "Vault" }), agents("session_search", { scope: "chats", bot: "Vault" })],
     });
     for (const result of off.results) expect(result.output).toMatch(/turned reading other bots' chats off/);
     await f.api(`/api/bots/${bot.id}`, "PATCH", { readsOtherChats: true }, 200);
-    const on = await f.turn(bot.id, third.threadId, "Check Vault's chats for the locker code.", {
+    const on = await f.turn(bot.id, third.task.threadId, "Check Vault's chats for the locker code.", {
       reply: "Vault has it.",
       tools: [agents("session_search", { scope: "chats", bot: "Vault" }), agents("session_search", { thread_id: other.threadId, bot: "Vault" })],
     });
@@ -163,30 +162,23 @@ it("after /new nothing of the old chat is written to memory, and the bot finds, 
   }
 }, 240_000);
 
-it("hours away start a summary or a fresh session, and session_search still reads the chat", async () => {
-  const f = await setup({ DUSK_IDLE_COMPACT_HOURS: "0.0005", DUSK_IDLE_SWEEP_MS: "400", DUSK_IDLE_COMPACT_MIN_TOKENS: "1" });
+it("a reset leaves the earlier chat out of the bot's next turn and out of session_search, and keeps it stored", async () => {
+  const f = await setup();
   try {
     const { bot } = await f.api("/api/bots", "POST", { name: "Atlas" }, 201);
     const chat = bot.threadId as string;
     await f.turn(bot.id, chat, "We decided the launch date is March 3 and the vendor is Nordlane.", { reply: "Noted: March 3, Nordlane." });
     await f.turn(bot.id, chat, "Banner is teal #0FA3A3.", { reply: "Teal it is." });
-    // a summary keeps the last two exchanges word for word, so it needs more than that to fold
-    await f.turn(bot.id, chat, "Press kit goes out the week before.", { reply: "Week before, noted." });
-    await f.turn(bot.id, chat, "Thanks, that's all for now.", { reply: "Talk soon." });
-    await expect.poll(async () => ((await f.api(`/api/threads/${chat}/messages?limit=200`)).messages as any[]).some((m) => m.kind === "compaction"), { timeout: 30_000 }).toBe(true);
-    const back = await f.turn(bot.id, chat, "Back. Where were we on the launch?", { reply: "March 3 with Nordlane." });
-    expect(back.prompt).toContain("Earlier conversation summary");
-
-    // a fresh session after idle hours: no summary, the same notes, and session_search still reads the chat
-    await f.api(`/api/bots/${bot.id}`, "PATCH", { freshSession: { idleHours: 0.0005 } });
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
-    const fresh = await f.turn(bot.id, chat, "Good morning. What colour was the banner?", {
-      reply: "Teal, #0FA3A3.",
+    expect(await f.api(`/api/bots/${bot.id}/clear`, "POST", { threadId: chat })).toEqual({ ok: true, threadId: chat });
+    const fresh = await f.turn(bot.id, chat, "What colour was the banner?", {
+      reply: "I don't have that.",
       tools: [agents("session_search", { thread_id: chat, before: "end" })],
     });
-    expect(fresh.prompt).toContain("A fresh session starts here");
-    expect(fresh.results[0]!.output).toContain("Banner is teal #0FA3A3.");
-    f.record("6-idle-compaction-and-fresh-session.txt", `fresh session prompt has frame: ${fresh.prompt.includes("A fresh session starts here")}\n\n${shown(fresh)}`);
+    expect(fresh.prompt).not.toContain("#0FA3A3");
+    expect(fresh.prompt).not.toContain("Earlier conversation summary");
+    expect(fresh.results[0]!.output).not.toContain("Banner is teal #0FA3A3.");
+    expect(((await f.api(`/api/threads/${chat}/messages?limit=200`)).messages as any[]).some((m) => m.text === "Banner is teal #0FA3A3.")).toBe(true);
+    f.record("6-reset.txt", shown(fresh));
   } finally {
     await f.close();
   }

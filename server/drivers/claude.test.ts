@@ -11,7 +11,6 @@ import { TurnAuthenticationRefusedError, type ProviderInstance } from "../contra
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { BACKGROUND_CALL_TIMEOUT_MS, backgroundCallArgs } from "./claude-background.ts";
 import {
-  autoCompactWindow,
   claudeCliSupports,
   claudeCliUpdate,
   claudeHookSettings,
@@ -1495,7 +1494,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     },
   );
 
-  it("compacts the CLI session at a window the harness picks", async () => {
+  it("turns the CLI's own automatic compaction off: dusk folds only on a real overflow", async () => {
     await create();
     await instance.snapshot();
     const dump = join(scratch, "compact.json");
@@ -1505,25 +1504,8 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await recorder.until((e) => e.type === "turn.completed");
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.argv[seen.argv.indexOf("--autocompact") + 1]).toBe("200000");
-  });
-
-  it("clamps a configured compaction window into the range the CLI accepts", () => {
-    expect(autoCompactWindow({ DUSK_CLAUDE_AUTOCOMPACT: "50000" })).toBe("100000");
-    expect(autoCompactWindow({ DUSK_CLAUDE_AUTOCOMPACT: "9000000" })).toBe("1000000");
-    expect(autoCompactWindow({ DUSK_CLAUDE_AUTOCOMPACT: "150000" })).toBe("150000");
-    expect(autoCompactWindow({ DUSK_CLAUDE_AUTOCOMPACT: "nonsense" })).toBe("200000");
-    expect(autoCompactWindow({})).toBe("200000");
-    expect(autoCompactWindow({ DUSK_CLAUDE_AUTOCOMPACT: "auto" })).toBe("auto");
-    expect(autoCompactWindow({ DUSK_CLAUDE_AUTOCOMPACT: "off" })).toBe(null);
-  });
-
-  it("passes no compaction window when it is turned off", async () => {
-    const dump = join(scratch, "compact-off.json");
-    await create(undefined, { FAKE_CLAUDE_DUMP: dump, DUSK_CLAUDE_AUTOCOMPACT: "off" });
-    await instance.adapter.sendTurn({ threadId: "t-compact-off", text: "hi" });
-    await recorder.until((e) => e.type === "turn.completed");
-    expect(JSON.parse(readFileSync(dump, "utf8")).argv).not.toContain("--autocompact");
+    expect(seen.env.DISABLE_AUTO_COMPACT).toBe("1");
+    expect(seen.argv).not.toContain("--autocompact");
   });
 
   describe("reads outside the bot's own folders", () => {
@@ -2078,7 +2060,6 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   });
 
   it("withholds a flag from a CLI that predates it, instead of failing every turn", async () => {
-    // 2.1.100 knows --strict-mcp-config and --setting-sources but not --autocompact (2.1.122).
     const dump = join(scratch, "old-cli.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_VERSION: "2.1.100" });
     // The harness snapshots every instance before any turn; that is where the driver learns the version.
@@ -2087,7 +2068,6 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await recorder.until((e) => e.type === "turn.completed");
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.argv).not.toContain("--autocompact");
     expect(seen.argv).toContain("--strict-mcp-config");
     expect(seen.argv[seen.argv.indexOf("--setting-sources") + 1]).toBe("project");
     expect(await instance.snapshot()).toMatchObject({
@@ -2095,19 +2075,6 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       version: "2.1.100 (Claude Code)",
       update: { title: "Update Claude Code", command: expect.stringContaining("update") },
     });
-  });
-
-  it("withholds --autocompact from a CLI above the floor whose --help does not list it", async () => {
-    // 2.1.129 clears the 2.1.122 floor yet rejects the flag ("unknown option")
-    const dump = join(scratch, "no-autocompact-cli.json");
-    await create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_VERSION: "2.1.129", FAKE_CLAUDE_AUTOCOMPACT: "0" });
-    await instance.snapshot();
-    await instance.adapter.sendTurn({ threadId: "t-no-autocompact", text: "hi" });
-    await recorder.until((e) => e.type === "turn.completed");
-
-    const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.argv).not.toContain("--autocompact");
-    expect(seen.argv).toContain("--strict-mcp-config");
   });
 
   it("keeps only the isolation flag a very old CLI accepts", async () => {
@@ -2121,7 +2088,6 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     expect(seen.argv).toContain("--strict-mcp-config");
     expect(seen.argv).not.toContain("--setting-sources");
-    expect(seen.argv).not.toContain("--autocompact");
   });
 
   it("passes every flag to a current CLI and raises no update notice", async () => {
@@ -2147,31 +2113,6 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect((await instance.snapshot()).warning).toBeUndefined();
   });
 
-  it.each(["2.1.100", "2.1.129", "2.1.267"])("omits unconfirmed --autocompact before a snapshot on Claude %s", async (version) => {
-    const dump = join(scratch, "unsnapshotted.json");
-    await create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_VERSION: version });
-    await instance.adapter.sendTurn({ threadId: "t-unsnapshotted", text: "hi" });
-    await recorder.until((e) => e.type === "turn.completed");
-    expect(JSON.parse(readFileSync(dump, "utf8")).argv).not.toContain("--autocompact");
-  });
-
-  it("reads --help once for snapshots that overlap", async () => {
-    // The server's own engine read at start can overlap the app's first one.
-    const probes = join(scratch, "probes.log");
-    const release = join(scratch, "release-help");
-    await create(undefined, { FAKE_CLAUDE_PROBE_LOG: probes, FAKE_CLAUDE_HOLD_HELP: release });
-    const both = Promise.all([instance.snapshot(), instance.snapshot()]);
-    await vi.waitFor(() => {
-      const log = readFileSync(probes, "utf8");
-      expect(log.match(/^version /gm)).toHaveLength(2);
-      expect(log).toMatch(/^help /m);
-    }, { timeout: 10_000 });
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    writeFileSync(release, "");
-    expect(await both).toMatchObject([{ state: "available" }, { state: "available" }]);
-    expect(readFileSync(probes, "utf8").match(/^help /gm)).toHaveLength(1);
-  });
-
   it("keeps the last known sign-in when auth status times out, as it does behind an open Keychain prompt", async () => {
     const release = join(scratch, "release-auth");
     writeFileSync(release, "");
@@ -2187,14 +2128,11 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(parseClaudeCliVersion("")).toBeNull();
     expect(parseClaudeCliVersion(null)).toBeNull();
 
-    expect(claudeCliSupports([2, 1, 122], "--autocompact")).toBe(true);
-    expect(claudeCliSupports([2, 1, 121], "--autocompact")).toBe(false);
-    expect(claudeCliSupports([3, 0, 0], "--autocompact")).toBe(true);
     expect(claudeCliSupports([1, 0, 122], "--setting-sources")).toBe(true);
     expect(claudeCliSupports([1, 0, 120], "--setting-sources")).toBe(false);
     expect(claudeCliSupports([1, 0, 60], "--strict-mcp-config")).toBe(true);
     expect(claudeCliSupports([1, 0, 0], "--strict-mcp-config")).toBe(false);
-    expect(claudeCliSupports(null, "--autocompact")).toBe(true);
+    expect(claudeCliSupports(null, "--setting-sources")).toBe(true);
 
     expect(claudeCliUpdate("2.1.267 (Claude Code)", "claude")).toBeUndefined();
     expect(claudeCliUpdate(null, "claude")).toBeUndefined();
@@ -2203,7 +2141,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(olderSnapshot?.message).not.toMatch(/--|Engines/);
     expect(claudeCliUpdate("2.1.121 (Claude Code)", "claude")).toMatchObject({
       command: "claude update",
-      message: expect.stringContaining("long chats are shortened later than they should be"),
+      message: expect.stringContaining("a bot can miss changes to its instructions"),
     });
     expect(claudeCliUpdate("1.0.100 (Claude Code)", "/opt/bin/claude")?.message).toContain("this computer's own Claude Code setup");
     expect(claudeCliUpdate("1.0.100 (Claude Code)", "/opt/bin/claude")?.command).toBe("/opt/bin/claude update");

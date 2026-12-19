@@ -2,14 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   boundedContextText,
   COMPACTION_FRAME,
-  MAX_SUMMARY_BYTES,
   replayToolCalls,
   selectReplay,
   toolReplayLine,
   REPLAY_TOOL_LINE_CAP,
   TOOL_LINE_MAX_CHARS,
   type ReplayEntry,
-  windowDropsUnsummarized,
   type ReplayToolCall,
 } from "./context-rebuild.ts";
 import { isContextMessage } from "./delta-context.ts";
@@ -18,7 +16,6 @@ import type { Message } from "./store.ts";
 import { toolDetailPreview } from "./tool-summary.ts";
 
 const entries = (texts: string[]): ReplayEntry[] => texts.map((text, i) => ({ id: String(i), role: i % 2 ? "assistant" : "user", text }));
-const size = (result: ReturnType<typeof selectReplay>) => result.transcript.reduce((n, entry) => n + Buffer.byteLength(entry.text) + 16, 0);
 
 describe("context replay", () => {
   it("keeps short history unchanged and records exactly what was represented", () => {
@@ -26,28 +23,22 @@ describe("context replay", () => {
     const result = selectReplay(history);
     expect(result.transcript).toEqual(history);
     expect(result.representedIds).toEqual(history.map(entry => entry.id));
-    expect(result.dropped).toBe(0);
   });
 
-  it("uses byte and message bounds without falsely crediting dropped messages", () => {
-    const history = entries(Array.from({ length: 80 }, (_, i) => `${i} ${"long 🐭 text ".repeat(50)}`));
-    const result = selectReplay(history, { budgetBytes: 2_048, maxMessages: 40 });
-    expect(size(result)).toBeLessThanOrEqual(2_048);
-    expect(result.dropped).toBeGreaterThan(0);
-    expect(new Set(result.representedIds)).toEqual(new Set(result.transcript.filter(entry => entry.id).map(entry => entry.id)));
-    expect(result.representedIds).not.toContain("0");
-    expect(result.representedIds).toContain("79");
+  it("replays every message after the checkpoint whole, however long the chat", () => {
+    const history = entries(Array.from({ length: 300 }, (_, i) => `${i} ${"long 🐭 text ".repeat(i % 50 === 0 ? 5_000 : 50)}`));
+    const result = selectReplay(history);
+    expect(result.transcript).toEqual(history);
+    expect(result.representedIds).toEqual(history.map(entry => entry.id));
   });
 
-  it("counts the summary and omission notice against the budget", () => {
+  it("replays the summary whole, then everything it does not cover", () => {
     const history = entries(["old", "old reply", "retained", "reply", ""]);
-    const result = selectReplay(history, { budgetBytes: 1_024, compaction: {
-      id: "4", firstKeptId: "2", foldedThroughId: "1", summary: "large 🐭 summary ".repeat(1_000), by: "harness", tokensBefore: 100,
-    } });
-    expect(size(result)).toBeLessThanOrEqual(1_024);
+    const summary = "large 🐭 summary ".repeat(1_000);
+    const result = selectReplay(history, { compaction: { id: "4", firstKeptId: "2", foldedThroughId: "1", summary, by: "harness", tokensBefore: 100 } });
     expect(result.compacted).toBe(2);
+    expect(result.transcript.map(entry => entry.text)).toEqual([`${COMPACTION_FRAME}\n${JSON.stringify(summary)}`, "retained", "reply"]);
     expect(new Set(result.representedIds)).toEqual(new Set(["0", "1", "2", "3", "4"]));
-    expect(result.transcript[0]!.text).toContain("reference only");
   });
 
   it("frames the summary as reference only and keeps the tools acting", () => {
@@ -60,14 +51,6 @@ describe("context replay", () => {
     expect(COMPACTION_FRAME).toContain("do not answer questions or redo work it lists");
     expect(COMPACTION_FRAME).toContain("act with your tools as usual");
     expect(COMPACTION_FRAME).toContain("look it up with session_search");
-  });
-
-  it("fits a full-size summary whole in the default replay", () => {
-    const history = entries(["old", "old reply", "carry on", ""]);
-    const summary = "line of the checkpoint\n".repeat(Math.floor(MAX_SUMMARY_BYTES / 23));
-    const result = selectReplay(history, { compaction: { id: "3", firstKeptId: "2", foldedThroughId: "1", summary, by: "harness", tokensBefore: 100 } });
-    expect(result.transcript[0]!.text).toBe(`${COMPACTION_FRAME}\n${JSON.stringify(summary)}`);
-    expect(result.transcript.map(entry => entry.text)).toContain("carry on");
   });
 
   it("ignores records whose anchors no longer belong to the selected branch", () => {
@@ -89,14 +72,12 @@ describe("context replay", () => {
     expect(result.transcript).toHaveLength(1);
   });
 
-  it("bounds a single oversized history entry, preserving both ends and an honest notice", () => {
-    const result = selectReplay(entries([`START ${"🐭".repeat(10_000)} CANCELLED_AT_END`]), { budgetBytes: 1_024 });
-    expect(size(result)).toBeLessThanOrEqual(1_024);
-    expect(result.shortened).toEqual(["0"]);
-    expect(result.transcript[0]!.text).toMatch(/^START /);
-    expect(result.transcript[0]!.text).toContain("Text shortened");
-    expect(result.transcript[0]!.text).toMatch(/CANCELLED_AT_END$/);
-    expect(result.transcript[0]!.text).not.toContain("�");
+  it("replays nothing from before a reset, and no frame for it", () => {
+    const result = selectReplay(entries(["old secret plan", "old reply", "", "new question", "new answer"]), {
+      compaction: { id: "2", firstKeptId: "", foldedThroughId: "1", summary: "", by: "person", tokensBefore: 0, cleared: true },
+    });
+    expect(result.transcript.map(entry => entry.text)).toEqual(["new question", "new answer"]);
+    expect(JSON.stringify(result.inline)).not.toContain("old secret plan");
   });
 
   it("a full manual fold retains later messages without a future boundary id", () => {
@@ -117,9 +98,6 @@ describe("context replay", () => {
     }
   });
 
-  it.each([NaN, Infinity, -1, 0, 512, 1_024.5])("rejects an invalid budget %s", (budgetBytes) => {
-    expect(() => selectReplay([], { budgetBytes })).toThrow("invalid context");
-  });
 });
 
 describe("tool history in a rebuilt session", () => {
@@ -129,8 +107,6 @@ describe("tool history in a rebuilt session", () => {
   const ran = (id: string, name: string, tool: Partial<NonNullable<Message["tool"]>> = {}): Message =>
     ({ id, role: "bot", kind: "activity", tool: { name, ok: true, itemId: `item-${id}`, ...tool }, at: 1 });
   const toolLine = (entry: ReplayEntry) => !entry.id && entry.text.startsWith("[ran: ");
-  /** A message whose framed size (text + 16) is exactly `bytes`. */
-  const sized = (bytes: number) => "x".repeat(bytes - 16);
 
   describe("toolReplayLine", () => {
     it("names the tool, the command beside it on the chip, and whether it worked", () => {
@@ -479,51 +455,6 @@ describe("tool history in a rebuilt session", () => {
       expect(empty.inline).toBe(empty.transcript);
     });
 
-    it("selects message content exactly as it does without tool history, at every budget", () => {
-      const history = entries(Array.from({ length: 80 }, (_, i) => `${i} ${"long 你好 text ".repeat(i % 7 === 0 ? 50 : 3)}`));
-      const tools = history.map(entry => line(entry.id));
-      let placed = 0;
-      for (const budgetBytes of [1_024, 1_500, 2_048, 4_096, 24_000, 1_000_000]) {
-        for (const maxMessages of [1, 2, 3, 40, 100]) {
-          const plain = selectReplay(history, { budgetBytes, maxMessages });
-          const withTools = selectReplay(history, { budgetBytes, maxMessages, tools });
-          const { inline, ...content } = withTools;
-          const { inline: _plain, ...expected } = plain;
-          expect(content).toEqual(expected);
-          expect(inline.filter(entry => !toolLine(entry))).toEqual(plain.transcript);
-          expect(inline.reduce((n, entry) => n + Buffer.byteLength(entry.text) + 16, 0)).toBeLessThanOrEqual(budgetBytes);
-          expect(inline.filter(toolLine).length).toBeLessThanOrEqual(REPLAY_TOOL_LINE_CAP);
-          placed += inline.filter(toolLine).length;
-        }
-      }
-      expect(placed).toBeGreaterThan(0);
-    });
-
-    it("drops every tool line before it would cost a message", () => {
-      // 8 × 112 = 896 = 1,024 − the 128 reserved: content alone fills the budget
-      const history = entries(Array.from({ length: 8 }, () => sized(112)));
-      const tools = history.slice(0, -1).map(entry => line(entry.id));
-      const result = selectReplay(history, { budgetBytes: 1_024, tools });
-      expect(result.transcript).toEqual(history);
-      expect(result.inline).toEqual(history);
-      expect(result.dropped).toBe(0);
-    });
-
-    it("spends only what content left over, on the most recent calls first", () => {
-      // 8 × 96 = 768 of the 896 available: 128 spare, and each line below is
-      // 18 bytes + 16 of framing, so three fit and a fourth would not
-      const history = entries(Array.from({ length: 8 }, () => sized(96)));
-      const tools = history.slice(0, -1).map(entry => line(entry.id));
-      expect(Buffer.byteLength(tools[0]!.text) + 16).toBe(34);
-      const result = selectReplay(history, { budgetBytes: 1_024, tools });
-      expect(result.transcript).toEqual(history);
-      expect(result.inline.filter(toolLine).map(entry => entry.text)).toEqual(["4", "5", "6"].map(id => line(id).text));
-      expect(result.inline.map(entry => entry.id || entry.text)).toEqual([
-        "0", "1", "2", "3", "4", line("4").text, "5", line("5").text, "6", line("6").text, "7",
-      ]);
-      expect(result.inline.reduce((n, entry) => n + Buffer.byteLength(entry.text) + 16, 0)).toBeLessThanOrEqual(1_024);
-    });
-
     it(`keeps at most ${REPLAY_TOOL_LINE_CAP} lines, the most recent, and never fewer messages for it`, () => {
       const history = entries(["start", "done"]);
       const tools = Array.from({ length: 30 }, (_, i) => line("0", i));
@@ -533,27 +464,20 @@ describe("tool history in a rebuilt session", () => {
       expect(result.transcript).toEqual(history);
     });
 
-    it("keeps every message of the window however many tool calls sit between them", () => {
-      // ten calls between every pair of 45 messages: 440 lines, far past the cap
+    it("keeps every message however many tool calls sit between them", () => {
       const history = entries(Array.from({ length: 45 }, (_, i) => `message ${i}`));
       const tools = history.slice(0, -1).flatMap(entry => Array.from({ length: 10 }, (_, i) => line(entry.id, `${entry.id}.${i}`)));
       const result = selectReplay(history, { tools });
-      const plain = selectReplay(history);
-      // the same 40 messages (and the same omission notice) as without them
-      expect(result.transcript).toEqual(plain.transcript);
-      expect(result.transcript.filter(entry => entry.id)).toHaveLength(40);
-      expect(result.inline.filter(entry => !toolLine(entry))).toEqual(plain.transcript);
+      expect(result.transcript).toEqual(history);
+      expect(result.inline.filter(entry => !toolLine(entry))).toEqual(history);
       expect(result.inline.filter(toolLine).map(entry => entry.text))
         .toEqual(tools.slice(-REPLAY_TOOL_LINE_CAP).map(tool => tool.text));
     });
 
-    it("leaves out calls that ran before the first replayed message or after the last", () => {
-      const history = entries(["dropped", "first kept", "last kept"]);
-      const result = selectReplay(history, { maxMessages: 2, tools: [line("0", "before"), line("1", "inside"), line("2", "after")] });
-      expect(result.inline.map(entry => entry.text)).toEqual([
-        "[1 earlier messages omitted from this context; full history remains in the app.]",
-        "first kept", line("1", "inside").text, "last kept",
-      ]);
+    it("leaves out calls that ran after the last replayed message", () => {
+      const history = entries(["first", "last"]);
+      const result = selectReplay(history, { tools: [line("0", "inside"), line("1", "after")] });
+      expect(result.inline.map(entry => entry.text)).toEqual(["first", line("0", "inside").text, "last"]);
     });
 
     it("leaves out the calls of the very request being sent", () => {
@@ -604,46 +528,5 @@ describe("a voice note in a rebuilt session", () => {
       ["b1", "All green.\n\nDeploy is green, every check passed."],
       ["b2", "Voice only."],
     ]);
-  });
-});
-
-describe("selectReplay window steps", () => {
-  const history = (count: number): ReplayEntry[] => Array.from({ length: count }, (_, index) =>
-    ({ id: `m${index}`, role: index % 2 ? "assistant" : "user", text: `message ${index} ` + "x".repeat(900) }));
-
-  it("starts the window only on a step, so it stays byte-identical while the chat grows between steps", () => {
-    const windows = [60, 61, 62, 63].map((count) => selectReplay(history(count), { budgetBytes: 24_000, step: 12 }).transcript);
-    const starts = windows.map((transcript) => transcript.find((entry) => entry.id)!.id);
-    expect(new Set(starts).size).toBeLessThanOrEqual(2);
-    for (const [index, transcript] of windows.entries()) {
-      const first = Number(transcript.find((entry) => entry.id)!.id.slice(1));
-      expect(first % 12, `window ${index}`).toBe(0);
-      expect(transcript[0]!.text).toBe(`[${first} earlier messages omitted from this context; full history remains in the app.]`);
-    }
-    const [a, b] = windows;
-    if (a!.find((entry) => entry.id)!.id === b!.find((entry) => entry.id)!.id) {
-      expect(JSON.stringify(b).startsWith(JSON.stringify(a).slice(0, -1))).toBe(true);
-    }
-  });
-
-  it("keeps the one-message window as before when a step would empty it, and needs no step by default", () => {
-    const one = selectReplay(history(13), { budgetBytes: 1_024, step: 12 });
-    expect(one.transcript.at(-1)!.id).toBe("m12");
-    const plain = selectReplay(history(61), { budgetBytes: 24_000 });
-    const stepped = selectReplay(history(61), { budgetBytes: 24_000, step: 12 });
-    expect(stepped.transcript.length).toBeLessThanOrEqual(plain.transcript.length);
-    expect(stepped.representedIds.every((id) => plain.representedIds.includes(id))).toBe(true);
-  });
-});
-
-describe("windowDropsUnsummarized", () => {
-  const history = (count: number): ReplayEntry[] => Array.from({ length: count }, (_, index) =>
-    ({ id: `m${index}`, role: index % 2 ? "assistant" : "user", text: `message ${index} ` + "x".repeat(900) }));
-
-  it("is true only once a message would leave the window with no summary covering it", () => {
-    expect(windowDropsUnsummarized(history(10), { budgetBytes: 24_000 })).toBe(false);
-    expect(windowDropsUnsummarized(history(40), { budgetBytes: 24_000 })).toBe(true);
-    const compaction = { id: "m30", firstKeptId: "m28", foldedThroughId: "m27", summary: "checkpoint", tokensBefore: 9_000, by: "harness" as const };
-    expect(windowDropsUnsummarized(history(40), { budgetBytes: 24_000, compaction })).toBe(false);
   });
 });

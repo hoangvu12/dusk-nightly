@@ -144,7 +144,7 @@ posixOnly("engine hooks e2e (fake Claude honouring the settings hooks)", () => {
 posixOnly("engine hooks e2e: compaction", () => {
   const h = harness("compact", {}, { FAKE_CLAUDE_COMPACT: "1" });
 
-  it("records the compaction in the transcript and hands the latest digests back to the engine as plain-text context", async () => {
+  it("adds no line to the chat for the engine's own compaction, and hands the latest digests back to the engine as plain-text context", async () => {
     const bot = await h.runTurn();
     // The fake runs PreCompact then SessionStart(compact) at the start of its second turn, so run one more turn.
     expect((await h.api("POST", `/api/bots/${bot.id}/messages`, { text: "and again, after compaction" })).status).toBe(202);
@@ -153,11 +153,7 @@ posixOnly("engine hooks e2e: compaction", () => {
       return !b.busy && b.messages.filter((m: Msg) => m.kind === "digest").length >= 2;
     }, "the second turn to settle with its digest");
     const after = await h.getBot(bot.id);
-    const chips: Msg[] = after.messages.filter((m: Msg) => m.kind === "activity" && m.tool?.name.startsWith("context compact"));
-    expect(chips.map((m) => m.tool!.name)).toEqual([
-      "context compaction started (auto)",
-      "context compacted: re-sent the last 1 digest",
-    ]);
+    expect(after.messages.filter((m: Msg) => m.kind === "activity" && /compact/.test(m.tool?.name ?? ""))).toEqual([]);
     // The fake echoes what SessionStart's stdout gave it: the first turn's digest line.
     const replies: Msg[] = after.messages.filter((m: Msg) => m.role === "bot" && m.kind === "text" && m.text);
     expect(replies.at(-1)!.text).toContain("[What ");

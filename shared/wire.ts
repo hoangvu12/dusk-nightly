@@ -11,7 +11,7 @@ import type { StoredBodyId } from "./bot-body.ts";
 import type { ReplyStyle } from "./reply-style.ts";
 import type { SharedListGap } from "./home.ts";
 import type { CredentialTargetId, CUSTOM_SECRET_TARGET, SecretDelivery } from "./credential-request.ts";
-import type { TeamSetupRequest } from "./team-setup.ts"; import type { DefaultBotFields, HelperIntroField } from "./default-bot.ts"; import type { FreshKind, SessionSettingsFields } from "./session-settings.ts";
+import type { TeamSetupRequest } from "./team-setup.ts"; import type { DefaultBotFields, HelperIntroField } from "./default-bot.ts";
 import type { SetupCardFields } from "./setup-card.ts"; import type { BugReportField } from "./devs-report-status.ts"; import type { AccessRequestCardField, BotAccessFields } from "./bot-access.ts";
 import type { RoutineRequestCardData } from "./routine-request.ts";
 import type { WebhookRequestCardData } from "./webhook-request.ts"; import type { WaitCardField, WaitLineField } from "./wait-request.ts"; import type { PurchaseCardField } from "./purchase.ts"; import type { EmailCardField } from "./email-review.ts"; import type { MessageCardField } from "./message-review.ts"; import type { ProductsField } from "./products.ts"; import type { OfferField } from "./offer.ts";
@@ -138,8 +138,8 @@ export interface WireThreadJob { id: string; label: string; startedAt: number; s
 /** One task = one conversation with its own context, thread and provider
  * session. */
 export interface WireTask extends InboxTask {
-  /** Outstanding handoffs, not an active provider turn. compacting: a summary the person waits on is being written. */
-  waitingForTeammates?: boolean; compacting?: true;
+  /** Outstanding handoffs, not an active provider turn. */
+  waitingForTeammates?: boolean;
   threadId: string;
   title: string;
   createdAt: number;
@@ -288,7 +288,7 @@ export const helperModelAllowed = (bot: { helperModel?: unknown }): boolean => b
 
 /** A bot as a client may see it. avatarUrl is always present (null when the
  * bot has none). */
-export interface WireBot extends DefaultBotFields, BotAccessFields, SessionSettingsFields {
+export interface WireBot extends DefaultBotFields, BotAccessFields {
   waitingForTeammates?: boolean;
   id: string;
   /** The task selected in the UI; running turns keep their own thread id. */
@@ -485,7 +485,11 @@ export interface WireMessage extends HelperIntroField, SetupCardFields, WaitLine
     firstKeptId: string;
     foldedThroughId: string;
     tokensBefore: number;
-    by: "person" | "harness"; awayHours?: number; fresh?: FreshKind; // fresh: a freshSession started it (server/fresh-session.ts), nothing folded is summarized. awayHours: written after the person was away that long (server/idle-compaction.ts)
+    by: "person" | "harness"; awayHours?: number;
+    /** A session that started empty by itself: nothing folded is summarized. */
+    fresh?: "day" | "idle";
+    /** The person reset the conversation here: nothing before it reaches the bot, its searches or the chat. */
+    cleared?: true;
   };
   /** Renderers receive only the allowlisted /api/attachments URL. `file`
    * entries are opened through the message-scoped file route, never by path. */
@@ -919,10 +923,6 @@ export interface GroupTask {
 export interface WireGroup {
   /** Computed from the usage ledger, not stored in groups.json. */
   usage?: GroupThreadUsage | null;
-  /** transient: each member's context in the active thread, from its last
-   * turn there, and whether its next turn there was asked to start
-   * compacted. */
-  memberContext?: Record<string, { tokens: number; window: number; compactRequested?: true }> | null;
   id: string;
   /** The active task's thread. Direct-message channels stay single-threaded. */
   threadId: string;

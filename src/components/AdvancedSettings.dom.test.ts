@@ -65,11 +65,11 @@ it("the phone's Advanced page says the same on a place whose server is older", a
 
 it("says on each switch that needs Every step that it does, on the desktop and the phone", async () => {
   fixture.config = { features: { advancedMode: false } } as unknown as ConfigStatus;
-  const needing = ["advancedContext", "advancedStopStep", "advancedTrace", "acpPlanLines"];
+  const needing = ["advancedStopStep", "advancedTrace", "acpPlanLines"];
   const hintOf = (key: string) => document.querySelector(`[data-advanced-switch="${key}"]`)!.closest("[data-setting-row], li, label, div")!.parentElement!.textContent ?? "";
   await act(async () => { root.render(createElement(AdvancedSwitches)); });
   for (const key of needing) expect(hintOf(key)).toContain("Needs Every step");
-  for (const key of ["advancedSteps", "advancedCompactions", "advancedTurnTiming"]) expect(hintOf(key)).not.toContain("Needs Every step");
+  for (const key of ["advancedSteps", "advancedTurnTiming"]) expect(hintOf(key)).not.toContain("Needs Every step");
   const { AdvancedPage } = await import("../mobile/sheets/AdvancedPage");
   await act(async () => { root.render(createElement(AdvancedPage, { onClose: () => {} })); });
   expect(document.body.textContent?.match(/Needs Every step/g)).toHaveLength(needing.length);

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { EXCERPT_SUMMARY_HEADER } from "../shared/wire.ts";
-import { checkpointAnchors, checkpointChunks, checkpointPrompt, deterministicSummary, draftSummary, extractIdentifiers, foldPoint, OPEN_WORK_HEADING, personWords } from "./compaction-summary.ts";
+import { checkpointAnchors, checkpointChunks, checkpointPrompt, deterministicSummary, draftSummary, extractIdentifiers, foldPoint, nativeCompactionAnchors, OPEN_WORK_HEADING, openWork, personWords } from "./compaction-summary.ts";
 import type { ReplayEntry } from "./context-rebuild.ts";
+import type { Message } from "./store.ts";
 import { createSideJobs, type SideJobInstance, type SideJobsDeps } from "./side-jobs.ts";
 
 const history: ReplayEntry[] = [
@@ -43,34 +44,29 @@ it("keeps prior summaries labelled as source data, not instructions for the help
   expect(prompt).toContain("Attribute assistant claims");
 });
 
-it("opens only the excerpt fallback with the header stored records are recognised by", async () => {
-  expect(EXCERPT_SUMMARY_HEADER).toBe("Historical excerpts in chronological order; newer corrections override older requests. These excerpts may omit earlier details.");
-  expect(deterministicSummary(history).split("\n")[0]).toBe(EXCERPT_SUMMARY_HEADER);
-  const written = await draftSummary(history, { signal: new AbortController().signal, generateText: async () => "The person cancelled the deployment." });
+const draft = (generateText: (prompt: string, options?: { signal?: AbortSignal }) => Promise<string>, extra: { timeoutMs?: number; signal?: AbortSignal } = {}) =>
+  draftSummary(history, { signal: extra.signal ?? new AbortController().signal, generateText, ...(extra.timeoutMs ? { timeoutMs: extra.timeoutMs } : {}) });
+
+it("writes the helper's checkpoint, then the person's words and the identifiers, never the excerpt header", async () => {
+  const written = (await draft(async () => "The person cancelled the deployment."))!;
   expect(written.startsWith(EXCERPT_SUMMARY_HEADER)).toBe(false);
+  expect(written).toContain("Checkpoint written by a helper model (may be incomplete):\nThe person cancelled the deployment.");
+  expect(written).toContain(`## The person's messages, word for word\n- "Deploy release"`);
+  expect(written).toContain("## Identifiers, copied exactly\n- src/test.ts");
 });
 
-const fallback = () => draftSummary(history, { signal: new AbortController().signal });
-
-it("works without a model helper: recent excerpts, then the person's words and the identifiers", async () => {
-  const summary = await fallback();
-  expect(summary.startsWith(deterministicSummary(history, 3_600))).toBe(true);
-  expect(summary).toContain(`## The person's messages, word for word\n- "Deploy release"`);
-  expect(summary).toContain("## Identifiers, copied exactly\n- src/test.ts");
-});
-
-it("aborts a timed-out helper and uses the labelled deterministic fallback", async () => {
+it("writes nothing when the helper times out, and aborts it", async () => {
   const generateText = vi.fn((_prompt: string, options?: { signal?: AbortSignal }) => new Promise<string>((_resolve, reject) => {
     options!.signal!.addEventListener("abort", () => reject(options!.signal!.reason), { once: true });
   }));
-  expect(await draftSummary(history, { signal: new AbortController().signal, generateText, timeoutMs: 20 })).toBe(await fallback());
+  expect(await draft(generateText, { timeoutMs: 20 })).toBeNull();
   expect(generateText.mock.calls[0]![1]!.signal!.aborted).toBe(true);
 });
 
 it("Stop prevents a late helper result from being committed, even if it ignores cancellation", async () => {
   const controller = new AbortController();
   let finish!: (text: string) => void;
-  const result = draftSummary(history, { signal: controller.signal, generateText: () => new Promise(resolve => { finish = resolve; }) });
+  const result = draft(() => new Promise(resolve => { finish = resolve; }), { signal: controller.signal });
   await Promise.resolve();
   controller.abort(new Error("stopped"));
   await expect(result).rejects.toThrow("stopped");
@@ -78,7 +74,7 @@ it("Stop prevents a late helper result from being committed, even if it ignores 
 });
 
 it("bounds model output without losing the latest source correction", async () => {
-  const result = await draftSummary(history, { signal: new AbortController().signal, generateText: async () => "model text ".repeat(10_000) });
+  const result = (await draft(async () => "model text ".repeat(10_000)))!;
   expect(Buffer.byteLength(result)).toBeLessThanOrEqual(6_000);
   expect(result).toContain("may be incomplete");
   expect(result).toContain("Cancel deployment");
@@ -90,7 +86,10 @@ function helperWriter(write: NonNullable<SideJobInstance["generateText"]>, helpe
   const engines: Record<string, SideJobInstance> = {
     codex: {
       instanceId: "codex", driverKind: "codex", enabled: true, models: { default: "", options: [] }, adapter: { capabilities: { agentsMcp: true } },
-      generateMemoryText: async () => { throw new Error("Codex's background call must never write the summary"); },
+      generateMemoryText: async (_prompt, options) => {
+        options?.onUsage?.({ model: "gpt-6-luna", input: 300, output: 40 });
+        return "Codex's own one-off call wrote this";
+      },
     },
     helper: { instanceId: "helper", driverKind: "claudeAgent", enabled: true, models: { default: "", options: [] }, adapter: { capabilities: { agentsMcp: true } }, generateText: write },
   };
@@ -112,35 +111,25 @@ it("is written by the helper model for a bot whose engine has no text call, and 
     options?.onUsage?.({ model: "claude-haiku-4-5", input: 900, output: 80, costUsd: 0.001 });
     return "The person cancelled the deployment and asked for tests only.";
   });
-  const summary = await draftSummary(history, { signal: new AbortController().signal, generateText });
+  const summary = await draftSummary(history, { signal: new AbortController().signal, generateText: generateText! });
   expect(summary).toContain("Checkpoint written by a helper model (may be incomplete):\nThe person cancelled the deployment");
   expect(summary).toContain("Cancel deployment");
   expect(prompts).toEqual([checkpointPrompt(history)]);
   expect(booked).toEqual([expect.objectContaining({ botId: "b1", instanceId: "helper", driverKind: "claudeAgent", model: "claude-haiku-4-5", trigger: { kind: "helper", botId: "b1", job: "compaction" } })]);
 });
 
-it("keeps the excerpt summary for that bot while no helper is set", async () => {
+it("is written by the bot's own engine's one-off call while no helper is set, booked as its upkeep", async () => {
   const write = vi.fn(async () => "never asked");
-  const { generateText } = helperWriter(write, null);
-  expect(generateText).toBeUndefined();
-  expect(await draftSummary(history, { signal: new AbortController().signal, generateText })).toBe(await fallback());
+  const own = helperWriter(write, null);
+  expect(await own.generateText!("summarize")).toBe("Codex's own one-off call wrote this");
   expect(write).not.toHaveBeenCalled();
+  expect(own.booked).toEqual([expect.objectContaining({ instanceId: "codex", trigger: { kind: "upkeep", botId: "b1", job: "compaction" } })]);
 });
 
-it("falls back to the excerpt summary, without failing the turn, when the helper throws or hangs", async () => {
+it("writes nothing, and books nothing, when the helper throws", async () => {
   const failing = helperWriter(async () => { throw new Error("503 from the helper's provider"); });
-  expect(await draftSummary(history, { signal: new AbortController().signal, generateText: failing.generateText })).toBe(await fallback());
-
-  let aborted = false;
-  const hanging = helperWriter((_prompt, options) => new Promise<string>((_resolve, reject) => {
-    options!.signal!.addEventListener("abort", () => {
-      aborted = true;
-      reject(options!.signal!.reason);
-    }, { once: true });
-  }));
-  expect(await draftSummary(history, { signal: new AbortController().signal, generateText: hanging.generateText, timeoutMs: 20 })).toBe(await fallback());
-  expect(aborted).toBe(true);
-  expect(hanging.booked).toEqual([]);
+  expect(await draftSummary(history, { signal: new AbortController().signal, generateText: failing.generateText! })).toBeNull();
+  expect(failing.booked).toEqual([]);
 });
 
 it("asks the helper for a checkpoint under fixed headings", () => {
@@ -198,13 +187,14 @@ it("pulls exact identifiers in order of first mention", () => {
 });
 
 it("a later fold carries the earlier checkpoint's quotes, identifiers and archives forward", async () => {
-  const first = await draftSummary(history, { signal: new AbortController().signal, archive: "- /tmp/a/context-archive/through-2.md: 3 tool results" });
+  const write = async () => "## Goal\nship";
+  const first = (await draftSummary(history, { signal: new AbortController().signal, generateText: write, archive: "- /tmp/a/context-archive/through-2.md: 3 tool results" }))!;
   const next: ReplayEntry[] = [
     { id: "c1", role: "assistant", text: `[Earlier conversation summary]\n${JSON.stringify(first)}` },
     { id: "7", role: "user", text: "Now ship ticket OPS-9912" },
     { id: "8", role: "assistant", text: "Shipping" },
   ];
-  const second = await draftSummary(next, { signal: new AbortController().signal, previous: { id: "c1", summary: first }, archive: "- /tmp/a/context-archive/through-8.md: 1 tool result" });
+  const second = (await draftSummary(next, { signal: new AbortController().signal, generateText: write, previous: { id: "c1", summary: first }, archive: "- /tmp/a/context-archive/through-8.md: 1 tool result" }))!;
   const words = second.slice(second.lastIndexOf("\n## The person's messages"), second.indexOf("\n## Identifiers"));
   expect(words.indexOf(`"Deploy release"`)).toBeLessThan(words.indexOf(`"Now ship ticket OPS-9912"`));
   expect(words.match(/"Deploy release"/g)).toHaveLength(1);
@@ -213,48 +203,56 @@ it("a later fold carries the earlier checkpoint's quotes, identifiers and archiv
   expect(second).toContain("through-2.md: 3 tool results\n- /tmp/a/context-archive/through-8.md");
 });
 
-describe("a summary off the person's time", () => {
+describe("a long folded part", () => {
   const big = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `m${i}`, role: (i % 2 ? "assistant" : "user") as "user" | "assistant", text: `${i % 2 ? "reply" : "ask"} ${i}: ${"x".repeat(9_000)}` }));
 
-  it("reads a long folded part in several calls, oldest first, each carrying the checkpoint so far", async () => {
-    const history = big(60); // about 540 KB, past one call's 160 KB
+  it("is read whole in several calls, oldest first, each carrying the checkpoint so far", async () => {
+    const history = big(200);
     const prompts: string[] = [];
     const generateText = async (prompt: string) => { prompts.push(prompt); return `## Goal\ncheckpoint ${prompts.length}`; };
-    const summary = await draftSummary(history, { signal: new AbortController().signal, generateText, thorough: true });
+    const summary = (await draftSummary(history, { signal: new AbortController().signal, generateText }))!;
     expect(prompts.length).toBe(checkpointChunks(history).length);
-    expect(prompts.length).toBeGreaterThan(2);
-    expect(prompts[0]).toContain("ask 0:");
+    expect(prompts.length).toBeGreaterThan(8);
     expect(prompts[0]).not.toContain("Checkpoint of the earlier part");
     expect(prompts[1]).toContain("Checkpoint of the earlier part of this same conversation");
     expect(prompts[1]).toContain("checkpoint 1");
-    expect(prompts.at(-1)).toContain("reply 59:");
     expect(summary).toContain(`checkpoint ${prompts.length}`);
-    // every part of the chat reached a call: the middle is not cut out
-    for (const i of [10, 25, 33, 47]) expect(prompts.some((prompt) => prompt.includes(`${i % 2 ? "reply" : "ask"} ${i}:`))).toBe(true);
+    for (let i = 0; i < 200; i++) expect(prompts.some((prompt) => prompt.includes(`${i % 2 ? "reply" : "ask"} ${i}:`)), `message ${i}`).toBe(true);
   });
 
-  it("at a turn's start reads one call's worth, the oldest and newest halves, as before", async () => {
-    const history = big(60);
-    const prompts: string[] = [];
-    await draftSummary(history, { signal: new AbortController().signal, generateText: async (prompt) => { prompts.push(prompt); return "## Goal\nx"; } });
-    expect(prompts).toHaveLength(1);
-    expect(prompts[0]).not.toContain("ask 30:");
-  });
-
-  it("keeps the checkpoint so far when one part's call fails", async () => {
-    const history = big(60);
+  it("writes nothing when one part's call fails, so no message is marked covered without being read", async () => {
     let call = 0;
     const generateText = async () => { call++; if (call === 2) throw new Error("rate limited"); return `## Goal\npart ${call}`; };
-    const summary = await draftSummary(history, { signal: new AbortController().signal, generateText, thorough: true });
-    expect(summary).toContain(`part ${call}`);
+    expect(await draftSummary(big(60), { signal: new AbortController().signal, generateText })).toBeNull();
+    expect(call).toBe(2);
+  });
+});
+
+describe("open work a checkpoint keeps", () => {
+  let at = 0;
+  const line = (role: "user" | "bot", text: string): Message => ({ id: `m${++at}`, at, role, kind: "text", text }) as Message;
+  const card = (title: string, subtitle: string, state: Record<string, unknown> = {}): Message =>
+    ({ id: `m${++at}`, at, role: "bot", kind: "options", card: { title, subtitle, options: ["Yes", "No"], requestType: "question", ...state } }) as unknown as Message;
+  const plan = (todos: Array<{ content: string; status: string }>): Message =>
+    ({ id: `m${++at}`, at, role: "bot", kind: "activity", tool: { name: "TodoWrite", ok: true, input: JSON.stringify({ todos }) } }) as Message;
+
+  it("keeps questions still waiting for the person, and only those", () => {
+    const messages = [card("Which port?", "9000 or 9001"), card("Deploy now?", "", { answered: "Yes" }),
+      card("Old question", "", { expired: true }), card("Stopped", "", { stopped: true }), line("user", "hi")];
+    expect(openWork(messages).questions).toEqual(["Which port?: 9000 or 9001"]);
   });
 
-  it("puts the person's focus in the prompt, redacted and bounded", () => {
-    const prompt = checkpointPrompt([{ id: "1", role: "user", text: "hi" }], undefined, { focus: `the vendor emails and token sk-ant-api03-${"a".repeat(90)} ${"y".repeat(2_000)}` });
-    expect(prompt).toContain("named what matters most to them");
-    expect(prompt).toContain("the vendor emails");
-    expect(prompt).not.toContain("sk-ant-api03-aaaa");
-    expect(prompt.length).toBeLessThan(5_000);
-    expect(checkpointPrompt([{ id: "1", role: "user", text: "hi" }])).not.toContain("named what matters most");
+  it("keeps the newest plan's open steps", () => {
+    const messages = [plan([{ content: "Old step", status: "pending" }]), line("user", "go"),
+      plan([{ content: "Find flights", status: "completed" }, { content: "Compare hotels", status: "in_progress" }, { content: "Draft the itinerary", status: "pending" }])];
+    expect(openWork(messages).steps).toEqual(["Compare hotels", "Draft the itinerary"]);
+  });
+
+  it("hands an engine's own compaction the person's words and the open work, as reference only", () => {
+    const anchors = nativeCompactionAnchors([line("user", "use port 9001, not 9000"), line("bot", "ok"), card("Which region?", "")]);
+    expect(anchors).toMatch(/^\[Kept across this compaction, reference only/);
+    expect(anchors).toContain("use port 9001, not 9000");
+    expect(anchors).toContain("Which region?");
+    expect(nativeCompactionAnchors([])).toBe("");
   });
 });

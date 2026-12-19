@@ -487,8 +487,6 @@ const PENDING: Readonly<Record<string, ReadonlyArray<readonly [file: string, sni
   "restarts, stops and context": [
     ["server/index.ts", "Resuming after a restart"],
     ["server/index.ts", "…  was cut off by a restart; resuming"],
-    ["server/index.ts", "context compaction started ( … )"],
-    ["server/index.ts", "context compacted: re-sent the last  …  digest …"],
     ["server/index.ts", "generated image could not be attached:  …"],
     ["server/index.ts", "invalid image"],
     ["server/index.ts", "Queued follow-up interrupted by restart or restore: it may have alrea"],

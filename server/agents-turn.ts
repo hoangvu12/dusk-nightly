@@ -70,13 +70,13 @@ export type TurnKind = "person" | "routine" | "webhook" | "api" | "handoff" | "c
 
 export function directTurnKind(turn: {
   automationSource?: string; commsDepth?: number; coordination?: unknown; peerAsk?: unknown;
-  cardContinuation?: boolean; computerSelectionContinuation?: boolean; unattended?: boolean; compactOnly?: boolean;
+  cardContinuation?: boolean; computerSelectionContinuation?: boolean; unattended?: boolean;
 }): TurnKind {
   if (turn.automationSource === "webhook") return "webhook";
   if (turn.automationSource === "api") return "api";
   if (turn.automationSource !== undefined) return "routine";
   if (turn.commsDepth || turn.coordination || turn.peerAsk) return "handoff";
-  if (turn.cardContinuation || turn.computerSelectionContinuation || turn.unattended || turn.compactOnly) return "continuation";
+  if (turn.cardContinuation || turn.computerSelectionContinuation || turn.unattended) return "continuation";
   return "person";
 }
 

@@ -62,9 +62,8 @@ const FIRST_FOLD_AT = 26;
 
 interface Record { id: string; firstKeptId: string; foldedThroughId: string; summary: string; tokensBefore: number; by: "harness" }
 
-/** What compactConversation does at the start of the turn that sends `upTo`: fold all but the two latest exchanges. */
 async function fold(context: Entry[], record: Record | undefined, recordAt: number, archiveDir: string): Promise<{ record: Record; context: Entry[]; model: boolean; ms: number }> {
-  const selected = rebuild.selectReplay(context, { budgetBytes: 10_000_000, maxMessages: Number.MAX_SAFE_INTEGER, compaction: record && { ...record, id: record.id } });
+  const selected = rebuild.selectReplay(context, { compaction: record && { ...record, id: record.id } });
   const history: Entry[] = selected.transcript.filter((entry: Entry) => entry.id);
   const point = summaryModule.foldPoint(history);
   if (!point) throw new Error("nothing to fold");
@@ -80,11 +79,11 @@ async function fold(context: Entry[], record: Record | undefined, recordAt: numb
   }
   let model = false;
   const started = Date.now();
-  // thorough: a fold off the person's time (warm, idle or asked for); a checkout without the option ignores it
-  const summary: string = await summaryModule.draftSummary(point.folded, {
-    signal: new AbortController().signal, timeoutMs: 150_000, previous, archive, today: "2026-11-20", thorough: true,
+  const summary: string | null = await summaryModule.draftSummary(point.folded, {
+    signal: new AbortController().signal, timeoutMs: 150_000, previous, archive, today: "2026-11-20",
     generateText: async (prompt: string) => { const { content } = await chat([{ role: "user", content: prompt }]); model = Boolean(content.trim()); return content; },
   });
+  if (summary === null) throw new Error("the summary writer failed on a part of the conversation");
   const next: Record = { id: `c${recordAt}`, firstKeptId: point.firstKeptId, foldedThroughId, summary, tokensBefore: 0, by: "harness" };
   return { record: next, context: [...context, { id: next.id, role: "assistant", text: "" }], model, ms: Date.now() - started };
 }
@@ -144,7 +143,7 @@ async function rep(n: number, full: boolean) {
       const second = await fold(context, first.record, turns.length, archiveDir);
       folds.push({ model: second.model, ms: second.ms, bytes: Buffer.byteLength(second.record.summary) });
       summary = second.record.summary;
-      const selection = rebuild.selectReplay(second.context, { budgetBytes: rebuild.DEFAULT_REBUILD_BYTES, compaction: second.record });
+      const selection = rebuild.selectReplay(second.context, { compaction: second.record });
       transcript = selection.transcript.map(({ role, text }: Entry) => ({ id: "", role, text }));
     }
     const recall = await pool(PROBES, 4, async (probe) => {

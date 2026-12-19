@@ -10,7 +10,6 @@ import { setEmailGateDone } from "../../src/lib/analytics";
 import { SCENARIOS } from "./chat-gallery/fixtures";
 import { liveEvents } from "./chat-gallery/advanced-fixtures";
 import { noteTurnEvent } from "../../src/state/turn-status";
-import { noteContextEvent } from "../../src/state/thread-context";
 import { auditLayout } from "./chat-gallery/layout-audit";
 import "../../src/styles.css";
 import "../../src/styles/overlays.css";
@@ -62,7 +61,7 @@ function Gallery() {
     ...(busy ? busyTurn(base, messages.findLast((one) => one.role === "user")?.at ?? Date.now()) : {}) }, [base, messages, busy]);
   useEffect(() => {
     if (!scenario.live || !base) return;
-    for (const event of liveEvents(base.threadId)) { noteTurnEvent(event); noteContextEvent(event); }
+    for (const event of liveEvents(base.threadId)) noteTurnEvent(event);
   }, [base?.threadId]);
   const [opened, setOpened] = useState(!scenario.openExchanges);
   useEffect(() => {

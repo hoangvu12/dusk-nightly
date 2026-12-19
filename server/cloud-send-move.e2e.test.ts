@@ -154,12 +154,11 @@ it("lines My Cloud already held of this computer's become its owner's when the m
 
 it("a move carries everything, apps and keys first, and its check finds every row, path, attachment and credential there", async () => {
   const { local, onCloud } = fx;
-  // Archie, as the real-app run found it: a long tool-heavy conversation with 22 context summaries along it.
   archie = await newBot("Archie");
   for (let summaries = 0; summaries < 22 || (await history(local, archie.threadId)).stored < 1_599;) {
     await turn(local, archie, `Step ${summaries}: check the next server.`);
     if (summaries >= 22) continue;
-    expect((await local("POST", `/api/bots/${archie.id}/compact`, { threadId: archie.threadId })).status).toBe(202);
+    expect((await local("POST", `/api/bots/${archie.id}/clear`, { threadId: archie.threadId })).status).toBe(200);
     await expect.poll(async () => (await history(local, archie.threadId)).summaries, { timeout: 30_000, interval: 100 }).toBe(++summaries);
     await expect.poll(() => idle(local), { timeout: 30_000, interval: 100 }).toBe(true);
   }

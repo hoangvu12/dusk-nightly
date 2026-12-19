@@ -183,7 +183,7 @@ export interface Message extends Pick<import("../../shared/wire").WireMessage, "
 
 export type GroupDefaultResponder = import("../../shared/wire").GroupDefaultResponder;
 
-export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "speakers" | "busyBotIds"> {
+export interface Group extends Pick<WireGroup, "queue" | "speakers" | "busyBotIds"> {
   transcriptLoaded?: boolean;
   /** `messages` came from this device's cache (or outlived a snapshot) and wait for the newest page to confirm them. */
   transcriptStale?: boolean;
@@ -240,7 +240,7 @@ export interface ModelSelection {
   variant?: string;
 }
 
-export interface Task extends Pick<WireTask, "private" | "setupRequest" | "inbox" | "openAsks" | "backup" | "compacting" | "fallback" | "background" | "parent" | "subagent" | "jobs"> {
+export interface Task extends Pick<WireTask, "private" | "setupRequest" | "inbox" | "openAsks" | "backup" | "fallback" | "background" | "parent" | "subagent" | "jobs"> {
   waitingForTeammates?: boolean; waitingOnStarted?: true; sharedChat?: true;
   threadId: string;
   routineRunId?: string;
@@ -353,7 +353,6 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" |
   outbound?: { policy: "ask" | "allow"; dailyCap: number };
   fallback?: Array<{ instanceId: string; model: string }>;
   limitMode?: WireBot["limitMode"];
-  freshSession?: WireBot["freshSession"] | null; compactAt?: number | null;
   browser?: boolean;
   recordBrowserSteps?: boolean;
   readsOtherChats?: boolean;
@@ -747,7 +746,7 @@ export type Action =
       rememberCommand?: boolean; edits?: import("../../shared/email-review").EmailEdits | import("../../shared/message-review").MessageEdits;
       onError?: (message: string) => void;
     }
-  | { type: "newTask"; botId: string; projectId?: string; cwd?: string; onCreated?: () => void; onError?: (message: string) => void; from?: string } // from: /new's chat
+  | { type: "newTask"; botId: string; projectId?: string; cwd?: string; onCreated?: () => void; onError?: (message: string) => void }
   | { type: "switchTask"; botId: string; threadId: string; whole?: true; cached?: CachedTranscript }
   | { type: "switchTaskFailed"; botId: string; threadId: string }
   | { type: "taskSwitched"; bot: Bot }
@@ -2852,7 +2851,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             : Promise.resolve();
           void ready.then(() => api<{ bot: Bot }>(action.type === "newTask"
             ? `/api/bots/${action.botId}/tasks`
-            : `/api/bots/${action.botId}/tasks/${action.threadId}${action.whole ? "" : `?messages=${MESSAGE_PAGE_SIZE}`}`, { method: "POST", body: JSON.stringify(action.type === "newTask" ? { projectId: action.projectId, cwd: action.cwd, ...(action.from ? { from: action.from } : { greet: true }) } : {}) }))
+            : `/api/bots/${action.botId}/tasks/${action.threadId}${action.whole ? "" : `?messages=${MESSAGE_PAGE_SIZE}`}`, { method: "POST", body: JSON.stringify(action.type === "newTask" ? { projectId: action.projectId, cwd: action.cwd, greet: true } : {}) }))
             .then((r) => {
               if (action.type === "newTask") { settle(null); action.onCreated?.(); const made = r as { task?: { threadId: string }; kept?: true } | undefined; if (made?.task && !made.kept && action.cwd === undefined) greetingExpected(made.task.threadId); }
               if (!r?.bot || navigation.get(action.botId) !== revision) return;

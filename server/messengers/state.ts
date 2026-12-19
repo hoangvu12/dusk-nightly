@@ -81,12 +81,6 @@ export class MessengerState {
     this.save();
   }
 
-  dropConversation(key: string): void {
-    if (!Object.hasOwn(this.data.conversations, key)) return;
-    delete this.data.conversations[key];
-    this.save();
-  }
-
   isMessengerThread(threadId: string): boolean {
     return Object.values(this.data.conversations).some((one) => one.threadId === threadId);
   }

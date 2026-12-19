@@ -2,11 +2,10 @@ import { use, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type
 import { ChevronRight, CircleAlert, CircleCheck, FolderOpen, LoaderCircle } from "../../icons";
 import type { Message } from "@/state/store";
 import { useTurnLive } from "@/state/turn-status";
-import { useThreadContext } from "@/state/thread-context";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { formatElapsed } from "@/lib/working-time";
-import { exploreParts, failedCount, formatDuration, formatTokens, groupCalls, stepCount, tallyCalls, type CallView, type StepGroup } from "@/lib/tool-call-view";
+import { exploreParts, failedCount, formatDuration, groupCalls, stepCount, tallyCalls, type CallView, type StepGroup } from "@/lib/tool-call-view";
 import { LiveToolsContext } from "@/hooks/use-live-tool-ids";
 import { ChatBusyContext } from "../MessageActions";
 import { TraceDialog } from "../lazy-screens";
@@ -27,7 +26,7 @@ function useElapsed(since: number, on: boolean): number {
 
 /** A turn's tool calls behind one line: "Working for 42s" and what it is doing while it runs, "Worked for 2m 13s" and
  * what it came to once it ends. Open while it runs, folded once it ends unless the person opened it. */
-export function AdvancedTurn({ turnId, messages, label, startedAt, unended = false, threadId, forceOpen = false, trace, cancelTool, showContext = true }: {
+export function AdvancedTurn({ turnId, messages, label, startedAt, unended = false, threadId, forceOpen = false, trace, cancelTool }: {
   turnId: string;
   messages: Message[];
   label: string;
@@ -39,8 +38,6 @@ export function AdvancedTurn({ turnId, messages, label, startedAt, unended = fal
   trace?: { id: string; at: number };
   /** Stops one running call by its item id; absent when the engine cannot. */
   cancelTool?: (itemId: string) => void;
-  /** The context size on the line while it runs. */
-  showContext?: boolean;
 }) {
   const liveIds = use(LiveToolsContext);
   const busy = use(ChatBusyContext);
@@ -58,7 +55,6 @@ export function AdvancedTurn({ turnId, messages, label, startedAt, unended = fal
   const tally = useMemo(() => tallyCalls(messages, liveIds), [messages, liveIds]);
   const elapsed = useElapsed(startedAt, live);
   const status = useTurnLive(live ? threadId : null);
-  const context = useThreadContext(live && showContext ? threadId : null);
   const title = live ? t("advanced.workingFor", { elapsed: formatElapsed(elapsed) }) : label;
   const now = live ? status.label : undefined;
   const tail = status.status?.activity === "command" && "tail" in status.status ? status.status.tail : undefined;
@@ -73,11 +69,6 @@ export function AdvancedTurn({ turnId, messages, label, startedAt, unended = fal
           <span className="adv-meta">{stepCount(tally.steps)}</span>
           {(tally.added || tally.removed) ? <LineStats added={tally.added} removed={tally.removed} /> : null}
           {tally.failed > 0 && <span className="adv-meta adv-failed-text">{failedCount(tally.failed)}</span>}
-          {live && context && (
-            <span className="adv-meta adv-context">{context.window
-              ? t("advanced.contextOf", { tokens: formatTokens(context.tokens), window: formatTokens(context.window) })
-              : t("advanced.context", { tokens: formatTokens(context.tokens) })}</span>
-          )}
           <ChevronRight size={13} aria-hidden="true" className="adv-chevron rtl:-scale-x-100" />
         </button>
         {trace && !live && <button type="button" className="adv-trace adv-trace-bar" onClick={() => setTracing(true)} data-testid="view-trace">{t("advanced.viewTrace")}</button>}

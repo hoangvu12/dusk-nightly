@@ -85,42 +85,14 @@ async function withAcpServer(run: () => Promise<void>): Promise<void> {
   }
 }
 
-it("shows the engine's context and still folds a 1:1 conversation at the same turn", () => withAcpServer(async () => {
-  // Default 80% threshold; a few hundred tokens of transcript never folds, whatever the agent reports.
+it("keeps every message of a 1:1 conversation in context, however full the engine says it is", () => withAcpServer(async () => {
   const quiet = await conversation("Quiet agent");
   const full = await conversation("Nearly full agent", 190_000);
   expect(quiet.compactions).toEqual([0, 0, 0, 0]);
   expect(full.compactions).toEqual(quiet.compactions);
   expect(quiet.context).toBeUndefined();
   expect(full.context).toEqual({ tokens: 190_000, window: REPORTED_WINDOW });
-
-  // The fourth ask folds the first exchange even when the agent reports almost nothing.
-  expect((await api("PATCH", "/api/config", { context: { compactAt: 100 } })).status).toBe(200);
-  const folded = await conversation("Quiet agent, low threshold");
-  const empty = await conversation("Nearly empty agent, low threshold", 10);
-  expect(folded.compactions).toEqual([0, 0, 0, 1]);
-  expect(empty.compactions).toEqual(folded.compactions);
-  expect(empty.context).toEqual({ tokens: 10, window: REPORTED_WINDOW });
 }), 180_000);
-
-it("does not start a room member on a fresh session because its engine reports a nearly full context", () => withAcpServer(async () => {
-  // 95%: above the 90% at which a room resets a member whose reading it trusts.
-  reports(190_000);
-  const bot = await acpBot("Editor");
-  const room = (await control("new-channel", "--name", "Edit bay", "--members", bot.id)).channel as { id: string; activeTaskId: string };
-  const group = async () => (await api("GET", "/api/bots?messages=0")).body.groups.find((entry: any) => entry.id === room.id);
-  const send = async (text: string) => {
-    await control("send-channel", "--channel", room.id, "--text", `@Editor ${text}`);
-    expect((await control("wait", "--channel", room.id, "--timeout", "30")).status).toBe("settled");
-  };
-  await send("Cut the intro.");
-  await send("Trim the middle.");
-  const messages = (await api("GET", `/api/threads/${room.activeTaskId}/messages?limit=100`)).body.messages as any[];
-  expect(messages.filter((message) => message.role === "bot" && message.kind === "text")).toHaveLength(2);
-  expect(messages.filter((message) => message.kind === "activity" && /compacted/.test(message.tool?.name ?? ""))).toEqual([]);
-  expect((await group()).memberContext ?? null).toBeNull();
-  expect((await api("POST", `/api/groups/${room.id}/members/${bot.id}/compact`, {})).status).toBe(409);
-}), 120_000);
 
 it("shows an agent's plan in the chat as activity only once plan lines are switched on", () => withAcpServer(async () => {
   writeFileSync(updatesFile, JSON.stringify([{ update: { sessionUpdate: "plan", entries: [

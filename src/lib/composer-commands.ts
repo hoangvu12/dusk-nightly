@@ -1,6 +1,6 @@
 import { blankCode, offersSkillCommand } from "../../shared/skill-command";
 
-export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "new" | "compact";
+export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "new" | "clear";
 
 export type ComposerSlashCommand =
   | { kind: "command"; id: ComposerSlashCommandId; label: `/${ComposerSlashCommandId}`; description: string }
@@ -65,21 +65,19 @@ export function composerSlashTrigger(text: string, caretInput: number): Composer
   return blankCode(text)[start] === "/" ? { query, start, end: caret } : null;
 }
 
-/** A built-in command typed at the start of the field, shown in the bot's colour as plain text. `/new` is a command
- * only when nothing follows it; with words after it the message is sent as written. `hint`: its argument is still
- * empty, so its short hint can follow it. */
 export function inlineSlashCommand(
   text: string,
   offered: readonly ComposerSlashCommandId[],
 ): { id: ComposerSlashCommandId; end: number; hint: boolean } | null {
-  const match = /^\/(goal|learn|setup|new|compact)(?=\s|$)/i.exec(text);
+  const match = /^\/(goal|learn|setup|new|clear)(?=\s|$)/i.exec(text);
   if (!match) return null;
   const id = match[1]!.toLowerCase() as ComposerSlashCommandId;
   if (!offered.includes(id)) return null;
   const end = match[0].length;
   const rest = text.slice(end);
-  if (id === "new" && rest.trim()) return null;
-  return { id, end, hint: id !== "new" && rest.length > 0 && /^[ \t]*$/.test(rest) };
+  const takesWords = id !== "new" && id !== "clear";
+  if (!takesWords && rest.trim()) return null;
+  return { id, end, hint: takesWords && rest.length > 0 && /^[ \t]*$/.test(rest) };
 }
 
 export function goalTextFromComposer(text: string): string | null {

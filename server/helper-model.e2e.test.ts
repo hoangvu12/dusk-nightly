@@ -16,15 +16,12 @@ const fake = (name: string) => join(SERVER_DIR, "testing", name);
 const FAKES = ["fake-claude-cli.ts", "fake-codex-app-server.ts", "fake-pi-cli.ts"];
 const posixOnly = describe.skipIf(process.platform === "win32");
 
-const SUMMARY_MARKER = "Write a context checkpoint of this conversation";
-const SUMMARY = "The person said they are vegetarian and asked for nothing else.";
 const SKILL_MD = "---\nname: weekly-report\ndescription: Writes the weekly status report.\n---\n\n# Weekly report\n\nWrites the weekly status report from the project notes.\n\n## When to Use\n- \"write the weekly report\"\n\n## Procedure\n1. Read the notes.\n2. Keep it to five bullets.\n\n## Pitfalls\n- Long reports go unread: stop at five bullets.\n\n## Verification\n- Count the bullets.\n";
 
 interface Msg {
   role: string;
   kind: string;
   text?: string;
-  compaction?: { summary: string };
   card?: { title?: string; answered?: string; skillRequest?: { name: string } };
 }
 interface Row {
@@ -47,7 +44,6 @@ async function boot(extraConfig: Record<string, unknown>) {
   const routes = join(home, "one-shot-routes.json");
   writeFileSync(routes, JSON.stringify({
     [TIDY_MARKER]: '{"pairs": []}',
-    [SUMMARY_MARKER]: SUMMARY,
     [SKILL_REVIEW_MARKER]: JSON.stringify({ changes: [{ action: "create", skill_md: SKILL_MD, gist: "Five-bullet weekly report." }] }),
   }));
   writeFileSync(join(home, ".duskbot", "config.json"), JSON.stringify({
@@ -131,26 +127,13 @@ posixOnly("the helper model, through the real server", () => {
   }, 90_000);
   afterAll(async () => { await server?.close(); });
 
-  const helperRow = (job: string) => expect.objectContaining({
-    instanceId: "claude", driverKind: "claudeAgent", model: "claude-haiku-5-5", threadId: expect.stringMatching(new RegExp(`^${job}-`)),
-    trigger: expect.objectContaining({ kind: "helper", job }),
-  });
   const tidyWithModel = async (botId: string) => {
     const notes = ["Ships on Fridays", "Reviews on Mondays", "Uses pnpm", "Works from Pune", "Drinks tea"].map((text, i) => `- 2026-01-0${i + 1} · ${text}\n`).join("");
     expect((await server.api("PUT", `/api/bots/${botId}/memory/file`, { path: "MEMORY.md", text: notes })).status).toBe(200);
     expect((await server.api("POST", `/api/bots/${botId}/memory/tidy`)).status).toBe(200);
   };
 
-  const compacted = async (bot: { id: string; threadId: string }) => {
-    expect((await server.api("POST", `/api/bots/${bot.id}/compact`, { threadId: bot.threadId })).status).toBe(202);
-    await server.waitFor(async () => {
-      const current = await server.getBot(bot.id);
-      return !current.busy && current.messages.some((message) => message.kind === "compaction");
-    }, "the compaction record");
-    return (await server.getBot(bot.id)).messages.find((message) => message.kind === "compaction")!.compaction!.summary;
-  };
-
-  it("writes a Pi bot's summary with the helper, while its memory upkeep stays on Pi's own background call", async () => {
+  it("keeps a Pi bot's turns and memory upkeep on Pi's own engine", async () => {
     const { api, waitFor, newBot, turn, ledger } = server;
     const bot = await newBot("pi");
     expect((await api("GET", `/api/bots/${bot.id}/memory/upkeep`)).body).toMatchObject({ enabled: true, modelSteps: true });
@@ -159,20 +142,10 @@ posixOnly("the helper model, through the real server", () => {
     // the ledger is appended after the turn settles, so it is read once the row lands
     await waitFor(() => ledger(bot.id).some((row) => row.threadId === bot.threadId), "the Pi turn to be booked");
     expect(ledger(bot.id)).toContainEqual(expect.objectContaining({ driverKind: "piAgent", threadId: bot.threadId, trigger: { kind: "owner" } }));
-
-    expect(await compacted(bot)).toContain(`Checkpoint written by a helper model (may be incomplete):\n${SUMMARY}`);
-    await waitFor(() => ledger(bot.id).some((row) => row.trigger.job === "compaction"), "the summary call to be booked");
-    expect(ledger(bot.id)).toContainEqual(helperRow("compaction"));
-    expect(ledger(bot.id).filter((row) => row.trigger.kind === "helper").map((row) => row.trigger.job)).toEqual(["compaction"]);
-
-    // read on its own in the usage summary, apart from the person's turns
-    const byPerson = (await api("GET", "/api/usage?groupBy=user")).body.groups as Array<{ key: string; label: string }>;
-    expect(byPerson.find((group) => group.key === "helper")).toMatchObject({ label: "Helper model" });
-    expect(server.log()).toContain('helper model: small writing jobs for bots whose engine has no one-off text call are written by "claude" (claude-haiku-5-5)');
   }, 300_000);
 
-  it("accepts a bot's never-use-the-helper switch, saves it, refuses a wrong type, and then never has the helper write for that bot", async () => {
-    const { api, getBot, newBot, turn, ledger, dataDir } = server;
+  it("accepts a bot's never-use-the-helper switch, saves it and refuses a wrong type", async () => {
+    const { api, getBot, newBot, dataDir } = server;
     const bot = await newBot("pi");
     const upkeep = async () => (await api("GET", `/api/bots/${bot.id}/memory/upkeep`)).body;
     expect(await upkeep()).toMatchObject({ modelSteps: true });
@@ -193,12 +166,6 @@ posixOnly("the helper model, through the real server", () => {
 
     // memory upkeep stays on Pi's own model, which the switch does not touch
     expect(await upkeep()).toMatchObject({ modelSteps: true });
-    await turn(bot, "Just so you know, I'm vegetarian.");
-    // the compaction summary: excerpts, not the helper's text
-    const summary = await compacted(bot);
-    expect(summary).toMatch(/^Historical excerpts in chronological order/);
-    expect(summary).not.toContain(SUMMARY);
-    expect(ledger(bot.id).some((row) => row.trigger.kind === "helper")).toBe(false);
 
     // switched back, the helper may write for it again
     expect((await api("PATCH", `/api/bots/${bot.id}`, { helperModel: true })).status).toBe(200);
@@ -221,7 +188,7 @@ posixOnly("the helper model, through the real server", () => {
     expect((await api("POST", "/api/bots", { settings: { helperModel: "false" } })).status).toBe(400);
   }, 120_000);
 
-  it("writes a Codex bot's summary with the helper, while its memory upkeep stays on Codex's own background call", async () => {
+  it("keeps a Codex bot's memory upkeep on Codex's own background call", async () => {
     const { api, waitFor, newBot, turn, ledger } = server;
     const bot = await newBot("codex");
     expect((await api("GET", `/api/bots/${bot.id}/memory/upkeep`)).body).toMatchObject({ enabled: true, modelSteps: true });
@@ -229,11 +196,6 @@ posixOnly("the helper model, through the real server", () => {
     await tidyWithModel(bot.id);
     await waitFor(() => ledger(bot.id).some((row) => row.threadId.startsWith("memory-")), "Codex's own tidy call to be booked");
     expect(ledger(bot.id).filter((row) => row.threadId.startsWith("memory-")).every((row) => row.driverKind === "codex" && row.trigger.kind === "upkeep" && row.trigger.job === "memory")).toBe(true);
-
-    expect(await compacted(bot)).toContain(`Checkpoint written by a helper model (may be incomplete):\n${SUMMARY}`);
-    await waitFor(() => ledger(bot.id).some((row) => row.trigger.job === "compaction"), "the summary call to be booked");
-    expect(ledger(bot.id)).toContainEqual(helperRow("compaction"));
-    expect(ledger(bot.id).filter((row) => row.trigger.kind === "helper").map((row) => row.trigger.job)).toEqual(["compaction"]);
   }, 240_000);
 
   it("leaves a Claude bot writing with its own engine and its own quick model", async () => {
@@ -252,37 +214,17 @@ posixOnly("without a helper model, through the real server", () => {
   beforeAll(async () => { server = await boot({}); }, 90_000);
   afterAll(async () => { await server?.close(); });
 
-  it("keeps a Pi bot's fallbacks: upkeep on its own model, and an excerpt summary", async () => {
-    const { api, waitFor, getBot, newBot, turn, ledger } = server;
+  it("keeps a Pi bot's upkeep on its own model, and no helper", async () => {
+    const { api, newBot, turn, ledger } = server;
     const bot = await newBot("pi");
     expect((await api("GET", `/api/bots/${bot.id}/memory/upkeep`)).body).toMatchObject({ enabled: true, modelSteps: true });
     await turn(bot, "Just so you know, I'm vegetarian.");
-    expect((await api("POST", `/api/bots/${bot.id}/compact`, { threadId: bot.threadId })).status).toBe(202);
-    await waitFor(async () => {
-      const current = await getBot(bot.id);
-      return !current.busy && current.messages.some((message) => message.kind === "compaction");
-    }, "the compaction record");
-    const record = (await getBot(bot.id)).messages.find((message) => message.kind === "compaction")!;
-    expect(record.compaction!.summary).toMatch(/^Historical excerpts in chronological order/);
-    expect(record.compaction!.summary).not.toContain("Model-written");
     expect(ledger(bot.id).some((row) => row.trigger.kind === "helper")).toBe(false);
     expect(server.log()).not.toContain("helper model:");
   }, 180_000);
 
-  it("follows the setting in config.json as the file changes, on and off, without a restart", async () => {
-    const { api, waitFor, getBot, newBot, turn, dataDir } = server;
-    // a Pi bot's summary needs a one-off call Pi has not got, so who writes it shows whether a helper is in use
-    const summaryOfNewBot = async () => {
-      const bot = await newBot("pi");
-      await turn(bot, "Just so you know, I'm vegetarian.");
-      expect((await api("POST", `/api/bots/${bot.id}/compact`, { threadId: bot.threadId })).status).toBe(202);
-      await waitFor(async () => {
-        const current = await getBot(bot.id);
-        return !current.busy && current.messages.some((message) => message.kind === "compaction");
-      }, "the compaction record");
-      return (await getBot(bot.id)).messages.find((message) => message.kind === "compaction")!.compaction!.summary;
-    };
-    expect(await summaryOfNewBot()).toMatch(/^Historical excerpts in chronological order/);
+  it("keeps a helper written into config.json when a settings request tries to name or clear it", async () => {
+    const { api, dataDir } = server;
     const file = join(dataDir, "config.json");
     const write = (change: (config: Record<string, unknown>) => void) => {
       const config = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
@@ -290,14 +232,10 @@ posixOnly("without a helper model, through the real server", () => {
       writeFileSync(file, JSON.stringify(config));
     };
     write((config) => { config.helper = { instanceId: "claude" }; });
-    expect(await summaryOfNewBot()).toContain(SUMMARY);
     // a settings request cannot name or clear a helper: alone it is nothing
     // to save, and beside a real setting it is dropped while the file keeps its helper
     expect(await api("PATCH", "/api/config", { helper: { instanceId: "" } })).toMatchObject({ status: 400, body: { error: "nothing to save" } });
     expect((await api("PATCH", "/api/config", { helper: { instanceId: "" }, language: "en" })).status).toBe(200);
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ helper: { instanceId: "claude" }, language: "en" });
-    expect(await summaryOfNewBot()).toContain(SUMMARY);
-    write((config) => { delete config.helper; });
-    expect(await summaryOfNewBot()).toMatch(/^Historical excerpts in chronological order/);
   }, 240_000);
 });

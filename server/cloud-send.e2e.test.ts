@@ -124,11 +124,11 @@ describe("a long conversation, carried in pages by the move", () => {
     await sameOnBoth(room);
   }, hostTimeout(240_000));
 
-  it("a context summary that ends a pass reaches My Cloud, and what follows it in the next pass shows after it", async () => {
+  it("a reset that ends a pass reaches My Cloud, and what follows it in the next pass shows after it", async () => {
     const cleo = await newBot("Cleo");
     await turn(cleo, "Read the report.");
     expect((await sendAll()).result.failed).toEqual([]);
-    expect((await heavy.local("POST", `/api/bots/${cleo.id}/compact`, { threadId: cleo.threadId })).status).toBe(202);
+    expect((await heavy.local("POST", `/api/bots/${cleo.id}/clear`, { threadId: cleo.threadId })).status).toBe(200);
     for (let tries = 0; (await history(heavy.local, cleo.threadId)).summaries < 1 && tries < 300; tries++) await new Promise((resolve) => setTimeout(resolve, 100));
     const summarized = await history(heavy.local, cleo.threadId);
     expect(summarized.summaries).toBe(1);

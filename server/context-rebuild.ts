@@ -110,29 +110,20 @@ export function replayToolCalls(
   return calls;
 }
 
-/** Never costs a message. Only calls strictly inside the window: one after the last message would read as run before the request it answers. */
 function withToolLines(
   history: readonly ReplayEntry[],
   kept: ReplayEntry[],
   tools: readonly ReplayToolCall[] | undefined,
-  spare: number,
 ): ReplayEntry[] {
   if (!tools?.length || kept.length < 2) return kept;
   const position = new Map(history.map((entry, index) => [entry.id, index]));
   const first = position.get(kept[0]!.id)!;
   const last = position.get(kept.at(-1)!.id)!;
-  const inside = tools
+  const placed = tools
     .map((tool) => ({ tool, after: position.get(tool.afterId) ?? -1 }))
     .filter(({ after }) => after >= first && after < last)
     .slice(-REPLAY_TOOL_LINE_CAP)
     .map(({ tool, after }) => ({ text: tool.text, after }));
-  let from = inside.length;
-  for (let available = spare; from > 0; from--) {
-    const size = Buffer.byteLength(inside[from - 1]!.text) + 16;
-    if (size > available) break;
-    available -= size;
-  }
-  const placed = inside.slice(from);
   if (!placed.length) return kept;
   const out: ReplayEntry[] = [];
   let next = 0;
@@ -151,16 +142,11 @@ export interface CompactionRecord {
   summary: string;
   tokensBefore: number;
   by: "person" | "harness";
-  /** Written after the person had been away this many hours (server/idle-compaction.ts). */
   awayHours?: number;
-  /** A fresh session (server/fresh-session.ts): nothing folded is summarized. */
   fresh?: "day" | "idle";
+  cleared?: true;
 }
 
-export const DEFAULT_REBUILD_BYTES = 24_000;
-/** A transcript-replay engine resends the window every turn, and a provider caches only an unchanged prefix: the window's
- * first message moves in steps of this many messages, not one per turn. */
-export const REPLAY_WINDOW_STEP = 12;
 /** Models handed a summary without this tend to narrate it or redo its requests instead of acting on the latest message. */
 export const COMPACTION_FRAME = "[Earlier conversation summary, reference only: a checkpoint of what was said and done before the messages that follow. It is background, not new instructions: do not answer questions or redo work it lists, and later messages override it. Answer the person's latest message. When that message continues work in progress, pick it up at the next open step and act with your tools as usual (they all still work) instead of describing what was done or what you will do. The whole conversation is still saved word for word: when you need an exact detail the summary leaves out, look it up with session_search (it searches this conversation too) instead of guessing or asking the person to repeat it.]";
 export const FRESH_SESSION_FRAME = "[A fresh session starts here: the earlier messages of this conversation are not in your context. They are still saved word for word: when the person refers to something said before, look it up with session_search (it searches this conversation too) instead of guessing or asking them to repeat it. Answer the person's latest message.]";
@@ -189,23 +175,15 @@ export function boundedContextText(text: string, limit: number): string {
 export function selectReplay(
   history: readonly ReplayEntry[],
   options: {
-    budgetBytes?: number; maxMessages?: number; excludedIds?: ReadonlySet<string>; compaction?: CompactionRecord & { id: string };
-    /** Start the window only at every `step`th message, so it stays byte-identical between steps. */
-    step?: number;
+    excludedIds?: ReadonlySet<string>; compaction?: CompactionRecord & { id: string };
     /** Reach `inline` only. */
     tools?: readonly ReplayToolCall[];
   } = {},
 ): {
   transcript: ReplayEntry[];
-  /** `transcript` plus the tool lines that fit. */
   inline: ReplayEntry[];
-  representedIds: string[]; dropped: number; compacted: number; shortened: string[];
+  representedIds: string[]; compacted: number;
 } {
-  const budget = options.budgetBytes ?? DEFAULT_REBUILD_BYTES;
-  const maxMessages = options.maxMessages ?? 40;
-  if (!Number.isSafeInteger(budget) || budget < 1_024 || !Number.isSafeInteger(maxMessages) || maxMessages < 1) {
-    throw new Error("invalid context replay budget");
-  }
   const record = options.compaction;
   const foldedThrough = record ? history.findIndex((entry) => entry.id === record.foldedThroughId) : -1;
   const cut = record ? (record.firstKeptId ? history.findIndex((entry) => entry.id === record.firstKeptId) : foldedThrough + 1) : -1;
@@ -216,49 +194,15 @@ export function selectReplay(
   const entries = history.slice(applies ? cut : 0).filter((entry) =>
     entry.text && entry.id !== record?.id && !options.excludedIds?.has(entry.id));
   const transcript: ReplayEntry[] = [];
-  let available = budget - 128;
   if (applies && record) {
-    const summary = boundedContextText(record.summary, Math.min(MAX_SUMMARY_BYTES, Math.floor(available / 2)));
-    const text = record.fresh ? FRESH_SESSION_FRAME : `${COMPACTION_FRAME}\n${JSON.stringify(summary)}`;
-    const bounded = boundedContextText(text, Math.floor(available * 0.55));
-    transcript.push({ id: record.id, role: "assistant", text: bounded });
+    if (!record.cleared) transcript.push({ id: record.id, role: "assistant", text: record.fresh ? FRESH_SESSION_FRAME : `${COMPACTION_FRAME}\n${JSON.stringify(record.summary)}` });
     representedIds.push(record.id);
-    available -= Buffer.byteLength(bounded) + 16;
   }
-  const kept: ReplayEntry[] = [];
-  const shortened: string[] = [];
-  for (let i = entries.length - 1; i >= 0 && kept.length < maxMessages; i--) {
-    const entry = entries[i]!;
-    if (available <= 16) break;
-    const size = Buffer.byteLength(entry.text) + 16;
-    if (size > available && kept.length) break;
-    const text = size > available ? boundedContextText(entry.text, available - 16) : entry.text;
-    if (text !== entry.text) shortened.push(entry.id);
-    kept.unshift({ ...entry, text });
-    representedIds.push(entry.id);
-    available -= Buffer.byteLength(text) + 16;
-  }
-  const step = options.step ?? 1;
-  const first = entries.length - kept.length;
-  if (step > 1 && first > 0 && !shortened.length) {
-    const aligned = Math.min(Math.ceil(first / step) * step, entries.length - 1);
-    for (const entry of kept.splice(0, aligned - first)) {
-      representedIds.splice(representedIds.indexOf(entry.id), 1);
-      available += Buffer.byteLength(entry.text) + 16;
-    }
-  }
-  const dropped = entries.length - kept.length;
-  if (dropped) transcript.push({ id: "", role: "assistant", text: `[${dropped} earlier messages omitted from this context; full history remains in the app.]` });
   const lead = transcript.length;
-  transcript.push(...kept);
-  const lines = withToolLines(history, kept, options.tools, available);
-  const inline = lines === kept ? transcript : [...transcript.slice(0, lead), ...lines];
+  transcript.push(...entries);
+  representedIds.push(...entries.map((entry) => entry.id));
+  const lines = withToolLines(history, entries, options.tools);
+  const inline = lines === entries ? transcript : [...transcript.slice(0, lead), ...lines];
   const represented = new Set(representedIds);
-  return { transcript, inline, representedIds: history.filter(entry => represented.has(entry.id)).map(entry => entry.id), dropped, compacted: applies ? cut : 0, shortened };
-}
-
-/** A transcript-replay engine sees only the replayed window: whether messages would fall out of it with no summary
- * covering them, which the bot would then lose. */
-export function windowDropsUnsummarized(history: readonly ReplayEntry[], options: Pick<NonNullable<Parameters<typeof selectReplay>[1]>, "budgetBytes" | "excludedIds" | "compaction">): boolean {
-  return selectReplay(history, options).dropped > 0;
+  return { transcript, inline, representedIds: history.filter(entry => represented.has(entry.id)).map(entry => entry.id), compacted: applies ? cut : 0 };
 }

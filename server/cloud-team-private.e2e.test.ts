@@ -197,7 +197,7 @@ it("the Owner and an Admin cannot write in it, rename, delete, stop or answer an
     await refused("POST", `/api/bots/${bot.id}/tasks/delete`, { threadIds: [bobThread] });
     await refused("POST", `/api/bots/${bot.id}/interrupt`, { threadId: bobThread });
     await refused("POST", `/api/bots/${bot.id}/read`, { threadId: bobThread });
-    await refused("POST", `/api/bots/${bot.id}/compact`, { threadId: bobThread });
+    await refused("POST", `/api/bots/${bot.id}/clear`, { threadId: bobThread });
     await refused("POST", `/api/bots/${bot.id}/respond`, { threadId: bobThread, requestId: "r1", behavior: "allow" });
     await refused("POST", `/api/threads/${bobThread}/respond`, { requestId: "r1", behavior: "allow" });
     await refused("POST", "/api/routines", { name: "Spy", botId: bot.id, prompt: "x", schedule: { kind: "daily", time: "09:00" }, resultsThreadId: bobThread });

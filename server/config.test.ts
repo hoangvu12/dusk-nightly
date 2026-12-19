@@ -97,17 +97,8 @@ describe("configuration boundaries", () => {
       expect(() => parseConfigPatch({ profile: { avatarUrl: outside } }), outside).toThrow();
     }
   });
-  it("validates context budgets and keeps changes independent of provider reload", () => {
-    const context = { autoCompact: false, compactAt: 0.7, rebuildBytes: 32_000 };
-    expect(parseStoredConfig({ context })).toEqual({ context });
-    expect(parseConfigPatch({ context })).toEqual({ context });
-    expect(reloaded({ context })).toEqual([]);
-    for (const value of [0, -1, "10", null, Infinity]) {
-      expect(() => parseConfigPatch({ context: { compactAt: value } })).toThrow();
-    }
-    for (const value of [512, 1_024.1, 1_000_001]) {
-      expect(() => parseConfigPatch({ context: { rebuildBytes: value } })).toThrow();
-    }
+  it("reads and drops the retired context budgets of an older config.json", () => {
+    expect(parseStoredConfig({ context: { autoCompact: false, compactAt: 0.7, idleCompactHours: 6, rebuildBytes: 32_000, roomCompactAt: 0.9 } })).toEqual({ context: {} });
   });
   it("accepts the replay tool-history switch as a boolean, without reloading providers", () => {
     for (const replayToolHistory of [true, false]) {
@@ -1787,16 +1778,16 @@ describe("credential env preference", () => {
   });
 
   it("persists a context change without losing the other context preferences", () => {
-    saveConfig({ context: { rebuildBytes: 32_000, autoCompact: false } });
-    saveConfig({ context: { compactAt: 0.75 } });
-    expect(loadConfig().context).toEqual({ rebuildBytes: 32_000, autoCompact: false, compactAt: 0.75 });
+    saveConfig({ context: { roomSessions: true } });
+    saveConfig({ context: { replayToolHistory: false } });
+    expect(loadConfig().context).toEqual({ roomSessions: true, replayToolHistory: false });
   });
 
   it("persists the replay tool-history switch beside the other context preferences", () => {
-    saveConfig({ context: { rebuildBytes: 32_000 } });
+    saveConfig({ context: { roomSessions: true } });
     expect(loadConfig().context?.replayToolHistory).toBeUndefined();
     saveConfig({ context: { replayToolHistory: true } });
-    expect(loadConfig().context).toEqual({ rebuildBytes: 32_000, replayToolHistory: true });
+    expect(loadConfig().context).toEqual({ roomSessions: true, replayToolHistory: true });
   });
 
   it("falls back to the config file when the env var is unset (dev mode)", () => {
