@@ -18,7 +18,7 @@ const NORMAL = { ...advancedModePatch(false), acpPlanLines: false };
 const STATES: Record<string, Record<string, boolean>> = {
   normal: NORMAL,
   master: { ...advancedModePatch(true) },
-  see: { ...NORMAL, advancedSteps: true, advancedContext: true, advancedCompactions: true, advancedModelName: true, advancedTurnUsage: true },
+  see: { ...NORMAL, advancedSteps: true, advancedModelName: true, advancedTurnUsage: true },
   controls: { ...NORMAL, advancedSteps: true, advancedStopStep: true, advancedStopInComposer: true },
   developer: { ...NORMAL, advancedSteps: true, advancedTrace: true, advancedTurnTiming: true, acpPlanLines: true },
 };

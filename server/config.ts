@@ -227,7 +227,7 @@ const featureConfigSchema = z.object({
   showToolCalls: z.boolean().optional(),
   /** Settings > Advanced's top switch; each piece below is true, false, or unset to follow it (shared/advanced-features.ts). */
   advancedMode: z.boolean().optional(),
-  advancedSteps: z.boolean().optional(), advancedContext: z.boolean().optional(), advancedCompactions: z.boolean().optional(), replySources: z.boolean().optional(),
+  advancedSteps: z.boolean().optional(), replySources: z.boolean().optional(),
   advancedStopStep: z.boolean().optional(), advancedStopInComposer: z.boolean().optional(), advancedTrace: z.boolean().optional(),
   advancedModelName: z.boolean().optional(), advancedTurnUsage: z.boolean().optional(), advancedTurnTiming: z.boolean().optional(),
   /** Built-in browser. On unless false; each bot also has its own switch. */
@@ -480,7 +480,7 @@ export interface AppConfig extends HelperConfig {
   context?: { roomSessions?: boolean; replayToolHistory?: boolean };
   memory?: { tidyHour?: number };
   localVm?: { mode?: "shared" | "per-bot" | "pool"; maxInstances?: number; idleTimeoutMinutes?: number; preserveInstalledApps?: boolean };
-  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; advancedMode?: boolean; advancedSteps?: boolean; advancedContext?: boolean; advancedCompactions?: boolean; replySources?: boolean; advancedStopStep?: boolean; advancedStopInComposer?: boolean; advancedTrace?: boolean; advancedModelName?: boolean; advancedTurnUsage?: boolean; advancedTurnTiming?: boolean; browser?: boolean; llmThreadTitles?: boolean; quickUpdates?: boolean; smartSetupChoices?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; parallelRoomJobs?: boolean; acpPlanLines?: boolean; agentsToolBridge?: boolean; suggestions?: boolean; suggestionsPerDay?: number; routineWakeAgain?: number };
+  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; advancedMode?: boolean; advancedSteps?: boolean; replySources?: boolean; advancedStopStep?: boolean; advancedStopInComposer?: boolean; advancedTrace?: boolean; advancedModelName?: boolean; advancedTurnUsage?: boolean; advancedTurnTiming?: boolean; browser?: boolean; llmThreadTitles?: boolean; quickUpdates?: boolean; smartSetupChoices?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; parallelRoomJobs?: boolean; acpPlanLines?: boolean; agentsToolBridge?: boolean; suggestions?: boolean; suggestionsPerDay?: number; routineWakeAgain?: number };
   onboarding?: { completedAt?: string; version?: number; reelSeen?: boolean; hintsSeen?: string[]; firstTurnAt?: string };
   browserProfiles?: BrowserProfile[];
   browserEngine?: BrowserEngineConfig;

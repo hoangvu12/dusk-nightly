@@ -5,7 +5,7 @@ import { isAutoSummaryRow } from "./auto-summary";
 
 const line = "Summarized this conversation while it was idle; the latest messages carry on word for word";
 
-describe("the warm summary's line", () => {
+describe("an older idle summary's line", () => {
   it("is hidden whether marked or written before the mark, and nothing else is", () => {
     expect(isAutoSummaryRow({ kind: "activity", autoSummary: true, tool: { name: "anything" } })).toBe(true);
     expect(isAutoSummaryRow({ kind: "activity", tool: { name: line } })).toBe(true);

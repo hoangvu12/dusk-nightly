@@ -34,7 +34,6 @@ const OPEN_DETAILS = `(async () => {
   const explore = document.querySelector('.adv-explore > .adv-row[aria-expanded="false"]'); if (explore) { explore.click(); await pause(); }
   for (const row of document.querySelectorAll('.adv-call[data-state="failed"] > .adv-row[aria-expanded="false"]')) { row.click(); await pause(); }
   const edit = document.querySelector('.adv-call[data-kind="edit"] > .adv-row[aria-expanded="false"], .adv-call[data-kind="write"] > .adv-row[aria-expanded="false"]'); if (edit) { edit.click(); await pause(); }
-  const summary = document.querySelector('.adv-compaction > .adv-row[aria-expanded="false"]'); if (summary) { summary.click(); await pause(); }
   const running = document.querySelector('.adv-call[data-state="running"] > .adv-row[aria-expanded="false"]'); if (running) { running.click(); await pause(); }
   await new Promise((done) => setTimeout(done, 400));
   return document.querySelectorAll('.adv-collapse[data-open]').length;
