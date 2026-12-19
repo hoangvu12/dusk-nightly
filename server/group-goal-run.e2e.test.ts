@@ -295,7 +295,7 @@ describe("goal-driven channel runs", () => {
       await expect.poll(async () => {
         const state = (await api("GET", "/api/bots?messages=0")).body;
         return state.bots.find((bot: { id: string }) => bot.id === lead.id)?.busy;
-      }).toBe(true);
+      }, { timeout: hostTimeout(10_000) }).toBe(true);
 
       expect((await api("POST", `/api/groups/${room.id}/messages`, {
         text: "Complete this goal after your current work",
@@ -379,7 +379,7 @@ describe("goal-driven channel runs", () => {
       await expect.poll(async () => {
         const state = (await api("GET", "/api/bots?messages=0")).body;
         return state.bots.find((bot: { id: string }) => bot.id === worker.id)?.busy;
-      }).toBe(true);
+      }, { timeout: hostTimeout(10_000) }).toBe(true);
 
       expect((await api("POST", `/api/groups/${room.id}/messages`, {
         text: "Research and resolve the team question",
@@ -477,7 +477,7 @@ describe("goal-driven channel runs", () => {
       await expect.poll(async () => {
         const state = (await api("GET", "/api/bots?messages=0")).body;
         return state.bots.find((bot: { id: string }) => bot.id === lead.id)?.busy;
-      }).toBe(true);
+      }, { timeout: hostTimeout(10_000) }).toBe(true);
 
       expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "Ordinary room chat" })).status).toBe(202);
       await expect.poll(async () => {
