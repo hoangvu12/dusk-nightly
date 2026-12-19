@@ -103,11 +103,12 @@ describe("reviewed Chief team setup", () => {
   it("gives a new bot the colour and body it was made with, and keeps a bot's look out of later changes", async () => {
     const h = harness();
     h.autoApply.mockReturnValue("level");
-    const made = await h.submit([{ ...specialist("Scout", "Work"), fields: { ...specialist("Scout", "Work").fields, color: "purple", mascotBody: "loaf" } }]);
+    const made = await h.submit([{ ...specialist("Scout", "Work"), fields: { ...specialist("Scout", "Work").fields, color: "purple", mascotBody: "loaf", look: "beret" } }]);
     expect(made).toMatchObject({ state: "applied" });
-    expect(h.store.bots.find((bot) => bot.name === "Scout")).toMatchObject({ color: "purple", mascotBody: "loaf" });
+    expect(h.store.bots.find((bot) => bot.name === "Scout")).toMatchObject({ color: "purple", mascotBody: "loaf", look: "beret" });
     expect(() => h.propose([{ action: "create", key: "Odd", fields: { ...specialist("Odd", "Work").fields, color: "plaid" } }])).toThrow();
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { color: "red" } }])).toThrow(/only be chosen when creating/);
+    expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { look: "crown" } }])).toThrow(/only be chosen when creating/);
   });
 
   it("takes the MCP servers a new bot's role needs, and never changes an existing bot's", () => {

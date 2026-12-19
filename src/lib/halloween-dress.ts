@@ -80,6 +80,6 @@ export function useHalloweenDressed(): boolean {
 
 /** The body a bot shows: its own, or its colour's costume while dressed up. A Halloween body it already wears is kept. */
 export function wornBody(body: StoredBodyId | null | undefined, color: MausColor, dressed: boolean): StoredBodyId | undefined {
-  if (!dressed || isHalloweenBody(body) || color === "silver" || color === "chrome" || color === "brown") return body ?? undefined;
-  return COSTUME_FOR_COLOR[color];
+  if (!dressed || isHalloweenBody(body)) return body ?? undefined;
+  return COSTUME_FOR_COLOR[color] ?? body ?? undefined;
 }

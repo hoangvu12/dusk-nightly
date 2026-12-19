@@ -19,6 +19,11 @@ describe("Halloween dress-up", () => {
     expect(wornBody("cursor", "chrome", true)).toBe("cursor");
   });
 
+  it("leaves a bot in a colour without a costume in its own body while dressed", () => {
+    expect(wornBody("cursor", "plum", true)).toBe("cursor");
+    expect(wornBody(undefined, "grey", true)).toBeUndefined();
+  });
+
   it("keeps a Halloween body the bot already chose", () => {
     expect(wornBody("vampire", "orange", true)).toBe("vampire");
   });

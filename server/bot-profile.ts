@@ -11,6 +11,7 @@ import {
 import { BOT_PROFILE_LIMITS, fitsOnOneLine } from "../shared/bot-profile.ts";
 import { REPLY_STYLES } from "../shared/reply-style.ts";
 import { BOT_BODY_IDS, botBodySchema } from "../shared/bot-body.ts";
+import { TAKO_LOOK_IDS } from "../shared/tako-looks.ts";
 
 import type { BotRecord } from "./store.ts";
 
@@ -28,6 +29,7 @@ export const BOT_PROFILE_PATCH_FIELDS = [
   "avatarFocusX",
   "avatarFocusY",
   "mascotBody",
+  "look",
   "mascotFaceColor",
   "voice",
   "speakReplies",
@@ -67,6 +69,7 @@ export const profilePatchSchema = z.object({
   avatarFocusX: z.number({ error: "avatarFocusX must be a number from 0 to 1" }).finite().min(0).max(1).optional(),
   avatarFocusY: z.number({ error: "avatarFocusY must be a number from 0 to 1" }).finite().min(0).max(1).optional(),
   mascotBody: botBodySchema.optional(),
+  look: z.enum(TAKO_LOOK_IDS).optional(),
   mascotFaceColor: mascotFaceColorSchema.nullable().optional(),
   voice: z
     .string({ error: "voice must be a string" })
@@ -92,6 +95,7 @@ export type BotProfilePatch = Partial<
     | "avatarFocusX"
     | "avatarFocusY"
     | "mascotBody"
+    | "look"
     | "mascotFaceColor"
     | "voice"
     | "speakReplies"
@@ -120,6 +124,9 @@ export function parseBotProfilePatch(input: BotProfilePatchInput, strict = false
     if (issue?.path[0] === "mascotBody") {
       const options = `${BOT_BODY_IDS.slice(0, -1).join(", ")}, or ${BOT_BODY_IDS.at(-1)}`;
       return { ok: false, error: `mascotBody must be ${options}` };
+    }
+    if (issue?.path[0] === "look") {
+      return { ok: false, error: `look must be ${TAKO_LOOK_IDS.slice(0, -1).join(", ")}, or ${TAKO_LOOK_IDS.at(-1)}` };
     }
     if (issue?.path[0] === "mascotFaceColor") {
       return { ok: false, error: "mascotFaceColor must be white, black, or null" };

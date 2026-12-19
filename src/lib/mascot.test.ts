@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { t } from "./i18n";
-import { CHROME_GRADIENT, colorSwatch, MASCOT_INK, MAUS_COLOR_LABEL, MAUS_COLOR_NAMES, MAUS_COLORS, stateForBot } from "./mascot";
+import { CHROME_GRADIENT, colorSwatch, MASCOT_INK, MAUS_COLOR_LABEL, MAUS_COLOR_NAMES, MAUS_COLORS, PICKER_COLORS, stateForBot } from "./mascot";
 
 describe("stateForBot", () => {
   it("still alerts on a failed tool call when a digest receipt follows it", () => {
@@ -38,6 +38,16 @@ describe("stateForBot", () => {
 
   it("keeps reading a pending card as curious behind a live call's record", () => {
     expect(stateForBot({ name: "Atlas", messages: [{ kind: "options" }, { kind: "call" }] })).toBe("blocked");
+  });
+});
+
+describe("the tako colours", () => {
+  it("are offered after the first ten, each in its own paint and under its own name", () => {
+    expect(PICKER_COLORS.slice(10)).toEqual(["plum", "lavender", "indigo", "lime", "grey"]);
+    expect(PICKER_COLORS).toHaveLength(15);
+    expect([MASCOT_INK.plum, MASCOT_INK.lavender, MASCOT_INK.indigo, MASCOT_INK.lime, MASCOT_INK.grey]).toEqual(["#604878", "#9078c0", "#4744e2", "#7ac70f", "#786c90"]);
+    expect(t(MAUS_COLOR_LABEL.grey)).toBe("Tako grey");
+    expect(t(MAUS_COLOR_LABEL.plum)).toBe("Plum");
   });
 });
 

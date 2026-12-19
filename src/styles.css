@@ -452,6 +452,11 @@ a.link-pill:focus-visible {
   --identity-brown: #b16c31;
   --identity-silver: #a3aab3;
   --identity-chrome: #b3bac4;
+  --identity-plum: #8d71aa;
+  --identity-lavender: #9078c0;
+  --identity-indigo: #706ee8;
+  --identity-lime: #7ac70f;
+  --identity-grey: #827799;
 }
 
 /* ── Atelier ───────────────────────────────────────────────────────────────
@@ -524,6 +529,11 @@ a.link-pill:focus-visible {
   --identity-brown: #9d602c;
   --identity-silver: #666f7c;
   --identity-chrome: #646f80;
+  --identity-plum: #604878;
+  --identity-lavender: #7b5fb4;
+  --identity-indigo: #4744e2;
+  --identity-lime: #4c7b09;
+  --identity-grey: #74698c;
 }
 
 /* ── Foundry ───────────────────────────────────────────────────────────────
@@ -600,6 +610,11 @@ a.link-pill:focus-visible {
   --identity-brown: #ae6a31;
   --identity-silver: #a3aab3;
   --identity-chrome: #b3bac4;
+  --identity-plum: #8b6fa8;
+  --identity-lavender: #9078c0;
+  --identity-indigo: #6d6be8;
+  --identity-lime: #7ac70f;
+  --identity-grey: #807597;
 }
 
 /* ── Lagoon ────────────────────────────────────────────────────────────────
@@ -684,6 +699,11 @@ a.link-pill:focus-visible {
   --identity-brown: #955c2a;
   --identity-silver: #626a76;
   --identity-chrome: #5f6a7b;
+  --identity-plum: #604878;
+  --identity-lavender: #7659b2;
+  --identity-indigo: #4744e2;
+  --identity-lime: #487509;
+  --identity-grey: #6f6486;
 }
 
 /* ── Graphite ─────────────────────────────────────────────────────────────
@@ -747,6 +767,11 @@ a.link-pill:focus-visible {
   --identity-brown: #b16c31;
   --identity-silver: #a3aab3;
   --identity-chrome: #b3bac4;
+  --identity-plum: #8d71aa;
+  --identity-lavender: #9078c0;
+  --identity-indigo: #706ee8;
+  --identity-lime: #7ac70f;
+  --identity-grey: #827799;
 }
 
 /* ── Linen ────────────────────────────────────────────────────────────────
@@ -811,6 +836,11 @@ a.link-pill:focus-visible {
   --identity-brown: #9a5f2b;
   --identity-silver: #646d79;
   --identity-chrome: #626d7e;
+  --identity-plum: #604878;
+  --identity-lavender: #7a5db3;
+  --identity-indigo: #4744e2;
+  --identity-lime: #4a7909;
+  --identity-grey: #73678a;
 }
 
 /* ── Dusk ─────────────────────────────────────────────────────────────────
@@ -873,6 +903,11 @@ a.link-pill:focus-visible {
   --identity-brown: #af6c31;
   --identity-silver: #a3aab3;
   --identity-chrome: #b3bac4;
+  --identity-plum: #8c70a9;
+  --identity-lavender: #9078c0;
+  --identity-indigo: #6f6de8;
+  --identity-lime: #7ac70f;
+  --identity-grey: #827699;
 }
 
 /* ── Daylight ─────────────────────────────────────────────────────────────
@@ -955,6 +990,11 @@ a.link-pill:focus-visible {
   --identity-brown: #a7662f;
   --identity-silver: #6d7683;
   --identity-chrome: #6a7688;
+  --identity-plum: #604878;
+  --identity-lavender: #8267b8;
+  --identity-indigo: #4744e2;
+  --identity-lime: #50820a;
+  --identity-grey: #786c90;
   --shadow-float: 0 4px 12px -1px rgb(28 28 28 / 0.08), 0 2px 4px -2px rgb(28 28 28 / 0.06);
 }
 
@@ -1031,6 +1071,11 @@ a.link-pill:focus-visible {
   --identity-brown: #a7662f;
   --identity-silver: #6d7683;
   --identity-chrome: #6a7688;
+  --identity-plum: #604878;
+  --identity-lavender: #8267b8;
+  --identity-indigo: #4744e2;
+  --identity-lime: #50820a;
+  --identity-grey: #786c90;
   --shadow-float: 0 4px 12px -1px rgb(28 28 28 / 0.08), 0 2px 4px -2px rgb(28 28 28 / 0.06);
 }
 
@@ -1103,6 +1148,11 @@ a.link-pill:focus-visible {
   --identity-brown: #b16c31;
   --identity-silver: #a3aab3;
   --identity-chrome: #b3bac4;
+  --identity-plum: #8d71aa;
+  --identity-lavender: #9078c0;
+  --identity-indigo: #706ee8;
+  --identity-lime: #7ac70f;
+  --identity-grey: #827799;
 }
 
 /* ── Meadow ───────────────────────────────────────────────────────────────
@@ -1168,6 +1218,11 @@ a.link-pill:focus-visible {
   --identity-brown: #a8672f;
   --identity-silver: #6d7784;
   --identity-chrome: #6b778a;
+  --identity-plum: #604878;
+  --identity-lavender: #8368b9;
+  --identity-indigo: #4744e2;
+  --identity-lime: #51840a;
+  --identity-grey: #786c90;
 }
 
 /* ── Pop ──────────────────────────────────────────────────────────────────
@@ -1234,6 +1289,11 @@ a.link-pill:focus-visible {
   --identity-brown: #a1622d;
   --identity-silver: #69727f;
   --identity-chrome: #667284;
+  --identity-plum: #604878;
+  --identity-lavender: #7e62b6;
+  --identity-indigo: #4744e2;
+  --identity-lime: #4e7e0a;
+  --identity-grey: #776b8f;
 }
 
 [data-skin="halloween"] {
@@ -1292,6 +1352,11 @@ a.link-pill:focus-visible {
   --identity-brown: #ae6b31;
   --identity-silver: #a3aab3;
   --identity-chrome: #b3bac4;
+  --identity-plum: #8b6fa8;
+  --identity-lavender: #9078c0;
+  --identity-indigo: #6d6be8;
+  --identity-lime: #7ac70f;
+  --identity-grey: #817598;
 }
 
 /* Every popover and menu in the menu tone, flat in Midnight and on a soft lift in Daylight. A popover's rim is its
@@ -3498,6 +3563,11 @@ button:disabled.bg-danger {
 .bot-identity[data-bot-color="brown"] { color: var(--identity-brown); }
 .bot-identity[data-bot-color="silver"] { color: var(--identity-silver); }
 .bot-identity[data-bot-color="chrome"] { color: var(--identity-chrome); }
+.bot-identity[data-bot-color="plum"] { color: var(--identity-plum); }
+.bot-identity[data-bot-color="lavender"] { color: var(--identity-lavender); }
+.bot-identity[data-bot-color="indigo"] { color: var(--identity-indigo); }
+.bot-identity[data-bot-color="lime"] { color: var(--identity-lime); }
+.bot-identity[data-bot-color="grey"] { color: var(--identity-grey); }
 
 .user-bubble-colored {
   box-shadow: none;

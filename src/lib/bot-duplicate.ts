@@ -1,4 +1,5 @@
 // A copy's restrictions go in the request that creates it: a later patch that failed would leave it unrestricted.
+import { takoLookId } from "../../shared/tako-looks";
 import { helperModelAllowed } from "../../shared/wire";
 import type { Bot } from "@/state/store";
 
@@ -27,6 +28,7 @@ export function duplicateCreateRequest(source: Bot) {
     name: `${source.name} copy`,
     ...(source.color ? { color: source.color } : {}),
     ...(source.mascotBody ? { mascotBody: source.mascotBody } : {}),
+    look: takoLookId(source.look),
   };
 }
 

@@ -17,6 +17,12 @@ describe("team manifests", () => {
     delete manifest.team.members[0].soul;
     expect(importedMemberProfile(parseTeamManifest(manifest).team.members[0], new Set())).not.toHaveProperty("soul");
   });
+  it("carries a member's tako look, and draws a look this version does not know as plain", () => {
+    const manifest = createTeamManifest({ name: "Looks", memberIds: ["one"] }, [{ id: "one", name: "One", title: "", description: "", color: "plum", look: "crown" }]);
+    expect(importedMemberProfile(parseTeamManifest(manifest).team.members[0], new Set())).toMatchObject({ color: "plum", look: "crown" });
+    manifest.team.members[0].appearance.look = "jetpack";
+    expect(importedMemberProfile(parseTeamManifest(manifest).team.members[0], new Set()).look).toBe("plain");
+  });
   it("exports portable member keys without room or runtime state", () => {
     const manifest = createTeamManifest(
       {

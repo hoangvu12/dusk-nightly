@@ -3,6 +3,7 @@ import type { Routine } from "./routines";
 import type { BotCreationDraft } from "./bot-creation-draft";
 import { imageAttachmentFromFile } from "./composer-attachments";
 import type { BotVisibility } from "../../shared/wire";
+import type { TakoLookId } from "../../shared/tako-looks";
 import { botAvatarUrlFromStoredPath } from "../../shared/bot-avatar";
 
 export async function preparedBotTemplate(draft: BotCreationDraft) {
@@ -25,6 +26,7 @@ export async function createConfiguredBot(
   approvals = desktopApprovalBridge(),
   visibility?: BotVisibility,
   reportsTo?: string,
+  look?: TakoLookId,
 ): Promise<{ bot: Bot; warnings: string[] }> {
   const template = await preparedBotTemplate(draft);
   const { chiefOfStaff, toolScope, modelSelection, ...profile } = template.profile;
@@ -35,7 +37,7 @@ export async function createConfiguredBot(
     method: "POST", body: JSON.stringify({ name: profile.name, title: profile.title,
       description: profile.description, ...chosenAi, section: profile.section,
       // A new bot's chat starts empty, as Grok Bot's does: no greeting and no setup card.
-      useDefaults: false, greeting: false, ...(visibility !== undefined ? { visibility } : {}), ...(reportsTo ? { reportsTo } : {}),
+      useDefaults: false, greeting: false, ...(visibility !== undefined ? { visibility } : {}), ...(reportsTo ? { reportsTo } : {}), ...(look ? { look } : {}),
       ...(Object.hasOwn(template.profile, "toolScope") ? { settings: { toolScope } } : {}),
       ...(preset ? { preset: preset.id } : {}) }),
   });

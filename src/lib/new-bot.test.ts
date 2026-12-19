@@ -85,8 +85,15 @@ describe("new bot", () => {
 
   it("gives a name typed in the dialog that another bot has, in any case, the next number too", async () => {
     const typed = server();
-    await newBot(typed.request, { look: { name: "nova", color: "blue", mascotBody: "puff" } }, [{ name: "Nova" }] as Bot[]);
+    await newBot(typed.request, { look: { name: "nova", color: "blue", look: "crown" } }, [{ name: "Nova" }] as Bot[]);
     expect(typed.created()).toMatchObject({ name: "nova 2" });
+  });
+
+  it("makes the bot in Create New Bot's look and colour", async () => {
+    const { calls, request, created } = server();
+    await newBot(request, { look: { name: "Ada", color: "plum", look: "wizard" } });
+    expect(created()).toMatchObject({ name: "Ada", look: "wizard" });
+    expect(calls.find((call) => call.method === "PATCH")!.body).toMatchObject({ color: "plum" });
   });
 
   it("with no AI set up, still makes the bot, without one, for the first AI connected later", async () => {
@@ -152,11 +159,11 @@ describe("new bot", () => {
     expect(sent.map((action) => action.type)).toEqual(["botAdded"]);
   });
 
-  it("from a paired device, sends Create New Bot's name, shape and colour in the one create request", async () => {
+  it("from a paired device, sends Create New Bot's name, look and colour in the one create request", async () => {
     vi.stubGlobal("window", { duskDesktop: { remoteClient: { active: true } } });
     const { calls, request } = server();
-    await newBot(request, { look: { name: "Ada", color: "blue", mascotBody: "puff" } });
-    expect(calls).toEqual([{ method: "POST", path: "/api/bots", body: { greeting: false, name: "Ada", settings: { color: "blue", mascotBody: "puff" } } },
+    await newBot(request, { look: { name: "Ada", color: "blue", look: "halo" } });
+    expect(calls).toEqual([{ method: "POST", path: "/api/bots", body: { greeting: false, name: "Ada", look: "halo", settings: { color: "blue" } } },
       { method: "POST", path: "/api/bots/created/intro", body: {} }]);
   });
 });

@@ -26,6 +26,7 @@ const fieldsSchema = z.object({
   cwd: z.string().optional(),
   color: z.enum(MAUS_COLOR_NAMES).optional(),
   mascotBody: z.string().nullable().optional(),
+  look: z.string().optional(),
   mcpServers: z.array(z.string().min(1).max(76)).max(100).optional(),
   section: z.string().trim().max(60).refine(fitsOnOneLine).refine((value) => redactSecretsInText(value) === value, "Team names cannot contain credentials").optional(),
   modelSelection: z.object({ instanceId: z.string().trim().min(1), model: z.string().trim().min(1), effort: z.string().optional(), variant: z.string().optional() }).strict().optional(),
@@ -135,7 +136,7 @@ export class TeamSetupRequestService {
   private fields(input: z.infer<typeof fieldsSchema> & Pick<TeamSetupFields, "computer" | "autoStartVps">, current?: BotRecord): TeamSetupFields {
     const { section: targetSection, modelSelection, chiefOfStaff, cwd: rawCwd, color, mcpServers, computer, autoStartVps, ...profile } = input;
     // the look is chosen once, at creation; the person changes it in the app
-    if (current && (color !== undefined || profile.mascotBody !== undefined)) throw new TeamSetupError("A bot's colour and body can only be chosen when creating it; the person changes them in the app");
+    if (current && (color !== undefined || profile.mascotBody !== undefined || profile.look !== undefined)) throw new TeamSetupError("A bot's colour, body and look can only be chosen when creating it; the person changes them in the app");
     const safe = Object.fromEntries(Object.entries(profile).map(([key, value]) => [key, redactSecretsInText(value!)]));
     const parsed = parseBotProfilePatch(safe, true);
     if (!parsed.ok) throw new TeamSetupError(parsed.error);

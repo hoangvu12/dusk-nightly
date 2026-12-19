@@ -314,6 +314,7 @@ const appearanceSchema = z.object({
   color: z.enum(MAUS_COLOR_NAMES, { error: "is not supported" }),
   mascotExpression: optionalText(80),
   mascotBody: optionalText(40),
+  look: optionalText(40),
   avatar: avatarSchema.optional(),
 });
 

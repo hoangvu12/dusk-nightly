@@ -43,6 +43,11 @@ const EXPECTED_BUTTON: Record<MausColor, Record<Scheme, { fill: string; hover: s
   brown: { light: { fill: "#a8672f", hover: "#98581e" }, dark: { fill: "#a8672f", hover: "#b8763f" } },
   silver: { light: { fill: "#1c1c1c", hover: "#363636" }, dark: { fill: "#f5f5f5", hover: "#dbdbdb" } },
   chrome: { light: { fill: "#1c1c1c", hover: "#363636" }, dark: { fill: "#f5f5f5", hover: "#dbdbdb" } },
+  plum: { light: { fill: "#604878", hover: "#523a69" }, dark: { fill: "#604878", hover: "#6e5687" } },
+  lavender: { light: { fill: "#9078c0", hover: "#8169b0" }, dark: { fill: "#9078c0", hover: "#9f87d0" } },
+  indigo: { light: { fill: "#4744e2", hover: "#3c31d0" }, dark: { fill: "#4744e2", hover: "#5356f4" } },
+  lime: { light: { fill: "#64a600", hover: "#599500" }, dark: { fill: "#5f9e00", hover: "#6eae24" } },
+  grey: { light: { fill: "#786c90", hover: "#6a5e81" }, dark: { fill: "#786c90", hover: "#877b9f" } },
 };
 const buttonIcon = (color: MausColor, scheme: Scheme) =>
   color === "silver" || color === "chrome" ? { light: "#fcfcfc", dark: "#121212" }[scheme] : { light: "#ffffff", dark: "#f5f5f5" }[scheme];
