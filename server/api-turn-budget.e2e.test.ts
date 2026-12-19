@@ -85,9 +85,14 @@ it("keeps an API engine's per-request prompt bounded, its prefix stable, its ear
       const call = { index: 0, id: `call-${main.length}`, type: "function", function: { name: tool, arguments: JSON.stringify({ batch: batch * 10 + n }) } };
       res.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
     };
+    const send = (words: string) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const call = { index: 0, id: `send-${main.length}`, type: "function", function: { name: "agents_send_message", arguments: JSON.stringify({ text: words, end_turn: true }) } };
+      res.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
+    };
     if (/batch \d+/.test(asked) && resultsSince < ROUNDS) return callTool(resultsSince);
-    if (/batch \d+/.test(text(person?.content))) return say(`Batch ${batch} is through: ${"orders ORD-1 to ORD-160 were checked and the posted ones match the shop's list. ".repeat(8)}`);
-    return say("Yes, all the orders are posted and there are none left to do.");
+    if (/batch \d+/.test(text(person?.content))) return send(`Batch ${batch} is through: ${"orders ORD-1 to ORD-160 were checked and the posted ones match the shop's list. ".repeat(8)}`);
+    return send("Yes, all the orders are posted and there are none left to do.");
   });
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const address = upstream.address();

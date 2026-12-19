@@ -37,11 +37,16 @@ it("runs several routines of one bot through its starred chat one at a time, eac
     const request = JSON.parse(raw) as ChatRequest;
     const frame = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
     const say = (words: string) => { res.writeHead(200, { "content-type": "text/event-stream" }); res.end(frame({ content: words }, "stop") + "data: [DONE]\n\n"); };
+    const send = (words: string) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const call = { index: 0, id: `send-${request.messages.length}`, type: "function", function: { name: "agents_send_message", arguments: JSON.stringify({ text: words, end_turn: true }) } };
+      res.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
+    };
     await new Promise((resolve) => setTimeout(resolve, Math.round(Buffer.byteLength(raw) / 400)));
     if (request.messages[0]?.role !== "system" || !request.tools?.length) return say("Summary: the bot runs order batch jobs.");
     const lastUser = request.messages.findLastIndex((message) => message.role === "user");
     const job = Number(/Batch job (\d+):/.exec(text(request.messages[lastUser]?.content))?.[1] ?? 0);
-    if (!job) return say("Done.");
+    if (!job) return send("Done.");
     const steps = request.messages.slice(lastUser).filter((message) => message.role === "tool").length;
     if (steps === 0) started.push(job);
     if (steps < STEPS) {
@@ -50,7 +55,7 @@ it("runs several routines of one bot through its starred chat one at a time, eac
       const call = { index: 0, id: `call-${job}-${steps}`, type: "function", function: { name: tool, arguments: JSON.stringify({ batch: job * 10 + steps }) } };
       return res.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
     }
-    return say(`Batch job ${job} is through: its reports show 400 orders.`);
+    return send(`Batch job ${job} is through: its reports show 400 orders.`);
   });
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const address = upstream.address();

@@ -36,18 +36,23 @@ it("keeps a routine's turn its own when the person writes in the starred chat mi
     const request = JSON.parse(raw) as ChatRequest;
     const frame = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
     const say = (words: string) => { res.writeHead(200, { "content-type": "text/event-stream" }); res.end(frame({ content: words }, "stop") + "data: [DONE]\n\n"); };
+    const send = (words: string) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const call = { index: 0, id: `send-${request.messages.length}`, type: "function", function: { name: "agents_send_message", arguments: JSON.stringify({ text: words, end_turn: true }) } };
+      res.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
+    };
     if (request.messages[0]?.role !== "system" || !request.tools?.length) return say("Summary: the bot posts fruit lines.");
     const lastUser = request.messages.findLastIndex((message) => message.role === "user");
     const asked = text(request.messages[lastUser]?.content);
-    if (asked.includes("2+2")) return say("4");
-    if (!asked.includes("DURIAN")) return say("Done.");
+    if (asked.includes("2+2")) return send("4");
+    if (!asked.includes("DURIAN")) return send("Done.");
     if (!request.messages.slice(lastUser).some((message) => message.role === "tool")) {
       const tool = request.tools.find((entry) => entry.function.name.endsWith("count_letters"))!.function.name;
       res.writeHead(200, { "content-type": "text/event-stream" });
       const call = { index: 0, id: "call-durian", type: "function", function: { name: tool, arguments: JSON.stringify({ word: "durian" }) } };
       return res.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
     }
-    return say("DURIAN 6");
+    return send("DURIAN 6");
   });
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const address = upstream.address();

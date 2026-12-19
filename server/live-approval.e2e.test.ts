@@ -46,9 +46,13 @@ it("applies a level picked while the bot is working to its next tool call, and l
     // a side call without the fixture's tool (a quick ack, a title) is answered at once and never held
     const first = Boolean(name) && !body.messages.some((message) => message.role === "tool");
     if (first) await new Promise<void>((resolve) => { release = resolve; held = true; });
-    const delta = first ? { tool_calls: [{ index: 0, id: "write-1", type: "function", function: { name, arguments: "{}" } }] } : { content: "Fixture finished." };
-    res.setHeader("content-type", "text/event-stream");
-    res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: first ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`);
+    const reply = (delta: unknown, finish: string) => {
+      res.setHeader("content-type", "text/event-stream");
+      res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\ndata: [DONE]\n\n`);
+    };
+    if (first) return reply({ tool_calls: [{ index: 0, id: "write-1", type: "function", function: { name, arguments: "{}" } }] }, "tool_calls");
+    if (!body.tools?.length) return reply({ content: "Fixture finished." }, "stop");
+    reply({ tool_calls: [{ index: 0, id: "send-1", type: "function", function: { name: "agents_send_message", arguments: JSON.stringify({ text: "Fixture finished.", end_turn: true }) } }] }, "tool_calls");
   });
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const address = upstream.address();

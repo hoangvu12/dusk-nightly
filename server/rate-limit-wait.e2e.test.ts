@@ -39,8 +39,10 @@ async function startProvider(): Promise<Provider> {
         res.writeHead(402, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "Insufficient balance" } }));
         return;
       }
+      const send = { index: 0, id: `send-${provider.requests.length}`, type: "function", function: { name: "agents_send_message", arguments: JSON.stringify({ text: "fixture reply", end_turn: true }) } };
+      const choice = (JSON.parse(raw) as { tools?: unknown[] }).tools?.length ? { delta: { tool_calls: [send] }, finish_reason: "tool_calls" } : { delta: { content: "fixture reply" }, finish_reason: "stop" };
       res.writeHead(200, { "content-type": "text/event-stream" });
-      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "fixture reply" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+      res.end(`data: ${JSON.stringify({ choices: [choice] })}\n\ndata: [DONE]\n\n`);
     });
   });
   await new Promise<void>((resolve) => provider.server.listen(0, "127.0.0.1", resolve));

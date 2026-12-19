@@ -77,8 +77,11 @@ async function loopbackModel() {
     const frame = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
     const reply = (out: ServerResponse, given: ModelAnswer) => {
       out.writeHead(200, { "content-type": "text/event-stream" });
-      out.end("say" in given ? frame({ content: given.say }, "stop") + "data: [DONE]\n\n"
-        : frame({ tool_calls: [{ index: 0, id: `call_${++callSerial}`, type: "function", function: { name: tool, arguments: JSON.stringify({ query: `list bots, round ${callSerial}` }) } }] }, "tool_calls") + "data: [DONE]\n\n");
+      if ("say" in given && !sent.tools?.length) return out.end(frame({ content: given.say }, "stop") + "data: [DONE]\n\n");
+      const call = "say" in given
+        ? { index: 0, id: `send-${++callSerial}`, type: "function", function: { name: "agents_send_message", arguments: JSON.stringify({ text: given.say, end_turn: true }) } }
+        : { index: 0, id: `call_${++callSerial}`, type: "function", function: { name: tool, arguments: JSON.stringify({ query: `list bots, round ${callSerial}` }) } };
+      out.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
     };
     reply(res, answer(request));
   });

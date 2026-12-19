@@ -13,7 +13,7 @@ const directory = process.env.FAKE_CUSTOM_ACP_DIRECTORY;
 if (!directory) throw new Error("FAKE_CUSTOM_ACP_DIRECTORY is required");
 mkdirSync(directory, { recursive: true });
 const receiptPath = join(directory, "receipts.jsonl");
-type Session = { model: string; variant: string };
+type Session = { model: string; variant: string; speaksBySend?: boolean };
 const models = [
   { id: "glm-5.3", label: "GLM-5.3", variants: ["low", "max"] },
   { id: "glm-5.3-flash", label: "GLM-5.3-Flash", variants: ["medium", "high"] },
@@ -88,8 +88,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       const session = get(params.sessionId);
       const marker = [...JSON.stringify(params.prompt).matchAll(/ACP_PICKER_[A-Z0-9_]+/g)].at(-1)?.[0] ?? "auxiliary";
       receipt({ method, sessionId: params.sessionId, marker, ...session });
-      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: params.sessionId,
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `fixture:${marker}:${session.model}:${session.variant}` } } } });
+      session.speaksBySend ||= JSON.stringify(params.prompt).includes("Only send_message reaches the person");
+      save(params.sessionId, session);
+      const text = `fixture:${marker}:${session.model}:${session.variant}`;
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: params.sessionId, update: session.speaksBySend
+        ? { sessionUpdate: "tool_call", toolCallId: randomUUID(), title: "send_message", status: "completed", rawInput: { text, end_turn: true } }
+        : { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
       respond({ stopReason: "end_turn" });
     } else if (method === "session/close" || method === "authenticate") {
       respond({});
