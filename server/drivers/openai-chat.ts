@@ -858,7 +858,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           if (why) console.warn(`${options.driverKind}: ${carrier?.model ?? model} wrote no answer at the step limit (${why}); sending the plain summary`);
           answer ||= stepLimitSummary(steps);
           messages.push({ role: "assistant", content: answer });
-          emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "assistant_text", text: safeText(answer) });
+          emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "assistant_text", text: safeText(answer), sent: true, endTurn: true });
           const handoffPath = writeTurnHandoff({ threadId: turn.threadId, turnId, model, usage, hasUsage, failure: `Stopped after ${spent} without a final answer`, toolCalls: seenCalls.size, messages });
           if (handoffPath) emit({ ...base(turn.threadId, turnId), type: "cap.exhausted", handoffPath, reason: "cap" });
           ok = true; stopReason = "max_turns";
