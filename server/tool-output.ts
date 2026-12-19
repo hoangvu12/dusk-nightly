@@ -94,10 +94,8 @@ function removeThreadOutputs(threadId: string): void {
 }
 
 const DELETED_CHATS = join(TASK_WORKSPACES_DIR, DELETED_CHATS_DIR);
-const MARKER_KEPT_MS = 24 * 60 * 60 * 1000;
+const DELETED_CHAT_TURNS_ENDED_MS = 24 * 60 * 60 * 1000;
 
-/** Removes the managed output files every bot saved in a deleted chat, and keeps any of them from being saved again;
- * nothing else in the chat's folders is touched. */
 export function deleteThreadToolOutputs(threadId: string): void {
   if (!OWNER_ID.test(threadId)) return;
   mkdirSync(DELETED_CHATS, { recursive: true, mode: 0o700 });
@@ -105,13 +103,17 @@ export function deleteThreadToolOutputs(threadId: string): void {
   removeThreadOutputs(threadId);
 }
 
-/** Finishes deletions a stop cut short, and forgets chats deleted long enough ago that no turn of theirs still runs. */
-export function finishChatDeletions(now = Date.now()): void {
-  let markers: string[];
-  try { markers = readdirSync(DELETED_CHATS).filter((name) => OWNER_ID.test(name)); } catch { return; }
-  for (const threadId of markers) {
-    removeThreadOutputs(threadId);
+function deletedChats(): string[] {
+  try { return readdirSync(DELETED_CHATS).filter((name) => OWNER_ID.test(name)); } catch { return []; }
+}
+
+export function resumeChatDeletions(): void {
+  for (const threadId of deletedChats()) removeThreadOutputs(threadId);
+}
+
+export function expireDeletedChatMarkers(now = Date.now()): void {
+  for (const threadId of deletedChats()) {
     const marker = join(DELETED_CHATS, threadId);
-    try { if (now - statSync(marker).mtimeMs > MARKER_KEPT_MS) unlinkSync(marker); } catch {}
+    try { if (now - statSync(marker).mtimeMs > DELETED_CHAT_TURNS_ENDED_MS) unlinkSync(marker); } catch {}
   }
 }

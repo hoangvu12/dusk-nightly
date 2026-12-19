@@ -281,8 +281,6 @@ function cursorOf(answer: Row): string | undefined {
   return firstText(at(output, "data", "nextCursor"), at(output, "next_cursor"), at(output, "nextCursor"));
 }
 
-/** How many leading posts fit in `budget` characters of JSON. */
-
 function newestOf(posts: XPost[]): string | undefined {
   let newest: bigint | undefined;
   for (const post of posts) {
@@ -312,8 +310,6 @@ export function errorFor(status: number, body: unknown): XResearchError {
 
 const unavailable = () => new XResearchError("unavailable", X_MESSAGES.unavailable);
 
-/** Posts read from one page, newest first or in the source's order, as one answer: only those newer than `sinceId`,
- * at most `limit`; `more` once any were left out. */
 export function postList(posts: readonly XPost[], options: { limit: number; sinceId?: string; more?: boolean; freshness?: "days"; note?: string }): XPostList {
   const since = options.sinceId === undefined ? undefined : BigInt(options.sinceId);
   const seen = new Set<string>();
@@ -332,7 +328,6 @@ export function postList(posts: readonly XPost[], options: { limit: number; sinc
   };
 }
 
-/** A post and its replies. */
 export function withReplies(post: XPost, replies: readonly XPost[] | undefined, more = false): XPostWithReplies {
   if (!replies) return { post };
   return { post, replies: [...replies], moreReplies: more };

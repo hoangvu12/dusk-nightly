@@ -11,7 +11,6 @@ export const AGENT_TOOLS_DIR = "agent-tools";
 export const READ_FILE_TOOL = "read_file";
 export const DELETED_CHATS_DIR = ".deleted-chats";
 
-/** The marker a deleted chat leaves beside the bots' folders; `folder` is `<task-workspaces>/<bot>/<chat>/agent-tools`. */
 export function deletedChatMarker(folder: string): string {
   const chat = dirname(folder);
   return join(dirname(dirname(chat)), DELETED_CHATS_DIR, basename(chat));

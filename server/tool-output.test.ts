@@ -2,7 +2,7 @@ import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
 
-import { agentToolsDir, deleteThreadToolOutputs, finishChatDeletions, readToolOutput, saveToolOutput } from "./tool-output.ts";
+import { agentToolsDir, deleteThreadToolOutputs, expireDeletedChatMarkers, readToolOutput, resumeChatDeletions, saveToolOutput } from "./tool-output.ts";
 import { FILE_MAX_BYTES, SPILL_BYTES } from "./tool-output-file.ts";
 import { ensureTaskWorkspace } from "./workspace.ts";
 
@@ -117,6 +117,15 @@ it("finishes a deletion that could not remove a file when the server starts agai
   deleteThreadToolOutputs("thread-stuck");
   chmodSync(dirname(path), 0o700);
   expect(existsSync(path)).toBe(true);
-  finishChatDeletions();
+  resumeChatDeletions();
   expect(existsSync(path)).toBe(false);
+});
+
+it("forgets a deleted chat a day later, once none of its turns can still be running", () => {
+  const owner = { botId: "bot-a", threadId: "thread-expired" };
+  deleteThreadToolOutputs(owner.threadId);
+  expireDeletedChatMarkers();
+  expect(saveToolOutput(owner, "f".repeat(30_000)).saved).toBeUndefined();
+  expireDeletedChatMarkers(Date.now() + 25 * 60 * 60 * 1000);
+  expect(saveToolOutput(owner, "f".repeat(30_000)).saved).toBeDefined();
 });
