@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { SquarePen } from "../icons";
+import { RotateCcw, SquarePen } from "../icons";
 
 import { cn } from "@/lib/cn";
 import { botConversations, CONVERSATION_SEARCH_FROM, filterConversations, setMainConversation } from "@/lib/bot-conversations";
 import { descendantThreadIds } from "@/lib/child-threads";
+import { resetConversation } from "@/lib/composer-chat-commands";
 import { t } from "@/lib/i18n";
 import { openBotThread } from "@/state/thread-navigation";
 import { useStore, type Bot } from "@/state/store";
@@ -120,6 +121,10 @@ export function ConversationSwitcher({ bot, open, onClose, anchor }: {
         {canEdit && (
           <>
             <div role="separator" className={MENU_ITEM_SEPARATOR} />
+            <button type="button" role="menuitem" data-conversation-reset="" onClick={() => { onClose(false); void resetConversation(bot.id, bot.threadId, dispatch); }} className={NEW_ITEM}>
+              <RotateCcw size={14} aria-hidden="true" className="shrink-0 text-ink-secondary" />
+              <span className="truncate">{t("chat.reset.menu")}</span>
+            </button>
             <button
               type="button"
               role="menuitem"
