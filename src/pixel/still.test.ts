@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { DUSK_BODY_IDS } from "../../shared/body-migration";
-import { PIXEL_STATES, PixelCore, stillFrame, stillSvgPaths } from "./core";
+import { PIXEL_STATES, PixelCore, stillFrame } from "./core";
 
 describe("pixel still frames", () => {
   it("draws every body on its own grid at every size, so a 20 px row and a 112 px profile show the same sprite", () => {
