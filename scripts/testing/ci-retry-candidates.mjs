@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, promisify } from "node:util";
+import { parseArgs, promisify, stripVTControlCharacters } from "node:util";
 import { findRetryEntry, loadRetryList } from "./ci-retry-list.mjs";
 
 export const EXPIRES_AFTER_DAYS = 60;
@@ -12,7 +12,7 @@ const FAILED = new Set(["failure", "timed_out"]);
 /** @param {string} log */
 function failedTests(log) {
   return log.split("\n").flatMap((raw) => {
-    const line = raw.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "").replace(/\u001b\[[0-9;]*m/g, "");
+    const line = stripVTControlCharacters(raw.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/, ""));
     const match = /^\s*FAIL\s+(\S+) > (.+?)\s*$/.exec(line);
     return match ? [{ file: match[1], test: match[2] }] : [];
   });

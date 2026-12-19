@@ -228,7 +228,6 @@ async function runScenario(s: Scenario, run: number): Promise<Record<string, unk
       while (Date.now() < deadline && await busy()) await sleep(4_000);
     };
 
-    const chatSteps = s.steps.filter((st) => "chat" in st).length;
     let chatIndex = 0;
     let advancedFrom: number | null = null;
     for (const step of s.steps as Step[]) {
