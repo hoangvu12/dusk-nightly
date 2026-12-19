@@ -208,7 +208,7 @@ posixOnly("the helper model, through the real server", () => {
   }, 120_000);
 
   it("writes a Codex bot's summary with the helper, while its memory upkeep stays on Codex's own background call", async () => {
-    const { api, waitFor, newBot, turn, ledger } = server;
+    const { waitFor, newBot, turn, ledger } = server;
     const bot = await newBot("codex");
     await turn(bot, "Just so you know, I'm vegetarian.");
     expect(await compacted(bot)).toContain(`Checkpoint written by a helper model (may be incomplete):\n${SUMMARY}`);

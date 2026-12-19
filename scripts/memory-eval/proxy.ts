@@ -6,8 +6,6 @@ import type { Gateway } from "./sandbox.ts";
 
 export type ProxyMode = "echo" | "forward" | "script";
 
-/** What one request was for: a chat turn (it carries tools or a system prompt) or a one-shot helper call: "dream",
- * an overnight "day update", "week update" or "month update", else "oneshot". */
 export type CallKind = "chat" | string;
 
 export interface Recorded {
@@ -70,7 +68,6 @@ export function callKind(body: { messages?: Message[]; tools?: unknown[] }): Cal
   return "oneshot";
 }
 
-/** A canned answer for a helper call: an empty answer the dream and the updates can parse, else a short title. */
 function oneshotAnswer(kind: CallKind): string {
   if (kind === "dream") return '{"ideas": []}';
   if (kind.endsWith(" update")) return '{"spans": []}';

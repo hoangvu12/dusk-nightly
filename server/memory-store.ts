@@ -158,7 +158,6 @@ export interface MemoryWriteResult {
   hash: string;
 }
 
-/** Atomic, 0600 and redacted. */
 export function writeMemoryDoc(botId: string, path: string, text: string): MemoryWriteResult {
   const ref = parseMemoryPath(path);
   ensureWorkspace(botId);

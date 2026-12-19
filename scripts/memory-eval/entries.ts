@@ -1,5 +1,3 @@
-// What counts as current memory: About me's own lines, and the live facts of the library (history and lines held for
-// review never load and are never recalled).
 import type { LibraryFactView } from "../../shared/memory-library.ts";
 import type { VaultContact } from "../../shared/vault-contacts.ts";
 
@@ -12,7 +10,6 @@ export function aboutMeEntries(text: string): Entry[] {
   return text.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#")).map((line) => ({ source: "about-me", text: line }));
 }
 
-/** Each bot's review queue also lists the shared profile's held lines: one copy of each. */
 export const uniqueFacts = (facts: readonly LibraryFactView[]): LibraryFactView[] => [...new Map(facts.map((fact) => [fact.id, fact])).values()];
 
 export const factEntries = (facts: readonly LibraryFactView[], source: string): Entry[] => facts.map((fact) => ({ source: `${source}:${fact.path}`, text: fact.text }));

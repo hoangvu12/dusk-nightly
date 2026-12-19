@@ -66,15 +66,12 @@ export function client(base: string) {
       return (await call("GET", "/api/config")).profile?.aboutMe ?? "";
     },
     library,
-    /** What recall_memory finds for these words, from the bot's own library and the shared profile. */
     async searchMemory(botId: string, query: string): Promise<LibraryFactView[]> {
       return (await call("GET", `/api/bots/${botId}/library/search?${new URLSearchParams({ query })}`)).facts;
     },
     async contacts(): Promise<VaultContact[]> {
       return (await call("GET", "/api/vault/contacts")).contacts;
     },
-    /** A bot's memory as text by library path: its own live facts, the shared profile, and `review` for lines held
-     * for the person's review. */
     async botMemory(botId: string): Promise<Record<string, string>> {
       const view = await library(botId);
       const byPath: Record<string, LibraryFactView[]> = {};

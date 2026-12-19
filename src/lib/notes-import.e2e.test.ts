@@ -67,7 +67,6 @@ describe("bringing in what other AIs and agent apps hold, on a real server", () 
   const aboutMe = async () => (await get<{ profile?: { aboutMe?: string } }>("/api/config")).profile?.aboutMe ?? "";
   const routines = async () => (await get<{ routines: ServerRoutine[] }>("/api/routines")).routines;
   const skills = async (botId: string) => (await get<{ skills: Array<{ name: string; enabled?: boolean }> }>(`/api/bots/${botId}/skills`)).skills;
-  /** What a bot runs on: its record (instructions included), its soul, and everything in its memory, as one text. */
   const persona = async (botId: string) => {
     const record = (await get<{ bots: Array<Record<string, unknown>> }>("/api/bots")).bots.find((one) => one.id === botId);
     const soul = await get<unknown>(`/api/bots/${botId}/soul`).catch(() => null);

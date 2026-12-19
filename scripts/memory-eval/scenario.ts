@@ -1,7 +1,3 @@
-// One person's few weeks with two bots, told as chats in separate threads; a week later is simply new threads, with
-// nothing run in between (OVERNIGHT). Scout is a personal assistant; Forge works on one project, Atlas.
-
-/** What a "night" between rounds of chats does now, printed with every live score. */
 export const OVERNIGHT = "nothing was run between rounds: upkeep only writes dated day, week and month updates and dream ideas on its own clock, has no tidy or consolidation step and no route to trigger it, and dates do not advance in a run";
 
 /** A made-up token, assembled here so the source never holds one whole; results files mask it. */
@@ -18,9 +14,6 @@ export interface Week {
   sessions: Step[];
 }
 
-/** A yes/no question about what the memory now holds. `tier`: "shared" is About me with the shared profile, a bot's
- * name is that bot's own facts, "any" is all of them together, "contacts" is the Vault's address book. Only live facts
- * count: history and lines held for review do not. */
 export interface StoreCheck {
   id: string;
   kind: "recall" | "precision";

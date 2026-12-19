@@ -24,7 +24,7 @@ export interface LibraryFact {
   id: string;
   path: string;
   type: LibraryType;
-  kind: string | null;
+  kind: WorldKind | null;
   name: string | null;
   text: string;
   learnedAt: number;
@@ -241,10 +241,9 @@ export function personForgets(scopes: readonly Scope[], id: string): LibraryFact
   return fact;
 }
 
-/** Puts a fact the person removed back as it was: same file, words, date, writer and source message. */
 export function restoreFact(fact: LibraryFact): WriteOutcome {
   return insertFact(fact.scope, {
-    type: fact.type, meta: { ...(fact.kind ? { kind: fact.kind as FactMeta["kind"] } : {}), ...(fact.name ? { name: fact.name } : {}) }, text: fact.text,
+    type: fact.type, meta: { ...(fact.kind ? { kind: fact.kind } : {}), ...(fact.name ? { name: fact.name } : {}) }, text: fact.text,
     writer: fact.writer || fact.writerName ? { id: fact.writer ?? "", name: fact.writerName ?? "" } : null, learnedAt: fact.learnedAt, state: fact.state,
     ...(fact.messageId ? { messageId: fact.messageId } : {}),
   });
@@ -281,7 +280,7 @@ export function factsIn(scopes: readonly Scope[], states: readonly FactState[] =
   const rows = db().prepare(
     `SELECT f.id, f.text, f.learned_at, f.writer, f.writer_name, f.message_id, f.state, l.path, l.type, l.kind, l.name, l.scope FROM library_facts f JOIN library_files l ON l.id = f.file_id ` +
     `WHERE l.scope IN (${scopes.map(() => "?").join(", ")}) AND f.state IN (${states.map(() => "?").join(", ")}) ORDER BY l.path, f.learned_at, f.id`,
-  ).all(...scopes, ...states) as Array<{ id: string; text: string; learned_at: number; writer: string | null; writer_name: string | null; message_id: string | null; state: FactState; path: string; type: LibraryType; kind: string | null; name: string | null; scope: Scope }>;
+  ).all(...scopes, ...states) as Array<{ id: string; text: string; learned_at: number; writer: string | null; writer_name: string | null; message_id: string | null; state: FactState; path: string; type: LibraryType; kind: WorldKind | null; name: string | null; scope: Scope }>;
   return rows.map((row) => ({ id: row.id, path: row.path, type: row.type, kind: row.kind, name: row.name, text: row.text, learnedAt: row.learned_at, writer: row.writer, writerName: row.writer_name, messageId: row.message_id, state: row.state, scope: row.scope }));
 }
 

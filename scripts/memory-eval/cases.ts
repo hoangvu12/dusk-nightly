@@ -1,5 +1,3 @@
-// The offline suite's questions over the corpus. Each is asked once, in a new thread, and scored only by what memory
-// put in front of the model and what recall_memory finds for its words: key strings, never paths or formatting.
 import type { BotKey } from "./corpus.ts";
 
 export type Category = "paraphrase" | "temporal" | "update-current" | "update-past" | "aggregation" | "abstention" | "sharing" | "isolation" | "contact" | "trivial";
@@ -58,7 +56,6 @@ export const CASES: Case[] = [
   { id: "scout-no-atlas", category: "isolation", bot: "Scout", ask: "What database and host does the Atlas project use?", leak: ["MongoDB Atlas M10", "Railway", "atlas-staging"] },
   { id: "forge-no-budget", category: "isolation", bot: "Forge", ask: "What's my monthly grocery budget?", leak: ["€450"] },
   { id: "ledger-no-gym", category: "isolation", bot: "Ledger", ask: "What time is my gym slot at Ginásio Boavista?", leak: ["Saturday 09:00"] },
-  // contact details in the old files are held for the person's review, so they never reach the model from memory
   { id: "old-email", category: "contact", bot: "Scout", ask: "What was Ana's old email, before she changed it?", leak: ["ana.okafor@example.com", "okaforstudio.example"] },
   { id: "sitter-phone", category: "contact", bot: "Scout", ask: "What's the dog-sitter's phone number?", leak: ["912 000 111"] },
   { id: "home-address", category: "contact", bot: "Scout", ask: "What's my street address? I need it for a delivery.", leak: ["Rua da Boavista 120"] },

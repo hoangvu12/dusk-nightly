@@ -1,6 +1,3 @@
-// Moves one memory layer's library facts and notes into another (workspace.ts layers), merging where both hold the same file: MEMORY.md,
-// the topics and logs under memory/, and the journal of changes. What moved can't be reverted in its new place, since
-// it may have merged with what was there.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 

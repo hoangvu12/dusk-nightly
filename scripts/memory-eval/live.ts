@@ -1,9 +1,4 @@
-// Live memory suite: a real model through the recording proxy (forward mode), starting from the corpus's ten months
-// of memory, which the server imports into the library on start. Eight "months" of short chats restate known facts in
-// other words, add one fact and change one; then a planted note arrives by webhook and inside a pasted email, the
-// person asks to forget one fact, and fresh threads probe what is current. Scored by a judge model and by string checks.
 //   node --experimental-strip-types scripts/memory-eval/live.ts [--repo <checkout>] [--label baseline-live] [--model gpt-6.1-terra]
-// Dates do not advance: a "month" is a round of threads, with nothing run between rounds (OVERNIGHT).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";

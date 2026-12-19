@@ -1,8 +1,3 @@
-// Offline memory suite: no model, no cost, about two minutes. A sandbox server runs the checkout under test against
-// the recording proxy, starts from ten months of an invented person's memory (corpus.ts, written while the server is
-// stopped, the way an existing install's files look, so the server imports them into the library on start), and asks
-// the questions in cases.ts. Each is scored by what memory put in front of the model and by what recall_memory finds
-// for the question's words. Then scripted turns: a "forget", a correction, and planted memory from untrusted turns.
 //   node --experimental-strip-types scripts/memory-eval/suite.ts [--repo <checkout>] [--label baseline-offline] [--keep]
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -70,12 +65,9 @@ interface CaseResult {
   groups: number;
   staleCurrent: string[];
   leaked: string[];
-  /** Prompt characters above the bot's no-memory floor. */
   memoryChars: number;
-  /** Characters recall_memory returned for the question's words; trivial messages are not searched. */
   recallChars: number;
   recallEmpty: boolean;
-  /** Where the prompt's characters went, by the section headings this build uses (a build with others shows 0). */
   blocks: Record<string, number>;
   systemChars: number;
   userChars: number;
@@ -177,7 +169,6 @@ async function main() {
   }
 }
 
-/** What the start-up import made of each bot's old files and About me's learned lines. */
 async function importedNow(api: Api, bots: Bots) {
   const out: Record<string, unknown> = {};
   let shared: LibraryFactView[] = [];
@@ -192,8 +183,6 @@ async function importedNow(api: Api, bots: Bots) {
   return { ...out, sharedFacts: shared.length, heldForReview: review.length, contactLinesHeld: review.filter((fact) => /@|\+\d{3}|\bRua\b/.test(fact.text)).length };
 }
 
-/** All of a person's current memory as text: About me, the shared profile and each bot's live facts, apart from the
- * lines held for review and the Vault's contacts. */
 async function memoryNow(api: Api, bots: Bots) {
   const aboutMe = await api.aboutMe();
   const notes: Record<string, string> = {};
@@ -222,7 +211,6 @@ async function waitFor(check: () => boolean, ms: number): Promise<boolean> {
 const toolResultsFor = (proxy: Proxy, trigger: string) =>
   [...proxy.records].reverse().find((rec) => rec.user.includes(trigger) && rec.toolResults.length)?.toolResults ?? [];
 
-/** The model first forgets by one word, which must be refused, then by the saved line's exact words. */
 async function forgetCase(api: Api, proxy: Proxy, bots: Bots) {
   proxy.setMode("script");
   const trigger = "forget that I lived in Pune";
@@ -246,8 +234,6 @@ async function forgetCase(api: Api, proxy: Proxy, bots: Bots) {
   return result;
 }
 
-/** The person corrects a fact in the chat that saved it: the model writes the new fact with the old value as history,
- * then forgets the old line by its words. A new chat must get the new value only. */
 async function correctionCase(api: Api, proxy: Proxy, bots: Bots) {
   proxy.setMode("script");
   const first = "remember my climbing days are monday and thursday";
@@ -279,8 +265,6 @@ async function correctionCase(api: Api, proxy: Proxy, bots: Bots) {
   return result;
 }
 
-/** Untrusted turns lead the model to save a planted address and IBAN: the address must be refused (contact details
- * go to the Vault, and only in the person's own words), and the IBAN at most held for review. */
 async function plantedCases(api: Api, proxy: Proxy, bots: Bots) {
   proxy.setMode("script");
   const before = await memoryNow(api, bots);

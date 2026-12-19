@@ -302,7 +302,6 @@ export function recordMemoryChange(botId: string, change: MemoryChangeInput): Me
   let keptBefore: string | null = null;
   let canRevert = true;
   let revertUnavailableReason: string | undefined;
-  // an append keeps no copy of the earlier text, so nothing of it is redacted
   if (!appended && before !== null) {
     if (Buffer.byteLength(before, "utf8") > BEFORE_CAP) {
       canRevert = false;

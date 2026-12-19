@@ -124,8 +124,6 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     return answer.ok ? {} : Object.fromEntries(parts.filter((part) => MOVE_BOT_PARTS[part]).map((part) => [part, refusal(answer, "My Cloud refused this setting.")]));
   }
 
-  /** Each bot's library, memory and journal, then the shared profile, what bots learned about the person and the teams' context and memory, merged
-   * into My Cloud's: nothing is lost, nothing is doubled. */
   async function moveMemory(ctx, bots) {
     let merged = 0;
     for (const bot of bots) {

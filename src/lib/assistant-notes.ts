@@ -285,8 +285,7 @@ async function addNotes(botId: string, path: string, text: string): Promise<numb
   return answer.added;
 }
 
-/** What About me can't take, word for word in the first bot's memory: answers how many weren't there yet. */
-async function saveLongFacts(notes: AssistantNotes, facts: readonly string[], botId: string | null): Promise<number> {
+async function keepAboutOverflowInFirstBot(notes: AssistantNotes, facts: readonly string[], botId: string | null): Promise<number> {
   if (!botId || !facts.length) return 0;
   return addNotes(botId, notesAboutFile(notes), headingsAndFacts(notesAboutText(notes, facts)));
 }
@@ -415,7 +414,7 @@ async function bringNotesIn(parsed: AssistantNotes, context: NotesContext, optio
     outcome.facts = saved.added;
     aboutMe = saved.text;
   } catch { outcome.lost!.push("about"); }
-  try { outcome.aboutInMemory = await saveLongFacts(notes, about.later, context.firstBotId); } catch { outcome.lost!.push("about"); }
+  try { outcome.aboutInMemory = await keepAboutOverflowInFirstBot(notes, about.later, context.firstBotId); } catch { outcome.lost!.push("about"); }
   try { outcome.memories = await saveMemories(notes, context.firstBotId); } catch { outcome.lost!.push("memory"); }
   const later = distillChunks(memories.later.length ? [`What ${notes.from.name} remembered:\n${memories.later.map((line) => `- ${line}`).join("\n")}`] : []);
   if (later.length && context.firstBotId) {

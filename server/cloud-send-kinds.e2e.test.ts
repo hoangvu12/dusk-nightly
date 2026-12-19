@@ -78,7 +78,6 @@ it("a move carries the automations, files, memory, fields and skills, and its ch
   // Nova reached My Cloud once before, with an older app's Send: from then on each side keeps its own memory.
   expect((await fx.olderSend({ keys: [itemKey.bot(nova.id)] })).result.bots).toEqual(["Nova"]);
 
-  // Memory on both sides: one fact both have, one only each side has.
   const save = (side: Side, fact: string) => side("POST", `/api/bots/${nova.id}/library/facts`, { type: "workstream", fact, meta: { name: "Acme" } });
   for (const fact of ["Acme pays on the 5th.", "Acme ships on Fridays."]) expect((await save(local, fact)).status).toBe(200);
   for (const fact of ["Acme pays on the 5th.", "Acme prefers email."]) expect((await save(onCloud, fact)).status).toBe(200);

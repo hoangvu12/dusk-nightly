@@ -815,7 +815,6 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     ctx.result.skills++;
   }
 
-  /** A new bot's memory goes with it once; after that each side's bot keeps its own memory. */
   async function sendMemory(ctx, botId) {
     const memory = await localJson(`/api/cloud-send/memory?bot=${encodeURIComponent(botId)}`);
     if (!Array.isArray(memory?.library) || !memory.library.length) return;

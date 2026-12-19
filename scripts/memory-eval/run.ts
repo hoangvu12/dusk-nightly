@@ -2,8 +2,6 @@
 // bots recall in fresh threads.
 //   node --experimental-strip-types scripts/memory-eval/run.ts [--repo <checkout>] [--label before] [--model gpt-6.1-terra] [--keep]
 //   node --experimental-strip-types scripts/memory-eval/run.ts --rescore scripts/memory-eval/results/before.json --label before
-// --rescore judges a saved run again (its memory and its replies) without replaying it; runs saved before the library
-// hold memory files instead and cannot be rescored.
 // The gateway is DUSK_EVAL_URL/DUSK_EVAL_KEY, else ~/Desktop/code/mchat/.env. Results go to scripts/memory-eval/results/<label>.json.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

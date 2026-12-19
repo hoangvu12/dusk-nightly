@@ -1,7 +1,4 @@
-// A move's memory: each bot's library facts, notes, topics and daily logs with its memory journal, the shared profile and what bots learned about the person,
-// merged into My Cloud's own so nothing is lost and nothing is doubled. This
-// computer answers GET /api/cloud-send/memory (with `bot`: that bot's); My Cloud merges POST /api/cloud-send/memory
-// over its owner's session. Admin scope.
+// Admin scope.
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
