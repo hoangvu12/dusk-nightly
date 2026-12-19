@@ -6982,9 +6982,8 @@ bus.subscribe((event: RuntimeEvent) => {
     const owner = bot ? directRequestOwners.get(event.threadId) : undefined; const shown = withoutStaleGreetingIn(store.activePath(event.threadId), owner?.automation ? undefined : owner?.messageId, pendingCheckCard(store.activePath(event.threadId), speaker?.botId ?? bot?.id) ? withoutCheckAsk(voiced.text) : voiced.text);
     const repeated = !shown.trim() || repeatedBubble(store.activePath(event.threadId), shown, Date.now(), speaker?.botId ?? bot?.id, turnId);
     if (sent) turnSends.landed(event.threadId, sent, repeated ? "repeated" : "posted");
-    if (repeated) return;
-    pushMessage({ role: "bot", kind: "text", text: shown, turnId });
-    lastReply.set(event.threadId, shown);
+    if (!repeated) pushMessage({ role: "bot", kind: "text", text: shown, turnId });
+    if (shown.trim()) lastReply.set(event.threadId, shown);
   };
   const landParkedFiles = (stopped: boolean) => {
     const key = turnAttachmentKey(event.threadId, event.turnId);
